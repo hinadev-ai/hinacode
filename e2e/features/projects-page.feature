@@ -46,3 +46,28 @@ Feature: Projects page
     Given the coordinator "Billing" started the thread "Migrate invoices" in "ledger"
     When I search the sidebar for "Migrate"
     Then the sidebar lists the thread "Migrate invoices" under the coordinator "Billing"
+
+  Scenario: The sidebar search finds an unpinned project by its name
+    When I search the sidebar for "Release"
+    Then the sidebar search finds the coordinator "Release"
+    When I choose "Pin" for the coordinator "Release" in the sidebar search
+    Then the pinned coordinators are "Release"
+    And the sidebar search has matches
+    And the Projects link has the focus
+
+  Scenario: Archiving a project found by the sidebar search keeps the focus in the sidebar
+    When I search the sidebar for "Release"
+    And I choose "Archive" for the coordinator "Release" in the sidebar search
+    Then the sidebar does not list the coordinator "Release"
+    And the Projects link has the focus
+
+  Scenario: Next thread follows the order of the Pinned list
+    When I open the projects page from the sidebar
+    And I choose "Pin" for the coordinator "Release" on the page
+    Then the pinned coordinators are "Release"
+    When I choose "Pin" for the coordinator "Billing" on the page
+    Then the pinned coordinators are "Billing, Release"
+    When I open the coordinator "Release" from the page
+    Then the conversation of "Release" is open
+    When I press "ControlOrMeta+Shift+]"
+    Then the conversation of "Billing" is open

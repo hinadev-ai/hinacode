@@ -10,7 +10,7 @@ import {
   TrashIcon,
   UnpinIcon,
 } from "@hinacode/icons"
-import { type RefObject, startTransition, useRef, useState } from "react"
+import { type RefObject, startTransition, useEffect, useRef, useState } from "react"
 import { RiPauseLine } from "react-icons/ri"
 import { toast } from "sonner"
 import type { Project, Thread } from "../../../shared/domain.ts"
@@ -34,11 +34,19 @@ interface BotMenuProps {
   readonly open: boolean
   readonly onOpenChange: (open: boolean) => void
   readonly onDelete: () => void
-  readonly removedOnUnpin: boolean
+  readonly removedOnPinChange: boolean
   readonly focusAfterRemoval: RefObject<HTMLElement | null>
 }
 
-export function BotMenu({ bot, chat, open, onOpenChange, onDelete, removedOnUnpin, focusAfterRemoval }: BotMenuProps) {
+export function BotMenu({
+  bot,
+  chat,
+  open,
+  onOpenChange,
+  onDelete,
+  removedOnPinChange,
+  focusAfterRemoval,
+}: BotMenuProps) {
   const triggerRef = useRef<HTMLButtonElement>(null)
   const [renaming, setRenaming] = useState(false)
   const [resetting, setResetting] = useState(false)
@@ -48,6 +56,21 @@ export function BotMenu({ bot, chat, open, onOpenChange, onDelete, removedOnUnpi
   const pinned = isProjectPinned(chat)
   const { archive } = useArchiveProject()
 
+  const archived = useRef(false)
+
+  useEffect(
+    () => () => {
+      if (archived.current && document.activeElement === document.body)
+        focusAfterRemoval.current?.focus({ preventScroll: true })
+    },
+    [focusAfterRemoval],
+  )
+
+  const archiveRow = async () => {
+    archived.current = true
+    archived.current = await archive(bot)
+  }
+
   const togglePin = async () => {
     try {
       const { id } = chat ?? (await callPromise("threads.draft", { projectId: bot.id }))
@@ -55,7 +78,7 @@ export function BotMenu({ bot, chat, open, onOpenChange, onDelete, removedOnUnpi
       useThreads.getState().upsert(updated)
       const { activeElement } = document
       const focusLeaves = activeElement === document.body || activeElement === triggerRef.current
-      if (pinned && removedOnUnpin && focusLeaves) focusAfterRemoval.current?.focus({ preventScroll: true })
+      if (removedOnPinChange && focusLeaves) focusAfterRemoval.current?.focus({ preventScroll: true })
     } catch (cause) {
       toast.error((pinned ? m.sidebar_unpin_failed : m.sidebar_pin_failed)({ message: errorMessage(cause) }))
     }
@@ -102,7 +125,7 @@ export function BotMenu({ bot, chat, open, onOpenChange, onDelete, removedOnUnpi
             {m.reset_action()}
           </DropdownMenuItem>
           <OpenWithSubmenu target={{ path: bot.rootPath, kind: "folder", environmentId: environmentOf(bot) }} />
-          <DropdownMenuItem onClick={() => void archive(bot)}>
+          <DropdownMenuItem onClick={() => void archiveRow()}>
             <ArchiveIcon aria-hidden />
             {m.sidebar_thread_archive()}
           </DropdownMenuItem>

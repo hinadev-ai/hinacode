@@ -293,7 +293,7 @@ function ProjectsPageRow({ overview, folders, focusAfterRemoval }: ProjectsPageR
             chat={chat}
             menuOpen={menuOpen}
             onMenuOpenChange={setMenuOpen}
-            removedOnUnpin={false}
+            removedOnPinChange={false}
             focusAfterRemoval={focusAfterRemoval}
           />
         </div>

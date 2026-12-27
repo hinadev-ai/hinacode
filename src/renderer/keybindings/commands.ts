@@ -4,17 +4,19 @@ import { Effect } from "effect"
 import { AsyncResult, AtomRegistry } from "effect/reactivity"
 import type { RpcRequest } from "../../shared/contract.ts"
 import { threadDeviceId } from "../../shared/device.ts"
-import {
-  type ClientSettings,
-  type ExperimentalSettings,
-  isProjectArchived,
-  Locale,
-  type Project,
-} from "../../shared/domain.ts"
+import { type ClientSettings, type ExperimentalSettings, Locale, type Project } from "../../shared/domain.ts"
+import type { Cloud } from "../lib/environments.ts"
 import { closeWindow } from "../lib/pendingSaves.ts"
 import { registry } from "../lib/registry.ts"
 import { openThreadWindow } from "../lib/threadWindow.ts"
 import { inBrowser } from "../lib/runtime.ts"
+import {
+  filterSidebarProjects,
+  hiddenEnvironmentIds,
+  selectSidebarPinned,
+  sidebarEnvironments,
+} from "../lib/sidebarFilter.ts"
+import { nestChildren } from "../lib/threadTree.ts"
 import { windowRole } from "../lib/windowEntry.ts"
 import { callPromise, projectsAtom, threadDevicesAtom } from "../lib/rpc.ts"
 import {
@@ -43,6 +45,7 @@ export interface CommandContext {
   readonly history: RouterHistory
   readonly threadId: string | null
   readonly projects: ReadonlyArray<Project>
+  readonly clouds: ReadonlyArray<Cloud>
   readonly updateClientSettings: (patch: RpcRequest<"clientSettings.set">) => Promise<ClientSettings>
   readonly experimental: ExperimentalSettings
   readonly fromPalette?: boolean
@@ -77,24 +80,21 @@ export const isCommandAvailable = (command: Command, experimental: ExperimentalS
   (windowRole.kind === "main" || command.mainWindowOnly !== true) &&
   (command.desktopOnly !== true || !inBrowser())
 
-const threadsInSidebarOrder = (projects: ReadonlyArray<Project>) => {
+const threadsInSidebarOrder = ({ projects, clouds }: CommandContext) => {
   const state = useThreads.getState()
-  const bots = projects.filter((project) => project.kind === "bot")
-  const botIds = new Set(bots.map(({ id }) => id))
+  const { sidebarEnvironmentFilter, sidebarProjectIds } = useUi.getState()
+  const hidden = hiddenEnvironmentIds(sidebarEnvironments(projects, clouds), sidebarEnvironmentFilter)
+  const botIds = new Set(projects.filter(({ kind }) => kind === "bot").map(({ id }) => id))
   return [
-    ...bots
-      .filter((bot) => !isProjectArchived(bot))
+    ...nestChildren(selectSidebarPinned(projects, hidden, sidebarProjectIds)(state)).map(({ thread }) => thread),
+    ...filterSidebarProjects(projects, hidden, sidebarProjectIds)
       .flatMap(({ id }) => selectProjectThreads(id)(state))
-      .filter((thread) => thread.pinnedAt !== null),
-    ...projects
-      .filter(({ id }) => !botIds.has(id))
-      .flatMap(({ id }) => selectProjectThreads(id)(state))
-      .filter((thread) => !isStartedByBot(state, botIds, thread)),
+      .filter((thread) => thread.pinnedAt === null && !isStartedByBot(state, botIds, thread)),
   ]
 }
 
 const goToSiblingThread = (ctx: CommandContext, step: 1 | -1) => {
-  const threads = threadsInSidebarOrder(ctx.projects)
+  const threads = threadsInSidebarOrder(ctx)
   if (threads.length === 0) return
   const index = threads.findIndex((thread) => thread.id === ctx.threadId)
   const target = index === -1 ? threads.at(step === 1 ? 0 : -1) : threads.at((index + step) % threads.length)

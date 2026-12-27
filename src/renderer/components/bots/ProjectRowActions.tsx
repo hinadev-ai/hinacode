@@ -18,7 +18,7 @@ interface ProjectRowActionsProps {
   readonly chat: Thread | undefined
   readonly menuOpen: boolean
   readonly onMenuOpenChange: (open: boolean) => void
-  readonly removedOnUnpin: boolean
+  readonly removedOnPinChange: boolean
   readonly focusAfterRemoval: RefObject<HTMLElement | null>
 }
 
@@ -27,7 +27,7 @@ export function ProjectRowActions({
   chat,
   menuOpen,
   onMenuOpenChange,
-  removedOnUnpin,
+  removedOnPinChange,
   focusAfterRemoval,
 }: ProjectRowActionsProps) {
   const navigate = useNavigate()
@@ -76,7 +76,7 @@ export function ProjectRowActions({
         open={menuOpen}
         onOpenChange={onMenuOpenChange}
         onDelete={() => setDeleting(true)}
-        removedOnUnpin={removedOnUnpin}
+        removedOnPinChange={removedOnPinChange}
         focusAfterRemoval={focusAfterRemoval}
       />
       {deleting && (

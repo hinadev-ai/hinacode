@@ -52,7 +52,7 @@ export function BotRow({ overview: { project, chat, status }, focusAfterRemoval 
         chat={chat}
         menuOpen={menuOpen}
         onMenuOpenChange={setMenuOpen}
-        removedOnUnpin
+        removedOnPinChange
         focusAfterRemoval={focusAfterRemoval}
       />
     </div>

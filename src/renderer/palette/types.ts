@@ -24,7 +24,6 @@ export interface PaletteItem {
 export interface PaletteContext extends CommandContext {
   readonly keymap: Keymap
   readonly threads: Readonly<Record<string, Thread>>
-  readonly clouds: ReadonlyArray<Cloud>
   readonly theme: ThemeId
 }
 

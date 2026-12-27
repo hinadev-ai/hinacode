@@ -10,6 +10,8 @@ const heading = (page: Page) => page.getByRole("heading", { level: 1, name: "Pro
 const list = (page: Page) => page.getByRole("main").getByRole("list", { name: "Projects", exact: true })
 const pinned = (page: Page) => sidebar(page).getByRole("region", { name: "Pinned", exact: true })
 
+const searchMatch = (page: Page, name: string) => sidebar(page).getByRole("region", { name, exact: true })
+
 const ownNames = async (page: Page, names: Names, region: "page" | "pinned") => {
   const texts = await (region === "page" ? list(page) : pinned(page)).locator("[data-paused]").allTextContents()
   return texts.filter((text) => text.endsWith(names.of(""))).toSorted()
@@ -98,6 +100,27 @@ When(
 
 When("I search the sidebar for {string}", async ({ app }, text: string) => {
   await sidebar(app.page).getByRole("searchbox").fill(text)
+})
+
+When(
+  "I choose {string} for the coordinator {string} in the sidebar search",
+  async ({ app, names }, item: string, name: string) => {
+    await clickRowButton(searchMatch(app.page, names.of(name)), `Actions for ${names.of(name)}`)
+    await app.page.getByRole("menuitem", { name: item, exact: true }).click()
+  },
+)
+
+Then("the sidebar search finds the coordinator {string}", async ({ app, names }, name: string) => {
+  await expect(
+    searchMatch(app.page, names.of(name))
+      .getByRole("button", { name: names.of(name) })
+      .first(),
+  ).toBeVisible()
+  await expect(sidebar(app.page).getByText("No matching threads")).toHaveCount(0)
+})
+
+Then("the sidebar search has matches", async ({ app }) => {
+  await expect(sidebar(app.page).getByText("No matching threads")).toHaveCount(0)
 })
 
 Then("the projects page lists {string}", async ({ app, names }, expected: string) => {

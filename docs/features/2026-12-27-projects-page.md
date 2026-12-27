@@ -13,15 +13,15 @@ The sidebar's **Threads** tab started with a section that listed every [project]
 3. The search button opens a field that matches project and folder names. Escape clears it, then closes it. **Sort by** offers recent activity and name, and the choice is remembered on this device.
 4. **Pin** puts the project in the sidebar's **Pinned** list with the pinned threads, in the order they were pinned. No project is pinned to begin with.
 5. A dot on **Projects** means that a project outside the Pinned list needs the user.
-6. A sidebar search in the **Threads** tab lists the matching threads that projects started, under the project's name.
+6. A sidebar search in the **Threads** tab finds projects by name, and lists the matching threads that projects started under the project's name.
 
 ## Design
 
-- The pin is `Thread.pinnedAt` of the project's conversation. It needs no migration, it works on a paired machine that has not updated, and Pin in the conversation's own menu does the same thing. A reset keeps the conversation's id and so its pin. Reopening an older conversation takes over the pin of the one it replaces. A project that was never opened has no conversation, so pinning it creates the empty draft that opening it would create.
+- The pin is `Thread.pinnedAt` of the project's conversation. It needs no migration, and it works on a paired machine that has not updated. **Pin** is in the project's row menu, on the page and in the sidebar. The conversation itself has no menu. A reset keeps the conversation's id and so its pin. Reopening an older conversation takes over the pin of the one it replaces. A project that was never opened has no conversation, so pinning it creates the empty draft that opening it would create.
 - Archiving a project hides its pin, and restoring it brings the pin back. Deleting it deletes both.
 - `useProjectOverviews` computes the status for the page, the pinned rows and the dot, so they cannot disagree. A conversation that needs the user comes first, then threads that wait, then a finished reply, then running work. It uses `needsAttention`, which the Dock badge counts, so a project counted there always shows in the sidebar. As on the Dock badge, a snoozed or settled thread does not ask for the user.
 - The sidebar's machine filter hides pinned projects, as it hides pinned threads. The dot then covers them. The page lists projects on every machine.
-- Previous and next thread step through pinned conversations and the threads in folders, because those are what the sidebar lists.
+- `selectSidebarPinned` decides what the Pinned list shows and in which order. Previous and next thread use it too, so they step through the Pinned list first and then the other threads in folders, and skip what the sidebar's filter hides.
 
 ## Out of scope
 

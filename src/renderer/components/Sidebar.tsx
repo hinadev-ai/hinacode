@@ -23,6 +23,7 @@ import {
 import {
   filterSidebarProjects,
   hiddenEnvironmentIds,
+  selectSidebarPinned,
   type SidebarEnvironment,
   sidebarEnvironments,
 } from "../lib/sidebarFilter.ts"
@@ -35,7 +36,7 @@ import {
 import { activeBotProjectsAtom, botIdsAtom, type EnvironmentId, projectsAtom } from "../lib/rpc.ts"
 import { arrangeRows, deleteGroup, moveGroup, renameGroup, setGroupCollapsed } from "../lib/sidebarGroups.ts"
 import { useSidebarGroups } from "../lib/useSidebarGroups.ts"
-import { projectNeedsYou, useProjectOverviews } from "../lib/projectOverviews.ts"
+import { type ProjectOverview, projectNeedsYou, useProjectOverviews } from "../lib/projectOverviews.ts"
 import { useThreadRowStates } from "../lib/threadRowStates.ts"
 import { type InboxGroup, inboxGroup } from "../../shared/threadStatus.ts"
 import { type Draft, hasContent, useDrafts } from "../stores/drafts.ts"
@@ -50,15 +51,11 @@ import { useKeymap } from "../keybindings/useKeybindings.ts"
 import { NEW_THREAD_PREFIX, usePalette } from "../palette/usePalette.ts"
 import {
   lastActivity,
-  earliestPinFirst,
-  isProjectPinned,
   isStartedByBot,
   selectArchivedThreads,
   selectBotListThreads,
   selectEarlierRunIds,
   selectInboxThreads,
-  selectPinnedThreads,
-  selectProjectChat,
   selectProjectThreads,
   selectSnoozedThreads,
   selectProjectListThreads,
@@ -237,7 +234,7 @@ export function Sidebar({
               <InboxList query={query.trim().toLocaleLowerCase()} />
             </TabsContent>
             <TabsContent value="threads" className="flex flex-col">
-              <StartedThreadMatches query={query.trim().toLocaleLowerCase()} />
+              <ProjectMatches query={query.trim().toLocaleLowerCase()} focusAfterRemoval={projectsLinkRef} />
               <ProjectList query={query.trim().toLocaleLowerCase()} onAddProject={() => setAddProjectOpen(true)} />
             </TabsContent>
           </div>
@@ -327,13 +324,25 @@ function useMatchingThreads(select: (state: ListedThreads) => ReadonlyArray<Thre
   )
 }
 
+function usePinned() {
+  const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
+  const { hidden } = useHiddenEnvironments(projects)
+  const ids = useUi((state) => state.sidebarProjectIds)
+  return useThreads(useShallow(selectSidebarPinned(projects, hidden, ids)))
+}
+
 function usePinnedProjects() {
-  const { hidden } = useHiddenEnvironments(AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []))
-  const shown = useAtomValue(activeBotProjectsAtom).filter((project) => !hidden.has(environmentOf(project)))
-  const pinnedIds = useThreads(
-    useShallow((state) => shown.filter(({ id }) => isProjectPinned(selectProjectChat(id)(state))).map(({ id }) => id)),
-  )
-  return shown.filter(({ id }) => pinnedIds.includes(id))
+  const pinnedIds = new Set(usePinned().map(({ projectId }) => projectId))
+  return useAtomValue(activeBotProjectsAtom).filter(({ id }) => pinnedIds.has(id))
+}
+
+function useMatchingPinned(query: Query) {
+  const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
+  return usePinned().filter((thread) => {
+    const project = projects.find(({ id }) => id === thread.projectId)
+    if (project === undefined) return false
+    return includes(projectName(project), query) || (project.kind !== "bot" && includes(thread.title, query))
+  })
 }
 
 function PinnedThreads({
@@ -343,21 +352,22 @@ function PinnedThreads({
   query: Query
   focusAfterRemoval: RefObject<HTMLElement | null>
 }) {
-  const threads = useMatchingThreads(selectPinnedThreads, query)
   const overviews = useProjectOverviews(usePinnedProjects()).filter(({ project }) => includes(project.name, query))
   const [open, setOpen] = useState(true)
-  const pinned = [...threads, ...overviews.flatMap(({ chat }) => (chat === undefined ? [] : [chat]))].toSorted(
-    earliestPinFirst,
-  )
+  const pinned = useMatchingPinned(query)
   if (pinned.length === 0) return null
   return (
     <Collapsible
-      open={open}
+      open={open || !isFullList(query)}
       onOpenChange={setOpen}
       className="flex flex-col border-b border-sidebar-border pb-3"
       render={<section aria-label={m.sidebar_pinned()} />}
     >
-      <SectionTrigger title={m.sidebar_pinned()} count={pinned.length} />
+      {isFullList(query) ? (
+        <SectionTrigger title={m.sidebar_pinned()} count={pinned.length} />
+      ) : (
+        <SectionHeading title={m.sidebar_pinned()} count={pinned.length} />
+      )}
       <CollapsibleContent>
         <SidebarThreadList
           group="pinned"
@@ -861,7 +871,7 @@ function ProjectList({ query, onAddProject }: { query: Query; onAddProject: () =
   const groups = groupProjects(useFilteredProjects(AsyncResult.getOrElse(projects, () => [])))
   const draftTitles = useDraftTitles()
   const botIds = useAtomValue(botIdsAtom)
-  const startedMatches = useStartedThreadMatches(query)
+  const matchesAbove = useProjectMatches(query).length + useMatchingPinned(query).length
   const shownKeys = useThreads(
     useShallow((state) =>
       groups
@@ -910,7 +920,7 @@ function ProjectList({ query, onAddProject }: { query: Query; onAddProject: () =
     .onSuccess((list) => {
       const chatSection = chats && <ChatsSection group={chats} query={query} />
       if (!isFullList(query) && items.length === 0) {
-        if (chatSection || startedMatches.length > 0) return chatSection
+        if (chatSection || matchesAbove > 0) return chatSection
         return <p className="px-3.5 py-2 text-xs text-muted-foreground">{m.sidebar_no_matches()}</p>
       }
 
@@ -956,33 +966,66 @@ function ProjectList({ query, onAddProject }: { query: Query; onAddProject: () =
     ))
 }
 
-function useStartedThreadMatches(query: Query) {
+function useProjectMatches(query: Query) {
   const { hidden } = useHiddenEnvironments(AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []))
+  const pinnedIds = new Set(usePinnedProjects().map(({ id }) => id))
   const bots = useAtomValue(activeBotProjectsAtom).filter((bot) => !hidden.has(environmentOf(bot)))
-  const matchedIds = useThreads(
+  const startedIds = useThreads(
     useShallow((state) =>
-      query === ""
-        ? []
-        : bots
-            .filter(({ id }) => selectBotListThreads(id)(state).some(({ title }) => includes(title, query)))
-            .map(({ id }) => id),
+      bots
+        .filter(({ id }) => selectBotListThreads(id)(state).some(({ title }) => includes(title, query)))
+        .map(({ id }) => id),
     ),
   )
-  return bots.filter(({ id }) => matchedIds.includes(id))
+  if (query === "") return []
+  return bots
+    .map((project) => ({ project, named: !pinnedIds.has(project.id) && includes(project.name, query) }))
+    .filter(({ project, named }) => named || startedIds.includes(project.id))
 }
 
-function StartedThreadMatches({ query }: { query: Query }) {
-  return useStartedThreadMatches(query).map((bot) => <ProjectThreadMatches key={bot.id} project={bot} query={query} />)
+interface ProjectMatchesProps {
+  readonly query: Query
+  readonly focusAfterRemoval: RefObject<HTMLElement | null>
 }
 
-function ProjectThreadMatches({ project, query }: { project: Project; query: Query }) {
-  const matches = useThreads(
+function ProjectMatches({ query, focusAfterRemoval }: ProjectMatchesProps) {
+  const matches = useProjectMatches(query)
+  const overviews = useProjectOverviews(matches.map(({ project }) => project))
+  return overviews.map((overview, index) => (
+    <ProjectMatch
+      key={overview.project.id}
+      overview={overview}
+      named={matches[index]?.named === true}
+      query={query}
+      focusAfterRemoval={focusAfterRemoval}
+    />
+  ))
+}
+
+interface ProjectMatchProps extends ProjectMatchesProps {
+  readonly overview: ProjectOverview
+  readonly named: boolean
+}
+
+function ProjectMatch({ overview, named, query, focusAfterRemoval }: ProjectMatchProps) {
+  const { project } = overview
+  const threads = useThreads(
     useShallow((state) => selectBotListThreads(project.id)(state).filter(({ title }) => includes(title, query))),
   )
   return (
     <section aria-label={project.name} className="mb-3">
-      <SectionHeading title={project.name} count={matches.length} />
-      <SidebarThreadList group={`bot-list-${project.id}`} threads={matches} reorderable={false} className="px-2" />
+      {named ? (
+        <ul className="px-2">
+          <li>
+            <BotRow overview={overview} focusAfterRemoval={focusAfterRemoval} />
+          </li>
+        </ul>
+      ) : (
+        <SectionHeading title={project.name} count={threads.length} />
+      )}
+      {threads.length > 0 && (
+        <SidebarThreadList group={`bot-list-${project.id}`} threads={threads} reorderable={false} className="px-2" />
+      )}
     </section>
   )
 }
