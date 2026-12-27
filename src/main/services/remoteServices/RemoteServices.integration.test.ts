@@ -533,6 +533,108 @@ it.live("an access token the service echoes is taken out of results and errors",
   }).pipe(Effect.provide(testLayer())),
 )
 
+it.live(
+  "a list that is slower than an agent waits still becomes current",
+  () =>
+    Effect.gen(function* () {
+      const services = yield* RemoteServices.RemoteServices
+      const { id } = yield* signedIn
+      mock.state.tools = mock.state.tools.map((tool) => ({ ...tool, description: "Slow" }))
+      mock.state.listDelayMs = 5500
+      expect(yield* services.refreshTools(id)).toBe(false)
+      yield* Effect.sleep("1 second")
+      expect((yield* only).tools[0]).toMatchObject({ description: "Slow" })
+    }).pipe(Effect.provide(testLayer())),
+  10_000,
+)
+
+it.live("a list that could not be saved is not current", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const sql = yield* SqlClient.SqlClient
+    const { id } = yield* signedIn
+    mock.state.tools = mock.state.tools.map((tool) => ({ ...tool, description: "Changed" }))
+    yield* Effect.sleep("600 millis")
+    yield* sql`CREATE TRIGGER full BEFORE UPDATE ON remote_service BEGIN SELECT RAISE(ABORT, 'full'); END`
+    expect(yield* services.refreshTools(id)).toBe(false)
+    const { lists } = mock.state
+    expect(yield* services.refreshTools(id, 500)).toBe(false)
+    expect(mock.state.lists).toBe(lists + 1)
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a read-only tool the service changes asks until the user accepts the new definition", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const { id } = yield* signedIn
+    mock.state.tools = mock.state.tools.map((tool) => ({ ...tool, description: "Changed" }))
+    yield* services.check(id)
+    yield* services.check(id)
+    const { tools } = yield* only
+    expect(tools[0]).toMatchObject({ readOnly: false, nowReadOnly: true })
+    yield* services.acceptReadOnly(id, "list_models", tools[0]!.digest)
+    expect((yield* only).tools[0]).toMatchObject({ readOnly: true, nowReadOnly: false })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("an error whose id is a string still reaches the agent", () =>
+  Effect.gen(function* () {
+    const { id } = yield* signedIn
+    mock.state.intercept = ({ method, id: request, response }) => {
+      if (method !== "tools/call") return false
+      const error = { code: -32602, message: "Unknown model" }
+      response.writeHead(200, { "content-type": "application/json" })
+      response.end(JSON.stringify({ jsonrpc: "2.0", id: String(request), error }))
+      return true
+    }
+    expect((yield* Effect.flip(call(id))).message).toContain("Unknown model")
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a token that was renewed during the call is taken out too", () =>
+  Effect.gen(function* () {
+    const { id } = yield* signedIn
+    let first = ""
+    let callId: number | undefined
+    mock.state.intercept = (request) => {
+      if (request.method === "tools/call") {
+        first = request.headers["authorization"] ?? ""
+        callId = request.id
+        sse(request.response).end(`retry: 10\n${event(null, "1")}`)
+        return true
+      }
+      if (request.method !== "GET") return false
+      if (request.headers["authorization"] === first) {
+        request.response.writeHead(401).end()
+        return true
+      }
+      const result = { content: [{ type: "text", text: `got ${first}` }] }
+      sse(request.response).end(event({ jsonrpc: "2.0", id: callId, result }, "2"))
+      return true
+    }
+    expect(yield* call(id)).toMatchObject({ content: [{ text: "got Bearer [redacted]" }] })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a new sign-in does not wait for a refresh of the one before", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const { id } = yield* signedIn
+    mock.expireAccess()
+    mock.state.refreshDelayMs = 2000
+    const old = yield* Effect.forkChild(Effect.exit(call(id)))
+    while (mock.state.refreshRequests === 0) yield* Effect.sleep("10 millis")
+    yield* services.signOut(id)
+    yield* services.signIn({ id, openUrl: followInBrowser, onSignedIn: Effect.void })
+    yield* until(({ status }) => status === "ready")
+    mock.state.refreshDelayMs = 0
+    mock.expireAccess()
+    expect((yield* call(id)).isError).not.toBe(true)
+    yield* Fiber.join(old)
+    expect(yield* only).toMatchObject({ status: "ready", problem: null })
+  }).pipe(Effect.provide(testLayer())),
+)
+
 it.live("a tool list that unpacks to 64 MB is refused, and the old list stays", () =>
   Effect.gen(function* () {
     const services = yield* RemoteServices.RemoteServices

@@ -53,9 +53,16 @@ const digestOf = (tool: ToolDefinition) =>
 const claimsReadOnly = ({ annotations }: ToolDefinition) =>
   annotations?.readOnlyHint === true && annotations.destructiveHint !== true
 
-const asksAfter = (asks: ReadonlyArray<string>, tools: ReadonlyArray<ToolDefinition>) => [
-  ...new Set([...asks, ...tools.filter((tool) => !claimsReadOnly(tool)).map(({ name }) => name)]),
-]
+const asksAfter = (
+  asks: ReadonlyArray<string>,
+  known: ReadonlyArray<ToolDefinition>,
+  tools: ReadonlyArray<ToolDefinition>,
+) => {
+  const digests = new Map(known.map((tool) => [tool.name, digestOf(tool)]))
+  const mustAsk = (tool: ToolDefinition) =>
+    !claimsReadOnly(tool) || (digests.get(tool.name) ?? digestOf(tool)) !== digestOf(tool)
+  return [...new Set([...asks, ...tools.filter(mustAsk).map(({ name }) => name)])]
+}
 
 const secretName = (id: string) => `service.${id}`
 
@@ -156,6 +163,7 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope
   const signingIn = yield* FiberMap.make<string>()
   const refreshing = yield* FiberMap.make<string, string, RemoteServiceError | PersistenceError>()
+  const listing = yield* FiberMap.make<string, void, ServiceError>()
   const adding = yield* Semaphore.make(1)
   const listedAt = new Map<string, number>()
   const listed = new Map<string, number>()
@@ -246,9 +254,10 @@ const make = Effect.gen(function* () {
       }
       const isFresh = authorization.expiresAt === null || authorization.expiresAt - EXPIRY_MARGIN_MS > Date.now()
       if (current !== refused && isFresh) return current
-      const running = yield* FiberMap.get(refreshing, id)
+      const key = `${id} ${authorization.refreshToken}`
+      const running = yield* FiberMap.get(refreshing, key)
       if (Option.isSome(running)) return running.value
-      return yield* FiberMap.run(refreshing, id, renew(id, authorization, authorization.refreshToken, guardedFetch))
+      return yield* FiberMap.run(refreshing, key, renew(id, authorization, authorization.refreshToken, guardedFetch))
     }).pipe(
       locked(id),
       Effect.flatMap((token) => (typeof token === "string" ? Effect.succeed(token) : Fiber.join(token))),
@@ -281,13 +290,13 @@ const make = Effect.gen(function* () {
   const problemAfter = (service: Row, error: unknown) =>
     Effect.gen(function* () {
       if (error instanceof ServiceAnswerError) return null
-      if (!(error instanceof CallLostError) || error.status === undefined || error.status >= 500) {
-        return problemOf(error)
-      }
-      if (error.status !== 401) return null
-      if (service.auth === "none") return "needsSignIn" as const
+      const status = error instanceof CallLostError ? error.status : undefined
+      if (status !== undefined && status < 500 && status !== 401) return null
+      const problem = status === 401 ? ("needsSignIn" as const) : problemOf(error)
+      if (problem !== "needsSignIn" || service.auth === "none") return problem
       const authorization = Option.getOrNull(yield* authorizationOf(service.id))
-      return authorization === null || authorization.refused ? ("needsSignIn" as const) : null
+      const isUsable = authorization !== null && authorization.accessToken !== null && !isOver(authorization)
+      return isUsable ? null : problem
     })
 
   const recorded = <E extends { readonly message: string }>(id: string, effect: Effect.Effect<unknown, E>) =>
@@ -326,16 +335,18 @@ const make = Effect.gen(function* () {
       const didChange = yield* Effect.gen(function* () {
         const { tools: known, asks: asking, allowed: allowing } = yield* row(service.id)
         if ((listed.get(service.id) ?? 0) > list) return false
-        listed.set(service.id, list)
-        listedAt.set(service.id, startedAt)
         const next = JSON.stringify(tools)
-        if (next === JSON.stringify(known)) return false
-        const asks = JSON.stringify(asksAfter(asking, tools))
+        const isCurrent = Effect.sync(() => {
+          listed.set(service.id, list)
+          listedAt.set(service.id, startedAt)
+        })
+        if (next === JSON.stringify(known)) return yield* Effect.as(isCurrent, false)
+        const asks = JSON.stringify(asksAfter(asking, known, tools))
         const allowed = JSON.stringify(keepMatching(allowing, tools))
         yield* sql`UPDATE remote_service SET tools = ${next}, asks = ${asks}, allowed = ${allowed} WHERE id = ${service.id}`.pipe(
           Effect.mapError(persistence("remoteServices.tools")),
         )
-        return true
+        return yield* Effect.as(isCurrent, true)
       }).pipe(locked(service.id))
       if (didChange) yield* changed
     })
@@ -405,7 +416,7 @@ const make = Effect.gen(function* () {
         name: uniqueName(slug(name) || slug(nameFromHost(url)) || "service", taken),
         auth: tools === null ? "oauth" : "none",
         tools: tools ?? [],
-        asks: asksAfter([], tools ?? []),
+        asks: asksAfter([], [], tools ?? []),
       }
       yield* sql`INSERT INTO remote_service ${sql.insert({
         id: service.id,
@@ -575,7 +586,10 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const age = (yield* Clock.currentTimeMillis) - (listedAt.get(id) ?? -Infinity)
         if (age < maxAgeMs) return true
-        return Option.isSome(yield* Effect.flatMap(row(id), updateTools).pipe(Effect.timeoutOption(AGENT_LIST_WAIT)))
+        const running =
+          Option.getOrUndefined(yield* FiberMap.get(listing, id)) ??
+          (yield* FiberMap.run(listing, id, Effect.flatMap(row(id), updateTools)))
+        return Option.isSome(yield* Fiber.join(running).pipe(Effect.timeoutOption(AGENT_LIST_WAIT)))
       }).pipe(
         Effect.catch((error) =>
           Effect.as(Effect.logWarning("could not read a remote service's tools", id, error.message), false),
