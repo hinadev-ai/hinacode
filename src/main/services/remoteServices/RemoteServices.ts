@@ -453,11 +453,11 @@ const make = Effect.gen(function* () {
   const isOffered = ({ id, auth }: Row) =>
     auth === "none" ? Effect.succeed(true) : Effect.map(authorizationOf(id), Option.isSome)
 
-  const changeAllowed = (id: string, change: (allowed: Row["allowed"]) => Row["allowed"]) =>
+  const changeAllowed = (id: string, change: (service: Row) => Effect.Effect<Row["allowed"], PersistenceError>) =>
     Effect.gen(function* () {
       const service = yield* Effect.option(row(id))
-      if (Option.isNone(service) || !(yield* isOffered(service.value))) return
-      const allowed = JSON.stringify(change(service.value.allowed))
+      if (Option.isNone(service)) return
+      const allowed = JSON.stringify(yield* change(service.value))
       yield* sql`UPDATE remote_service SET allowed = ${allowed} WHERE id = ${id}`.pipe(
         Effect.mapError(persistence("remoteServices.allowed")),
       )
@@ -485,7 +485,9 @@ const make = Effect.gen(function* () {
       ),
     check: (id) => Effect.flatMap(row(id), updateTools).pipe(Effect.catchTag("RemoteServiceError", () => Effect.void)),
     askAgain: (id, tool) =>
-      changeAllowed(id, (allowed) => Object.fromEntries(Object.entries(allowed).filter(([name]) => name !== tool))),
+      changeAllowed(id, ({ allowed }) =>
+        Effect.succeed(Object.fromEntries(Object.entries(allowed).filter(([name]) => name !== tool))),
+      ),
     acceptReadOnly: (id, tool) =>
       Effect.gen(function* () {
         const service = yield* Effect.option(row(id))
@@ -499,7 +501,11 @@ const make = Effect.gen(function* () {
         yield* changed
       }).pipe(locked(id)),
     alwaysAllow: (id, tool, digest) =>
-      changeAllowed(id, (allowed) => Object.fromEntries([...Object.entries(allowed), [tool, digest]])),
+      changeAllowed(id, (service) =>
+        Effect.map(isOffered(service), (offers) =>
+          offers ? Object.fromEntries([...Object.entries(service.allowed), [tool, digest]]) : service.allowed,
+        ),
+      ),
     forAgents: Effect.map(offered, (services) =>
       services.map(access).map(({ id, name, tools }) => ({
         name,
