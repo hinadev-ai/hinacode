@@ -9,6 +9,7 @@ HinaCode gives agents built-in tools such as `link_pull_request`, `request_secre
 - Agent tools live on one built-in HTTP MCP server in `src/main/mcp/` listening on `127.0.0.1` only. We do not define tools through provider-specific SDK APIs.
 - Each thread receives an in-memory `<threadId>.<secret>` bearer credential in the `Authorization` header. The server derives `CallingThread` from that credential alone, compares secrets with `timingSafeEqual`, and rejects deleted threads. Claude reaches the server through an in-process forwarder, and other providers receive the URL and header through config or stdin rather than `argv`.
 - Outside apps reaching HinaCode over the relay use a separate OAuth MCP server in `src/main/apps/` with project- and thread-only tools. See [app connections](../features/2026-11-10-app-connections.md).
+- Remote MCP services that the user adds are reached through a gateway at `/services/<name>/mcp` on the same loopback server, with the same thread credential. The gateway holds the sign-in and asks the user before a tool runs. See [remote MCP services](../features/2026-12-27-remote-mcp-services.md).
 
 ## Consequences
 
