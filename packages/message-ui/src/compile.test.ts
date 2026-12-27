@@ -86,3 +86,17 @@ test("a finished block with a syntax error reports where it is", () => {
     message: expect.stringMatching(/\(1:\d+\)/),
   })
 })
+
+test.each([
+  ["if", "const bad = false\nif (bad)\n  <text>Bad</text>\n<text>End</text>", ["End"]],
+  ["if that holds", "if (true) // why\n\n  <text>Good</text>\n<text>End</text>", ["Good", "End"]],
+  ["if and else", "if (false)\n  <text>A</text>\nelse\n  <text>B</text>\n<text>End</text>", ["B", "End"]],
+  ["else if", "if (false)\n  <text>A</text>\nelse if (true)\n  <text>B</text>\nelse\n  <text>C</text>", ["B"]],
+  ["for", "for (const n of [1, 2])\n  <text>{n}</text>\n<text>End</text>", [1, 2, "End"]],
+  ["while", "let n = 0\nwhile (n++ < 2)\n  <text>{n}</text>\n<text>End</text>", [1, 2, "End"]],
+  ["do while", "let n = 0\ndo {\n  n++\n} while (n < 2)\n<text>{n}</text>", [2]],
+  ["nested headers", "for (const n of [1, 2])\n  if ((n + 1) % 2)\n    <text>{n}</text>", [2]],
+  ["a call named like one", 'const own = Symbol.for("x")\n<text>End</text>', ["End"]],
+])("%s without braces guards the element on the next line", (_name, source, shown) => {
+  expect(run(source).map((root) => (root as { children: Array<unknown> }).children[0])).toEqual(shown)
+})

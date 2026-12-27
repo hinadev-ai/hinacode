@@ -1,5 +1,5 @@
 type Frame =
-  | { readonly kind: "js"; readonly close: string }
+  | { readonly kind: "js"; readonly close: string; readonly header?: boolean }
   | { readonly kind: "template" }
   | { readonly kind: "tag"; readonly name: string }
   | { readonly kind: "children"; readonly name: string }
@@ -19,6 +19,7 @@ const WORD = /[\p{ID_Start}$_][\p{ID_Continue}$]*/uy
 const NUMBER = /\d[\w.]*/y
 const TAG_NAME = /[A-Za-z][\w.-]*/y
 const CLOSING_TAG = /<\/\s*[\w.-]*\s*>/y
+const HEADER_KEYWORDS = new Set(["if", "for", "while", "with"])
 const EXPRESSION_KEYWORDS = new Set(["return", "typeof", "case", "in", "of", "delete", "void", "new", "else", "do"])
 
 const matchAt = (pattern: RegExp, source: string, at: number) => {
@@ -73,6 +74,7 @@ export const scan = (source: string): Scan => {
   let at = 0
   let expressionAllowed = true
   let afterRoot = false
+  let awaitsHeader = false
 
   const cut = () => {
     if (at <= source.length) cuts.push({ at, closers: closersOf(stack) })
@@ -181,10 +183,13 @@ export const scan = (source: string): Scan => {
 
     const word = matchAt(WORD, source, at)
     if (word !== undefined) {
+      awaitsHeader = (HEADER_KEYWORDS.has(word) && source[at - 1] !== ".") || (awaitsHeader && word === "await")
       at += word.length
       expressionAllowed = EXPRESSION_KEYWORDS.has(word)
       continue
     }
+    const header = awaitsHeader && char === "("
+    awaitsHeader = false
     const number = matchAt(NUMBER, source, at)
     if (number !== undefined) {
       at += number.length
@@ -201,12 +206,12 @@ export const scan = (source: string): Scan => {
       at = regexEnd(source, at)
       expressionAllowed = false
     } else if (char in CLOSING) {
-      stack.push({ kind: "js", close: CLOSING[char]! })
+      stack.push({ kind: "js", close: CLOSING[char]!, header })
       expressionAllowed = true
       at++
     } else if (char === ")" || char === "]" || char === "}") {
-      stack.pop()
-      expressionAllowed = char === "}"
+      const closed = stack.pop()
+      expressionAllowed = char === "}" || (closed?.kind === "js" && closed.header === true)
       at++
       if (stack.at(-1)?.kind === "children") cut()
     } else {
