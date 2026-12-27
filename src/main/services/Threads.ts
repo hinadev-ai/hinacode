@@ -1465,6 +1465,20 @@ const make = Effect.gen(function* () {
       }
     })
 
+  const carryPinFromCurrentBotChat = (thread: Thread) =>
+    sql`
+      UPDATE thread
+      SET pinned_at = (
+        SELECT pinned_at FROM thread
+        WHERE project_id = ${thread.projectId} AND id != ${thread.id} AND side_of IS NULL AND status != 'archived'
+        ORDER BY status = 'draft', created_at DESC LIMIT 1
+      )
+      WHERE id = ${thread.id} AND EXISTS (
+        SELECT 1 FROM thread
+        WHERE project_id = ${thread.projectId} AND id != ${thread.id} AND side_of IS NULL AND status != 'archived'
+      )
+    `.pipe(Effect.asVoid, Effect.mapError(persistence("threads.unarchive")))
+
   const discardBotDraft = (projectId: string) =>
     findDraft(projectId).pipe(
       Effect.mapError(persistence("threads.unarchive")),
@@ -1504,6 +1518,7 @@ const make = Effect.gen(function* () {
       const thread = yield* get(id)
       if (thread.status === "archived" && (yield* isBotChat(thread))) {
         yield* carrySecretsFromOtherBotChats(thread)
+        yield* carryPinFromCurrentBotChat(thread)
         yield* archiveOtherBotChats(thread)
         yield* discardBotDraft(thread.projectId)
       }

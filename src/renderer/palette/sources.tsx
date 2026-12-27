@@ -35,6 +35,7 @@ import { themes } from "../lib/appearance.ts"
 import { toastError } from "../lib/errorMessage.ts"
 import { pickChats } from "../lib/chats.ts"
 import { environmentOf } from "../lib/environments.ts"
+import { linkedFolders } from "../lib/linkedFolders.ts"
 import { projectName } from "../lib/projectName.ts"
 
 const isNotBot = (project: Project) => project.kind !== "bot"
@@ -77,16 +78,6 @@ export const threadsSource: PaletteSource = {
     ),
 }
 
-const folderNames = (project: Project, ctx: PaletteContext) =>
-  ctx.projects
-    .filter(
-      (folder) =>
-        folder.kind === "folder" &&
-        environmentOf(folder) === environmentOf(project) &&
-        project.folderIds.includes(folder.id),
-    )
-    .map((folder) => folder.name)
-
 function startItem(project: Project, ctx: PaletteContext, picker: boolean): PaletteItem {
   const base = {
     id: `${picker ? "new-thread" : "project"}:${project.id}`,
@@ -108,7 +99,9 @@ function startItem(project: Project, ctx: PaletteContext, picker: boolean): Pale
       group: "projects",
       title: project.name,
       label: m.palette_project(),
-      subtitle: folderNames(project, ctx).join(" · "),
+      subtitle: linkedFolders(project, ctx.projects)
+        .map((folder) => folder.name)
+        .join(" · "),
       subtitleMatchesLast: true,
       icon: <ProjectMark project={project} className={iconClass} />,
     }

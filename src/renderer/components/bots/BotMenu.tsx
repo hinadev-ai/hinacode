@@ -1,15 +1,26 @@
 import { useAtomSet } from "@effect/atom-react"
-import { ArchiveIcon, MoreIcon, PencilIcon, PlayIcon, RefreshIcon, SettingsIcon, TrashIcon } from "@hinacode/icons"
-import { startTransition, useState } from "react"
+import {
+  ArchiveIcon,
+  MoreIcon,
+  PencilIcon,
+  PinIcon,
+  PlayIcon,
+  RefreshIcon,
+  SettingsIcon,
+  TrashIcon,
+  UnpinIcon,
+} from "@hinacode/icons"
+import { type RefObject, startTransition, useRef, useState } from "react"
 import { RiPauseLine } from "react-icons/ri"
 import { toast } from "sonner"
 import type { Project, Thread } from "../../../shared/domain.ts"
 import { environmentOf } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
-import { updateProjectAtom } from "../../lib/rpc.ts"
+import { callPromise, updateProjectAtom } from "../../lib/rpc.ts"
 import { useArchiveProject } from "../../lib/useArchiveProject.ts"
 import { useProjectBusy } from "../../lib/useProjectBusy.ts"
 import { m } from "../../paraglide/messages.js"
+import { isProjectPinned, useThreads } from "../../stores/threads.ts"
 import { OpenWithSubmenu } from "../OpenWith.tsx"
 import { RenameDialog } from "../RenameDialog.tsx"
 import { ResetDialog } from "../ResetDialog.tsx"
@@ -23,15 +34,32 @@ interface BotMenuProps {
   readonly open: boolean
   readonly onOpenChange: (open: boolean) => void
   readonly onDelete: () => void
+  readonly removedOnUnpin: boolean
+  readonly focusAfterRemoval: RefObject<HTMLElement | null>
 }
 
-export function BotMenu({ bot, chat, open, onOpenChange, onDelete }: BotMenuProps) {
+export function BotMenu({ bot, chat, open, onOpenChange, onDelete, removedOnUnpin, focusAfterRemoval }: BotMenuProps) {
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const [renaming, setRenaming] = useState(false)
   const [resetting, setResetting] = useState(false)
   const updateProject = useAtomSet(updateProjectAtom, { mode: "promise" })
   const busy = useProjectBusy(bot.id)
   const paused = bot.paused === true
+  const pinned = isProjectPinned(chat)
   const { archive } = useArchiveProject()
+
+  const togglePin = async () => {
+    try {
+      const { id } = chat ?? (await callPromise("threads.draft", { projectId: bot.id }))
+      const updated = await callPromise("threads.update", { id, pinned: !pinned })
+      useThreads.getState().upsert(updated)
+      const { activeElement } = document
+      const focusLeaves = activeElement === document.body || activeElement === triggerRef.current
+      if (pinned && removedOnUnpin && focusLeaves) focusAfterRemoval.current?.focus({ preventScroll: true })
+    } catch (cause) {
+      toast.error((pinned ? m.sidebar_unpin_failed : m.sidebar_pin_failed)({ message: errorMessage(cause) }))
+    }
+  }
 
   const togglePaused = async () => {
     try {
@@ -45,6 +73,7 @@ export function BotMenu({ bot, chat, open, onOpenChange, onDelete }: BotMenuProp
     <>
       <DropdownMenu open={open} onOpenChange={onOpenChange}>
         <DropdownMenuTrigger
+          ref={triggerRef}
           render={
             <Button variant="ghost" size="icon-xs" aria-label={m.sidebar_project_actions({ project: bot.name })} />
           }
@@ -52,6 +81,10 @@ export function BotMenu({ bot, chat, open, onOpenChange, onDelete }: BotMenuProp
           <MoreIcon aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48">
+          <DropdownMenuItem onClick={() => void togglePin()}>
+            {pinned ? <UnpinIcon aria-hidden /> : <PinIcon aria-hidden />}
+            {pinned ? m.sidebar_thread_unpin() : m.sidebar_thread_pin()}
+          </DropdownMenuItem>
           <DropdownMenuItem onClick={() => void openProjectSettings(bot)}>
             <SettingsIcon aria-hidden />
             {m.bot_settings_title()}

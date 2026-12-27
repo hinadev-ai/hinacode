@@ -35,6 +35,7 @@ import {
 import { activeBotProjectsAtom, botIdsAtom, type EnvironmentId, projectsAtom } from "../lib/rpc.ts"
 import { arrangeRows, deleteGroup, moveGroup, renameGroup, setGroupCollapsed } from "../lib/sidebarGroups.ts"
 import { useSidebarGroups } from "../lib/useSidebarGroups.ts"
+import { projectNeedsYou, useProjectOverviews } from "../lib/projectOverviews.ts"
 import { useThreadRowStates } from "../lib/threadRowStates.ts"
 import { type InboxGroup, inboxGroup } from "../../shared/threadStatus.ts"
 import { type Draft, hasContent, useDrafts } from "../stores/drafts.ts"
@@ -49,12 +50,15 @@ import { useKeymap } from "../keybindings/useKeybindings.ts"
 import { NEW_THREAD_PREFIX, usePalette } from "../palette/usePalette.ts"
 import {
   lastActivity,
+  earliestPinFirst,
+  isProjectPinned,
   isStartedByBot,
   selectArchivedThreads,
   selectBotListThreads,
   selectEarlierRunIds,
   selectInboxThreads,
   selectPinnedThreads,
+  selectProjectChat,
   selectProjectThreads,
   selectSnoozedThreads,
   selectProjectListThreads,
@@ -62,10 +66,8 @@ import {
   useThreads,
 } from "../stores/threads.ts"
 import { returnFocus, type SidebarTab, useUi } from "../stores/ui.ts"
-import { BotDialog } from "./BotDialog.tsx"
 import { BotRow } from "./bots/BotRow.tsx"
 import { CloudMark } from "./CloudMark.tsx"
-import { DeleteProjectDialog } from "./DeleteProjectDialog.tsx"
 import { GroupNameDialog } from "./GroupNameDialog.tsx"
 import { WorkspaceSash } from "./WorkspaceSash.tsx"
 import { ProjectDialog } from "./ProjectDialog.tsx"
@@ -90,6 +92,7 @@ import {
   PencilIcon,
   PlusIcon,
   SearchIcon,
+  StackIcon,
   TrashIcon,
 } from "@hinacode/icons"
 import { ProjectMenu } from "./ProjectMenu.tsx"
@@ -147,6 +150,7 @@ export function Sidebar({
   const setQuery = useUi((state) => state.setSidebarQuery)
   const setSidebarWidth = useUi((state) => state.setSidebarWidth)
   const router = useRouter()
+  const projectsLinkRef = useRef<HTMLAnchorElement>(null)
 
   useEffect(() => router.subscribe("onResolved", () => setOverlayOpen(false)), [router, setOverlayOpen])
 
@@ -211,6 +215,7 @@ export function Sidebar({
               <InboxTabTrigger />
               <SidebarTabTrigger value="threads" icon={ChatIcon} label={m.sidebar_tab_threads()} />
             </TabsList>
+            <ProjectsLink ref={projectsLinkRef} />
             <Link to="/settings" search={{ page: "routines" }} className={cn(sidebarTabClass, "flex items-center")}>
               <BoltIcon aria-hidden className="size-4 shrink-0" />
               <span className="truncate">{m.settings_routines()}</span>
@@ -227,12 +232,12 @@ export function Sidebar({
           scrollbarClassName={quietScrollbar}
         >
           <div className="flex flex-col gap-3 pb-3">
-            <PinnedThreads query={query.trim().toLocaleLowerCase()} />
+            <PinnedThreads query={query.trim().toLocaleLowerCase()} focusAfterRemoval={projectsLinkRef} />
             <TabsContent value="inbox" className="flex flex-col">
               <InboxList query={query.trim().toLocaleLowerCase()} />
             </TabsContent>
             <TabsContent value="threads" className="flex flex-col">
-              <BotsSection query={query.trim().toLocaleLowerCase()} />
+              <StartedThreadMatches query={query.trim().toLocaleLowerCase()} />
               <ProjectList query={query.trim().toLocaleLowerCase()} onAddProject={() => setAddProjectOpen(true)} />
             </TabsContent>
           </div>
@@ -322,10 +327,29 @@ function useMatchingThreads(select: (state: ListedThreads) => ReadonlyArray<Thre
   )
 }
 
-function PinnedThreads({ query }: { query: Query }) {
+function usePinnedProjects() {
+  const { hidden } = useHiddenEnvironments(AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []))
+  const shown = useAtomValue(activeBotProjectsAtom).filter((project) => !hidden.has(environmentOf(project)))
+  const pinnedIds = useThreads(
+    useShallow((state) => shown.filter(({ id }) => isProjectPinned(selectProjectChat(id)(state))).map(({ id }) => id)),
+  )
+  return shown.filter(({ id }) => pinnedIds.includes(id))
+}
+
+function PinnedThreads({
+  query,
+  focusAfterRemoval,
+}: {
+  query: Query
+  focusAfterRemoval: RefObject<HTMLElement | null>
+}) {
   const threads = useMatchingThreads(selectPinnedThreads, query)
+  const overviews = useProjectOverviews(usePinnedProjects()).filter(({ project }) => includes(project.name, query))
   const [open, setOpen] = useState(true)
-  if (threads.length === 0) return null
+  const pinned = [...threads, ...overviews.flatMap(({ chat }) => (chat === undefined ? [] : [chat]))].toSorted(
+    earliestPinFirst,
+  )
+  if (pinned.length === 0) return null
   return (
     <Collapsible
       open={open}
@@ -333,11 +357,40 @@ function PinnedThreads({ query }: { query: Query }) {
       className="flex flex-col border-b border-sidebar-border pb-3"
       render={<section aria-label={m.sidebar_pinned()} />}
     >
-      <SectionTrigger title={m.sidebar_pinned()} count={threads.length} />
+      <SectionTrigger title={m.sidebar_pinned()} count={pinned.length} />
       <CollapsibleContent>
-        <SidebarThreadList group="pinned" threads={threads} reorderable={false} showProject className="px-2" />
+        <SidebarThreadList
+          group="pinned"
+          threads={pinned}
+          reorderable={false}
+          showProject
+          className="px-2"
+          focusWhenEmpty={focusAfterRemoval}
+          renderRow={(thread) => {
+            const overview = overviews.find(({ chat }) => chat?.id === thread.id)
+            return overview && <BotRow overview={overview} focusAfterRemoval={focusAfterRemoval} />
+          }}
+        />
       </CollapsibleContent>
     </Collapsible>
+  )
+}
+
+function ProjectsLink({ ref }: { ref: RefObject<HTMLAnchorElement | null> }) {
+  const pinnedIds = new Set(usePinnedProjects().map(({ id }) => id))
+  const unpinned = useAtomValue(activeBotProjectsAtom).filter(({ id }) => !pinnedIds.has(id))
+  const needsYou = useProjectOverviews(unpinned).some(projectNeedsYou)
+  return (
+    <Link ref={ref} to="/projects" className={cn(sidebarTabClass, "flex items-center")}>
+      <StackIcon aria-hidden className="size-4 shrink-0" />
+      <span className="truncate">{m.bots_title()}</span>
+      {needsYou && (
+        <span title={m.projects_need_you()} className="ms-auto flex shrink-0 items-center pe-1">
+          <span aria-hidden className="size-1.5 rounded-full bg-attention" />
+          <span className="sr-only">{m.projects_need_you()}</span>
+        </span>
+      )}
+    </Link>
   )
 }
 
@@ -808,6 +861,7 @@ function ProjectList({ query, onAddProject }: { query: Query; onAddProject: () =
   const groups = groupProjects(useFilteredProjects(AsyncResult.getOrElse(projects, () => [])))
   const draftTitles = useDraftTitles()
   const botIds = useAtomValue(botIdsAtom)
+  const startedMatches = useStartedThreadMatches(query)
   const shownKeys = useThreads(
     useShallow((state) =>
       groups
@@ -855,8 +909,10 @@ function ProjectList({ query, onAddProject }: { query: Query; onAddProject: () =
     .onInitial(() => <p className="animate-reveal px-3 py-2 text-xs text-muted-foreground">{m.sidebar_loading()}</p>)
     .onSuccess((list) => {
       const chatSection = chats && <ChatsSection group={chats} query={query} />
-      if (!isFullList(query) && items.length === 0)
-        return chatSection ?? <p className="px-3.5 py-2 text-xs text-muted-foreground">{m.sidebar_no_matches()}</p>
+      if (!isFullList(query) && items.length === 0) {
+        if (chatSection || startedMatches.length > 0) return chatSection
+        return <p className="px-3.5 py-2 text-xs text-muted-foreground">{m.sidebar_no_matches()}</p>
+      }
 
       return (
         <>
@@ -900,64 +956,33 @@ function ProjectList({ query, onAddProject }: { query: Query; onAddProject: () =
     ))
 }
 
-function BotsSection({ query }: { query: Query }) {
-  const bots = useAtomValue(activeBotProjectsAtom)
+function useStartedThreadMatches(query: Query) {
   const { hidden } = useHiddenEnvironments(AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []))
-  const shownIds = useThreads(
+  const bots = useAtomValue(activeBotProjectsAtom).filter((bot) => !hidden.has(environmentOf(bot)))
+  const matchedIds = useThreads(
     useShallow((state) =>
-      bots
-        .filter(
-          (bot) =>
-            !hidden.has(environmentOf(bot)) &&
-            (includes(bot.name, query) ||
-              selectBotListThreads(bot.id)(state).some((thread) => includes(thread.title, query))),
-        )
-        .map((bot) => bot.id),
+      query === ""
+        ? []
+        : bots
+            .filter(({ id }) => selectBotListThreads(id)(state).some(({ title }) => includes(title, query)))
+            .map(({ id }) => id),
     ),
   )
-  const newButtonRef = useRef<HTMLButtonElement>(null)
-  const [creating, setCreating] = useState(false)
-  const [deleting, setDeleting] = useState<Project | null>(null)
-  if (!isFullList(query) && shownIds.length === 0) return null
+  return bots.filter(({ id }) => matchedIds.includes(id))
+}
 
+function StartedThreadMatches({ query }: { query: Query }) {
+  return useStartedThreadMatches(query).map((bot) => <ProjectThreadMatches key={bot.id} project={bot} query={query} />)
+}
+
+function ProjectThreadMatches({ project, query }: { project: Project; query: Query }) {
+  const matches = useThreads(
+    useShallow((state) => selectBotListThreads(project.id)(state).filter(({ title }) => includes(title, query))),
+  )
   return (
-    <section aria-label={m.bots_title()} className="mb-3">
-      <SectionHeading
-        title={m.bots_title()}
-        action={
-          <Button
-            ref={newButtonRef}
-            variant="ghost"
-            size="icon-xs"
-            aria-label={m.bot_dialog_title()}
-            onClick={() => setCreating(true)}
-          >
-            <PlusIcon aria-hidden />
-          </Button>
-        }
-      />
-      {bots.length === 0 ? (
-        <p className="px-4.5 py-1 text-xs text-pretty text-sidebar-meta">{m.bots_empty()}</p>
-      ) : (
-        <ul className="flex flex-col gap-0.5 px-2">
-          {bots
-            .filter((bot) => shownIds.includes(bot.id))
-            .map((bot) => (
-              <BotRow key={bot.id} bot={bot} query={query} onDelete={() => setDeleting(bot)} />
-            ))}
-        </ul>
-      )}
-      <BotDialog open={creating} onOpenChange={setCreating} finalFocus={newButtonRef} />
-      {deleting && (
-        <DeleteProjectDialog
-          project={deleting}
-          open
-          onOpenChange={(open) => {
-            if (!open) setDeleting(null)
-          }}
-          focusAfterDelete={newButtonRef}
-        />
-      )}
+    <section aria-label={project.name} className="mb-3">
+      <SectionHeading title={project.name} count={matches.length} />
+      <SidebarThreadList group={`bot-list-${project.id}`} threads={matches} reorderable={false} className="px-2" />
     </section>
   )
 }
@@ -1114,7 +1139,7 @@ function ChatsSection({ group, query }: { group: Group; query: Query }) {
           group={group.key}
           threadKeys={threadKeys}
           reorderable={isFullList(query)}
-          newThreadButtonRef={buttonRef}
+          focusWhenEmpty={buttonRef}
           className="px-2"
         />
         {drafts.length > 0 && <DraftRows drafts={drafts} className="px-2" />}
@@ -1193,7 +1218,7 @@ function ProjectGroup({ group, query, nested, focusAfterDelete }: ProjectGroupPr
             threadKeys={threadKeys}
             reorderable={isFullList(query)}
             showEmptyHint={isFullList(query) && !hasActiveThreads && drafts.length === 0}
-            newThreadButtonRef={newThreadButtonRef}
+            focusWhenEmpty={newThreadButtonRef}
             className="pl-5.5"
           />
           {drafts.length > 0 && <DraftRows drafts={drafts} className="pl-5.5" />}

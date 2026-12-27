@@ -82,7 +82,10 @@ const threadsInSidebarOrder = (projects: ReadonlyArray<Project>) => {
   const bots = projects.filter((project) => project.kind === "bot")
   const botIds = new Set(bots.map(({ id }) => id))
   return [
-    ...bots.filter((bot) => !isProjectArchived(bot)).flatMap(({ id }) => selectProjectThreads(id)(state)),
+    ...bots
+      .filter((bot) => !isProjectArchived(bot))
+      .flatMap(({ id }) => selectProjectThreads(id)(state))
+      .filter((thread) => thread.pinnedAt !== null),
     ...projects
       .filter(({ id }) => !botIds.has(id))
       .flatMap(({ id }) => selectProjectThreads(id)(state))
@@ -273,6 +276,14 @@ export const commands = [
     defaultKeys: "",
     title: m.pr_page_command_open,
     run: (ctx) => void ctx.navigate({ to: "/pull-requests" }),
+  },
+  {
+    id: "projects.open",
+    section: "navigate",
+    mainWindowOnly: true,
+    defaultKeys: "",
+    title: m.projects_page_command_open,
+    run: (ctx) => void ctx.navigate({ to: "/projects" }),
   },
   {
     id: "resources.show",
