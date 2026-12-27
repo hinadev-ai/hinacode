@@ -19,11 +19,11 @@ Settings shows whether a service is signed out, expired, not answering, or does 
 
 HinaCode is the gateway. Agents call `http://127.0.0.1:<port>/services/<name>/mcp` with the credential of their thread. `src/main/mcp/serviceRoute.ts` checks the credential, asks the user when needed, and forwards the call with the token. `src/main/services/remoteServices/` holds the sign-in, the tool list and the upstream client.
 
-**Storage.** The `remote_service` table holds the name, URL, tool list and allowed tools. Tokens are in `Secrets` under `service.<id>`.
+**Storage.** The `remote_service` table holds the name, URL, tool list, allowed tools and the tools that must ask. Tokens are in `Secrets` under `service.<id>`. Without a system keyring they are plaintext, like every other secret, and the Services page says so.
 
 **Sign-in.** OAuth with PKCE (S256), metadata discovery and dynamic client registration, built from the MCP SDK's functions. HinaCode checks the state, the issuer in the metadata and the `iss` of the redirect. The SDK's own `auth()` is not used because parallel calls after expiry each spend the same rotating refresh token. Here one lock per service covers the refresh, and the new refresh token is saved before the access token is used.
 
-**Network.** URLs need HTTPS, except on loopback. A service cannot send HinaCode to a private address through metadata or a redirect. The address is checked again after DNS resolves. Only the host the user typed may be private.
+**Network.** URLs need HTTPS, except on loopback. A service cannot send HinaCode, or the browser at sign-in, to a private address. The address is checked again after DNS resolves. Only the host the user typed may be private. Answers are limited by their unpacked size: 16 MB for a call and 4 MB for a tool list. A URL that seems to carry a key is refused, because HinaCode stores and shows URLs as plain text. The check goes by parameter names and random-looking values, so it can miss one.
 
 **Approval.**
 
@@ -33,9 +33,9 @@ HinaCode is the gateway. Agents call `http://127.0.0.1:<port>/services/<name>/mc
 | Any other tool         | Asks       | Asks                 |
 | Always allowed         | Runs       | Runs                 |
 
-The read-only mark is the service's own claim, and the prompt says so. Always allow covers one tool in every thread, with any arguments and any number of calls. It ends when the service changes the tool's title, description, input or annotations. A call that nobody can answer does not run. The gateway decides alone, because Claude Code does not consult `canUseTool` in Full access.
+The read-only mark is the service's own claim, and the prompt says so. A tool that was listed without the mark and gets it later keeps asking until the user accepts the change in Settings, also when it was gone from the list in between. Always allow covers one tool in every thread, with any arguments and any number of calls. It ends when the service changes the tool's title, description, input or annotations, and when the user signs out. The prompt shows invisible and bidirectional characters as escapes. A call whose arguments are over 200,000 characters does not ask and does not run. A call that nobody can answer does not run. The gateway decides alone, because Claude Code does not consult `canUseTool` in Full access. In the other modes `canUseTool` lets a tool through only when the CLI reports that HinaCode's own in-process server provides it. The tool's name is not enough, because a server in the user's or the repository's config can produce the same one.
 
-**Failures.** Each call opens its own upstream session, so one broken stream cannot fail another thread's call. A call that was sent and lost is not sent again, and the agent is told that it may have run. When a service is down, agents still see its last tool list and get an error from the call.
+**Failures.** Each call opens its own upstream session, so one broken stream cannot fail another thread's call. HinaCode refreshes the token before it sends a call and never sends a call twice. Redirects of a call are refused. After any failure once a call was sent, including a 401, the agent is told that the tool may have run. When a service is down, agents still see its last tool list and get an error from the call.
 
 **MCP Apps.** Tool `_meta`, result `_meta` and `structuredContent` pass through unchanged. A tool whose `_meta.ui.visibility` lacks `model` is not offered to the agent. HinaCode does not advertise the `io.modelcontextprotocol/ui` extension, because it cannot render it yet. `CLIENT_CAPABILITIES` in `upstream.ts` is the one place to add it, and a `ui://` read can use the same signed-in session helper as `listTools`.
 
