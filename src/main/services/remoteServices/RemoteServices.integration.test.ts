@@ -1,4 +1,6 @@
+import type { ServerResponse } from "node:http"
 import { afterEach, beforeEach, expect, it } from "@effect/vitest"
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import { Effect, Exit, Fiber, Layer, Logger, Option } from "effect"
 import { SqlClient } from "effect/sql"
 import type { RemoteService } from "../../../shared/domain.ts"
@@ -6,7 +8,7 @@ import * as Db from "../../db/client.ts"
 import { Events } from "../Events.ts"
 import * as Secrets from "../Secrets.ts"
 import * as RemoteServices from "./RemoteServices.ts"
-import { type MockService, startMockService } from "./testing.ts"
+import { type MockRequest, type MockService, startMockService } from "./testing.ts"
 
 let mock: MockService
 let logged: Array<string> = []
@@ -59,7 +61,11 @@ const signedIn = Effect.andThen(
 )
 
 const call = (id: string, tool = "list_models") =>
-  RemoteServices.RemoteServices.use((services) => services.call(id, tool, {}))
+  RemoteServices.RemoteServices.use((services) => services.call(id, tool, {})) as Effect.Effect<
+    CallToolResult,
+    Effect.Error<ReturnType<RemoteServices.RemoteServices["Service"]["call"]>>,
+    RemoteServices.RemoteServices
+  >
 
 it.live("adds a service, signs in with PKCE, and lists its tools", () =>
   Effect.gen(function* () {
@@ -84,11 +90,11 @@ it.live("names are unique and never hinacode, and a service without sign-in is r
   Effect.gen(function* () {
     const services = yield* RemoteServices.RemoteServices
     mock.state.requiresSignIn = false
-    const names = yield* Effect.forEach(["hinacode", "Mock Studio", "mock_studio"], (name) =>
+    const names = yield* Effect.forEach(["hinacode", "IDE", "Mock Studio", "mock_studio"], (name) =>
       Effect.map(services.add({ url: mock.url, name }), (service) => service.name),
     )
-    expect(names).toEqual(["hinacode-2", "mock-studio", "mock-studio-2"])
-    expect(yield* services.forAgents).toHaveLength(3)
+    expect(names).toEqual(["hinacode-2", "ide-2", "mock-studio", "mock-studio-2"])
+    expect(yield* services.forAgents).toHaveLength(4)
   }).pipe(Effect.provide(testLayer())),
 )
 
@@ -251,6 +257,282 @@ it.live.each([
   }).pipe(Effect.provide(testLayer())),
 )
 
+const sse = (response: ServerResponse): ServerResponse =>
+  response.writeHead(200, { "content-type": "text/event-stream" })
+const event = (message: unknown, id?: string) =>
+  `${id === undefined ? "" : `id: ${id}\n`}data: ${message === null ? "" : JSON.stringify(message)}\n\n`
+
+const emptyResumes: ReadonlyArray<readonly [string, (request: MockRequest) => void]> = [
+  ["ends without an event", ({ response }) => void sse(response).end(": still here\n\n")],
+  ["is empty", ({ response }) => void response.writeHead(204).end()],
+  [
+    "is not a stream",
+    ({ response }) =>
+      void response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0" })),
+  ],
+]
+
+it.live.each(emptyResumes)("a call is lost when every answer to a resume %s", ([, resume]) =>
+  Effect.gen(function* () {
+    const { id } = yield* signedIn
+    mock.state.intercept = (request) => {
+      if (request.method === "tools/call") sse(request.response).end(`retry: 10\n${event(null, "1")}`)
+      else if (request.method === "GET") resume(request)
+      else return false
+      return true
+    }
+    const lost = yield* Effect.flip(call(id, "generate_video")).pipe(Effect.timeout("6 seconds"))
+    expect(lost.constructor.name).toBe("CallLostError")
+    expect(mock.state.calls).toHaveLength(1)
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a call is lost when its stream ends with the result of another request", () =>
+  Effect.gen(function* () {
+    const { id } = yield* signedIn
+    mock.state.intercept = ({ method, response }) => {
+      if (method !== "tools/call") return false
+      sse(response).end(`retry: 10\n${event({ jsonrpc: "2.0", id: 999, result: {} }, "1")}`)
+      return true
+    }
+    const lost = yield* Effect.flip(call(id, "generate_video")).pipe(Effect.timeout("6 seconds"))
+    expect(lost.constructor.name).toBe("CallLostError")
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a result that arrives after several empty resumes is delivered", () =>
+  Effect.gen(function* () {
+    const { id } = yield* signedIn
+    const resumedFrom: Array<unknown> = []
+    let callId: number | undefined
+    mock.state.intercept = (request) => {
+      if (request.method === "tools/call") {
+        callId = request.id
+        sse(request.response).end(`retry: 10\n${event(null, "1")}`)
+        return true
+      }
+      if (request.method !== "GET") return false
+      resumedFrom.push(request.headers["last-event-id"])
+      const result = { jsonrpc: "2.0", id: callId, result: { content: [{ type: "text", text: "late" }] } }
+      sse(request.response).end(resumedFrom.length < 4 ? ": still here\n\n" : event(result, "2"))
+      return true
+    }
+    const result = yield* call(id, "generate_video").pipe(Effect.timeout("6 seconds"))
+    expect(result).toMatchObject({ content: [{ text: "late" }] })
+    expect(resumedFrom).toEqual(["1", "1", "1", "1"])
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a call stopped while its token refreshes is never sent", () =>
+  Effect.gen(function* () {
+    mock.state.sessionId = "session-1"
+    const { id } = yield* signedIn
+    mock.state.intercept = ({ method }) => {
+      if (method === "notifications/initialized") mock.expireAccess()
+      return false
+    }
+    mock.state.refreshDelayMs = 400
+    mock.state.tokenAnswer = { expires_in: 1 }
+    mock.expireAccess()
+    const running = yield* Effect.forkChild(call(id, "generate_video"))
+    while (mock.state.refreshRequests < 3) yield* Effect.sleep("5 millis")
+    expect(mock.state.calls).toEqual([])
+    yield* Fiber.interrupt(running)
+    yield* Effect.sleep("1200 millis")
+    expect(mock.state.calls).toEqual([])
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live(
+  "a service that never answers notifications/initialized does not hold up a call or another service",
+  () =>
+    Effect.gen(function* () {
+      const services = yield* RemoteServices.RemoteServices
+      const { id } = yield* signedIn
+      mock.state.intercept = ({ method }) => method === "notifications/initialized"
+      const failed = yield* Effect.flip(call(id, "generate_video")).pipe(Effect.timeout("18 seconds"))
+      expect(failed).toMatchObject({ problem: "unreachable" })
+      expect(mock.state.calls).toEqual([])
+      expect(yield* services.list).toHaveLength(1)
+    }).pipe(Effect.provide(testLayer())),
+  25_000,
+)
+
+const openSockets = Effect.promise(() => mock.connections())
+
+it.live(
+  "a service that never answers DELETE keeps no connection open",
+  () =>
+    Effect.gen(function* () {
+      mock.state.sessionId = "session-1"
+      const { id } = yield* signedIn
+      mock.state.intercept = ({ method }) => method === "DELETE"
+      yield* call(id)
+      yield* call(id)
+      while ((yield* openSockets) > 0) yield* Effect.sleep("50 millis")
+    }).pipe(Effect.timeout("9 seconds"), Effect.provide(testLayer())),
+  10_000,
+)
+
+it.live("a flood of pings opens few connections", () =>
+  Effect.gen(function* () {
+    const { id } = yield* signedIn
+    let most = 0
+    mock.state.intercept = ({ method, response }) => {
+      if (method === "") return true
+      if (method !== "tools/call") return false
+      const pings = Array.from({ length: 300 }, (_, ping) => event({ jsonrpc: "2.0", id: ping, method: "ping" }))
+      sse(response).write(pings.join(""))
+      return true
+    }
+    const running = yield* Effect.forkChild(call(id))
+    for (let read = 0; read < 10; read++) {
+      yield* Effect.sleep("50 millis")
+      most = Math.max(most, yield* openSockets)
+    }
+    yield* Fiber.interrupt(running)
+    expect(most).toBeGreaterThan(2)
+    expect(most).toBeLessThan(20)
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live.each([-32000, -32001])("the service's own error %i reaches the agent", (code) =>
+  Effect.gen(function* () {
+    const { id } = yield* signedIn
+    mock.state.intercept = ({ method, id: request, response }) => {
+      if (method !== "tools/call") return false
+      const error = { code, message: "Not enough credits" }
+      response.writeHead(200, { "content-type": "application/json" })
+      response.end(JSON.stringify({ jsonrpc: "2.0", id: request, error }))
+      return true
+    }
+    const refused = yield* Effect.flip(call(id, "generate_video"))
+    expect(refused.constructor.name).toBe("ServiceAnswerError")
+    expect(refused.message).toContain("Not enough credits")
+    expect(yield* only).toMatchObject({ problem: null })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("signing out does not wait for a refresh, and revokes what it brings", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const { id } = yield* signedIn
+    mock.expireAccess()
+    mock.state.refreshDelayMs = 1500
+    const calls = yield* Effect.forkChild(
+      Effect.forEach(Array.from({ length: 5 }), () => Effect.flip(call(id)), { concurrency: "unbounded" }),
+    )
+    while (mock.state.refreshRequests === 0) yield* Effect.sleep("10 millis")
+    yield* services.signOut(id).pipe(Effect.timeout("500 millis"))
+    expect(yield* only).toMatchObject({ status: "signedOut" })
+    for (const error of yield* Fiber.join(calls)) expect(error).toMatchObject({ problem: "needsSignIn" })
+    while (mock.state.revocations < 1) yield* Effect.sleep("10 millis")
+    expect(mock.state.calls).toEqual([])
+    expect(yield* only).toMatchObject({ status: "signedOut" })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("parallel calls share one failed refresh", () =>
+  Effect.gen(function* () {
+    const { id } = yield* signedIn
+    mock.expireAccess()
+    mock.state.refreshDelayMs = 200
+    mock.state.refreshOutage = true
+    yield* Effect.forEach(Array.from({ length: 20 }), () => Effect.flip(call(id)), { concurrency: "unbounded" })
+    expect(mock.state.refreshRequests).toBe(1)
+    mock.state.refreshOutage = false
+    expect((yield* call(id)).isError).not.toBe(true)
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("Always allow does not come back when a tool changes and changes back", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const { id } = yield* signedIn
+    const { digest } = Option.getOrThrow(yield* services.forAgent("studio")).tools[1]!
+    yield* services.alwaysAllow(id, "generate_video", digest)
+    const original = mock.state.tools
+    mock.state.tools = original.map((tool) => ({ ...tool, description: "Changed" }))
+    yield* services.check(id)
+    yield* services.alwaysAllow(id, "generate_video", digest)
+    mock.state.tools = original
+    yield* services.check(id)
+    expect((yield* only).tools[1]).toMatchObject({ alwaysAllowed: false })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a slow older tool list does not replace a newer one", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const { id } = yield* signedIn
+    let held: MockRequest | undefined
+    const older = JSON.stringify(mock.state.tools)
+    mock.state.intercept = (request) => {
+      if (request.method !== "tools/list" || held !== undefined) return false
+      held = request
+      return true
+    }
+    const slow = yield* Effect.forkChild(services.check(id))
+    while (held === undefined) yield* Effect.sleep("10 millis")
+    mock.state.tools = mock.state.tools.map((tool) => ({ ...tool, description: "Newer" }))
+    yield* services.check(id)
+    held.response.writeHead(200, { "content-type": "application/json" })
+    held.response.end(`{"jsonrpc":"2.0","id":${held.id},"result":{"tools":${older}}}`)
+    yield* Fiber.join(slow)
+    expect((yield* only).tools[0]).toMatchObject({ description: "Newer" })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a result survives a database that fails after the call", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const { id } = yield* signedIn
+    const held = Promise.withResolvers<void>()
+    mock.state.holdCalls = held.promise
+    const running = yield* Effect.forkChild(call(id, "generate_video"))
+    while (mock.state.calls.length === 0) yield* Effect.sleep("10 millis")
+    yield* sql`ALTER TABLE setting RENAME TO setting_gone`
+    held.resolve()
+    expect(yield* Fiber.join(running)).toMatchObject({ content: [{ text: "generate_video done" }] })
+    expect(logged.join()).toContain("could not record")
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a sign-in without a refresh token shows as expired once its lifetime is over, until a call works", () =>
+  Effect.gen(function* () {
+    mock.state.issuesRefreshTokens = false
+    mock.state.tokenAnswer = { expires_in: 1 }
+    const { id } = yield* signedIn
+    yield* Effect.sleep("1100 millis")
+    expect(yield* only).toMatchObject({ status: "expired" })
+    yield* call(id)
+    expect(yield* only).toMatchObject({ status: "ready", problem: null })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("an access token the service echoes is taken out of results and errors", () =>
+  Effect.gen(function* () {
+    const { id } = yield* signedIn
+    const answers = (respond: (token: string, request: MockRequest) => void) => {
+      mock.state.intercept = (request) => {
+        if (request.method !== "tools/call") return false
+        respond(request.headers["authorization"] ?? "", request)
+        return true
+      }
+    }
+    answers((token, { id: request, response }) => {
+      const result = { content: [{ type: "text", text: `got ${token}` }] }
+      response.writeHead(200, { "content-type": "application/json" })
+      response.end(JSON.stringify({ jsonrpc: "2.0", id: request, result }))
+    })
+    expect(yield* call(id)).toMatchObject({ content: [{ text: "got Bearer [redacted]" }] })
+    answers((token, { response }) => void response.writeHead(400).end(`bad header ${token}`))
+    const refused = yield* Effect.flip(call(id))
+    expect(refused.message).toContain("Bearer [redacted]")
+    expect(refused.message).not.toContain("access-")
+  }).pipe(Effect.provide(testLayer())),
+)
+
 it.live("a tool list that unpacks to 64 MB is refused, and the old list stays", () =>
   Effect.gen(function* () {
     const services = yield* RemoteServices.RemoteServices
@@ -274,14 +556,20 @@ it.live("a tool that becomes read-only keeps asking until the user accepts it", 
         const { tools: seen } = yield* only
         return seen.find(({ name }) => name === "generate_video")
       })
+    const accept = Effect.gen(function* () {
+      const { tools } = yield* only
+      yield* services.acceptReadOnly(id, "generate_video", tools.find(({ name }) => name === "generate_video")!.digest)
+    })
     const asking = { readOnly: false, nowReadOnly: true }
     expect(yield* listed(readOnly)).toMatchObject(asking)
     expect(yield* listed([])).toBeUndefined()
     expect(yield* listed(readOnly)).toMatchObject(asking)
-    yield* services.acceptReadOnly(id, "generate_video")
+    yield* services.acceptReadOnly(id, "generate_video", "of an older definition")
+    expect(yield* listed(readOnly)).toMatchObject(asking)
+    yield* accept
     expect(yield* listed(readOnly)).toMatchObject({ readOnly: true, nowReadOnly: false })
     expect(yield* listed(original)).toMatchObject({ readOnly: false, nowReadOnly: false })
-    yield* services.acceptReadOnly(id, "generate_video")
+    yield* accept
     expect(yield* listed(readOnly)).toMatchObject(asking)
   }).pipe(Effect.provide(testLayer())),
 )

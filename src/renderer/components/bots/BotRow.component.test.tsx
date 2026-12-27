@@ -59,9 +59,10 @@ const open = async (bot: Project) => {
   const router = createRouter({
     routeTree: createRootRoute({
       component: () => (
-        <ul>
-          <BotRow bot={bot} query="" onDelete={() => {}} />
-        </ul>
+        <BotRow
+          overview={{ project: bot, chat: undefined, status: { state: "idle", threads: 0 }, activity: at }}
+          focusAfterRemoval={{ current: null }}
+        />
       ),
     }),
     history: createMemoryHistory({ initialEntries: ["/"] }),

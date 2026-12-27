@@ -1803,6 +1803,7 @@ export type RemoteServiceProblem = typeof RemoteServiceProblem.Type
 export const RemoteServiceTool = Schema.Struct({
   name: Schema.String,
   description: Schema.String,
+  digest: Schema.String,
   readOnly: Schema.Boolean,
   nowReadOnly: Schema.Boolean,
   alwaysAllowed: Schema.Boolean,
