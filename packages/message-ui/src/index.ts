@@ -1,5 +1,5 @@
 export { compile } from "./compile.ts"
-export { UI_TYPES, type UiElement, type UiEvent, type UiType, type UiView, validate } from "./elements.ts"
+export { TOO_LARGE, UI_TYPES, type UiElement, type UiEvent, type UiType, type UiView, validate } from "./elements.ts"
 export { createSession, type UiPayload, type UiReaction, type UiSession, type UiState } from "./session.ts"
 export { MESSAGE_UI_GUIDE } from "./guide.ts"
 export { remoteHost, sourceKind, type SourceKind } from "./source.ts"

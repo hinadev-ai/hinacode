@@ -2,6 +2,7 @@ import variant from "@jitl/quickjs-singlefile-mjs-release-sync"
 import { newQuickJSWASMModuleFromVariant, newVariant, type QuickJSHandle } from "quickjs-emscripten-core"
 import { compile } from "./compile.ts"
 import { type UiEvent, type UiView, validate } from "./elements.ts"
+import { readableReply } from "./replyText.ts"
 import { RUNTIME } from "./runtime.ts"
 
 export interface UiState {
@@ -31,6 +32,8 @@ const SLICE_MS = 250
 const STACK_BYTES = 512 * 1024
 const MAX_TREE_CHARS = 1_000_000
 const MAX_REPLY_CHARS = 4_000
+const MAX_RAW_REPLY_CHARS = 20_000
+const MAX_ERROR_CHARS = 300
 const MAX_SOURCE_CHARS = 100_000
 
 const formatValue = (kind: string, value: number, locale: string, options: string) => {
@@ -55,10 +58,9 @@ export const createSession = async ({ state }: { readonly state?: string } = {})
   runtime.newContext = () => context
   let deadline = 0
   let overran = false
-  let clicking = false
   let reply: string | null = null
   let literals: ReadonlySet<string> = new Set()
-  let view: UiView = { elements: [], issues: [] }
+  let view: UiView = { elements: [], issues: [], size: 0 }
   let dead: string | null = null
 
   runtime.setMaxStackSize(STACK_BYTES)
@@ -85,9 +87,12 @@ export const createSession = async ({ state }: { readonly state?: string } = {})
     ),
   )
   const receiveReply = context.newFunction("reply", (text) => {
-    if (!clicking) throw new Error("reply() works only when the user clicks a button.")
     if (reply !== null) throw new Error("One click can send one reply.")
-    reply = context.getString(text).slice(0, MAX_REPLY_CHARS)
+    const shown = readableReply(
+      readableReply(context.getString(text).slice(0, MAX_RAW_REPLY_CHARS)).slice(0, MAX_REPLY_CHARS),
+    )
+    if (shown === "") throw new Error("reply() needs some text.")
+    reply = shown
   })
   context.setProp(context.global, "__format", format)
   context.setProp(context.global, "__reply", receiveReply)
@@ -144,7 +149,8 @@ export const createSession = async ({ state }: { readonly state?: string } = {})
       guarded(run)
       return { view, error: null }
     } catch (error) {
-      return { view, error: error instanceof Error ? error.message : String(error) }
+      const message = error instanceof Error ? error.message : String(error)
+      return { view, error: message.slice(0, MAX_ERROR_CHARS) }
     }
   }
 
@@ -186,7 +192,6 @@ export const createSession = async ({ state }: { readonly state?: string } = {})
       return { view, error: complete ? result.error : null }
     },
     dispatch: (id, event, payload) => {
-      clicking = event === "onClick"
       reply = null
       failure = null
       const result = attempt(() => {
@@ -199,7 +204,6 @@ export const createSession = async ({ state }: { readonly state?: string } = {})
         settle()
         render()
       })
-      clicking = false
       if (result.error !== null) recover("rollback")
       return { view, error: result.error, reply: result.error === null ? reply : null }
     },

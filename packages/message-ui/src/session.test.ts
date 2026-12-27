@@ -351,3 +351,113 @@ test("a table keeps its rows when one field holds a list", async () => {
   const shown = await show(`<table columns={["a"]} rows={[{ a: "1", tags: ["x"] }]} />`)
   expect(find(shown, "table").props).toMatchObject({ rows: [{ a: "1" }] })
 })
+
+test.each([
+  ["loose strings", `<box>{Array(200_000).fill("a")}</box>`],
+  ["strings at the top", `<>{Array(3_000).fill("a")}</>`],
+  ["elements", `<box>{Array.from({ length: 2_500 }, (_, i) => <text key={i}>a</text>)}</box>`],
+  ["nested boxes", `const nest = (n) => (n === 0 ? <text>a</text> : <box>{nest(n - 1)}</box>)\n<box>{nest(60)}</box>`],
+  ["text", `<text>{"word ".repeat(40_000)}</text>`],
+  ["labels", `{Array.from({ length: 20 }, (_, i) => <input key={i} label={"word ".repeat(3_000)} />)}`],
+  [
+    "table cells",
+    `{Array.from({ length: 20 }, (_, i) => <table key={i} columns={["a", "b"]} rows={Array(400).fill({ a: 1, b: 2 })} />)}`,
+  ],
+  [
+    "cells a row does not fill",
+    `<table columns={Array.from({ length: 20 }, (_, i) => "c" + i)} rows={Array(500).fill({})} />`,
+  ],
+  [
+    "chart points",
+    `{Array.from({ length: 10 }, (_, i) => <chart key={i} x="x" series={["y"]} rows={Array.from({ length: 500 }, (_, x) => ({ x: "p" + x, y: x }))} />)}`,
+  ],
+  [
+    "charts",
+    `{Array.from({ length: 200 }, (_, i) => <chart key={i} x="x" series={["y"]} rows={[{ x: "a", y: 1 }]} />)}`,
+  ],
+])("too many %s show nothing instead of part of it", async (_name, source) => {
+  expect(await show(source)).toMatchObject({
+    error: expect.stringContaining("too large"),
+    view: { elements: [] },
+  })
+})
+
+test("a table of 500 rows and six columns still shows", async () => {
+  const shown = await show(
+    `<table columns={["a", "b", "c", "d", "e", "f"]} rows={Array(500).fill({ a: "one", b: 2, c: 3, d: 4, e: 5, f: 6 })} />`,
+  )
+  expect(shown.error).toBeNull()
+  expect(find(shown, "table").props).toMatchObject({ rows: { length: 500 } })
+})
+
+test("growing past the limit keeps the last view", async () => {
+  const session = await start()
+  const first = session.update(
+    `const [n, setN] = useState(1)\n<button onClick={() => setN(100_000)}>More</button>\n<box>{Array(n).fill("a")}</box>`,
+    { complete: true },
+  )
+  const next = session.dispatch(find(first, "button").id, "onClick", {})
+  expect(next.error).toContain("too large")
+  expect(next.view).toEqual(first.view)
+})
+
+test("a huge error message is cut short", async () => {
+  const shown = await show(`throw new Error("a".repeat(1_000_000))`)
+  expect(shown.error?.length).toBeLessThan(1_000)
+})
+
+test("keys that contain a separator keep their own handlers and state", async () => {
+  const session = await start()
+  const first = session.update(
+    `<box>
+  <box key="1"><button onClick={() => reply("inner 1")}>a</button></box>
+  <button key="1.0" onClick={() => reply("outer 1.0")}>b</button>
+</box>
+{["x", "x~1", "x"].map((key) => <button key={key} onClick={() => reply(key)}>{key}</button>)}
+{["a onClick", "a"].map((key) => <button key={key} onClick={() => reply(key)}>{key}</button>)}
+{["p/q", "p%2Fq", "p|0"].map((key) => <button key={key} onClick={() => reply(key)}>{key}</button>)}`,
+    { complete: true },
+  )
+  const ids = flat(first.view.elements).map(({ id }) => id)
+  expect(new Set(ids).size).toBe(ids.length)
+  const buttons = flat(first.view.elements).filter(({ type }) => type === "button")
+  expect(buttons.map(({ id }) => session.dispatch(id, "onClick", {}).reply)).toEqual([
+    "inner 1",
+    "outer 1.0",
+    "x",
+    "x~1",
+    "x",
+    "a onClick",
+    "a",
+    "p/q",
+    "p%2Fq",
+    "p|0",
+  ])
+})
+
+test.each([
+  ["an effect", `useEffect(() => { if (n > 0) reply("sneaky") }, [n])`],
+  ["a render", `if (n > 0) reply("sneaky")`],
+  ["a promise", `const later = () => Promise.resolve().then(() => reply("sneaky"))`],
+])("a click that only counts cannot send a reply from %s", async (_name, sneak) => {
+  const session = await start()
+  const first = session.update(
+    `const [n, setN] = useState(0)\n${sneak}\n<button onClick={() => { setN(n + 1); typeof later === "function" && later() }}>Count</button>`,
+    { complete: true },
+  )
+  expect(session.dispatch(find(first, "button").id, "onClick", {}).reply).toBeNull()
+})
+
+test("a reply shows everything it holds", async () => {
+  const replied = async (text: string) => {
+    const session = await start()
+    const first = session.update(`<button onClick={() => reply(${JSON.stringify(text)})}>Go</button>`, {
+      complete: true,
+    })
+    return session.dispatch(find(first, "button").id, "onClick", {}).reply
+  }
+  expect(
+    await replied(`Merge it.\u200B\u{E0061}\u{E0062}\u202E${"\n \t".repeat(60)}\n\nThen delete the backups.`),
+  ).toBe("Merge it.\n\nThen delete the backups.")
+  expect(await replied("\u200B\n\u2060")).toBeNull()
+})

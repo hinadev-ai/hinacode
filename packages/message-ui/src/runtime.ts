@@ -6,7 +6,9 @@ delete globalThis.__reply
 const ELEMENT = Symbol("element")
 const MAX_ELEMENTS = 5000
 const cells = new Map(), handlers = new Map(), events = new WeakSet()
-let program = () => {}, previous = program, current = null, dirty = false, effects = [], count = 0, restored = {}
+let program = () => {}, previous = program, current = null, dirty = false, effects = [], count = 0, restored = {}, clicking = false
+
+const segment = (key) => String(key).replace(/[%./|~\\s]/g, (char) => "%" + char.charCodeAt(0).toString(16) + ";")
 
 const cell = (create) => {
   if (current === null) throw new Error("Hooks work only while the interface renders.")
@@ -70,23 +72,27 @@ const render = (type, props, path) => {
   try { return type(props) } finally { current = outer }
 }
 const optionOf = (node) => ({ value: node.props.value ?? node.children.flat(9).join(""), label: node.children.flat(9).join("") })
+const grow = (nodes) => {
+  if (++count > MAX_ELEMENTS) throw new Error("The interface is too large to show.")
+  return nodes
+}
 const resolve = (node, path) => {
   if (node === null || node === undefined || typeof node === "boolean") return []
-  if (typeof node === "string" || typeof node === "number") return [String(node)]
+  if (typeof node === "string" || typeof node === "number") return grow([String(node)])
   if (Array.isArray(node)) {
     const used = new Set()
     return node.flatMap((child, i) => {
-      const own = String(child?.props?.key ?? i)
+      const own = segment(child?.props?.key ?? i)
       const key = used.has(own) ? own + "~" + i : own
       used.add(key)
       return resolve(child, path + "." + key)
     })
   }
   if (node[ELEMENT] !== true) throw new Error("Only text and elements can be shown, not " + (typeof node) + "s.")
-  if (++count > MAX_ELEMENTS) throw new Error("The interface has too many elements.")
+  grow()
   const { key, children: _children, ...props } = node.props
   if (typeof node.type === "function") {
-    const own = path + "/" + node.type.name
+    const own = path + "/" + segment(node.type.name)
     return resolve(render(node.type, { ...props, children: node.children }, own), own)
   }
   const kept = {}, listens = []
@@ -113,7 +119,10 @@ globalThis.Intl = {
   DateTimeFormat: function (locale, options) { return { format: (value) => formatted("intl", value ?? Date.now(), locale, options) } },
 }
 Object.assign(globalThis, hooks, { React: { ...hooks, Fragment: ({ children }) => children } })
-globalThis.reply = (text) => sendReply(typeof text === "string" ? text : JSON.stringify(text, null, 2))
+globalThis.reply = (text) => {
+  if (!clicking) throw new Error("reply() works only when the user clicks a button.")
+  sendReply(typeof text === "string" ? text : JSON.stringify(text, null, 2))
+}
 
 return {
   restore: (json) => { restored = unpack(JSON.parse(json)) },
@@ -128,7 +137,8 @@ return {
     const target = JSON.parse(payload)
     const event = { type: name.slice(2).toLowerCase(), target, currentTarget: target, preventDefault: () => {}, stopPropagation: () => {} }
     events.add(event)
-    handler(event)
+    clicking = name === "onClick"
+    try { handler(event) } finally { clicking = false }
   },
   render: () => {
     for (let pass = 0; pass < 25; pass++) {

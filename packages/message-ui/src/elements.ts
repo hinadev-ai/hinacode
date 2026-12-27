@@ -125,13 +125,34 @@ export type UiElement = {
 export interface UiView {
   readonly elements: ReadonlyArray<UiElement>
   readonly issues: ReadonlyArray<string>
+  readonly size: number
 }
 
 export const UI_TYPES = Object.keys(FIELDS) as ReadonlyArray<UiType>
 
-const MAX_ELEMENTS = 2_000
+export const TOO_LARGE = "The interface is too large to show."
+
+const MAX_SIZE = 6_000
 const MAX_DEPTH = 40
 const MAX_ISSUES = 20
+const MAX_ISSUE_CHARS = 200
+const CELL_SIZE = 1
+const POINT_SIZE = 2
+const CHARS_PER_SIZE = 20
+const ELEMENT_SIZE = 3
+const SIZES: Partial<Record<keyof typeof FIELDS, number>> = {
+  button: 6,
+  input: 12,
+  checkbox: 12,
+  select: 24,
+  slider: 24,
+  image: 60,
+  video: 60,
+  audio: 60,
+  carousel: 24,
+  table: 12,
+  chart: 100,
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -149,6 +170,27 @@ const withoutNested = (rows: unknown) =>
 
 const isNumeric = (value: unknown) => typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value))
 
+const charsIn = (value: unknown): number =>
+  typeof value === "string"
+    ? value.length
+    : typeof value === "object" && value !== null
+      ? Object.values(value).reduce<number>((sum, own) => sum + charsIn(own), 0)
+      : 0
+
+const lengthOf = (value: unknown) => (Array.isArray(value) ? value.length : 0)
+
+const sizeOf = (type: UiType, props: Record<string, unknown>, text: string) => {
+  const { src: _src, poster: _poster, ...shown } = props
+  const rows = lengthOf(props["rows"])
+  return (
+    (SIZES[type] ?? ELEMENT_SIZE) +
+    lengthOf(props["options"]) * CELL_SIZE +
+    rows * lengthOf(props["columns"]) * CELL_SIZE +
+    rows * lengthOf(props["series"]) * POINT_SIZE +
+    (text.length + charsIn(shown)) / CHARS_PER_SIZE
+  )
+}
+
 const textOf = (children: ReadonlyArray<unknown>): string =>
   children
     .map((child) =>
@@ -163,6 +205,12 @@ const textOf = (children: ReadonlyArray<unknown>): string =>
 export const validate = (raw: unknown, literals: ReadonlySet<string> = new Set()): UiView => {
   const issues = new Set<string>()
   let count = 0
+  let size = 0
+
+  const grow = (by: number) => {
+    size += by
+    if (size > MAX_SIZE) throw new Error(TOO_LARGE)
+  }
 
   const canLoad = (type: UiType, name: string, value: unknown) => {
     const kinds = SOURCES[type]?.[name]
@@ -191,16 +239,12 @@ export const validate = (raw: unknown, literals: ReadonlySet<string> = new Set()
 
   const element = (value: unknown, depth: number): ReadonlyArray<UiElement> => {
     if (typeof value === "string") {
-      return value.trim() === ""
-        ? []
-        : [{ type: "text", id: `text-${count++}`, props: {}, events: [], text: value, children: [] }]
+      if (value.trim() === "") return []
+      grow(sizeOf("text", {}, value))
+      return [{ type: "text", id: `text-${count++}`, props: {}, events: [], text: value, children: [] }]
     }
     if (!isRecord(value) || !Array.isArray(value["children"]) || typeof value["id"] !== "string") return []
-    count++
-    if (count > MAX_ELEMENTS || depth > MAX_DEPTH) {
-      issues.add("The interface is too large to show in full.")
-      return []
-    }
+    if (depth > MAX_DEPTH) throw new Error(TOO_LARGE)
     const given = isRecord(value["props"]) ? value["props"] : {}
     const children: ReadonlyArray<unknown> = value["children"]
     const known = isUiType(value["type"])
@@ -214,6 +258,7 @@ export const validate = (raw: unknown, literals: ReadonlySet<string> = new Set()
     const props = known ? propsOf(type, given) : {}
     const holdsElements = HOLDS_ELEMENTS.includes(type)
     const text = holdsElements ? "" : textOf(children)
+    grow(sizeOf(type, props, text))
     for (const name of REQUIRED[type] ?? [])
       if (known && !Object.hasOwn(props, name) && !Object.hasOwn(given, name)) issues.add(`<${type}> needs "${name}".`)
     return [
@@ -229,5 +274,9 @@ export const validate = (raw: unknown, literals: ReadonlySet<string> = new Set()
   }
 
   const elements = Array.isArray(raw) ? raw.flatMap((value) => element(value, 0)) : []
-  return { elements, issues: [...issues].slice(0, MAX_ISSUES) }
+  return {
+    elements,
+    issues: [...issues].slice(0, MAX_ISSUES).map((issue) => issue.slice(0, MAX_ISSUE_CHARS)),
+    size: Math.ceil(size),
+  }
 }
