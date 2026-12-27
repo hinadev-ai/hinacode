@@ -24,6 +24,8 @@ beforeEach(() => {
   answers = []
 })
 
+const studioTool = { service: "studio", host: "mcp.studio.example", nowReadOnly: false }
+
 const request: ApprovalRequest = {
   id: "approval-1",
   threadId: "thread-1",
@@ -36,10 +38,12 @@ const request: ApprovalRequest = {
 }
 
 test("a service's tool shows its name, arguments and claim, and can always be allowed", async () => {
-  const serviceTool = { service: "studio", tool: "generate_video", readOnly: false }
+  const serviceTool = { ...studioTool, tool: "generate_video", readOnly: false }
   await render(<ApprovalCard request={{ ...request, serviceTool }} providerLabel="Claude Code" />)
   await expect.element(page.getByText("Run generate_video on studio")).toBeVisible()
   await expect.element(page.getByText('"prompt": "a cat"', { exact: false })).toBeVisible()
+  await expect.element(page.getByText("mcp.studio.example", { exact: false })).toBeVisible()
+  await expect.element(page.getByText("with any arguments", { exact: false })).toBeVisible()
   await expect.element(page.getByText("may change data or spend credits", { exact: false })).toBeVisible()
   await expect.element(page.getByRole("button", { name: "Allow for session" })).not.toBeInTheDocument()
   await page.getByRole("button", { name: "Always allow" }).click()
@@ -47,7 +51,7 @@ test("a service's tool shows its name, arguments and claim, and can always be al
 })
 
 test("a read-only claim is shown as the service's own word", async () => {
-  const serviceTool = { service: "studio", tool: "list_models", readOnly: true }
+  const serviceTool = { ...studioTool, tool: "list_models", readOnly: true }
   await render(<ApprovalCard request={{ ...request, serviceTool }} providerLabel="Claude Code" />)
   await expect.element(page.getByText("studio says this tool only reads.", { exact: false })).toBeVisible()
 })
@@ -55,4 +59,19 @@ test("a read-only claim is shown as the service's own word", async () => {
 test("other approvals have no Always allow", async () => {
   await render(<ApprovalCard request={request} providerLabel="Claude Code" />)
   await expect.element(page.getByRole("button", { name: "Always allow" })).not.toBeInTheDocument()
+})
+
+test("a tool that became read-only says why it still asks", async () => {
+  const serviceTool = { ...studioTool, tool: "generate_video", readOnly: false, nowReadOnly: true }
+  await render(<ApprovalCard request={{ ...request, serviceTool }} providerLabel="Claude Code" />)
+  await expect.element(page.getByText("keeps asking until you accept that", { exact: false })).toBeVisible()
+})
+
+test("long arguments say how much is hidden and can be shown whole", async () => {
+  const detail = `${"y".repeat(20_000)}the end`
+  await render(<ApprovalCard request={{ ...request, detail }} providerLabel="Claude Code" />)
+  await expect.element(page.getByText("Showing 20,000 of 20,007 characters.")).toBeVisible()
+  await expect.element(page.getByText("the end", { exact: false })).not.toBeInTheDocument()
+  await page.getByRole("button", { name: "Show all" }).click()
+  await expect.element(page.getByText("the end", { exact: false })).toBeInTheDocument()
 })

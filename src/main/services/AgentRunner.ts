@@ -785,16 +785,6 @@ const make = Effect.gen(function* () {
       return Semaphore.withPermit(lock, effect)
     }
 
-  const passOnNote = (threadId: string, text: string) =>
-    Effect.gen(function* () {
-      const steers = activeTurns.get(threadId)?.provider.steer !== undefined
-      const { queue } = yield* threads.get(threadId)
-      yield* updateThread({
-        id: threadId,
-        queue: [{ id: randomUUID(), text, attachments: [], ...(steers && { steer: true as const }) }, ...queue],
-      })
-    })
-
   const respondApproval = (requestId: string, decision: UserApprovalDecision, note?: string, byUser = false) =>
     Effect.suspend((): Effect.Effect<void, PersistenceError | NotFoundError | UserOnlyApprovalError> => {
       const request = approvals.get(requestId)
@@ -804,17 +794,19 @@ const make = Effect.gen(function* () {
       if (asked !== undefined) {
         if (decision !== "deny" && !byUser) return Effect.fail(new UserOnlyApprovalError({ requestId }))
         const always = decision === "allow_always" && request.serviceTool !== undefined
-        const answered = Deferred.succeed(asked.answer, { allowed: decision !== "deny", always, note: text })
-        return decision === "deny" || request.serviceTool === undefined || text === undefined
-          ? Effect.asVoid(answered)
-          : Effect.andThen(answered, passOnNote(request.threadId, text)).pipe(exclusive(request.threadId))
+        return Effect.asVoid(Deferred.succeed(asked.answer, { allowed: decision !== "deny", always, note: text }))
       }
       return Effect.gen(function* () {
         if (decision === "deny" && request.callId !== undefined) deniedCalls.add(request.callId)
         const providerDecision = decision === "allow_always" ? "allow" : decision
         const delivered = yield* providers[request.provider].respondApproval(requestId, providerDecision, text)
         if (text === undefined || delivered) return
-        yield* passOnNote(request.threadId, text)
+        const steers = activeTurns.get(request.threadId)?.provider.steer !== undefined
+        const { queue } = yield* threads.get(request.threadId)
+        yield* updateThread({
+          id: request.threadId,
+          queue: [{ id: randomUUID(), text, attachments: [], ...(steers && { steer: true as const }) }, ...queue],
+        })
       }).pipe(exclusive(request.threadId))
     })
 
@@ -926,12 +918,13 @@ const make = Effect.gen(function* () {
 
   const serviceConnections = (threadId: string, provider: ProviderId) =>
     Effect.gen(function* () {
-      const names = yield* remoteServices.namesForAgents.pipe(
+      const services = yield* remoteServices.forAgents.pipe(
         Effect.catch((error) => Effect.as(Effect.logWarning("could not read the remote services", error), [])),
       )
       const connection = yield* mcp.connectionFor(threadId)
-      return names.map((name) => ({
+      return services.map(({ name, version }) => ({
         name,
+        version,
         connection: connectionOf(provider, {
           ...connection,
           url: new URL(servicePath(name), connection.url).href,

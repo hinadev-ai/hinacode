@@ -1,15 +1,26 @@
 import { type KeyboardEvent, startTransition, useActionState, useState } from "react"
-import type { ApprovalRequest, ServiceToolCall, SessionScope, UserApprovalDecision } from "../../shared/agent.ts"
+import {
+  APPROVAL_SHOWN_CHARS,
+  type ApprovalRequest,
+  type ServiceToolCall,
+  type SessionScope,
+  type UserApprovalDecision,
+} from "../../shared/agent.ts"
 import { callPromise } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
+import { getLocale } from "../paraglide/runtime.js"
 import { Button } from "./ui/button.tsx"
 import { FieldError } from "./ui/field.tsx"
 import { Input } from "./ui/input.tsx"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { ShieldIcon } from "@hinacode/icons"
 
+const count = (value: number) => value.toLocaleString(getLocale())
+
 export function ApprovalCard({ request, providerLabel }: { request: ApprovalRequest; providerLabel: string }) {
   const [note, setNote] = useState("")
+  const [showsAll, setShowsAll] = useState(false)
+  const isCut = !showsAll && request.detail.length > APPROVAL_SHOWN_CHARS
   const [error, respond, isPending] = useActionState(async (_: string | null, decision: UserApprovalDecision) => {
     const trimmed = note.trim()
     const payload =
@@ -41,14 +52,29 @@ export function ApprovalCard({ request, providerLabel }: { request: ApprovalRequ
       <p className="text-sm wrap-anywhere">
         {request.serviceTool ? m.approval_service_title(request.serviceTool) : request.title}
       </p>
+      {request.serviceTool && (
+        <p className="text-xs wrap-anywhere text-muted-foreground">
+          {m.approval_service_host({ host: request.serviceTool.host })}
+        </p>
+      )}
       <pre className="max-h-40 scrollbar-gutter-stable overflow-auto rounded-sm border border-border bg-muted/50 p-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap">
-        {request.detail}
+        {isCut ? request.detail.slice(0, APPROVAL_SHOWN_CHARS) : request.detail}
       </pre>
+      {isCut && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-attention">
+          <span className="tabular-nums">
+            {m.approval_detail_cut({ shown: count(APPROVAL_SHOWN_CHARS), total: count(request.detail.length) })}
+          </span>
+          <Button size="sm" variant="outline" onClick={() => startTransition(() => setShowsAll(true))}>
+            {m.approval_detail_show_all()}
+          </Button>
+        </div>
+      )}
       {request.serviceTool && <ServiceToolNote call={request.serviceTool} />}
       {request.sessionScope && <SessionScopeNote scope={request.sessionScope} />}
       <Input
         aria-label={m.approval_note_label()}
-        placeholder={m.approval_note_placeholder()}
+        placeholder={request.serviceTool ? m.approval_service_note_placeholder() : m.approval_note_placeholder()}
         value={note}
         onChange={(event) => setNote(event.target.value)}
         onKeyDown={onNoteKeyDown}
@@ -78,10 +104,14 @@ export function ApprovalCard({ request, providerLabel }: { request: ApprovalRequ
   )
 }
 
-function ServiceToolNote({ call: { service, readOnly } }: { call: ServiceToolCall }) {
+function ServiceToolNote({ call: { service, readOnly, nowReadOnly } }: { call: ServiceToolCall }) {
   return (
     <p className="text-xs text-pretty text-muted-foreground">
-      {readOnly ? m.approval_service_read_only({ service }) : m.approval_service_writes({ service })}{" "}
+      {nowReadOnly
+        ? m.approval_service_now_read_only({ service })
+        : readOnly
+          ? m.approval_service_read_only({ service })
+          : m.approval_service_writes({ service })}{" "}
       {m.approval_service_always_hint()}
     </p>
   )

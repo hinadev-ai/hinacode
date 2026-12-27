@@ -122,14 +122,9 @@ export const COORDINATOR_DISALLOWED_TOOLS: ReadonlyArray<string> = [
 ]
 const COORDINATOR_DISALLOWED_SET = new Set(COORDINATOR_DISALLOWED_TOOLS)
 
-const serviceNames = ({ services }: SessionInput) => services.map(({ name }) => name)
+const serviceVersions = ({ services }: SessionInput) => services.map(({ name, version }) => `${name} ${version}`)
 
-const sameNames = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) => a.join() === b.join()
-
-const isServiceTool = (services: ReadonlyArray<string>, toolName: string) => {
-  const [prefix, service = "", ...tool] = toolName.split("__")
-  return prefix === "mcp" && tool.length === 1 && services.includes(service)
-}
+const sameVersions = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) => a.join() === b.join()
 
 const effortLevelOf = (effort: string | null): EffortLevel | null =>
   effort === ULTRACODE ? "xhigh" : isEffortLevel(effort) ? effort : null
@@ -850,7 +845,8 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
                         "Coordinator sessions cannot run shell commands or access repository files directly. Dispatch a worker thread with create_thread, or use read_project_note / write_project_note for project notes.",
                     })
                   }
-                  if (isServiceTool(session.services, toolName)) {
+                  const { mcpServer } = options
+                  if (mcpServer?.source === "sdk" && input.services.some(({ name }) => name === mcpServer.name)) {
                     return Promise.resolve({ behavior: "allow" as const, updatedInput: toolInput })
                   }
                   return toolName === QUESTION_TOOL
@@ -893,7 +889,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           fastMode: input.fastMode,
           instructions,
           coordinator,
-          services: serviceNames(input),
+          services: serviceVersions(input),
           autoCompactTokens: input.autoCompactTokens,
           launch,
           settingsFile,
@@ -970,7 +966,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
             sameLaunch(existing.launch, launch) &&
             existing.coordinator === Boolean(input.coordinator) &&
             existing.autoCompactTokens === input.autoCompactTokens &&
-            (sameNames(existing.services, serviceNames(input)) || hasBackgroundWork(existing))
+            (sameVersions(existing.services, serviceVersions(input)) || hasBackgroundWork(existing))
           )
             return claim(existing)
           if (hasBackgroundWork(existing)) return yield* backgroundWorkBlocksRestart(existing)

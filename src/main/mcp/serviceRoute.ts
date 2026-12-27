@@ -22,20 +22,15 @@ import { SERVICE_ROUTE } from "./servicePath.ts"
 import { text } from "./tools/tool.ts"
 
 const SESSION_HEADER = "mcp-session-id"
-const MAX_DETAIL_CHARS = 20_000
+const MAX_DETAIL_CHARS = 200_000
 
-const INVISIBLE = /[\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g
+const HIDDEN = /(?!\n)[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\p{Bidi_Control}\p{Zl}\p{Zp}\u2800]/gu
 
-const showArguments = (args: Record<string, unknown>) => {
-  const shown = JSON.stringify(args, null, 2).replace(
-    INVISIBLE,
-    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  )
-  const hidden = shown.length - MAX_DETAIL_CHARS
-  return hidden > 0
-    ? `[${hidden} of ${shown.length} characters are not shown]\n${shown.slice(0, MAX_DETAIL_CHARS)}`
-    : shown
-}
+const showArguments = (args: Record<string, unknown>) =>
+  JSON.stringify(args, null, 2).replace(HIDDEN, (character) => {
+    const code = character.codePointAt(0)!.toString(16)
+    return code.length > 4 ? `\\u{${code}}` : `\\u${code.padStart(4, "0")}`
+  })
 
 const unavailable = (service: string, problem: RemoteServiceProblem) =>
   problem === "needsSignIn"
@@ -45,7 +40,8 @@ const unavailable = (service: string, problem: RemoteServiceProblem) =>
 const failureText = (service: string, error: Error | { readonly _tag: string; readonly message: string }) => {
   if (error instanceof ServiceAnswerError) return `${service} answered with an error: ${error.message}`
   if (error instanceof CallLostError) {
-    return `The connection to ${service} was lost while the tool ran, so it may or may not have finished. Check with the user before you call it again.`
+    const reason = error.message === "" ? "" : ` (${error.message})`
+    return `The call failed after it was sent to ${service}${reason}, so the tool may or may not have run. Check with the user before you call it again.`
   }
   if ("_tag" in error && error._tag === "RemoteServiceError") {
     return unavailable(service, error.message as RemoteServiceProblem)
@@ -61,7 +57,13 @@ const listed = ({ definition }: ServiceToolAccess) => ({
 const decodeResult = Schema.decodeUnknownEffect(McpSchema.CallToolResult)
 const encodeResult = Schema.encodeSync(McpSchema.CallToolResult)
 
-const callServiceTool = (threadId: string, serviceName: string, name: string, args: Record<string, unknown>) =>
+const callServiceTool = (
+  threadId: string,
+  serviceName: string,
+  name: string,
+  args: Record<string, unknown>,
+  onSend: () => void,
+) =>
   Effect.gen(function* () {
     const services = yield* RemoteServices
     const runner = yield* AgentRunner
@@ -72,10 +74,19 @@ const callServiceTool = (threadId: string, serviceName: string, name: string, ar
     const { accessMode } = yield* Threads.use((threads) => threads.get(threadId))
     const runsUnasked = tool.alwaysAllowed || (tool.readOnly && accessMode !== "supervised")
     if (!runsUnasked) {
+      const detail = showArguments(args)
+      if (detail.length > MAX_DETAIL_CHARS) {
+        return text(
+          `The arguments are too long for the user to check, so ${name} did not run. Send less at once.`,
+          true,
+        )
+      }
+      const { host } = service.value
+      const { readOnly, nowReadOnly } = tool
       const answer = yield* runner.askUser(threadId, {
-        title: `Run ${name} on ${serviceName}`,
-        detail: showArguments(args),
-        serviceTool: { service: serviceName, tool: name, readOnly: tool.readOnly },
+        title: `Run ${name} on ${serviceName} (${host})`,
+        detail,
+        serviceTool: { service: serviceName, host, tool: name, readOnly, nowReadOnly },
       })
       if (!answer.allowed) {
         const said = answer.note === undefined ? "." : ` and said: ${answer.note}`
@@ -83,6 +94,7 @@ const callServiceTool = (threadId: string, serviceName: string, name: string, ar
       }
       if (answer.always) yield* services.alwaysAllow(service.value.id, name, tool.digest)
     }
+    onSend()
     const result = yield* services.call(service.value.id, name, args)
     return yield* decodeResult(result).pipe(
       Effect.catch(() =>
@@ -91,13 +103,25 @@ const callServiceTool = (threadId: string, serviceName: string, name: string, ar
     )
   }).pipe(Effect.catch((error) => Effect.succeed(text(failureText(serviceName, error), true))))
 
-const untilTurnEnds = (threadId: string, name: string, call: Effect.Effect<McpSchema.CallToolResult>) =>
+const untilTurnEnds = (
+  threadId: string,
+  name: string,
+  call: Effect.Effect<McpSchema.CallToolResult>,
+  wasSent: () => boolean,
+) =>
   AgentRunner.use((runner) =>
     Effect.flatMap(runner.isBusy(threadId), (busy) =>
       busy
         ? Effect.raceFirst(
             call,
-            Effect.as(runner.turnEnded(threadId), text(`The turn ended while ${name} was running.`, true)),
+            Effect.map(runner.turnEnded(threadId), () =>
+              text(
+                wasSent()
+                  ? `The turn ended while ${name} was running, so it may or may not have finished. Check with the user before you call it again.`
+                  : `The turn ended before ${name} ran.`,
+                true,
+              ),
+            ),
           )
         : call,
     ),
@@ -157,13 +181,16 @@ const handler = (pending: PendingCalls.PendingCalls["Service"], calls: Map<strin
           const key = keyOf(requestId)
           const cancel = new AbortController()
           calls.set(key, cancel)
-          const call = callServiceTool(threadId.value, name, tool, args).pipe(Effect.provide(context))
+          let sent = false
+          const call = callServiceTool(threadId.value, name, tool, args, () => (sent = true)).pipe(
+            Effect.provide(context),
+          )
           return run(
             Effect.flatMap(
               pending.run(
                 threadId.value,
                 tool,
-                untilTurnEnds(threadId.value, tool, call).pipe(Effect.provide(context)),
+                untilTurnEnds(threadId.value, tool, call, () => sent).pipe(Effect.provide(context)),
               ),
               (result) => Effect.sync(() => encodeResult(result) as CallToolResult),
             ),

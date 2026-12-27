@@ -166,10 +166,14 @@ export type SessionScope = typeof SessionScope.Type
 
 export const ServiceToolCall = Schema.Struct({
   service: Schema.String,
+  host: Schema.String,
   tool: Schema.String,
   readOnly: Schema.Boolean,
+  nowReadOnly: Schema.Boolean,
 })
 export type ServiceToolCall = typeof ServiceToolCall.Type
+
+export const APPROVAL_SHOWN_CHARS = 20_000
 
 export const ApprovalRequest = Schema.Struct({
   id: Schema.String,
@@ -403,6 +407,7 @@ export interface McpConnection {
 
 export interface ServiceConnection {
   readonly name: string
+  readonly version: string
   readonly connection: McpConnection
 }
 

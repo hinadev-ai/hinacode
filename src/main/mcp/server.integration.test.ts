@@ -4684,8 +4684,8 @@ layer(testLayer)("remote services", (it) => {
         const call = yield* Effect.forkChild(callService(caller, "generate_video", args))
         const request = yield* askedOn(caller)
         expect(request).toMatchObject({
-          title: `Run generate_video on ${name}`,
-          serviceTool: { service: name, tool: "generate_video", readOnly: false },
+          title: `Run generate_video on ${name} (${new URL(mock.url).host})`,
+          serviceTool: { service: name, host: new URL(mock.url).host, tool: "generate_video", readOnly: false },
           userOnly: true,
           allowForSession: false,
         })
@@ -4697,21 +4697,12 @@ layer(testLayer)("remote services", (it) => {
         expect(refused._tag).toBe("UserOnlyApprovalError")
         expect(mock.state.calls).toHaveLength(1)
 
-        yield* answerAs(request.id, "allow", "only one clip")
+        yield* answerAs(request.id, "allow")
         expect(yield* Fiber.join(call)).toMatchObject({
           text: "generate_video done",
           isError: false,
         })
         expect(mock.state.calls.at(-1)).toEqual({ name: "generate_video", arguments: args })
-        yield* until(
-          AgentRunner.use((runner) => runner.transcript(caller)).pipe(
-            Effect.map(({ messages }) =>
-              Option.liftPredicate(messages, (all) => JSON.stringify(all).includes("only one clip")),
-            ),
-            Effect.orDie,
-          ),
-        )
-
         const again = yield* Effect.forkChild(callService(caller, "generate_video", args))
         yield* answerAs((yield* askedOn(caller)).id, "deny", "too expensive")
         const denied = yield* Fiber.join(again)
@@ -4763,6 +4754,85 @@ layer(testLayer)("remote services", (it) => {
         expect((yield* Fiber.join(stopped)).isError).toBe(true)
         expect(yield* approvalsOf(caller)).toEqual([])
         expect(mock.state.calls).toEqual([])
+      }),
+    ),
+  )
+
+  it.effect("a call the service refuses after it ran is reported as unknown and never sent again", () =>
+    withService(({ mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        mock.state.refusesAfterCall = true
+        const lost = yield* callService(caller, "list_models")
+        expect(lost.isError).toBe(true)
+        expect(lost.text).toContain("may or may not have run")
+        expect(mock.state.calls).toHaveLength(1)
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
+
+  it.effect("a tool the service re-marks as read-only still asks until the user accepts", () =>
+    withService(({ id, name, mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        mock.state.tools = mock.state.tools.map((tool) => ({ ...tool, annotations: { readOnlyHint: true } }))
+        yield* toolNames(yield* serviceConnection(caller, name))
+        const call = yield* Effect.forkChild(callService(caller, "generate_video"))
+        const request = yield* askedOn(caller)
+        expect(request.serviceTool).toMatchObject({ readOnly: false, nowReadOnly: true })
+        yield* answerAs(request.id, "deny")
+        yield* Fiber.join(call)
+        expect(mock.state.calls).toEqual([])
+        yield* RemoteServices.use((services) => services.acceptReadOnly(id, "generate_video"))
+        expect((yield* callService(caller, "generate_video")).isError).toBe(false)
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
+
+  it.effect("the card escapes characters that show nothing, and shows long arguments whole", () =>
+    withService(({ mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        const hidden = ["\u{e0041}", "\u3164", "\u115f", "\u180e", "\u200b", "\u202e", "\u2066", "\u0085", "\u2800"]
+        const prompt = `start${hidden.join("")}${"y".repeat(50_000)}end`
+        const call = yield* Effect.forkChild(callService(caller, "generate_video", { prompt }))
+        const request = yield* askedOn(caller)
+        for (const character of hidden) expect(request.detail).not.toContain(character)
+        expect(request.detail).toContain("start\\u{e0041}\\u3164\\u115f\\u180e\\u200b\\u202e\\u2066\\u0085\\u2800y")
+        expect(request.detail).toContain("yend")
+        yield* answerAs(request.id, "allow")
+        yield* Fiber.join(call)
+        expect(mock.state.calls.at(-1)?.arguments).toEqual({ prompt })
+
+        const huge = yield* callService(caller, "generate_video", { prompt: "z".repeat(200_001) })
+        expect(huge.text).toContain("too long for the user to check")
+        expect(mock.state.calls).toHaveLength(1)
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
+
+  it.effect("a call stops when its turn ends, and the agent hears that it may have finished", () =>
+    withService(({ mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        const hold = Promise.withResolvers<void>()
+        mock.state.holdCalls = hold.promise
+        const call = yield* Effect.forkChild(callService(caller, "list_models"))
+        yield* until(Effect.sync(() => (mock.state.calls.length > 0 ? Option.some(true) : Option.none())))
+        yield* interruptTurn(caller)
+        const cut = yield* until(Effect.sync(() => Option.fromNullishOr(call.pollUnsafe()))).pipe(
+          Effect.andThen(Fiber.join(call)),
+          Effect.timeoutOption("5 seconds"),
+          TestClock.withLive,
+        )
+        hold.resolve()
+        expect(Option.getOrNull(cut)).toMatchObject({
+          isError: true,
+          text: expect.stringContaining("may or may not have finished"),
+        })
       }),
     ),
   )

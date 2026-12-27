@@ -60,13 +60,18 @@ const sdk = vi.hoisted(() => {
       }
     }
 
-    askTool(toolName: string, input: Record<string, unknown>): Promise<PermissionResult | null> {
+    askTool(
+      toolName: string,
+      input: Record<string, unknown>,
+      mcpServer?: { readonly name: string; readonly source: string },
+    ): Promise<PermissionResult | null> {
       const canUseTool = this.options.canUseTool
       if (canUseTool === undefined) throw new Error("canUseTool is not set")
       return canUseTool(toolName, input, {
         signal: new AbortController().signal,
         toolUseID: `tool-${this.prompts.length}`,
         requestId: `request-${this.prompts.length}`,
+        ...(mcpServer && { mcpServer }),
       })
     }
 
@@ -324,8 +329,9 @@ describe("Claude idle sessions", () => {
     ),
   )
 
-  const serviceNamed = (name: string) => ({
+  const serviceNamed = (name: string, version = "1") => ({
     name,
+    version,
     connection: { url: `http://127.0.0.1:1/services/${name}/mcp`, headers: { authorization: "Bearer test" } },
   })
 
@@ -337,14 +343,23 @@ describe("Claude idle sessions", () => {
         yield* until(() => sdk.clis.length > 0 && latestCli().prompts.length > 0)
         const cli = latestCli()
         expect(Object.keys(cli.options.mcpServers ?? {}).toSorted()).toEqual(["hinacode", "studio"])
-        expect(yield* Effect.promise(() => cli.askTool("mcp__studio__generate_video", { prompt: "a" }))).toEqual({
-          behavior: "allow",
-          updatedInput: { prompt: "a" },
-        })
+        const own = { name: "studio", source: "sdk" }
+        for (const tool of ["mcp__studio__generate_video", "mcp__studio__video__create"]) {
+          expect(yield* Effect.promise(() => cli.askTool(tool, { prompt: "a" }, own))).toEqual({
+            behavior: "allow",
+            updatedInput: { prompt: "a" },
+          })
+        }
         const asked = () => events.filter(({ type }) => type === "approval_requested").length
         expect(asked()).toBe(0)
-        for (const [index, tool] of ["mcp__other__generate_video", "mcp__studio__a__b", "studio"].entries()) {
-          void cli.askTool(tool, {})
+        const foreign = [
+          ["mcp__studio___write", { name: "studio.", source: "project" }],
+          ["mcp__studio__write", { name: "studio", source: "project" }],
+          ["mcp__studio__write", { name: "other", source: "sdk" }],
+          ["mcp__studio__write", undefined],
+        ] as const
+        for (const [index, [tool, server]] of foreign.entries()) {
+          void cli.askTool(tool, {}, server)
           yield* until(() => asked() === index + 1)
         }
         yield* Fiber.interrupt(fiber)
@@ -363,6 +378,8 @@ describe("Claude idle sessions", () => {
         expect(latestCli().options.resume).toBe("session-1")
         yield* runTurn(turnInput({ services: [serviceNamed("studio")] }))
         expect(sdk.clis).toHaveLength(2)
+        yield* runTurn(turnInput({ services: [serviceNamed("studio", "2")] }))
+        expect(sdk.clis).toHaveLength(3)
       }),
     ),
   )

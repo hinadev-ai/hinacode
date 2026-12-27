@@ -544,7 +544,7 @@ const withPreparingThread = async (
             Layer.succeed(SakanaProvider, provider("sakana")),
             Layer.succeed(GrokProvider, provider("grok")),
             ThreadSecrets.layer.pipe(Layer.provideMerge(Layer.succeed(Secrets, Context.get(context, Secrets)))),
-            Layer.mock(RemoteServices, { namesForAgents: Effect.succeed([]) }),
+            Layer.mock(RemoteServices, { forAgents: Effect.succeed([]) }),
             Layer.succeed(McpCredentials, {
               connectionFor: () =>
                 Effect.succeed({ url: "http://127.0.0.1:1", headers: { authorization: "Bearer test" } }),
