@@ -577,6 +577,70 @@ it.live("a read-only tool the service changes asks until the user accepts the ne
   }).pipe(Effect.provide(testLayer())),
 )
 
+it.live.each([
+  ["with another definition", { description: "Changed" }],
+  ["unchanged", {}],
+] as const)("a read-only tool that leaves the list and comes back %s asks", ([, change]) =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const { id } = yield* signedIn
+    const original = mock.state.tools
+    mock.state.tools = []
+    yield* services.check(id)
+    mock.state.tools = original.map((tool) => ({ ...tool, ...change }))
+    yield* services.check(id)
+    expect((yield* only).tools[0]).toMatchObject({ readOnly: false, nowReadOnly: true })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a read-only tool that appears after the first list asks", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const { id } = yield* signedIn
+    mock.state.tools = [...mock.state.tools, { ...mock.state.tools[0], name: "export" }]
+    yield* services.check(id)
+    expect((yield* only).tools).toMatchObject([
+      { name: "list_models", readOnly: true },
+      { name: "generate_video", readOnly: false },
+      { name: "export", readOnly: false, nowReadOnly: true },
+    ])
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a tool whose schema only lists its keys in another order did not change", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const [tool] = mock.state.tools
+    const listed = (properties: Record<string, unknown>) => [{ ...tool, inputSchema: { type: "object", properties } }]
+    mock.state.tools = listed({ a: { type: "string", title: "A" }, b: { type: "number" } })
+    const { id, tools } = yield* signedIn
+    mock.state.tools = listed({ b: { type: "number" }, a: { title: "A", type: "string" } })
+    yield* services.check(id)
+    expect((yield* only).tools).toEqual(tools)
+    expect(tools[0]).toMatchObject({ readOnly: true })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("signing out ends a running tool list, and the next sign-in reads its own", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const { id } = yield* signedIn
+    const { lists } = mock.state
+    mock.state.listDelayMs = 3000
+    const old = yield* Effect.forkChild(services.refreshTools(id))
+    while (mock.state.lists === lists) yield* Effect.sleep("10 millis")
+    yield* services.signOut(id)
+    mock.state.listDelayMs = 0
+    expect(yield* Fiber.join(old).pipe(Effect.timeout("1 second"))).toBe(false)
+    expect(yield* only).toMatchObject({ status: "signedOut", problem: null })
+    yield* services.signIn({ id, openUrl: followInBrowser, onSignedIn: Effect.void })
+    yield* until(({ status }) => status === "ready")
+    const before = mock.state.lists
+    expect(yield* services.refreshTools(id)).toBe(true)
+    expect(mock.state.lists).toBe(before + 1)
+  }).pipe(Effect.provide(testLayer())),
+)
+
 it.live("an error whose id is a string still reaches the agent", () =>
   Effect.gen(function* () {
     const { id } = yield* signedIn
