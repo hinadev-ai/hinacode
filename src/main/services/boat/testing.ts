@@ -42,6 +42,7 @@ export interface FakeBoat {
   readonly breakNewSandboxes: () => void
   readonly refuseStarts: (code: string, details: Readonly<Record<string, unknown>>) => void
   readonly withholdLogins: () => void
+  readonly disconnectGitHub: () => void
   readonly failLists: () => void
   readonly seedSandbox: (id: string, state: string, labels?: Record<string, string>) => void
   readonly lastCreatedId: () => string | undefined
@@ -112,6 +113,7 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
     let listsFail = false
     let startRefusal: Record<string, unknown> | undefined
     let holdsCreatorLogins = true
+    let githubAccess = true
     let origin = ""
 
     const handleCommand = (sandboxId: string, body: Record<string, unknown>, response: ServerResponse) => {
@@ -259,12 +261,25 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
         })
       }
 
+      if (request.method === "GET" && route === "/me") {
+        return sendJson(response, 200, {
+          ok: true,
+          type: "user.info",
+          user: {
+            login: "octocat",
+            ...(requestUrl.searchParams.get("include") === "githubAccess" && { githubAccess }),
+          },
+        })
+      }
+
       if (request.method === "GET" && route === "/environments") {
         return sendJson(response, 200, {
           ok: true,
           environments: [
             { id: "env-1", name: "base", isDefault: true, envContents: "SECRET=1" },
-            { id: "env-2", name: "demo", isDefault: false },
+            { id: "env-2", name: "demo", isDefault: false, safeForThirdParties: false, passGithub: true },
+            { id: "env-3", name: "no-github", isDefault: false, safeForThirdParties: false, passGithub: false },
+            { id: "env-4", name: "customers", isDefault: false, safeForThirdParties: true, passGithub: true },
           ],
         })
       }
@@ -514,6 +529,9 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
         },
         withholdLogins: () => {
           holdsCreatorLogins = false
+        },
+        disconnectGitHub: () => {
+          githubAccess = false
         },
         breakNewSandboxes: () => {
           newSandboxState = "error"

@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -23,6 +24,7 @@ import { layer as boatLayer } from "../boat/Boat.ts"
 import { API_KEY, type FakeBoat, withFake } from "../boat/testing.ts"
 import { type CloudHooks, Environments, type ForwardedCall, type KeptCall, type MachinePower } from "../Environments.ts"
 import { Events } from "../Events.ts"
+import { GitHub } from "../GitHub.ts"
 import { Projects } from "../Projects.ts"
 import { RelayAccount } from "../RelayAccount.ts"
 import * as Secrets from "../Secrets.ts"
@@ -313,6 +315,10 @@ const run = async <A, E>(
           } as unknown as PullRequestDetail),
         pullRequest: () => Effect.sync(() => ({ status: world.pullRequest }) as PullRequest),
       }),
+      Layer.mock(GitHub, {
+        auth: Effect.succeed({ type: "signedIn", host: "github.com", login: "octocat" }),
+        token: Effect.succeed("machine-login"),
+      }),
       Layer.mock(ThreadTransfer, {
         import: (projectId, moved, alongside) =>
           world.importFails
@@ -360,6 +366,32 @@ const run = async <A, E>(
       }).pipe(Effect.provide(layer), Effect.provideServiceEffect(Clock.Clock, stoppedClock)),
     )
   })
+
+describe("a resumed sandbox that ran on this machine's GitHub login", () => {
+  const { publicKey } = generateKeyPairSync("rsa", {
+    modulusLength: 3072,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  })
+
+  it.each([
+    ["gets it again", true, 0, true],
+    ["does not get it once the user took the permission back", false, 0, false],
+    ["does not get it when it signs in by other means", true, 1, false],
+  ])("%s", (_, sendGitHubLogin, lostLogin, isSent) =>
+    run(
+      ({ keeper, fake }) =>
+        Effect.gen(function* () {
+          yield* Settings.Settings.use((settings) => settings.set({ sandboxes: { sendGitHubLogin } }))
+          fake.answerScript("readlink", "", lostLogin)
+          fake.answerScript("openssl genrsa", publicKey)
+          yield* keeper.wake(ENV)
+          expect(fake.commands.some((command) => command.includes("openssl pkeyutl"))).toBe(isSent)
+        }),
+      { state: "archived" },
+    ),
+  )
+})
 
 describe("an idle cloud thread", () => {
   it("is put to sleep before its sandbox stops, and a message starts it again", () =>

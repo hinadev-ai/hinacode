@@ -1,3 +1,4 @@
+import { constants, generateKeyPairSync, privateDecrypt } from "node:crypto"
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -12,6 +13,7 @@ import type {
   Environment,
   RelayAccountStatus,
   RelayStatus,
+  SandboxSettings,
   SandboxThread,
   Thread,
 } from "../../../shared/domain.ts"
@@ -22,6 +24,7 @@ import { layer as boatLayer } from "../boat/Boat.ts"
 import { API_KEY, type FakeBoat, withFake } from "../boat/testing.ts"
 import { Environments, type ForwardedCall } from "../Environments.ts"
 import { makeEventsLayer } from "../Events.ts"
+import { GitHub } from "../GitHub.ts"
 import { Projects } from "../Projects.ts"
 import * as Settings from "../Settings.ts"
 import { layer as instaboxLayer } from "../instabox/Instabox.ts"
@@ -103,6 +106,7 @@ interface FakeCloud {
   readonly approvedLinks: Array<string>
   failing: RpcMethod | null
   failureTag: string
+  failureMessage: string
   threads: ReadonlyArray<Partial<Thread>>
   relayStatus: RelayStatus
   approveResult: boolean
@@ -167,7 +171,7 @@ const fakeEnvironments = (cloud: FakeCloud) =>
         forward: (_id: string, call: ForwardedCall) => {
           cloud.forwarded.push(call)
           if (call.method === cloud.failing)
-            return Effect.succeed({ error: { tag: cloud.failureTag, message: "boom" } })
+            return Effect.succeed({ error: { tag: cloud.failureTag, message: cloud.failureMessage } })
           if (call.method === "remote.status")
             return Effect.succeed({
               result: { listening: true, listenError: null, connected: 1, relay: cloud.relayStatus },
@@ -231,7 +235,8 @@ const fakeRelayAccount = (status: RelayAccountStatus, cloud: FakeCloud) =>
     } as unknown as typeof RelayAccount.Service),
   )
 
-interface RelayOptions {
+interface RunOptions {
+  readonly github?: Partial<typeof GitHub.Service>
   readonly relayAccount?: RelayAccountStatus
   readonly relayStatus?: RelayStatus
   readonly approveResult?: boolean
@@ -244,7 +249,7 @@ const runSandboxes = <A, E>(
     sandboxes: typeof Sandboxes.Service,
     cloud: FakeCloud,
   ) => Effect.Effect<A, E, SqlClient.SqlClient | Settings.Settings>,
-  options: RelayOptions = {},
+  options: RunOptions = {},
 ) => {
   const cloud: FakeCloud = {
     added: [],
@@ -254,6 +259,7 @@ const runSandboxes = <A, E>(
     approvedLinks: [],
     failing: null,
     failureTag: "Failed",
+    failureMessage: "boom",
     threads: [],
     relayStatus: options.relayStatus ?? { state: "off" },
     approveResult: options.approveResult ?? true,
@@ -265,6 +271,7 @@ const runSandboxes = <A, E>(
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(SourceControl, {}),
+        Layer.mock(GitHub, options.github ?? {}),
         Layer.mock(ThreadTransfer, {}),
         makeEventsLayer(() => {}),
         fakeEnvironments(cloud),
@@ -323,6 +330,8 @@ describe("Sandboxes on boat", () => {
         environments: [
           { name: "base", isDefault: true },
           { name: "demo", isDefault: false },
+          { name: "no-github", isDefault: false },
+          { name: "customers", isDefault: false },
         ],
         snapshots: ["tpl"],
       })
@@ -715,6 +724,139 @@ describe("Sandboxes on boat", () => {
       )
       expect(result._tag).toBe("SandboxMachineError")
       expect(fake.createBodies).toEqual([])
+    })
+  })
+})
+
+describe("a boat thread's access to GitHub", () => {
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 3072,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  })
+  const machineLogin = ["machine", "login", "9c1e"].join("-")
+  const signedIn: Partial<typeof GitHub.Service> = {
+    isPrivate: () => Effect.succeed(true),
+    auth: Effect.succeed({ type: "signedIn", host: "github.com", login: "octocat" }),
+    token: Effect.succeed(machineLogin),
+  }
+  const start = (sandboxes: typeof Sandboxes.Service) =>
+    sandboxes.startThread({ projectId: "local-app", options: {}, prompt: "x" })
+  const configured = (sandboxes: Partial<SandboxSettings>) =>
+    Settings.Settings.use((settings) => settings.set({ sandboxes }))
+  const unsealed = (commands: ReadonlyArray<string>) =>
+    commands
+      .flatMap((command) => command.match(/[A-Za-z0-9+/=]{512}/) ?? [])
+      .map((sealed) =>
+        privateDecrypt(
+          { key: privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" },
+          Buffer.from(sealed, "base64"),
+        ).toString(),
+      )
+
+  it("refuses a private repository before a sandbox starts when boat has no GitHub connection", async () => {
+    await withFake(async (fake) => {
+      fake.disconnectGitHub()
+      const { result } = await runSandboxes(boatEnv(fake), (sandboxes) => Effect.flip(start(sandboxes)), {
+        github: signedIn,
+      })
+      expect(result._tag).toBe("BoatGitHubNotConnectedError")
+      expect(result.message).toContain("https://boat.dev/dashboard?tab=environment")
+      expect(fake.createBodies).toEqual([])
+    })
+  })
+
+  it("starts a public repository without any GitHub access", async () => {
+    await withFake(async (fake) => {
+      fake.disconnectGitHub()
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const { result } = await runSandboxes(boatEnv(fake), start, {
+        github: { isPrivate: () => Effect.succeed(false) },
+      })
+      expect(result.thread.id).toBe("worker-1")
+    })
+  })
+
+  it.each(["no-github", "customers"])(
+    "keeps this machine's login from the environment %s, which withholds GitHub access",
+    async (environment) => {
+      await withFake(async (fake) => {
+        fake.disconnectGitHub()
+        const { result } = await runSandboxes(
+          boatEnv(fake),
+          (sandboxes) =>
+            Effect.andThen(configured({ environment, sendGitHubLogin: true }), Effect.flip(start(sandboxes))),
+          { github: signedIn },
+        )
+        expect(result._tag).toBe("BoatGitHubWithheldError")
+        expect(fake.createBodies).toEqual([])
+      })
+    },
+  )
+
+  it("sends this machine's login once the user allows it, readable by the sandbox alone", async () => {
+    await withFake(async (fake) => {
+      fake.disconnectGitHub()
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      fake.answerScript("openssl genrsa", publicKey)
+      const { cloud } = await runSandboxes(
+        boatEnv(fake),
+        (sandboxes) => Effect.andThen(configured({ sendGitHubLogin: true }), start(sandboxes)),
+        { github: signedIn },
+      )
+      expect(unsealed(fake.commands)).toEqual([expect.stringContaining(`oauth_token: ${machineLogin}`)])
+      const sentAt = fake.commands.findIndex((command) => command.includes("openssl pkeyutl"))
+      expect(sentAt).toBeLessThan(fake.commands.findIndex((command) => command.includes("hinacode pair")))
+      const inTheClear = JSON.stringify([
+        fake.commands,
+        fake.createBodies,
+        [...fake.files.values()].map(String),
+        cloud.forwarded,
+      ])
+      expect(inTheClear).not.toContain(machineLogin)
+      expect(inTheClear).not.toContain(Buffer.from(machineLogin).toString("base64").slice(0, 16))
+    })
+  })
+
+  it("uses boat's GitHub connection rather than this machine's login", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      await runSandboxes(
+        boatEnv(fake),
+        (sandboxes) => Effect.andThen(configured({ sendGitHubLogin: true }), start(sandboxes)),
+        { github: signedIn },
+      )
+      expect(fake.commands.some((command) => command.includes("openssl"))).toBe(false)
+    })
+  })
+
+  it("asks for gh auth login when the login it may send is missing", async () => {
+    await withFake(async (fake) => {
+      fake.disconnectGitHub()
+      const { result } = await runSandboxes(
+        boatEnv(fake),
+        (sandboxes) => Effect.andThen(configured({ sendGitHubLogin: true }), Effect.flip(start(sandboxes))),
+        { github: { ...signedIn, auth: Effect.succeed({ type: "signedOut" }) } },
+      )
+      expect(result._tag).toBe("GitHubLoginMissingError")
+      expect(result.message).toContain("gh auth login")
+      expect(fake.createBodies).toEqual([])
+    })
+  })
+
+  it("names what to change instead of git's output when the sandbox may not read the repository", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const { result } = await runSandboxes(boatEnv(fake), (sandboxes, stub) => {
+        stub.failing = "projects.clone"
+        stub.failureMessage =
+          "git clone failed: fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+        return Effect.flip(start(sandboxes))
+      })
+      expect(result._tag).toBe("SandboxRepositoryUnreadableError")
+      expect(result.message).toContain("acme/app")
+      expect(result.message).not.toContain("fatal:")
+      expect(fake.sandboxIds()).toEqual([])
     })
   })
 })
