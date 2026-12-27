@@ -4,8 +4,10 @@ import { beforeEach, expect, test } from "vitest"
 import { page } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import type { HinacodeBridge } from "../../../shared/contract.ts"
+import { type AgentUpdate, unlistedModel } from "../../../shared/agent.ts"
 import { applySettingsPatch, defaultSettings, type Settings, type SettingsPatch } from "../../../shared/domain.ts"
 import "../../index.css"
+import { useDismissedUpdates } from "../../stores/dismissedUpdates.ts"
 import { ModelSettings } from "./ModelSettings.tsx"
 
 let stored: Settings = defaultSettings
@@ -13,6 +15,8 @@ let sent: Array<Partial<Settings["providerEnabled"]>> = []
 let guideSent: Array<Partial<Settings["pullRequestGuide"]>> = []
 let releaseFirstSave: () => void = () => {}
 let codexAt: string | null = null
+let updates: ReadonlyArray<AgentUpdate> = []
+let claudeModels: ReadonlyArray<string> = []
 
 const binaries = () => ({
   claude: { installed: true, path: "/usr/bin/claude" },
@@ -30,6 +34,14 @@ const bridge: HinacodeBridge = {
   rpc: async (method, payload) => {
     if (method === "settings.get") return { result: stored }
     if (method === "agents.binaries") return { result: binaries() }
+    if (method === "agents.updates") return { result: updates }
+    if (method === "agents.update") {
+      updates = []
+      claudeModels = ["Opus 5.6", "Opus 5.5"]
+      return { result: "2.1.358" }
+    }
+    if (method === "models.list" && (payload as { provider: string }).provider === "claude")
+      return { result: claudeModels.map((label) => ({ ...unlistedModel(label, "claude"), label })) }
     if (method === "settings.set") {
       const patch = payload as SettingsPatch<Settings>
       if (patch.providerEnabled !== undefined) sent.push(patch.providerEnabled)
@@ -54,6 +66,8 @@ beforeEach(() => {
   sent = []
   guideSent = []
   codexAt = "/usr/bin/codex"
+  updates = []
+  claudeModels = []
 })
 
 const renderSettings = async () => {
@@ -101,4 +115,18 @@ test("the pull request guide switch sends only whether it is on", async () => {
 
   await expect.poll(() => guideSent).toEqual([{ enabled: true }])
   expect(stored.pullRequestGuide).toEqual({ ...defaultSettings.pullRequestGuide, enabled: true })
+})
+
+test("offers a dismissed CLI update next to the models it may add", async () => {
+  claudeModels = ["Opus 5.5"]
+  updates = [{ provider: "claude", current: "2.1.353", latest: "2.1.358" }]
+  useDismissedUpdates.getState().dismiss("claude", "2.1.358")
+  await renderSettings()
+  const models = page.getByRole("region", { name: "Claude Code" })
+  await expect.element(models.getByText(/v2\.1\.358 is available/)).toBeVisible()
+
+  await models.getByRole("button", { name: "Update" }).click()
+
+  await expect.element(models.getByText("Opus 5.6", { exact: true })).toBeVisible()
+  await expect.element(models.getByText(/v2\.1\.358 is available/)).not.toBeInTheDocument()
 })
