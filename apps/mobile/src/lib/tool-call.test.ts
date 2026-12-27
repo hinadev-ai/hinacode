@@ -1,7 +1,7 @@
 import { TOOL_OUTPUT_PREVIEW_CHARS } from "@shared/compactTranscript.ts"
 import type { MessagePart } from "@shared/domain.ts"
 import { describe, expect, it } from "vitest"
-import { copy } from "./copy"
+import { copy, formatConjunction } from "./copy"
 import {
   describeToolCall,
   formatActivityDuration,
@@ -119,5 +119,13 @@ describe("formatActivityDuration", () => {
     expect(formatActivityDuration(500)).toBeNull()
     expect(formatActivityDuration(40_000)).toBe("40s")
     expect(formatActivityDuration(75_000)).toBe("1m 15s")
+  })
+})
+
+describe("formatConjunction", () => {
+  it("formats lists per locale", () => {
+    expect(formatConjunction(["A", "B", "C"], "en")).toBe("A, B, and C")
+    expect(formatConjunction(["A", "B"], "zh-TW")).toBe("A和B")
+    expect(formatConjunction(["A", "B", "C"], "ja")).toBe("A、B、C")
   })
 })

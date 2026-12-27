@@ -1,4 +1,5 @@
 import { describe, expect, test } from "@effect/vitest"
+import { vi } from "vitest"
 import {
   activateTab,
   adjacentTab,
@@ -24,9 +25,19 @@ import {
   threadTab,
   threadTabId,
   togglePinTab,
+  useWorkspaceTabs,
   type WorkspaceTab,
   type WorkspaceTabsData,
 } from "./workspaceTabs.ts"
+
+vi.hoisted(() => {
+  const values = new Map<string, string>()
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  })
+})
 
 const openAll = (...tabs: ReadonlyArray<WorkspaceTab>) =>
   tabs.reduce<WorkspaceTabsData>((state, tab) => openTab(state, tab), EMPTY_WORKSPACE_TABS)
@@ -367,5 +378,17 @@ describe("split pane actions", () => {
     expect(closeAllTabs(split).state.splitThreadId).toBeNull()
     expect(removeThreadTab(split, "b").state.splitThreadId).toBeNull()
     expect(closeTab(split, "thread:a").state.splitThreadId).toBe("b")
+  })
+})
+
+describe("useWorkspaceTabs store", () => {
+  test("swapSplit saves the swapped split and active thread", () => {
+    useWorkspaceTabs.setState(EMPTY_WORKSPACE_TABS)
+    useWorkspaceTabs.getState().open(threadTab("t1"))
+    useWorkspaceTabs.getState().openSplit("t2")
+
+    expect(useWorkspaceTabs.getState().swapSplit("t1")).toBe("t2")
+    expect(useWorkspaceTabs.getState().splitThreadId).toBe("t1")
+    expect(useWorkspaceTabs.getState().activeId).toBe("thread:t2")
   })
 })
