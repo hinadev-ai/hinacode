@@ -211,6 +211,7 @@ const turnInput = (overrides: Partial<RunTurnInput> = {}): RunTurnInput => ({
   forkAt: null,
   home: null,
   mcpServer: { url: "http://127.0.0.1:1/mcp", headers: { authorization: "Bearer test" } },
+  services: [],
   instructions: "Work in hinacode",
   unreadablePaths: [],
   ...overrides,
@@ -319,6 +320,61 @@ describe("Claude idle sessions", () => {
         yield* runTurn(turnInput({ autoCompactTokens: 300_000 }))
         expect(first.close).toHaveBeenCalled()
         expect(existsSync(file)).toBe(false)
+      }),
+    ),
+  )
+
+  const serviceNamed = (name: string) => ({
+    name,
+    connection: { url: `http://127.0.0.1:1/services/${name}/mcp`, headers: { authorization: "Bearer test" } },
+  })
+
+  it.effect("leaves approving a service's tools to the gateway, and asks about every other tool", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        sdk.respond = () => undefined
+        const { events, fiber } = yield* startTurn(turnInput({ services: [serviceNamed("studio")] }))
+        yield* until(() => sdk.clis.length > 0 && latestCli().prompts.length > 0)
+        const cli = latestCli()
+        expect(Object.keys(cli.options.mcpServers ?? {}).toSorted()).toEqual(["hinacode", "studio"])
+        expect(yield* Effect.promise(() => cli.askTool("mcp__studio__generate_video", { prompt: "a" }))).toEqual({
+          behavior: "allow",
+          updatedInput: { prompt: "a" },
+        })
+        const asked = () => events.filter(({ type }) => type === "approval_requested").length
+        expect(asked()).toBe(0)
+        for (const [index, tool] of ["mcp__other__generate_video", "mcp__studio__a__b", "studio"].entries()) {
+          void cli.askTool(tool, {})
+          yield* until(() => asked() === index + 1)
+        }
+        yield* Fiber.interrupt(fiber)
+      }),
+    ),
+  )
+
+  it.effect("resumes in a new CLI when the services change", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        yield* runTurn()
+        const first = latestCli()
+        yield* runTurn(turnInput({ services: [serviceNamed("studio")] }))
+        expect(first.close).toHaveBeenCalled()
+        expect(sdk.clis).toHaveLength(2)
+        expect(latestCli().options.resume).toBe("session-1")
+        yield* runTurn(turnInput({ services: [serviceNamed("studio")] }))
+        expect(sdk.clis).toHaveLength(2)
+      }),
+    ),
+  )
+
+  it.effect("keeps the CLI and its background shell when the services change", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        sdk.respond = (cli) => cli.push(init("session-1"), backgroundTasks({ task_id: "shell-1" }), succeeded)
+        yield* runTurn()
+        yield* runTurn(turnInput({ services: [serviceNamed("studio")] }))
+        expect(sdk.clis).toHaveLength(1)
+        expect(latestCli().close).not.toHaveBeenCalled()
       }),
     ),
   )

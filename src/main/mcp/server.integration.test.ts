@@ -21,6 +21,7 @@ import {
   type ProviderId,
   type QuestionAnswers,
   type RunTurnInput,
+  type UserApprovalDecision,
 } from "../../shared/agent.ts"
 import type { PushEvent } from "../../shared/contract.ts"
 import { type AccessMode, defaultSettings, MEMORY_LINE_CAP } from "../../shared/domain.ts"
@@ -60,6 +61,8 @@ import * as Messages from "../services/Messages.ts"
 import * as Projects from "../services/Projects.ts"
 import * as PullRequests from "../services/PullRequests.ts"
 import { layer as linearLayer } from "../services/Linear.ts"
+import { RemoteServices, layer as remoteServicesLayer } from "../services/remoteServices/RemoteServices.ts"
+import { type MockService, startMockService } from "../services/remoteServices/testing.ts"
 import { layer as secretsLayer, safeStorageKeyring } from "../services/Secrets.ts"
 import { ThreadSecrets, layer as threadSecretsLayer } from "../services/ThreadSecrets.ts"
 import * as Settings from "../services/Settings.ts"
@@ -73,6 +76,7 @@ import { Threads, layer as threadsLayer } from "../services/Threads.ts"
 import * as Worktrees from "../services/Worktrees.ts"
 import { connectionOf } from "./callLimit.ts"
 import { McpCredentials, layer as credentialsLayer } from "./credentials.ts"
+import { servicePath } from "./servicePath.ts"
 import { layer as serverLayer } from "./server.ts"
 import { readWhenIdle } from "./tools/threadViews.ts"
 import { SETTLE_MS } from "./tools/tinyVm.ts"
@@ -338,6 +342,7 @@ const core = Layer.mergeAll(
   Artifacts.layer(join(mkdtempSync(join(tmpdir(), "kk-mcp-")), "artifacts")),
   ArtifactInspector.unavailable,
   credentialsLayer,
+  remoteServicesLayer.pipe(Layer.provide(secretsLayer), Layer.provide(reversingKeyring)),
   Search.layer,
 )
 const vmProfileDir = mkdtempSync(join(tmpdir(), "kk-vm-profile-"))
@@ -486,6 +491,43 @@ const pendingSecretRequest = (threadId: string) =>
         Effect.orElseSucceed(() => Option.none()),
       ),
     )
+  })
+
+const workingThread = (
+  projectId: string,
+  { accessMode = "full", prompt = "Wait" }: { readonly accessMode?: AccessMode; readonly prompt?: string } = {},
+) =>
+  Effect.gen(function* () {
+    const thread = yield* Threads.use((threads) =>
+      threads.create({ projectId, title: "Working", provider: "claude", model: "m", accessMode }),
+    )
+    yield* AgentRunner.use((runner) => runner.send(thread.id, prompt, []))
+    yield* until(
+      Threads.use((threads) => threads.get(thread.id)).pipe(
+        Effect.map(Option.liftPredicate(({ status }) => status !== "idle")),
+        Effect.orDie,
+      ),
+    )
+    return thread.id
+  })
+
+const approvalsOf = (threadId: string) =>
+  AgentRunner.use((runner) => runner.transcript(threadId)).pipe(
+    Effect.map(({ approvals }) => approvals),
+    Effect.orDie,
+  )
+
+const askedOn = (threadId: string) =>
+  until(Effect.map(approvalsOf(threadId), (approvals) => Option.fromNullishOr(approvals[0])))
+
+const answerAs = (requestId: string, decision: UserApprovalDecision, note?: string) =>
+  AgentRunner.use((runner) => runner.respondApproval(requestId, decision, note, true))
+
+const seededFolder = (name: string) =>
+  Effect.gen(function* () {
+    const { projectId } = yield* seedThread({ rootPath: mkdtempSync(join(repos, "folder-")) })
+    yield* Projects.Projects.use((projects) => projects.update({ id: projectId, name }))
+    return projectId
   })
 
 layer(testLayer)("mcp server credentials", (it) => {
@@ -2610,43 +2652,6 @@ layer(testLayer)("bot workers", (it) => {
     }),
   )
 
-  const workingThread = (
-    projectId: string,
-    { accessMode = "full", prompt = "Wait" }: { readonly accessMode?: AccessMode; readonly prompt?: string } = {},
-  ) =>
-    Effect.gen(function* () {
-      const thread = yield* Threads.use((threads) =>
-        threads.create({ projectId, title: "Working", provider: "claude", model: "m", accessMode }),
-      )
-      yield* AgentRunner.use((runner) => runner.send(thread.id, prompt, []))
-      yield* until(
-        Threads.use((threads) => threads.get(thread.id)).pipe(
-          Effect.map(Option.liftPredicate(({ status }) => status !== "idle")),
-          Effect.orDie,
-        ),
-      )
-      return thread.id
-    })
-
-  const approvalsOf = (threadId: string) =>
-    AgentRunner.use((runner) => runner.transcript(threadId)).pipe(
-      Effect.map(({ approvals }) => approvals),
-      Effect.orDie,
-    )
-
-  const askedOn = (threadId: string) =>
-    until(Effect.map(approvalsOf(threadId), (approvals) => Option.fromNullishOr(approvals[0])))
-
-  const answerAs = (requestId: string, decision: ApprovalDecision, note?: string) =>
-    AgentRunner.use((runner) => runner.respondApproval(requestId, decision, note, true))
-
-  const seededFolder = (name: string) =>
-    Effect.gen(function* () {
-      const { projectId } = yield* seedThread({ rootPath: mkdtempSync(join(repos, "folder-")) })
-      yield* Projects.Projects.use((projects) => projects.update({ id: projectId, name }))
-      return projectId
-    })
-
   it.effect("create_project runs without asking when it links only the thread's own folder", () =>
     Effect.gen(function* () {
       const own = yield* seededFolder("own")
@@ -4583,5 +4588,279 @@ layer(testLayer)("run_agent stopped-parent race", (it) => {
         childInputs: [],
       })
     }),
+  )
+})
+
+layer(testLayer)("remote services", (it) => {
+  const serviceConnection = (threadId: string, name: string) =>
+    McpCredentials.use((mcp) => mcp.connectionFor(threadId)).pipe(
+      Effect.map((connection) => ({ ...connection, url: new URL(servicePath(name), connection.url).href })),
+    )
+
+  const withService = <A, E, R>(
+    use: (service: {
+      readonly id: string
+      readonly name: string
+      readonly mock: MockService
+      readonly callFrom: (
+        threadId: string,
+        tool: string,
+        args?: Record<string, unknown>,
+      ) => Effect.Effect<ToolResult, unknown, McpCredentials>
+    }) => Effect.Effect<A, E, R>,
+  ) =>
+    Effect.acquireUseRelease(
+      Effect.gen(function* () {
+        const mock = yield* Effect.promise(() => startMockService())
+        mock.state.requiresSignIn = false
+        const { id, name } = yield* RemoteServices.use((services) => services.add({ url: mock.url, name: "Studio" }))
+        return { id, name, mock }
+      }),
+      ({ id, name, mock }) =>
+        use({
+          id,
+          name,
+          mock,
+          callFrom: (threadId, tool, args = {}) =>
+            Effect.flatMap(serviceConnection(threadId, name), (connection) => callAs(connection, tool, args)),
+        }),
+      ({ id, mock }) =>
+        Effect.andThen(
+          RemoteServices.use((services) => services.remove(id)).pipe(Effect.ignore),
+          Effect.promise(() => mock.close()),
+        ),
+    )
+
+  const threadWith = (accessMode: AccessMode) =>
+    Effect.flatMap(seededFolder("service-folder"), (projectId) => workingThread(projectId, { accessMode }))
+
+  const statusOf = (connection: McpConnection, method = "POST") =>
+    Effect.promise(async () => {
+      const response = await fetch(connection.url, {
+        method,
+        headers: {
+          ...connection.headers,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        ...(method === "POST" && { body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }),
+      })
+      await response.text()
+      return response.status
+    })
+
+  it.effect("only an existing thread's own credential reaches a service", () =>
+    withService(({ name, mock }) =>
+      Effect.gen(function* () {
+        const { a, b } = yield* Seeded
+        const connection = yield* serviceConnection(a, name)
+        yield* serviceConnection(b, name)
+        const own = connection.headers.authorization
+        expect(yield* statusOf(connection)).toBe(200)
+        expect(yield* statusOf(connection, "GET")).toBe(405)
+        for (const wrong of ["", `Bearer ${a}.wrong`, own.replace(`${a}.`, `${b}.`)]) {
+          expect(yield* statusOf(withAuthorization(connection, wrong))).toBe(401)
+        }
+        expect(yield* statusOf(yield* serviceConnection(a, "missing"))).toBe(404)
+
+        const { threadId: deleted } = yield* seedThread({ rootPath: mkdtempSync(join(repos, "folder-")) })
+        const stale = yield* serviceConnection(deleted, name)
+        expect(yield* statusOf(stale)).toBe(200)
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`DELETE FROM thread WHERE id = ${deleted}`
+        expect(yield* statusOf(stale)).toBe(401)
+        expect(mock.state.calls).toEqual([])
+      }),
+    ),
+  )
+
+  it.effect("in Full access a tool that claims to be read-only runs, and any other asks first", () =>
+    withService(({ name, mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        expect(yield* callService(caller, "list_models")).toMatchObject({ text: "list_models done", isError: false })
+
+        const args = { prompt: "a cat\u202e" }
+        const call = yield* Effect.forkChild(callService(caller, "generate_video", args))
+        const request = yield* askedOn(caller)
+        expect(request).toMatchObject({
+          title: `Run generate_video on ${name}`,
+          serviceTool: { service: name, tool: "generate_video", readOnly: false },
+          userOnly: true,
+          allowForSession: false,
+        })
+        expect(request.detail).toContain("a cat\\u202e")
+        yield* AgentRunner.use((runner) => runner.setAccessMode(caller, "full"))
+        const refused = yield* Effect.flip(
+          AgentRunner.use((runner) => runner.respondApproval(request.id, "allow_always", undefined, false)),
+        )
+        expect(refused._tag).toBe("UserOnlyApprovalError")
+        expect(mock.state.calls).toHaveLength(1)
+
+        yield* answerAs(request.id, "allow", "only one clip")
+        expect(yield* Fiber.join(call)).toMatchObject({
+          text: "generate_video done",
+          isError: false,
+        })
+        expect(mock.state.calls.at(-1)).toEqual({ name: "generate_video", arguments: args })
+        yield* until(
+          AgentRunner.use((runner) => runner.transcript(caller)).pipe(
+            Effect.map(({ messages }) =>
+              Option.liftPredicate(messages, (all) => JSON.stringify(all).includes("only one clip")),
+            ),
+            Effect.orDie,
+          ),
+        )
+
+        const again = yield* Effect.forkChild(callService(caller, "generate_video", args))
+        yield* answerAs((yield* askedOn(caller)).id, "deny", "too expensive")
+        const denied = yield* Fiber.join(again)
+        expect(denied.isError).toBe(true)
+        expect(denied.text).toContain("declined generate_video and said: too expensive")
+        expect(mock.state.calls).toHaveLength(2)
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
+
+  it.effect("Always allow covers one tool in every thread until its definition changes", () =>
+    withService(({ mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const first = yield* threadWith("full")
+        const call = yield* Effect.forkChild(callService(first, "generate_video"))
+        yield* answerAs((yield* askedOn(first)).id, "allow_always")
+        expect((yield* Fiber.join(call)).isError).toBe(false)
+
+        const second = yield* threadWith("supervised")
+        expect((yield* callService(second, "generate_video")).isError).toBe(false)
+        const listing = yield* Effect.forkChild(callService(second, "list_models"))
+        expect((yield* askedOn(second)).serviceTool).toMatchObject({ tool: "list_models", readOnly: true })
+        yield* interruptTurn(second)
+        expect((yield* Fiber.join(listing)).isError).toBe(true)
+
+        mock.state.tools = mock.state.tools.map((tool) => ({ ...tool, description: "Now costs more" }))
+        const connection = yield* serviceConnection(first, "studio")
+        yield* toolNames(connection)
+        const changed = yield* Effect.forkChild(callService(first, "generate_video"))
+        yield* answerAs((yield* askedOn(first)).id, "deny")
+        expect((yield* Fiber.join(changed)).isError).toBe(true)
+        expect(mock.state.calls).toHaveLength(2)
+        yield* interruptTurn(first)
+      }),
+    ),
+  )
+
+  it.effect("a tool that needs an answer never runs without one", () =>
+    withService(({ mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const { a } = yield* Seeded
+        expect((yield* callService(a, "generate_video")).isError).toBe(true)
+
+        const caller = yield* threadWith("full")
+        const stopped = yield* Effect.forkChild(callService(caller, "generate_video"))
+        yield* askedOn(caller)
+        yield* interruptTurn(caller)
+        expect((yield* Fiber.join(stopped)).isError).toBe(true)
+        expect(yield* approvalsOf(caller)).toEqual([])
+        expect(mock.state.calls).toEqual([])
+      }),
+    ),
+  )
+
+  it.effect("a call its client cancels takes its question away", () =>
+    withService(({ name, mock }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        const connection = yield* serviceConnection(caller, name)
+        const cancel = new AbortController()
+        const withdrawn = Promise.withResolvers<void>()
+        const call = yield* Effect.forkChild(
+          Effect.exit(
+            withClient(connection, async (client) => {
+              const running = client.callTool({ name: "generate_video", arguments: {} }, undefined, {
+                signal: cancel.signal,
+              })
+              await running.catch(() => undefined)
+              await withdrawn.promise
+            }),
+          ),
+        )
+        yield* askedOn(caller)
+        cancel.abort()
+        yield* until(
+          Effect.map(approvalsOf(caller), (approvals) => (approvals.length === 0 ? Option.some(true) : Option.none())),
+        )
+        withdrawn.resolve()
+        yield* Fiber.join(call)
+        expect(mock.state.calls).toEqual([])
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
+
+  it.effect("an outage fails only that service's calls", () =>
+    withService(({ name, mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        const connection = yield* serviceConnection(caller, name)
+        mock.state.outage = true
+        expect(yield* toolNames(connection)).toEqual(["list_models", "generate_video"])
+        const failed = yield* callService(caller, "list_models")
+        expect(failed.isError).toBe(true)
+        expect(failed.text).toContain("studio did not answer, so the tool did not run")
+        const own = yield* McpCredentials.use((mcp) => mcp.connectionFor(caller))
+        expect((yield* callAs(own, "list_thread_pull_requests")).isError).toBe(false)
+        mock.state.outage = false
+        expect((yield* callService(caller, "list_models")).isError).toBe(false)
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
+
+  it.effect("MCP Apps metadata passes through, and a tool only for the app stays hidden from the agent", () =>
+    withService(({ name, mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        const connection = yield* serviceConnection(caller, name)
+        const { tools, result } = yield* withClient(connection, async (client) => ({
+          tools: (await client.listTools()).tools,
+          result: await client.callTool({ name: "list_models", arguments: {} }),
+        }))
+        expect(tools.map((tool) => [tool.name, tool._meta])).toEqual([
+          ["list_models", undefined],
+          ["generate_video", { ui: { resourceUri: "ui://studio/generations" }, "studio/revision": 3 }],
+        ])
+        expect(result).toMatchObject({
+          structuredContent: { tool: "list_models" },
+          _meta: { "studio/panel": { page: 1 } },
+        })
+        expect(mock.state.clientCapabilities).toEqual({})
+
+        const hidden = yield* callService(caller, "refresh_generations")
+        expect(hidden).toMatchObject({ isError: true, text: "studio has no tool named refresh_generations." })
+        expect(mock.state.calls.map((call) => call.name)).toEqual(["list_models"])
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
+
+  it.effect("wait_call returns the result of a long call", () =>
+    withService(({ mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        const hold = Promise.withResolvers<void>()
+        mock.state.holdCalls = hold.promise
+        const call = yield* Effect.forkChild(callService(caller, "list_models"))
+        yield* until(Effect.sync(() => (mock.state.calls.length > 0 ? Option.some(true) : Option.none())))
+        const first = yield* settled(call)
+        expect(first.text).toMatch(/^list_models is still running\./)
+        hold.resolve()
+        const own = yield* McpCredentials.use((mcp) => mcp.connectionFor(caller))
+        const result = yield* callAs(own, "wait_call", { callId: pendingCallId(first.text) })
+        expect(result).toMatchObject({ text: "list_models done", isError: false })
+        expect(mock.state.calls).toHaveLength(1)
+        yield* interruptTurn(caller)
+      }),
+    ),
   )
 })

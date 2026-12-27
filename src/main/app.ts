@@ -67,6 +67,7 @@ import * as Projects from "./services/Projects.ts"
 import * as PullRequestGuides from "./services/PullRequestGuides.ts"
 import * as PullRequestWatcher from "./services/PullRequestWatcher.ts"
 import * as RelayAccount from "./services/RelayAccount.ts"
+import * as RemoteServices from "./services/remoteServices/RemoteServices.ts"
 import * as Scratch from "./services/Scratch.ts"
 import * as Search from "./services/Search.ts"
 import * as Secrets from "./services/Secrets.ts"
@@ -293,6 +294,7 @@ export const makeAppLayer = ({
   const features = Layer.mergeAll(
     transfers,
     Mcp.credentialsLayer,
+    RemoteServices.layer.pipe(Layer.provide(Secrets.layer)),
     Ports.layer,
     Browser.layer,
     SystemResources.layer,

@@ -29,6 +29,7 @@ import { Messages, layer as messagesLayer } from "./Messages.ts"
 import * as Projects from "./Projects.ts"
 import { PullRequests, layer as pullRequestsLayer } from "./PullRequests.ts"
 import { PullRequestWatcher, layer as watcherLayer } from "./PullRequestWatcher.ts"
+import * as RemoteServices from "./remoteServices/RemoteServices.ts"
 import * as Secrets from "./Secrets.ts"
 import * as ThreadSecrets from "./ThreadSecrets.ts"
 import { layer as settingsLayer } from "./Settings.ts"
@@ -151,6 +152,7 @@ const core = Layer.mergeAll(
   Attachments.layer(join(base, "attachments")),
   pullRequestsLayer.pipe(Layer.provideMerge(domain)),
   McpCredentials.layer,
+  RemoteServices.layer.pipe(Layer.provide(Secrets.layer), Layer.provide(Secrets.noKeyring)),
 )
 const agents = runnerLayer.pipe(
   Layer.provideMerge(core),

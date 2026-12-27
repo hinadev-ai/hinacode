@@ -164,6 +164,13 @@ export const SessionScope = Schema.Struct({
 })
 export type SessionScope = typeof SessionScope.Type
 
+export const ServiceToolCall = Schema.Struct({
+  service: Schema.String,
+  tool: Schema.String,
+  readOnly: Schema.Boolean,
+})
+export type ServiceToolCall = typeof ServiceToolCall.Type
+
 export const ApprovalRequest = Schema.Struct({
   id: Schema.String,
   threadId: Schema.String,
@@ -176,11 +183,15 @@ export const ApprovalRequest = Schema.Struct({
   sessionScope: Schema.optional(SessionScope),
   allowForSession: Schema.optional(Schema.Boolean),
   userOnly: Schema.optional(Schema.Boolean),
+  serviceTool: Schema.optional(ServiceToolCall),
 })
 export type ApprovalRequest = typeof ApprovalRequest.Type
 
 export const ApprovalDecision = Schema.Literals(["allow", "allow_for_session", "deny"])
 export type ApprovalDecision = typeof ApprovalDecision.Type
+
+export const UserApprovalDecision = Schema.Literals([...ApprovalDecision.literals, "allow_always"])
+export type UserApprovalDecision = typeof UserApprovalDecision.Type
 
 const QuestionOption = Schema.Struct({ label: Schema.String, description: Schema.String })
 type QuestionOption = typeof QuestionOption.Type
@@ -377,6 +388,7 @@ export interface RunTurnInput {
   readonly forkAt: string | null
   readonly home: AccountHome | null
   readonly mcpServer: McpConnection
+  readonly services: ReadonlyArray<ServiceConnection>
   readonly instructions: string
   readonly coordinator?: boolean | undefined
   readonly unreadablePaths: ReadonlyArray<string>
@@ -387,6 +399,11 @@ export interface RunTurnInput {
 export interface McpConnection {
   readonly url: string
   readonly headers: { readonly authorization: string }
+}
+
+export interface ServiceConnection {
+  readonly name: string
+  readonly connection: McpConnection
 }
 
 export const RUN_AGENT_TOOL = "run_agent"

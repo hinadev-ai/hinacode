@@ -1,5 +1,5 @@
 import { type KeyboardEvent, startTransition, useActionState, useState } from "react"
-import type { ApprovalDecision, ApprovalRequest, SessionScope } from "../../shared/agent.ts"
+import type { ApprovalRequest, ServiceToolCall, SessionScope, UserApprovalDecision } from "../../shared/agent.ts"
 import { callPromise } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
 import { Button } from "./ui/button.tsx"
@@ -10,7 +10,7 @@ import { ShieldIcon } from "@hinacode/icons"
 
 export function ApprovalCard({ request, providerLabel }: { request: ApprovalRequest; providerLabel: string }) {
   const [note, setNote] = useState("")
-  const [error, respond, isPending] = useActionState(async (_: string | null, decision: ApprovalDecision) => {
+  const [error, respond, isPending] = useActionState(async (_: string | null, decision: UserApprovalDecision) => {
     const trimmed = note.trim()
     const payload =
       trimmed !== "" ? { requestId: request.id, decision, note: trimmed } : { requestId: request.id, decision }
@@ -21,7 +21,7 @@ export function ApprovalCard({ request, providerLabel }: { request: ApprovalRequ
       return errorMessage(cause)
     }
   }, null)
-  const choose = (decision: ApprovalDecision) => () => startTransition(() => respond(decision))
+  const choose = (decision: UserApprovalDecision) => () => startTransition(() => respond(decision))
 
   const onNoteKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "Enter" || event.nativeEvent.isComposing || note.trim() === "") return
@@ -38,10 +38,13 @@ export function ApprovalCard({ request, providerLabel }: { request: ApprovalRequ
         <ShieldIcon aria-hidden className="size-4 text-attention" />
         {m.approval_title({ provider: providerLabel })}
       </h2>
-      <p className="text-sm">{request.title}</p>
-      <pre className="max-h-40 scrollbar-gutter-stable overflow-auto rounded-sm border border-border bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap">
+      <p className="text-sm wrap-anywhere">
+        {request.serviceTool ? m.approval_service_title(request.serviceTool) : request.title}
+      </p>
+      <pre className="max-h-40 scrollbar-gutter-stable overflow-auto rounded-sm border border-border bg-muted/50 p-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap">
         {request.detail}
       </pre>
+      {request.serviceTool && <ServiceToolNote call={request.serviceTool} />}
       {request.sessionScope && <SessionScopeNote scope={request.sessionScope} />}
       <Input
         aria-label={m.approval_note_label()}
@@ -61,12 +64,26 @@ export function ApprovalCard({ request, providerLabel }: { request: ApprovalRequ
             {m.approval_allow_session()}
           </Button>
         )}
+        {request.serviceTool && (
+          <Button size="sm" variant="outline" disabled={isPending} onClick={choose("allow_always")}>
+            {m.approval_allow_always()}
+          </Button>
+        )}
         <Button size="sm" variant="destructive" disabled={isPending} onClick={choose("deny")}>
           {m.approval_deny()}
         </Button>
       </div>
       {error && <FieldError>{error}</FieldError>}
     </section>
+  )
+}
+
+function ServiceToolNote({ call: { service, readOnly } }: { call: ServiceToolCall }) {
+  return (
+    <p className="text-xs text-pretty text-muted-foreground">
+      {readOnly ? m.approval_service_read_only({ service }) : m.approval_service_writes({ service })}{" "}
+      {m.approval_service_always_hint()}
+    </p>
   )
 }
 

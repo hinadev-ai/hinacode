@@ -34,7 +34,6 @@ import {
   AgentBinaryStatus,
   AgentUpdate,
   AgentBinary,
-  ApprovalDecision,
   ApprovalRequest,
   ModelInfo,
   ProviderId,
@@ -46,6 +45,7 @@ import {
   SecretRequest,
   ThreadUsage,
   UpdatableProviderId,
+  UserApprovalDecision,
 } from "./agent.ts"
 import {
   LineComment,
@@ -874,7 +874,7 @@ export const RpcMethods = {
   "approvals.respond": rpc(
     Schema.Struct({
       requestId: Schema.String,
-      decision: ApprovalDecision,
+      decision: UserApprovalDecision,
       note: Schema.optionalKey(Schema.String),
     }),
     Schema.Void,

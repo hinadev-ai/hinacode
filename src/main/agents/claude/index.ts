@@ -71,7 +71,7 @@ import {
   type WakeupCall,
 } from "./mapMessage.ts"
 import { toPlanLimits } from "./limits.ts"
-import { hinacodeMcpServer } from "./mcp.ts"
+import { relayedMcpServer } from "./mcp.ts"
 import { attachmentContext } from "../elementContext.ts"
 import { instructionsUpdate, withoutEnvironment } from "../instructions.ts"
 import { makeQuestions, QUESTION_TOOL } from "./questions.ts"
@@ -121,6 +121,15 @@ export const COORDINATOR_DISALLOWED_TOOLS: ReadonlyArray<string> = [
   "Agent",
 ]
 const COORDINATOR_DISALLOWED_SET = new Set(COORDINATOR_DISALLOWED_TOOLS)
+
+const serviceNames = ({ services }: SessionInput) => services.map(({ name }) => name)
+
+const sameNames = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) => a.join() === b.join()
+
+const isServiceTool = (services: ReadonlyArray<string>, toolName: string) => {
+  const [prefix, service = "", ...tool] = toolName.split("__")
+  return prefix === "mcp" && tool.length === 1 && services.includes(service)
+}
 
 const effortLevelOf = (effort: string | null): EffortLevel | null =>
   effort === ULTRACODE ? "xhigh" : isEffortLevel(effort) ? effort : null
@@ -175,6 +184,7 @@ interface Session extends MapState, ApprovalSession {
   fastMode: boolean
   readonly instructions: PinnedInstructions
   readonly coordinator: boolean
+  readonly services: ReadonlyArray<string>
   readonly autoCompactTokens: number | null
   readonly launch: Readonly<Record<string, string>>
   readonly settingsFile: string
@@ -840,11 +850,19 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
                         "Coordinator sessions cannot run shell commands or access repository files directly. Dispatch a worker thread with create_thread, or use read_project_note / write_project_note for project notes.",
                     })
                   }
+                  if (isServiceTool(session.services, toolName)) {
+                    return Promise.resolve({ behavior: "allow" as const, updatedInput: toolInput })
+                  }
                   return toolName === QUESTION_TOOL
                     ? questions.ask(session, toolInput, options)
                     : approvals.ask(session, toolName, toolInput, options)
                 },
-                mcpServers: { hinacode: hinacodeMcpServer(input.mcpServer) },
+                mcpServers: {
+                  ...Object.fromEntries(
+                    input.services.map(({ name, connection }) => [name, relayedMcpServer(name, connection)]),
+                  ),
+                  hinacode: relayedMcpServer("hinacode", input.mcpServer),
+                },
                 abortController: abort,
                 // FIXME: the SDK keeps a stderr tail only for a CLI it spawns itself
                 spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
@@ -875,6 +893,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           fastMode: input.fastMode,
           instructions,
           coordinator,
+          services: serviceNames(input),
           autoCompactTokens: input.autoCompactTokens,
           launch,
           settingsFile,
@@ -945,12 +964,13 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
         const launch = yield* launchEnv(input)
         const existing = sessions.get(input.threadId)
         if (existing !== undefined) {
-          // FIXME: the CLI reads its skills and auto-compact window once per process
+          // FIXME: the CLI reads its skills, MCP servers and auto-compact window once per process
           if (
             sameContext(existing, input) &&
             sameLaunch(existing.launch, launch) &&
             existing.coordinator === Boolean(input.coordinator) &&
-            existing.autoCompactTokens === input.autoCompactTokens
+            existing.autoCompactTokens === input.autoCompactTokens &&
+            (sameNames(existing.services, serviceNames(input)) || hasBackgroundWork(existing))
           )
             return claim(existing)
           if (hasBackgroundWork(existing)) return yield* backgroundWorkBlocksRestart(existing)
