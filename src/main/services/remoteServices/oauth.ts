@@ -19,7 +19,7 @@ import { checkResourceAllowed, resourceUrlFromServerUrl } from "@modelcontextpro
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js"
 import { Duration, Effect, Schema } from "effect"
 import type { RemoteServiceProblem } from "../../../shared/domain.ts"
-import { secureUrl } from "./guardedFetch.ts"
+import { checkReachable } from "./guardedFetch.ts"
 import { failWith, RemoteServiceError } from "./problem.ts"
 import { listenForRedirect, type Redirected } from "./redirectListener.ts"
 import { signedInPage } from "./signedInPage.ts"
@@ -40,6 +40,7 @@ export const Authorization = Schema.Struct({
   accessToken: Schema.NullOr(Schema.String),
   refreshToken: Schema.NullOr(Schema.String),
   expiresAt: Schema.NullOr(Schema.Number),
+  refused: Schema.Boolean,
 })
 export type Authorization = typeof Authorization.Type
 
@@ -94,7 +95,7 @@ const discover = async (service: URL, challenge: Response, fetch: FetchLike) => 
     return failWith("unsupported")
   }
   if (!sameIssuer(metadata.issuer, issuer)) return failWith("untrusted")
-  secureUrl(metadata.authorization_endpoint)
+  await checkReachable(service, metadata.authorization_endpoint)
   return {
     metadata,
     resource: resourceMetadata?.resource,
@@ -133,7 +134,9 @@ const withTokens = (authorization: Authorization, tokens: OAuthTokens): Authoriz
   ...authorization,
   accessToken: tokens.access_token,
   refreshToken: tokens.refresh_token ?? null,
-  expiresAt: tokens.expires_in === undefined ? null : Date.now() + tokens.expires_in * 1000,
+  // FIXME: the SDK reads "expires_in": null as 0
+  expiresAt: tokens.expires_in ? Date.now() + tokens.expires_in * 1000 : null,
+  refused: false,
 })
 
 export const signIn = ({
@@ -221,6 +224,7 @@ export const signIn = ({
         accessToken: null,
         refreshToken: null,
         expiresAt: null,
+        refused: false,
       },
       tokens,
     )
@@ -263,7 +267,7 @@ export const revoke = (authorization: Authorization, guardedFetch: FetchLike) =>
     const token = authorization.refreshToken ?? authorization.accessToken
     if (revocationEndpoint === null || token === null) return
     const usesBasic = selectClientAuthMethod(clientOf(authorization), [...authMethods]) === "client_secret_basic"
-    const basic = Buffer.from(`${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret ?? "")}`)
+    const basic = Buffer.from(`${clientId}:${clientSecret ?? ""}`, "latin1")
     const body = new URLSearchParams({ token })
     if (!usesBasic) body.set("client_id", clientId)
     if (!usesBasic && clientSecret !== null) body.set("client_secret", clientSecret)

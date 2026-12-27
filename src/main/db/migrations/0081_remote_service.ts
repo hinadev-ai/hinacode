@@ -10,6 +10,7 @@ export default Effect.gen(function* () {
     auth TEXT NOT NULL CHECK (auth IN ('oauth', 'none')),
     tools TEXT NOT NULL DEFAULT '[]',
     allowed TEXT NOT NULL DEFAULT '{}',
+    asks TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL
   )`
 })

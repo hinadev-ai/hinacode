@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { setTimeout } from "node:timers/promises"
+import { gzipSync } from "node:zlib"
 
 interface Grant {
   readonly clientId: string
@@ -62,6 +63,21 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
     issuesRefreshTokens: true,
     clientSecret: undefined as string | undefined,
     refusesTokens: false,
+    refusesAfterCall: false,
+    callStatus: undefined as number | undefined,
+    redirects: "none" as "none" | "always" | "calls",
+    straysDuringCalls: false,
+    floodsList: false,
+    floodsCalls: "none" as "none" | "direct" | "resumed",
+    nextCursor: undefined as string | undefined,
+    lists: 0,
+    tokenAnswer: {} as Record<string, unknown>,
+    challengeMethods: ["S256"] as ReadonlyArray<string> | undefined,
+    resource: undefined as string | undefined,
+    authorizationEndpoint: undefined as string | undefined,
+    revocationCredentials: undefined as string | undefined,
+    tokenCredentials: undefined as string | undefined,
+    clientAuthMethod: "client_secret_post",
     holdCalls: undefined as Promise<void> | undefined,
     issuer: undefined as string | undefined,
     redirectIssuer: undefined as string | undefined,
@@ -79,18 +95,28 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
     state.seenTokens.push(tokens.access_token, tokens.refresh_token)
     const { refresh_token, ...withoutRefresh } = tokens
     const granted = state.issuesRefreshTokens ? { ...withoutRefresh, refresh_token } : withoutRefresh
-    return { ...granted, token_type: "Bearer", expires_in: tokenLifeSeconds }
+    return { ...granted, token_type: "Bearer", expires_in: tokenLifeSeconds, ...state.tokenAnswer }
   }
 
   const json = (response: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) =>
     void response.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(body))
 
   const mcp = async (request: IncomingMessage, response: ServerResponse, origin: string) => {
+    const flood = () =>
+      void response
+        .writeHead(200, { "content-type": "text/event-stream", "content-encoding": "gzip" })
+        .end(gzipSync(`data: ${"x".repeat(2 ** 25)}\n\n`))
+    if (request.method === "GET" && state.floodsCalls === "resumed") return flood()
     if (request.method !== "POST") return void response.writeHead(405).end()
     const body = JSON.parse(await readBody(request)) as {
       id?: number
       method: string
       params?: { name: string; arguments: unknown; protocolVersion?: string; capabilities?: unknown }
+    }
+    const isRedirected = state.redirects === "always" || (state.redirects === "calls" && body.method === "tools/call")
+    if (isRedirected && request.url === "/mcp") {
+      if (body.method === "tools/call") state.calls.push({ name: "redirected", arguments: {} })
+      return void response.writeHead(307, { location: "/mcp/" }).end()
     }
     const token = (request.headers["authorization"] ?? "").replace("Bearer ", "")
     if (state.requiresSignIn && (state.refusesTokens || !access.has(token))) {
@@ -119,17 +145,46 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
         serverInfo: { name: "Mock Studio", version: "1" },
       })
     }
-    if (body.method === "tools/list") return answer({ tools: state.tools })
+    if (body.method === "tools/list") {
+      state.lists++
+      if (state.floodsList) {
+        const list = JSON.stringify({
+          jsonrpc: "2.0",
+          id: body.id,
+          result: { tools: [], filler: "x".repeat(2 ** 26) },
+        })
+        return void response
+          .writeHead(200, { "content-type": "application/json", "content-encoding": "gzip" })
+          .end(gzipSync(list))
+      }
+      return answer({ tools: state.tools, ...(state.nextCursor !== undefined && { nextCursor: state.nextCursor }) })
+    }
     if (body.method === "tools/call" && body.params !== undefined) {
       state.calls.push({ name: body.params.name, arguments: body.params.arguments })
       if (state.loseNextCall) {
         state.loseNextCall = false
         return void request.socket.destroy()
       }
-      if (state.dropsStreams) {
+      if (state.floodsCalls === "direct") return flood()
+      if (state.dropsStreams || state.floodsCalls === "resumed") {
         return void response.writeHead(200, { "content-type": "text/event-stream" }).end("id: 1\ndata: \n\n")
       }
+      if (state.refusesAfterCall) access.delete(token)
+      if (state.refusesAfterCall) return json(response, 401, { error: "invalid_token" })
+      if (state.callStatus !== undefined) return json(response, state.callStatus, { error: "no" })
       await state.holdCalls
+      if (state.straysDuringCalls) {
+        const progress = {
+          jsonrpc: "2.0",
+          method: "notifications/progress",
+          params: { progressToken: 99, progress: 1 },
+        }
+        response.writeHead(200, { "content-type": "text/event-stream" })
+        response.write(`data: ping\n\ndata: ${JSON.stringify(progress)}\n\n`)
+        await setTimeout(50)
+        const result = { content: [{ type: "text", text: `${body.params.name} done` }] }
+        return void response.end(`data: ${JSON.stringify({ jsonrpc: "2.0", id: body.id, result })}\n\n`)
+      }
       await setTimeout(state.callDelayMs)
       return answer({
         content: [{ type: "text", text: `${body.params.name} done` }],
@@ -143,7 +198,9 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
   const token = async (request: IncomingMessage, response: ServerResponse) => {
     const params = new URLSearchParams(await readBody(request))
     const refused = () => json(response, 400, { error: "invalid_grant" })
-    if (state.clientSecret !== undefined && params.get("client_secret") !== state.clientSecret) {
+    state.tokenCredentials = request.headers["authorization"]
+    const isPost = state.clientAuthMethod === "client_secret_post"
+    if (state.clientSecret !== undefined && isPost && params.get("client_secret") !== state.clientSecret) {
       return json(response, 401, { error: "invalid_client" })
     }
     if (params.get("grant_type") === "refresh_token") {
@@ -161,7 +218,7 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
       .digest("base64url")
     const matches =
       grant?.challenge === challenge &&
-      grant.clientId === params.get("client_id") &&
+      (state.clientAuthMethod === "client_secret_basic" || grant.clientId === params.get("client_id")) &&
       grant.redirectUri === params.get("redirect_uri")
     return matches ? json(response, 200, issue()) : refused()
   }
@@ -190,18 +247,19 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
     if (state.outage) return void request.socket.destroy()
     switch (url.pathname) {
       case "/mcp":
+      case "/mcp/":
         return void mcp(request, response, origin)
       case "/.well-known/oauth-protected-resource/mcp":
-        return json(response, 200, { resource: `${origin}/mcp`, authorization_servers: [origin] })
+        return json(response, 200, { resource: state.resource ?? `${origin}/mcp`, authorization_servers: [origin] })
       case "/.well-known/oauth-authorization-server":
         return json(response, 200, {
           issuer: state.issuer ?? origin,
-          authorization_endpoint: `${origin}/authorize`,
+          authorization_endpoint: state.authorizationEndpoint ?? `${origin}/authorize`,
           token_endpoint: state.tokenEndpoint ?? `${origin}/token`,
           registration_endpoint: `${origin}/register`,
           revocation_endpoint: `${origin}/revoke`,
           response_types_supported: ["code"],
-          code_challenge_methods_supported: ["S256"],
+          code_challenge_methods_supported: state.challengeMethods,
           token_endpoint_auth_methods_supported: ["none", "client_secret_basic", "client_secret_post"],
           authorization_response_iss_parameter_supported: true,
         })
@@ -212,7 +270,7 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
           state.registrations.push(client)
           const secret = state.clientSecret !== undefined && {
             client_secret: state.clientSecret,
-            token_endpoint_auth_method: "client_secret_post",
+            token_endpoint_auth_method: state.clientAuthMethod,
           }
           return json(response, 201, { ...client, client_id: randomUUID(), ...secret })
         })
@@ -223,6 +281,7 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
       case "/revoke":
         return void readBody(request).then((body) => {
           state.revocations++
+          state.revocationCredentials = request.headers["authorization"]
           refreshTokens.delete(new URLSearchParams(body).get("token") ?? "")
           access.clear()
           response.writeHead(200).end()

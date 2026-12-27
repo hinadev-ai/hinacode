@@ -1,10 +1,11 @@
 import { lookup } from "node:dns"
+import { lookup as resolve } from "node:dns/promises"
 import { BlockList, isIP, type LookupFunction } from "node:net"
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js"
 import { Agent, fetch } from "undici"
 import { failWith, RemoteServiceError } from "./problem.ts"
 
-const MAX_RESPONSE_BYTES = 64 * 1024 * 1024
+const MAX_BYTES = 16 * 1024 * 1024
 const CONNECT_TIMEOUT_MS = 10_000
 export const CALL_TIMEOUT_MS = 60 * 60 * 1000
 const BODILESS = new Set([204, 205, 304])
@@ -73,7 +74,25 @@ const asProblem = (error: unknown) => {
   return new RemoteServiceError({ problem: "unreachable" })
 }
 
-export const makeGuardedFetch = (service: URL): FetchLike => {
+export const checkReachable = async (service: URL, address: string) => {
+  const url = secureUrl(address)
+  const host = hostOf(url)
+  const addresses = await resolve(host, { all: true }).catch(() => failWith("unreachable"))
+  if (!addresses.every((found) => reachableFrom(service)(host, found.address))) failWith("blockedAddress")
+}
+
+export const makeGuardedFetch = (service: URL, maxBytes = MAX_BYTES): FetchLike => {
+  let received = 0
+  const limited = (body: ReadableStream<Uint8Array>) =>
+    body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform: (chunk, controller) => {
+          received += chunk.byteLength
+          if (received > maxBytes) controller.error(new RemoteServiceError({ problem: "tooLarge" }))
+          else controller.enqueue(chunk)
+        },
+      }),
+    )
   const reachable = reachableFrom(service)
   const guardedLookup: LookupFunction = (host, options, callback) =>
     lookup(host, { ...options, all: true }, (error, addresses) => {
@@ -87,7 +106,6 @@ export const makeGuardedFetch = (service: URL): FetchLike => {
   const dispatcher = new Agent({
     headersTimeout: CALL_TIMEOUT_MS,
     bodyTimeout: CALL_TIMEOUT_MS,
-    maxResponseSize: MAX_RESPONSE_BYTES,
     connect: { lookup: guardedLookup, timeout: CONNECT_TIMEOUT_MS },
   })
   return async (input, init) => {
@@ -100,7 +118,8 @@ export const makeGuardedFetch = (service: URL): FetchLike => {
       throw asProblem(error)
     })
     // FIXME: the MCP SDK reads OAuth errors only from the global Response class, which undici's is not
-    return new Response(BODILESS.has(response.status) ? null : (response.body as ReadableStream | null), {
+    const body = BODILESS.has(response.status) ? null : (response.body as ReadableStream<Uint8Array> | null)
+    return new Response(body && limited(body), {
       status: response.status,
       statusText: response.statusText,
       headers: [...response.headers],
