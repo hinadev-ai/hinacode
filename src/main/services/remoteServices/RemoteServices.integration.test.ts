@@ -348,6 +348,21 @@ it.live("Always allow answered while a sign-out waits for a refresh is not saved
   }).pipe(Effect.provide(testLayer())),
 )
 
+it.live("Always allow can be taken back from a service that started to require sign-in", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    mock.state.requiresSignIn = false
+    const { id } = yield* services.add({ url: mock.url, name: "Studio" })
+    const { digest } = Option.getOrThrow(yield* services.forAgent("studio")).tools[1]!
+    yield* services.alwaysAllow(id, "generate_video", digest)
+    mock.state.requiresSignIn = true
+    yield* Effect.flip(call(id))
+    expect(yield* only).toMatchObject({ status: "signedOut", tools: [{}, { alwaysAllowed: true }] })
+    yield* services.askAgain(id, "generate_video")
+    expect(yield* only).toMatchObject({ tools: [{}, { alwaysAllowed: false }] })
+  }).pipe(Effect.provide(testLayer())),
+)
+
 it.live("a call sent before a refusal does not hide it when it ends later", () =>
   Effect.gen(function* () {
     mock.state.issuesRefreshTokens = false
