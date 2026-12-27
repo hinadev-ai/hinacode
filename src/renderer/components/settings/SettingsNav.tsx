@@ -24,6 +24,7 @@ import {
   PlugIcon,
   ServerIcon,
   SettingsIcon,
+  ToolsIcon,
 } from "@hinacode/icons"
 
 interface SettingsPage {
@@ -149,6 +150,15 @@ const settingsPages: ReadonlyArray<SettingsPage> = [
     description: m.apps_description,
     icon: LinkIcon,
     keywords: [m.apps_url_label, m.apps_connect_title, m.apps_connected_title],
+  },
+  {
+    id: "services",
+    scope: "app",
+    desktopOnly: true,
+    label: m.services_title,
+    description: m.services_description,
+    icon: ToolsIcon,
+    keywords: [m.services_url_label, m.services_add_title],
   },
   {
     id: "experimental",

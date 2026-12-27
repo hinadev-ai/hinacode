@@ -1,6 +1,27 @@
+import { Schema } from "effect"
 import { toast } from "sonner"
+import { RemoteServiceProblem } from "../../shared/domain.ts"
 import { m } from "../paraglide/messages.js"
 import { RpcError } from "./rpc.ts"
+
+const problemMessages: Readonly<Record<RemoteServiceProblem, () => string>> = {
+  invalidUrl: m.services_problem_invalid_url,
+  insecureUrl: m.services_problem_insecure_url,
+  blockedAddress: m.services_problem_blocked_address,
+  notMcp: m.services_problem_not_mcp,
+  unreachable: m.services_problem_unreachable,
+  needsSignIn: m.services_problem_needs_sign_in,
+  rejected: m.services_problem_rejected,
+  denied: m.services_problem_denied,
+  timedOut: m.services_problem_timed_out,
+  untrusted: m.services_problem_untrusted,
+  unsupported: m.services_problem_unsupported,
+  signInFailed: m.services_problem_sign_in_failed,
+}
+
+export const serviceProblemMessage = (problem: RemoteServiceProblem) => problemMessages[problem]()
+
+const isServiceProblem = Schema.is(RemoteServiceProblem)
 
 const byTag: Readonly<Record<string, (detail: string) => string>> = {
   NotFoundError: () => m.error_not_found(),
@@ -44,6 +65,7 @@ const byTag: Readonly<Record<string, (detail: string) => string>> = {
   GitHubLoginUnreadableError: () => m.error_github_login_unreadable(),
   InstaboxRepositoryUnreadableError: () => m.error_instabox_repository_unreadable(),
   MachineStoppedError: (name) => m.error_machine_stopped({ name }),
+  RemoteServiceError: (problem) => (isServiceProblem(problem) ? serviceProblemMessage(problem) : problem),
   Defect: (detail) => m.error_unexpected({ detail }),
 }
 

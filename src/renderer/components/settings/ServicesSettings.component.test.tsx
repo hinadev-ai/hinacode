@@ -1,0 +1,134 @@
+import { RegistryProvider } from "@effect/atom-react"
+import { beforeEach, expect, test } from "vitest"
+import { page } from "vitest/browser"
+import { render } from "vitest-browser-react"
+import type { HinacodeBridge } from "../../../shared/contract.ts"
+import type { RemoteService } from "../../../shared/domain.ts"
+import "../../index.css"
+import { ServicesSettings } from "./ServicesSettings.tsx"
+
+const studio: RemoteService = {
+  id: "service-1",
+  name: "studio",
+  url: "https://mcp.studio.example/mcp",
+  auth: "oauth",
+  status: "ready",
+  problem: null,
+  tools: [
+    { name: "list_models", description: "List the models", readOnly: true, alwaysAllowed: false },
+    { name: "generate_video", description: "Generate a video", readOnly: false, alwaysAllowed: true },
+    { name: "delete_video", description: "Delete a video", readOnly: false, alwaysAllowed: false },
+  ],
+}
+
+let services: ReadonlyArray<RemoteService> = []
+let calls: Array<{ readonly method: string; readonly payload: unknown }> = []
+let refusal: string | null = null
+let listeners: Array<Parameters<HinacodeBridge["onEvent"]>[0]> = []
+
+const bridge: HinacodeBridge = {
+  rpc: async (method, payload) => {
+    if (method === "services.list") return { result: services }
+    calls.push({ method, payload })
+    if (refusal !== null) return { error: { tag: "RemoteServiceError", message: refusal } }
+    if (method === "services.add") {
+      services = [{ ...studio, status: "signedOut", tools: [] }]
+      for (const listener of listeners) listener({ type: "services.changed" })
+      return { result: services[0] }
+    }
+    return { result: undefined } as never
+  },
+  onEvent: (listener) => {
+    listeners.push(listener)
+    return () => {
+      listeners = listeners.filter((other) => other !== listener)
+    }
+  },
+  pathForFile: () => "",
+  liquidGlass: false,
+  runtime: { kind: "desktop" },
+}
+Object.defineProperty(window, "hinacode", { value: bridge })
+
+beforeEach(() => {
+  services = []
+  calls = []
+  refusal = null
+})
+
+const open = () =>
+  render(
+    <RegistryProvider>
+      <ServicesSettings />
+    </RegistryProvider>,
+  )
+
+test("adds a service by URL and offers to sign in", async () => {
+  await open()
+  await expect.element(page.getByText("No services yet. Add one by its URL.")).toBeVisible()
+  await page.getByLabelText("Service URL").fill(studio.url)
+  await page.getByRole("button", { name: "Add service" }).click()
+  await expect.element(page.getByText("Signed out")).toBeVisible()
+  await expect.element(page.getByLabelText("Service URL")).toHaveValue("")
+  await page.getByRole("button", { name: "Sign in" }).click()
+  await expect
+    .poll(() => calls)
+    .toEqual([
+      { method: "services.add", payload: { url: studio.url, name: "" } },
+      { method: "services.signIn", payload: { id: "service-1" } },
+    ])
+})
+
+test("keeps the URL and says what is wrong when a service cannot be added", async () => {
+  refusal = "insecureUrl"
+  await open()
+  await page.getByLabelText("Service URL").fill("http://mcp.studio.example/mcp")
+  await page.getByRole("button", { name: "Add service" }).click()
+  await expect.element(page.getByText("Use an https:// URL.", { exact: false })).toBeVisible()
+  await expect.element(page.getByLabelText("Service URL")).toHaveValue("http://mcp.studio.example/mcp")
+})
+
+test.each([
+  [{ status: "signingIn" }, "Finish signing in in your browser", "Cancel", "services.cancelSignIn"],
+  [{ status: "expired", problem: "needsSignIn" }, "Sign-in expired. Sign in again.", "Sign in", "services.signIn"],
+  [{ status: "ready", problem: "unreachable" }, "The service did not answer.", "Check again", "services.check"],
+  [{ status: "signedOut", problem: "rejected" }, "does not accept HinaCode", "Sign in", "services.signIn"],
+  [{ status: "ready" }, "Ready", "Sign out", "services.signOut"],
+  [{ status: "ready" }, "Ready", "Remove studio", "services.remove"],
+] as const)("shows %o and its next step", async (state, text, action, method) => {
+  services = [{ ...studio, ...state }]
+  await open()
+  await expect.element(page.getByText(text, { exact: false }).first()).toBeVisible()
+  await page.getByRole("button", { name: action, exact: true }).click()
+  await expect.poll(() => calls).toEqual([{ method, payload: { id: "service-1" } }])
+})
+
+test("lists the tools, what each one does before running, and takes back Always allow", async () => {
+  services = [studio]
+  await open()
+  await page.getByRole("button", { name: "Tools (3)" }).click()
+  await expect.element(page.getByText("Read-only, according to the service.", { exact: false })).toBeVisible()
+  await expect.element(page.getByText("Asks before each call")).toBeVisible()
+  await expect.element(page.getByText("Always allowed")).toBeVisible()
+  await page.getByRole("button", { name: "Ask again before generate_video runs" }).click()
+  await expect
+    .poll(() => calls)
+    .toEqual([{ method: "services.askAgain", payload: { id: "service-1", tool: "generate_video" } }])
+})
+
+test("long names, addresses and descriptions stay inside a narrow page", async () => {
+  await page.viewport(420, 900)
+  const long = "x".repeat(400)
+  services = [
+    {
+      ...studio,
+      name: "n".repeat(32),
+      url: `https://${long}.example/mcp`,
+      tools: [{ name: "t".repeat(128), description: long, readOnly: false, alwaysAllowed: true }],
+    },
+  ]
+  const { container } = await open()
+  await page.getByRole("button", { name: "Tools (1)" }).click()
+  await expect.element(page.getByText("Always allowed")).toBeVisible()
+  expect(container.scrollWidth).toBeLessThanOrEqual(container.clientWidth)
+})

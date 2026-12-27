@@ -357,6 +357,11 @@ export const appConnectionsAtom = Atom.make((get) => {
   return call("appConnections.status", undefined)
 })
 
+export const servicesAtom = Atom.make((get) => {
+  get.addFinalizer(onPushEvent((event) => event.type === "services.changed" && get.refreshSelf()))
+  return call("services.list", undefined)
+})
+
 export const relayMachinesAtom = Atom.make(call("relayAccount.machines", undefined))
 
 const relayMachinesAction = <A>(effect: Effect.Effect<A, RpcError>) =>

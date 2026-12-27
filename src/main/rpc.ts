@@ -83,6 +83,7 @@ import { PullRequestGuides } from "./services/PullRequestGuides.ts"
 import { PullRequests } from "./services/PullRequests.ts"
 import { RelayAccount } from "./services/RelayAccount.ts"
 import { MediaSources } from "./services/MediaSources.ts"
+import { RemoteServices } from "./services/remoteServices/RemoteServices.ts"
 import { Search } from "./services/Search.ts"
 import { Secrets } from "./services/Secrets.ts"
 import { Settings } from "./services/Settings.ts"
@@ -145,6 +146,7 @@ export type AppServices =
   | RemoteAccess
   | Relay
   | RelayAccount
+  | RemoteServices
   | Events
   | TinyVm
   | Devices
@@ -675,6 +677,21 @@ const handlers: Handlers = {
   "appConnections.start": () => AppConnections.use((connections) => connections.start),
   "appConnections.answer": (input) => AppConnections.use((connections) => connections.answer(input)),
   "appConnections.remove": ({ id }) => AppConnections.use((connections) => connections.remove(id)),
+  "services.list": () => RemoteServices.use((services) => services.list),
+  "services.add": (input) => RemoteServices.use((services) => services.add(input)),
+  "services.signIn": ({ id }, desktop) =>
+    RemoteServices.use((services) =>
+      services.signIn({
+        id,
+        openUrl: (url) => desktop?.openExternal(url) ?? Effect.void,
+        onSignedIn: desktop?.focus ?? Effect.void,
+      }),
+    ),
+  "services.cancelSignIn": ({ id }) => RemoteServices.use((services) => services.cancelSignIn(id)),
+  "services.signOut": ({ id }) => RemoteServices.use((services) => services.signOut(id)),
+  "services.remove": ({ id }) => RemoteServices.use((services) => services.remove(id)),
+  "services.check": ({ id }) => RemoteServices.use((services) => services.check(id)),
+  "services.askAgain": ({ id, tool }) => RemoteServices.use((services) => services.askAgain(id, tool)),
   "notifications.permission": (_, desktop) => desktop?.notificationPermission ?? Effect.succeed("unknown" as const),
   "notifications.askPermission": ({ title, body }, desktop) =>
     desktop?.askNotificationPermission(title, body) ?? Effect.succeed("noAnswer" as const),
