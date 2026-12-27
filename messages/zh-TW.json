@@ -354,7 +354,7 @@
   "approval_scope_domain": "「本次工作階段皆允許」會在工作階段結束前，自動允許 {tool} 存取這個網域的任何網址：",
   "approval_scope_tool": "「本次工作階段皆允許」會在工作階段結束前，自動允許所有 {tool} 呼叫，不論輸入為何。",
   "approval_service_host": "服務位址：{host}",
-  "approval_service_now_read_only": "{service} 先前將這個工具列為可能變更資料，現在宣稱它只會讀取。在你於設定中接受之前，HinaCode 會持續詢問。",
+  "approval_service_now_read_only": "{service} 變更了這個工具，並宣稱它只會讀取。在你於設定中接受之前，HinaCode 會持續詢問。",
   "approval_detail_cut": "已顯示 {total} 個字元中的 {shown} 個。",
   "approval_detail_more_below": "下方還有內容，請捲動查看全部。",
   "approval_detail_show_all": "顯示全部",

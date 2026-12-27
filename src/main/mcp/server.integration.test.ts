@@ -4865,6 +4865,9 @@ layer(testLayer)("remote services", (it) => {
           expect((yield* askedOn(caller)).serviceTool).toMatchObject({ tool })
           yield* answerAs((yield* askedOn(caller)).id, "deny")
           expect((yield* Fiber.join(changed)).isError).toBe(true)
+          const again = yield* Effect.forkChild(callService(caller, tool))
+          yield* answerAs((yield* askedOn(caller)).id, "deny")
+          expect((yield* Fiber.join(again)).isError).toBe(true)
         }
         expect(mock.state.calls).toHaveLength(3)
         yield* interruptTurn(caller)

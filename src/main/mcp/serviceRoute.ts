@@ -79,7 +79,6 @@ const callServiceTool = (
     const services = yield* RemoteServices
     const runner = yield* AgentRunner
     const signedOut = text(`${serviceName} is not signed in, so ${name} did not run.`, true)
-    const toolOf = (service: AgentService) => service.tools.find(({ definition }) => definition.name === name)
     let approved: { readonly definition: string; readonly always: boolean } | undefined
     let serviceId: string
     while (true) {
@@ -89,7 +88,7 @@ const callServiceTool = (
       const service = yield* services.forAgent(serviceName)
       if (Option.isNone(service)) return signedOut
       const { id, host } = service.value
-      const tool = toolOf(service.value)
+      const tool = service.value.tools.find(({ definition }) => definition.name === name)
       if (tool === undefined) return text(`${serviceName} has no tool named ${name}, so it did not run.`, true)
       serviceId = id
       const definition = `${id} ${tool.digest}`
@@ -98,9 +97,8 @@ const callServiceTool = (
         break
       }
       const { accessMode } = yield* Threads.use((threads) => threads.get(threadId))
-      const isKnown = isCurrent && toolOf(before.value)?.digest === tool.digest
       const runsUnasked = tool.alwaysAllowed || (tool.readOnly && accessMode !== "supervised")
-      if (approved === undefined && isKnown && runsUnasked) break
+      if (approved === undefined && isCurrent && runsUnasked) break
       const detail = showArguments(args)
       if (detail.length > MAX_DETAIL_CHARS) {
         return text(

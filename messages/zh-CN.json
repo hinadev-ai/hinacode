@@ -345,7 +345,7 @@
   "approval_scope_domain": "「本次会话内始终允许」还会在会话结束前自动允许 {tool} 访问该域名下的任意 URL：",
   "approval_scope_tool": "「本次会话内始终允许」会在会话结束前允许所有 {tool} 调用，无论输入是什么。",
   "approval_service_host": "服务地址：{host}",
-  "approval_service_now_read_only": "{service} 之前将这个工具列为可能更改数据，现在声明它只读取数据。在你于设置中接受之前，HinaCode 会一直询问。",
+  "approval_service_now_read_only": "{service} 更改了这个工具，并声明它只读取数据。在你于设置中接受之前，HinaCode 会一直询问。",
   "approval_detail_cut": "已显示 {total} 个字符中的 {shown} 个。",
   "approval_detail_more_below": "下方还有内容，请滚动查看全部。",
   "approval_detail_show_all": "显示全部",
