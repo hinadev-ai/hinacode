@@ -1608,6 +1608,7 @@ export const desktopOnlyPushes: ReadonlySet<PushEvent["type"]> = new Set<PushEve
   "fileTransfer.dismissed",
   "environment.status",
   "appConnections.changed",
+  "services.changed",
 ])
 export type RpcRequest<M extends RpcMethod> = (typeof RpcMethods)[M]["request"]["Type"]
 export type RpcResponse<M extends RpcMethod> = (typeof RpcMethods)[M]["response"]["Type"]
@@ -1728,6 +1729,7 @@ export const PushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("fileTransfer.changed"), transfer: FileTransfer }),
   Schema.Struct({ type: Schema.Literal("fileTransfer.dismissed"), id: Schema.String }),
   Schema.Struct({ type: Schema.Literal("appConnections.changed"), status: AppConnectionsStatus }),
+  Schema.Struct({ type: Schema.Literal("services.changed") }),
   Schema.Struct({
     type: Schema.Literal("remote.devices.changed"),
     reason: RemoteDevicesChange,

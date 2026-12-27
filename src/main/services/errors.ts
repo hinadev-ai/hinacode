@@ -26,6 +26,7 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("NotFound
     "message",
     "checkpoint",
     "secret",
+    "service",
   ]),
   id: Schema.String,
 }) {

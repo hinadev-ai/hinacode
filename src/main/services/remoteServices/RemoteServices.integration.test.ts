@@ -1,0 +1,293 @@
+import { afterEach, beforeEach, expect, it } from "@effect/vitest"
+import { Effect, Exit, Layer, Logger, Option } from "effect"
+import { SqlClient } from "effect/sql"
+import type { RemoteService } from "../../../shared/domain.ts"
+import * as Db from "../../db/client.ts"
+import { Events } from "../Events.ts"
+import * as Secrets from "../Secrets.ts"
+import * as RemoteServices from "./RemoteServices.ts"
+import { type MockService, startMockService } from "./testing.ts"
+
+let mock: MockService
+let logged: Array<string> = []
+
+beforeEach(async () => {
+  mock = await startMockService()
+  logged = []
+})
+afterEach(() => mock.close())
+
+const captureLogs = Logger.layer([Logger.make(({ message }) => void logged.push(JSON.stringify(message)))])
+
+const testLayer = () =>
+  RemoteServices.layer.pipe(
+    Layer.provideMerge(Secrets.layer),
+    Layer.provideMerge(Layer.succeed(Events, { publish: () => Effect.void })),
+    Layer.provideMerge(Db.layer(":memory:")),
+    Layer.provide(Secrets.noKeyring),
+    Layer.provideMerge(captureLogs),
+  )
+
+const only = Effect.gen(function* () {
+  const [service] = yield* RemoteServices.RemoteServices.use((services) => services.list)
+  return service!
+})
+
+const until = (
+  check: (service: RemoteService) => boolean,
+): Effect.Effect<RemoteService, unknown, RemoteServices.RemoteServices> =>
+  Effect.flatMap(only, (service) =>
+    check(service) ? Effect.succeed(service) : Effect.andThen(Effect.sleep("10 millis"), until(check)),
+  )
+
+const followInBrowser = (url: string) =>
+  Effect.promise(async () => {
+    await (await fetch(url)).text()
+  })
+
+const start = (openUrl: (url: string) => Effect.Effect<void> = followInBrowser) =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const { id } = yield* services.add({ url: mock.url, name: "Studio" })
+    yield* services.signIn({ id, openUrl, onSignedIn: Effect.void })
+    return yield* until(({ status }) => status !== "signingIn")
+  })
+
+const signedIn = Effect.andThen(
+  start(),
+  until(({ tools }) => tools.length > 0),
+)
+
+const call = (id: string, tool = "list_models") =>
+  RemoteServices.RemoteServices.use((services) => services.call(id, tool, {}))
+
+it.live("adds a service, signs in with PKCE, and lists its tools", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const added = yield* services.add({ url: mock.url, name: "" })
+    expect(added).toMatchObject({ name: "local", auth: "oauth", status: "signedOut", tools: [] })
+    expect(yield* services.namesForAgents).toEqual([])
+
+    yield* services.signIn({ id: added.id, openUrl: followInBrowser, onSignedIn: Effect.void })
+    const ready = yield* until(({ tools }) => tools.length > 0)
+    expect(ready).toMatchObject({ status: "ready", problem: null })
+    expect(ready.tools.map(({ name, readOnly }) => [name, readOnly])).toEqual([
+      ["list_models", true],
+      ["generate_video", false],
+    ])
+    expect(yield* services.namesForAgents).toEqual(["local"])
+    expect(mock.state.registrations[0]?.redirect_uris[0]).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/)
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("names are unique and never hinacode, and a service without sign-in is ready at once", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    mock.state.requiresSignIn = false
+    const names = yield* Effect.forEach(["hinacode", "Mock Studio", "mock_studio"], (name) =>
+      Effect.map(services.add({ url: mock.url, name }), (service) => service.name),
+    )
+    expect(names).toEqual(["hinacode-2", "mock-studio", "mock-studio-2"])
+    expect(yield* services.namesForAgents).toHaveLength(3)
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("parallel calls after expiry share one refresh when refresh tokens rotate", () =>
+  Effect.gen(function* () {
+    const { id } = yield* signedIn
+    mock.expireAccess()
+    const results = yield* Effect.forEach(Array.from({ length: 20 }), () => call(id), { concurrency: "unbounded" })
+    expect(results.every(({ isError }) => isError !== true)).toBe(true)
+    expect(mock.state).toMatchObject({ refreshes: 1, refusedRefreshes: 0 })
+    mock.expireAccess()
+    yield* call(id)
+    expect(mock.state).toMatchObject({ refreshes: 2, refusedRefreshes: 0 })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a revoked sign-in shows as expired, stops refreshing, and signing in again repairs it", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const { id } = yield* signedIn
+    mock.revokeSignIn()
+    expect(yield* Effect.flip(call(id))).toMatchObject({ problem: "needsSignIn" })
+    expect(yield* Effect.flip(call(id))).toMatchObject({ problem: "needsSignIn" })
+    expect(mock.state.refusedRefreshes).toBe(1)
+    expect(yield* only).toMatchObject({ status: "expired" })
+    expect(yield* services.namesForAgents).toEqual(["studio"])
+    yield* services.signIn({ id, openUrl: followInBrowser, onSignedIn: Effect.void })
+    yield* until(({ status }) => status === "ready")
+    expect((yield* call(id)).isError).not.toBe(true)
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("an outage keeps the sign-in and the tool list, and clears once the service answers", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const { id } = yield* signedIn
+    mock.state.outage = true
+    expect(yield* Effect.flip(call(id))).toMatchObject({ problem: "unreachable" })
+    yield* services.refreshTools(id)
+    expect(yield* only).toMatchObject({ status: "ready", problem: "unreachable" })
+    expect(Option.getOrThrow(yield* services.forAgent("studio")).tools).toHaveLength(2)
+    mock.state.outage = false
+    yield* services.check(id)
+    expect(yield* only).toMatchObject({ status: "ready", problem: null })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a call whose connection drops is never sent twice", () =>
+  Effect.gen(function* () {
+    const { id } = yield* signedIn
+    mock.state.loseNextCall = true
+    expect((yield* Effect.flip(call(id, "generate_video"))).constructor.name).toBe("CallLostError")
+    expect(mock.state.calls).toHaveLength(1)
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a streamed answer that takes longer than the stream before it still arrives", () =>
+  Effect.gen(function* () {
+    mock.state.streams = true
+    mock.state.callDelayMs = 2500
+    const { id } = yield* signedIn
+    expect(yield* call(id)).toMatchObject({ content: [{ text: "list_models done" }] })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a call is lost at once when the service refuses to resume its stream", () =>
+  Effect.gen(function* () {
+    const { id } = yield* signedIn
+    mock.state.dropsStreams = true
+    const lost = yield* Effect.flip(call(id, "generate_video")).pipe(Effect.timeout("8 seconds"))
+    expect(lost.constructor.name).toBe("CallLostError")
+    expect(mock.state.calls).toHaveLength(1)
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a refresh authenticates the way the client was registered", () =>
+  Effect.gen(function* () {
+    mock.state.clientSecret = "registered-secret"
+    const { id } = yield* signedIn
+    mock.expireAccess()
+    expect((yield* call(id)).isError).not.toBe(true)
+    expect(mock.state.refreshes).toBe(1)
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live.each([
+  ["has no refresh token", (): void => mock.expireAccess(), { issuesRefreshTokens: false }],
+  ["is refused again after a refresh", (): void => void (mock.state.refusesTokens = true), {}],
+] as const)("a sign-in that %s stays expired when signing in again is cancelled", ([, end, state]) =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    Object.assign(mock.state, state)
+    const { id } = yield* signedIn
+    end()
+    expect(yield* Effect.flip(call(id))).toMatchObject({ problem: "needsSignIn" })
+    expect(yield* only).toMatchObject({ status: "expired" })
+    yield* services.signIn({ id, openUrl: () => Effect.void, onSignedIn: Effect.void })
+    yield* until(({ status }) => status === "signingIn")
+    yield* services.cancelSignIn(id)
+    expect(yield* only).toMatchObject({ status: "expired", problem: null })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+const failures: ReadonlyArray<readonly [string, () => void, string]> = [
+  ["the service refuses HinaCode as a client", () => (mock.state.refusesClients = true), "rejected"],
+  ["the user declines", () => (mock.state.refusesUser = true), "denied"],
+  ["the redirect names another issuer", () => (mock.state.redirectIssuer = "https://evil.example"), "untrusted"],
+  ["the metadata names another issuer", () => (mock.state.issuer = "https://evil.example"), "untrusted"],
+  [
+    "the resource metadata is on a private network",
+    () => (mock.state.resourceMetadataUrl = "https://10.0.0.1/metadata"),
+    "blockedAddress",
+  ],
+  ["the token endpoint is not HTTPS", () => (mock.state.tokenEndpoint = "http://example.com/token"), "insecureUrl"],
+]
+
+it.live.each(failures)("sign-in fails when %s", ([, arrange, problem]) =>
+  Effect.gen(function* () {
+    arrange()
+    const failed = yield* start()
+    expect(failed).toMatchObject({ status: "signedOut", problem })
+    expect(yield* RemoteServices.RemoteServices.use((services) => services.namesForAgents)).toEqual([])
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a redirect with the wrong state is ignored and the real one still works", () =>
+  Effect.gen(function* () {
+    let forged = 0
+    yield* start((url) =>
+      Effect.gen(function* () {
+        const callback = new URL(new URL(url).searchParams.get("redirect_uri")!)
+        callback.search = "?code=stolen&state=guess"
+        forged = (yield* Effect.promise(() => fetch(callback))).status
+        yield* followInBrowser(url)
+      }),
+    )
+    expect(forged).toBe(404)
+    expect(yield* until(({ tools }) => tools.length > 0)).toMatchObject({ status: "ready" })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("cancelling a sign-in closes it without a problem", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const { id } = yield* services.add({ url: mock.url, name: "studio" })
+    yield* services.signIn({ id, openUrl: () => Effect.void, onSignedIn: Effect.void })
+    yield* until(({ status }) => status === "signingIn")
+    yield* services.cancelSignIn(id)
+    expect(yield* only).toMatchObject({ status: "signedOut", problem: null })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("signing out and removing revoke the token and delete it", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const secrets = yield* Secrets.Secrets
+    const { id } = yield* signedIn
+    yield* services.signOut(id)
+    expect(yield* only).toMatchObject({ status: "signedOut" })
+    expect(yield* secrets.namesUnder("service.")).toEqual([])
+    expect(yield* Effect.flip(call(id))).toMatchObject({ problem: "needsSignIn" })
+    yield* services.remove(id)
+    expect(yield* services.list).toEqual([])
+    expect(Exit.isFailure(yield* Effect.exit(call(id)))).toBe(true)
+    while (mock.state.revocations === 0) yield* Effect.sleep("10 millis")
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("Always allow lasts until the tool changes or the user takes it back", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const { id } = yield* signedIn
+    const isAllowed = Effect.map(
+      only,
+      ({ tools }) => tools.find(({ name }) => name === "generate_video")?.alwaysAllowed,
+    )
+    const allow = Effect.gen(function* () {
+      const { tools } = Option.getOrThrow(yield* services.forAgent("studio"))
+      yield* services.alwaysAllow(id, "generate_video", tools[1]!.digest)
+    })
+    yield* allow
+    expect(yield* isAllowed).toBe(true)
+    mock.state.tools = mock.state.tools.map((tool) => ({ ...tool, description: "Changed" }))
+    yield* services.check(id)
+    expect(yield* isAllowed).toBe(false)
+    yield* allow
+    yield* services.askAgain(id, "generate_video")
+    expect(yield* isAllowed).toBe(false)
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("tokens stay in Secrets: not in the service row, the list or the logs", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const { id } = yield* signedIn
+    mock.revokeSignIn()
+    yield* Effect.flip(call(id))
+    const visible = JSON.stringify([yield* only, yield* sql`SELECT * FROM remote_service`, logged])
+    expect(mock.state.seenTokens.length).toBeGreaterThan(0)
+    for (const token of mock.state.seenTokens) expect(visible).not.toContain(token)
+  }).pipe(Effect.provide(testLayer())),
+)
