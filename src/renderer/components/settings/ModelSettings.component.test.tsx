@@ -17,6 +17,8 @@ let releaseFirstSave: () => void = () => {}
 let codexAt: string | null = null
 let updates: ReadonlyArray<AgentUpdate> = []
 let claudeModels: ReadonlyArray<string> = []
+let installs: Array<{ readonly fail: (message: string) => void }> = []
+let holdInstall = false
 
 const binaries = () => ({
   claude: { installed: true, path: "/usr/bin/claude" },
@@ -35,6 +37,10 @@ const bridge: HinacodeBridge = {
     if (method === "settings.get") return { result: stored }
     if (method === "agents.binaries") return { result: binaries() }
     if (method === "agents.updates") return { result: updates }
+    if (method === "agents.update" && holdInstall)
+      return new Promise((resolve) =>
+        installs.push({ fail: (message) => resolve({ error: { tag: "AgentError", message } }) }),
+      )
     if (method === "agents.update") {
       updates = []
       claudeModels = ["Opus 5.6", "Opus 5.5"]
@@ -47,6 +53,10 @@ const bridge: HinacodeBridge = {
       if (patch.providerEnabled !== undefined) sent.push(patch.providerEnabled)
       if (patch.pullRequestGuide !== undefined) guideSent.push(patch.pullRequestGuide)
       if (patch.providerBinary?.codex !== undefined) codexAt = patch.providerBinary.codex
+      if (patch.providerBinary?.claude === "/opt/new/claude") {
+        updates = []
+        claudeModels = ["Opus 5.6", "Opus 5.5"]
+      }
       if (patch.providerEnabled !== undefined && sent.length === 1)
         await new Promise<void>((resolve) => (releaseFirstSave = resolve))
       stored = applySettingsPatch(stored, patch)
@@ -68,6 +78,8 @@ beforeEach(() => {
   codexAt = "/usr/bin/codex"
   updates = []
   claudeModels = []
+  installs = []
+  holdInstall = false
 })
 
 const renderSettings = async () => {
@@ -129,4 +141,38 @@ test("offers a dismissed CLI update next to the models it may add", async () => 
 
   await expect.element(models.getByText("Opus 5.6", { exact: true })).toBeVisible()
   await expect.element(models.getByText(/v2\.1\.358 is available/)).not.toBeInTheDocument()
+})
+
+test("follows the CLI path to the models and version of another binary", async () => {
+  claudeModels = ["Opus 5.5"]
+  updates = [{ provider: "claude", current: "2.1.353", latest: "2.1.358" }]
+  await renderSettings()
+  const claude = page.getByRole("region", { name: "Claude Code" })
+  await expect.element(claude.getByText(/v2\.1\.358 is available/)).toBeVisible()
+
+  await claude.getByRole("textbox", { name: "CLI path" }).fill("/opt/new/claude")
+  await claude.getByRole("button", { name: "Save" }).first().click()
+
+  await expect.element(claude.getByText("Opus 5.6", { exact: true })).toBeVisible()
+  await expect.element(claude.getByText(/v2\.1\.358 is available/)).not.toBeInTheDocument()
+})
+
+test("keeps a running install and its failure while another agent is open", async () => {
+  holdInstall = true
+  claudeModels = ["Opus 5.5"]
+  updates = [{ provider: "claude", current: "2.1.353", latest: "2.1.358" }]
+  await renderSettings()
+  const claude = page.getByRole("region", { name: "Claude Code" })
+  await claude.getByRole("button", { name: "Update" }).click()
+  await expect.poll(() => installs.length).toBe(1)
+
+  await page.getByRole("button", { name: "Codex Agent default" }).click()
+  await page.getByRole("button", { name: "Claude Code Agent default" }).click()
+  await expect.element(claude.getByRole("button", { name: "Updating…" })).toBeDisabled()
+
+  await page.getByRole("button", { name: "Codex Agent default" }).click()
+  installs[0]?.fail("No space left on device")
+  await page.getByRole("button", { name: "Claude Code Agent default" }).click()
+  await expect.element(claude.getByText(/No space left on device/)).toBeVisible()
+  await expect.element(claude.getByRole("button", { name: "Update" })).toBeEnabled()
 })
