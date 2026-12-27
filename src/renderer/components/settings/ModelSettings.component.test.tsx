@@ -1,5 +1,6 @@
 import { RegistryProvider } from "@effect/atom-react"
 import { RouterProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router"
+import { toast } from "sonner"
 import { beforeEach, expect, test } from "vitest"
 import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
@@ -266,6 +267,8 @@ test("a failed update still reports its error when the version check has no answ
   holdInstall = true
   updates = [{ provider: "claude", current: "2.1.353", latest: "2.1.358" }]
   await renderSettings()
+  toast.custom(() => <p>Notice for v2.1.357</p>, { id: "agent-update:claude", duration: Infinity })
+  await expect.element(page.getByText("Notice for v2.1.357")).toBeVisible()
   await page.getByRole("region", { name: "Claude Code" }).getByRole("button", { name: "Update" }).click()
   await expect.poll(() => installs.length).toBe(1)
 
