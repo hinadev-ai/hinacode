@@ -109,6 +109,7 @@ function startItem(project: Project, ctx: PaletteContext, picker: boolean): Pale
       title: project.name,
       label: m.palette_project(),
       subtitle: folderNames(project, ctx).join(" · "),
+      subtitleMatchesLast: true,
       icon: <ProjectMark project={project} className={iconClass} />,
     }
   return {
