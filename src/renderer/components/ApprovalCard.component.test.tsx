@@ -46,6 +46,7 @@ test("a service's tool shows its name, arguments and claim, and can always be al
   await expect.element(page.getByText("with any arguments", { exact: false })).toBeVisible()
   await expect.element(page.getByText("may change data or spend credits", { exact: false })).toBeVisible()
   await expect.element(page.getByRole("button", { name: "Allow for session" })).not.toBeInTheDocument()
+  await expect.element(page.getByRole("textbox")).not.toBeInTheDocument()
   await page.getByRole("button", { name: "Always allow" }).click()
   await expect.poll(() => answers).toEqual([{ requestId: "approval-1", decision: "allow_always" }])
 })
@@ -74,4 +75,18 @@ test("long arguments say how much is hidden and can be shown whole", async () =>
   await expect.element(page.getByText("the end", { exact: false })).not.toBeInTheDocument()
   await page.getByRole("button", { name: "Show all" }).click()
   await expect.element(page.getByText("the end", { exact: false })).toBeInTheDocument()
+})
+
+test("arguments below the visible part are announced until the user scrolls to the end", async () => {
+  const detail = `{\n  "prompt": "${"a cat ".repeat(300)}",\n  "count": 50\n}`
+  await render(<ApprovalCard request={{ ...request, detail }} providerLabel="Claude Code" />)
+  await expect.element(page.getByText("More below.", { exact: false })).toBeVisible()
+  const box = page.getByText('"count": 50', { exact: false }).element()
+  box.scrollTop = box.scrollHeight
+  await expect.element(page.getByText("More below.", { exact: false })).not.toBeInTheDocument()
+})
+
+test("arguments that fit have no such notice", async () => {
+  await render(<ApprovalCard request={request} providerLabel="Claude Code" />)
+  await expect.element(page.getByText("More below.", { exact: false })).not.toBeInTheDocument()
 })

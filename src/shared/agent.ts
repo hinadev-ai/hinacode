@@ -420,6 +420,9 @@ export const WAIT_CALL_TOOL = "wait_call"
 export const stillRunning = (tool: string, callId: string) =>
   `${tool} is still running. Call ${WAIT_CALL_TOOL} with callId "${callId}" to keep waiting for its result. Do not call ${tool} again, and do not end your turn before it answers, because the call stops when the turn ends.`
 
+export const stillWaiting = (tool: string, callId: string) =>
+  `${tool} is waiting for the user's approval and has not run. Call ${WAIT_CALL_TOOL} with callId "${callId}" to keep waiting for the answer. Do not call ${tool} again, and do not end your turn before it answers, because the question goes away when the turn ends.`
+
 export const isStillRunning = (result: string) => /^\w+ is still running\. Call wait_call with callId "/.test(result)
 
 export const RUN_SCRIPT_TOOL = "run_script"

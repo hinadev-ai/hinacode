@@ -17,9 +17,19 @@ import { ShieldIcon } from "@hinacode/icons"
 
 const count = (value: number) => value.toLocaleString(getLocale())
 
+const isMoreBelow = (box: HTMLElement) => box.scrollHeight - box.scrollTop - box.clientHeight > 4
+
 export function ApprovalCard({ request, providerLabel }: { request: ApprovalRequest; providerLabel: string }) {
   const [note, setNote] = useState("")
   const [showsAll, setShowsAll] = useState(false)
+  const [hasMoreBelow, setHasMoreBelow] = useState(false)
+  const measure = (box: HTMLElement) => startTransition(() => setHasMoreBelow(isMoreBelow(box)))
+  const watchSize = (box: HTMLElement | null) => {
+    if (box === null) return
+    const observer = new ResizeObserver(() => measure(box))
+    observer.observe(box)
+    return () => observer.disconnect()
+  }
   const isCut = !showsAll && request.detail.length > APPROVAL_SHOWN_CHARS
   const [error, respond, isPending] = useActionState(async (_: string | null, decision: UserApprovalDecision) => {
     const trimmed = note.trim()
@@ -57,9 +67,15 @@ export function ApprovalCard({ request, providerLabel }: { request: ApprovalRequ
           {m.approval_service_host({ host: request.serviceTool.host })}
         </p>
       )}
-      <pre className="max-h-40 scrollbar-gutter-stable overflow-auto rounded-sm border border-border bg-muted/50 p-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap">
+      <pre
+        key={String(isCut)}
+        ref={watchSize}
+        onScroll={(event) => measure(event.currentTarget)}
+        className="max-h-40 scrollbar-gutter-stable overflow-auto rounded-sm border border-border bg-muted/50 p-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap"
+      >
         {isCut ? request.detail.slice(0, APPROVAL_SHOWN_CHARS) : request.detail}
       </pre>
+      {hasMoreBelow && <p className="text-xs font-medium text-attention">{m.approval_detail_more_below()}</p>}
       {isCut && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-attention">
           <span className="tabular-nums">
@@ -72,15 +88,17 @@ export function ApprovalCard({ request, providerLabel }: { request: ApprovalRequ
       )}
       {request.serviceTool && <ServiceToolNote call={request.serviceTool} />}
       {request.sessionScope && <SessionScopeNote scope={request.sessionScope} />}
-      <Input
-        aria-label={m.approval_note_label()}
-        placeholder={request.serviceTool ? m.approval_service_note_placeholder() : m.approval_note_placeholder()}
-        value={note}
-        onChange={(event) => setNote(event.target.value)}
-        onKeyDown={onNoteKeyDown}
-        disabled={isPending}
-        autoComplete="off"
-      />
+      {request.serviceTool === undefined && (
+        <Input
+          aria-label={m.approval_note_label()}
+          placeholder={m.approval_note_placeholder()}
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          onKeyDown={onNoteKeyDown}
+          disabled={isPending}
+          autoComplete="off"
+        />
+      )}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={isPending} onClick={choose("allow")}>
           {m.approval_allow()}

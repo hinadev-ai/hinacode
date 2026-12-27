@@ -11,8 +11,9 @@ import {
 import { Effect, Layer, Option, Schema } from "effect"
 import { McpSchema } from "effect/ai"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
-import type { RemoteServiceProblem } from "../../shared/domain.ts"
+import { showHidden } from "../../shared/hiddenCharacters.ts"
 import { AgentRunner } from "../services/AgentRunner.ts"
+import { RemoteServiceError } from "../services/remoteServices/problem.ts"
 import { type AgentService, RemoteServices, type ServiceToolAccess } from "../services/remoteServices/RemoteServices.ts"
 import { CallLostError, ServiceAnswerError } from "../services/remoteServices/upstream.ts"
 import { Threads } from "../services/Threads.ts"
@@ -24,29 +25,34 @@ import { text } from "./tools/tool.ts"
 const SESSION_HEADER = "mcp-session-id"
 const MAX_DETAIL_CHARS = 200_000
 
-const HIDDEN = /(?!\n)[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\p{Bidi_Control}\p{Zl}\p{Zp}\u2800]/gu
+const MAX_LIST_AGE_MS = 60_000
+const SHORT_ARGUMENT_CHARS = 80
 
-const showArguments = (args: Record<string, unknown>) =>
-  JSON.stringify(args, null, 2).replace(HIDDEN, (character) => {
-    const code = character.codePointAt(0)!.toString(16)
-    return code.length > 4 ? `\\u{${code}}` : `\\u${code.padStart(4, "0")}`
-  })
+const isLong = (value: unknown) =>
+  (typeof value === "object" && value !== null) || JSON.stringify(value).length > SHORT_ARGUMENT_CHARS
 
-const unavailable = (service: string, problem: RemoteServiceProblem) =>
-  problem === "needsSignIn"
-    ? `${service} signed the user out, so the tool did not run. Ask the user to sign in again in HinaCode under Settings > Services.`
-    : `${service} did not answer, so the tool did not run. It may be down. Continue without it, or try again later.`
+const showArguments = (args: Record<string, unknown>) => {
+  const shortFirst = Object.entries(args).toSorted(([, a], [, b]) => Number(isLong(a)) - Number(isLong(b)))
+  return showHidden(JSON.stringify(Object.fromEntries(shortFirst), null, 2))
+}
 
-const failureText = (service: string, error: Error | { readonly _tag: string; readonly message: string }) => {
+const unavailable = (service: string, name: string, { problem, status }: RemoteServiceError) => {
+  if (problem === "needsSignIn") {
+    return `${service} signed the user out, so ${name} did not run. Ask the user to sign in again in HinaCode under Settings > Services.`
+  }
+  return status === undefined
+    ? `${service} did not answer, so ${name} did not run. It may be down. Continue without it, or try again later.`
+    : `${service} refused the connection with HTTP ${status}, so ${name} did not run.`
+}
+
+const failureText = (service: string, name: string, error: { readonly message: string }) => {
   if (error instanceof ServiceAnswerError) return `${service} answered with an error: ${error.message}`
   if (error instanceof CallLostError) {
     const reason = error.message === "" ? "" : ` (${error.message})`
     return `The call failed after it was sent to ${service}${reason}, so the tool may or may not have run. Check with the user before you call it again.`
   }
-  if ("_tag" in error && error._tag === "RemoteServiceError") {
-    return unavailable(service, error.message as RemoteServiceProblem)
-  }
-  return error.message
+  if (error instanceof RemoteServiceError) return unavailable(service, name, error)
+  return `${error.message} ${name} did not run.`
 }
 
 const listed = ({ definition }: ServiceToolAccess) => ({
@@ -57,23 +63,44 @@ const listed = ({ definition }: ServiceToolAccess) => ({
 const decodeResult = Schema.decodeUnknownEffect(McpSchema.CallToolResult)
 const encodeResult = Schema.encodeSync(McpSchema.CallToolResult)
 
+interface CallProgress {
+  isAsking: boolean
+  wasSent: boolean
+}
+
 const callServiceTool = (
   threadId: string,
   serviceName: string,
   name: string,
   args: Record<string, unknown>,
-  onSend: () => void,
+  progress: CallProgress,
 ) =>
   Effect.gen(function* () {
     const services = yield* RemoteServices
     const runner = yield* AgentRunner
-    const service = yield* services.forAgent(serviceName)
-    if (Option.isNone(service)) return text(`${serviceName} is not signed in, so the tool did not run.`, true)
-    const tool = service.value.tools.find(({ definition }) => definition.name === name)
-    if (tool === undefined) return text(`${serviceName} has no tool named ${name}.`, true)
-    const { accessMode } = yield* Threads.use((threads) => threads.get(threadId))
-    const runsUnasked = tool.alwaysAllowed || (tool.readOnly && accessMode !== "supervised")
-    if (!runsUnasked) {
+    const signedOut = text(`${serviceName} is not signed in, so ${name} did not run.`, true)
+    const toolOf = (service: AgentService) => service.tools.find(({ definition }) => definition.name === name)
+    let approved: { readonly definition: string; readonly always: boolean } | undefined
+    let serviceId: string
+    while (true) {
+      const before = yield* services.forAgent(serviceName)
+      if (Option.isNone(before)) return signedOut
+      const isCurrent = yield* services.refreshTools(before.value.id, MAX_LIST_AGE_MS)
+      const service = yield* services.forAgent(serviceName)
+      if (Option.isNone(service)) return signedOut
+      const { id, host } = service.value
+      const tool = toolOf(service.value)
+      if (tool === undefined) return text(`${serviceName} has no tool named ${name}, so it did not run.`, true)
+      serviceId = id
+      const definition = `${id} ${tool.digest}`
+      if (approved?.definition === definition) {
+        if (approved.always) yield* services.alwaysAllow(id, name, tool.digest)
+        break
+      }
+      const { accessMode } = yield* Threads.use((threads) => threads.get(threadId))
+      const isKnown = isCurrent && toolOf(before.value)?.digest === tool.digest
+      const runsUnasked = tool.alwaysAllowed || (tool.readOnly && accessMode !== "supervised")
+      if (approved === undefined && isKnown && runsUnasked) break
       const detail = showArguments(args)
       if (detail.length > MAX_DETAIL_CHARS) {
         return text(
@@ -81,33 +108,34 @@ const callServiceTool = (
           true,
         )
       }
-      const { host } = service.value
       const { readOnly, nowReadOnly } = tool
+      progress.isAsking = true
       const answer = yield* runner.askUser(threadId, {
         title: `Run ${name} on ${serviceName} (${host})`,
         detail,
         serviceTool: { service: serviceName, host, tool: name, readOnly, nowReadOnly },
       })
+      progress.isAsking = false
       if (!answer.allowed) {
         const said = answer.note === undefined ? "." : ` and said: ${answer.note}`
         return text(`The user declined ${name}${said} It did not run. Do not try again unless they ask.`, true)
       }
-      if (answer.always) yield* services.alwaysAllow(service.value.id, name, tool.digest)
+      approved = { definition, always: answer.always }
     }
-    onSend()
-    const result = yield* services.call(service.value.id, name, args)
+    progress.wasSent = true
+    const result = yield* services.call(serviceId, name, args)
     return yield* decodeResult(result).pipe(
       Effect.catch(() =>
         Effect.succeed(text(`${name} ran, but ${serviceName} answered in a form HinaCode cannot read.`, true)),
       ),
     )
-  }).pipe(Effect.catch((error) => Effect.succeed(text(failureText(serviceName, error), true))))
+  }).pipe(Effect.catch((error) => Effect.succeed(text(failureText(serviceName, name, error), true))))
 
 const untilTurnEnds = (
   threadId: string,
   name: string,
   call: Effect.Effect<McpSchema.CallToolResult>,
-  wasSent: () => boolean,
+  progress: CallProgress,
 ) =>
   AgentRunner.use((runner) =>
     Effect.flatMap(runner.isBusy(threadId), (busy) =>
@@ -116,7 +144,7 @@ const untilTurnEnds = (
             call,
             Effect.map(runner.turnEnded(threadId), () =>
               text(
-                wasSent()
+                progress.wasSent
                   ? `The turn ended while ${name} was running, so it may or may not have finished. Check with the user before you call it again.`
                   : `The turn ended before ${name} ran.`,
                 true,
@@ -161,12 +189,17 @@ const handler = (pending: PendingCalls.PendingCalls["Service"], calls: Map<strin
 
     const session = request.headers[SESSION_HEADER] ?? randomUUID()
     const keyOf = (requestId: string | number) => JSON.stringify([threadId.value, name, session, requestId])
-    const cancelled = CancelledNotificationSchema.safeParse(body.value)
-    if (cancelled.success) {
-      const { requestId } = cancelled.data.params
-      if (requestId !== undefined) calls.get(keyOf(requestId))?.abort()
-      return HttpServerResponse.empty({ status: 202 })
-    }
+    const messages: ReadonlyArray<unknown> = Array.isArray(body.value) ? body.value : [body.value]
+    const cancelled = new Set(
+      messages.flatMap((message) => CancelledNotificationSchema.safeParse(message).data?.params.requestId ?? []),
+    )
+    for (const requestId of cancelled) calls.get(keyOf(requestId))?.abort()
+    const remaining = messages.filter(
+      (message) =>
+        !CancelledNotificationSchema.safeParse(message).success &&
+        !cancelled.has(Reflect.get(Object(message), "id") as string | number),
+    )
+    if (remaining.length === 0) return HttpServerResponse.empty({ status: 202 })
 
     const context = yield* Effect.context<
       AgentRunner | RemoteServices | Threads | HttpServerRequest.HttpServerRequest
@@ -175,22 +208,25 @@ const handler = (pending: PendingCalls.PendingCalls["Service"], calls: Map<strin
     const response = yield* Effect.promise((signal) =>
       answerWith(
         service.value,
-        body.value,
+        Array.isArray(body.value) ? remaining : remaining[0],
         new Request(new URL(request.url, "http://127.0.0.1"), { method: "POST", headers: request.headers }),
         (requestId, tool, args) => {
           const key = keyOf(requestId)
+          if (calls.has(key)) {
+            const refusal = text(`Another call with this request id is open, so ${tool} did not run.`, true)
+            return Promise.resolve(encodeResult(refusal) as CallToolResult)
+          }
           const cancel = new AbortController()
           calls.set(key, cancel)
-          let sent = false
-          const call = callServiceTool(threadId.value, name, tool, args, () => (sent = true)).pipe(
-            Effect.provide(context),
-          )
+          const progress: CallProgress = { isAsking: false, wasSent: false }
+          const call = callServiceTool(threadId.value, name, tool, args, progress).pipe(Effect.provide(context))
           return run(
             Effect.flatMap(
               pending.run(
                 threadId.value,
                 tool,
-                untilTurnEnds(threadId.value, tool, call, () => sent).pipe(Effect.provide(context)),
+                untilTurnEnds(threadId.value, tool, call, progress).pipe(Effect.provide(context)),
+                () => progress.isAsking,
               ),
               (result) => Effect.sync(() => encodeResult(result) as CallToolResult),
             ),

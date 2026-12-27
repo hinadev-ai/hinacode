@@ -92,7 +92,8 @@ const alertFor = (threadId: string, event: AgentEvent): RaisedAlert | undefined 
     }
     case "approval_requested": {
       const body = m.notification_approval()
-      const detail = firstLine(event.request.detail) || event.request.title
+      const { serviceTool, title } = event.request
+      const detail = (serviceTool === undefined && firstLine(event.request.detail)) || title
       return {
         alert: "needsInput",
         body,

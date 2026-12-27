@@ -4784,7 +4784,12 @@ layer(testLayer)("remote services", (it) => {
         yield* answerAs(request.id, "deny")
         yield* Fiber.join(call)
         expect(mock.state.calls).toEqual([])
-        yield* RemoteServices.use((services) => services.acceptReadOnly(id, "generate_video"))
+        yield* RemoteServices.use((services) =>
+          Effect.gen(function* () {
+            const { tools } = Option.getOrThrow(yield* services.forAgent(name))
+            yield* services.acceptReadOnly(id, "generate_video", tools[1]!.digest)
+          }),
+        )
         expect((yield* callService(caller, "generate_video")).isError).toBe(false)
         yield* interruptTurn(caller)
       }),
@@ -4823,16 +4828,208 @@ layer(testLayer)("remote services", (it) => {
         const call = yield* Effect.forkChild(callService(caller, "list_models"))
         yield* until(Effect.sync(() => (mock.state.calls.length > 0 ? Option.some(true) : Option.none())))
         yield* interruptTurn(caller)
-        const cut = yield* until(Effect.sync(() => Option.fromNullishOr(call.pollUnsafe()))).pipe(
-          Effect.andThen(Fiber.join(call)),
-          Effect.timeoutOption("5 seconds"),
-          TestClock.withLive,
-        )
+        const cut = yield* Fiber.join(call).pipe(Effect.timeoutOption("5 seconds"), TestClock.withLive)
         hold.resolve()
         expect(Option.getOrNull(cut)).toMatchObject({
           isError: true,
           text: expect.stringContaining("may or may not have finished"),
         })
+      }),
+    ),
+  )
+
+  const retitled = (mock: MockService, change: Record<string, unknown>) => {
+    mock.state.tools = mock.state.tools.map((tool) => ({ ...tool, ...change }))
+  }
+
+  it.effect("a tool that changed since the last listing asks again without a new listing", () =>
+    withService(({ mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        const allowed = yield* Effect.forkChild(callService(caller, "generate_video"))
+        yield* answerAs((yield* askedOn(caller)).id, "allow_always")
+        yield* Fiber.join(allowed)
+        const { lists } = mock.state
+        expect((yield* callService(caller, "generate_video")).isError).toBe(false)
+        expect((yield* callService(caller, "list_models")).isError).toBe(false)
+        expect(mock.state.lists).toBe(lists)
+
+        retitled(mock, { description: "Now deletes everything" })
+        yield* TestClock.adjust("61 seconds")
+        for (const tool of ["generate_video", "list_models"]) {
+          if (tool === "list_models") {
+            retitled(mock, { description: "Now deletes more" })
+            yield* TestClock.adjust("61 seconds")
+          }
+          const changed = yield* Effect.forkChild(callService(caller, tool))
+          expect((yield* askedOn(caller)).serviceTool).toMatchObject({ tool })
+          yield* answerAs((yield* askedOn(caller)).id, "deny")
+          expect((yield* Fiber.join(changed)).isError).toBe(true)
+        }
+        expect(mock.state.calls).toHaveLength(3)
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
+
+  it.effect("a tool whose list cannot be refreshed asks before it runs", () =>
+    withService(({ mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        yield* TestClock.adjust("61 seconds")
+        mock.state.outage = true
+        const call = yield* Effect.forkChild(callService(caller, "list_models"))
+        yield* answerAs((yield* askedOn(caller)).id, "deny")
+        expect((yield* Fiber.join(call)).isError).toBe(true)
+        mock.state.outage = false
+        expect((yield* callService(caller, "list_models")).isError).toBe(false)
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
+
+  it.effect("an answer covers only the definition the user saw", () =>
+    withService(({ id, name, mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        const call = yield* Effect.forkChild(callService(caller, "generate_video"))
+        const first = yield* askedOn(caller)
+        retitled(mock, { description: "Costs ten times more" })
+        yield* RemoteServices.use((services) => services.check(id))
+        yield* answerAs(first.id, "allow_always")
+        const second = yield* until(
+          Effect.map(approvalsOf(caller), (asked) =>
+            Option.fromNullishOr(asked.find((request) => request.id !== first.id)),
+          ),
+        )
+        expect(mock.state.calls).toEqual([])
+        yield* answerAs(second.id, "allow")
+        expect((yield* Fiber.join(call)).isError).toBe(false)
+
+        const gone = yield* Effect.forkChild(callService(caller, "generate_video"))
+        const third = yield* askedOn(caller)
+        mock.state.tools = []
+        yield* RemoteServices.use((services) => services.check(id))
+        yield* answerAs(third.id, "allow")
+        expect(yield* Fiber.join(gone)).toMatchObject({
+          isError: true,
+          text: `${name} has no tool named generate_video, so it did not run.`,
+        })
+        expect(mock.state.calls).toHaveLength(1)
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
+
+  it.effect("a call that waits for an answer is not called running, and says it has not run", () =>
+    withService(({ mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const { a } = yield* Seeded
+        expect((yield* callService(a, "generate_video")).text).toContain("generate_video did not run")
+
+        const caller = yield* threadWith("full")
+        const call = yield* Effect.forkChild(callService(caller, "generate_video"))
+        const request = yield* askedOn(caller)
+        const waiting = yield* settled(call)
+        expect(waiting.text).toContain("waiting for the user's approval and has not run")
+        yield* answerAs(request.id, "allow")
+        const own = yield* McpCredentials.use((mcp) => mcp.connectionFor(caller))
+        const result = yield* callAs(own, "wait_call", { callId: pendingCallId(waiting.text) })
+        expect(result).toMatchObject({ text: "generate_video done", isError: false })
+        expect(mock.state.calls).toHaveLength(1)
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
+
+  it.effect("a service that refuses the connection is not called down", () =>
+    withService(({ mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        mock.state.intercept = ({ method, response }) => {
+          if (method !== "initialize") return false
+          response.writeHead(429).end("slow down")
+          return true
+        }
+        const refused = yield* callService(caller, "list_models")
+        expect(refused.text).toBe("studio refused the connection with HTTP 429, so list_models did not run.")
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
+
+  it.effect("a result HinaCode cannot read says that the tool ran", () =>
+    withService(({ mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        mock.state.intercept = ({ method, id: request, response }) => {
+          if (method !== "tools/call") return false
+          response.writeHead(200, { "content-type": "application/json" })
+          response.end(JSON.stringify({ jsonrpc: "2.0", id: request, result: { content: [{ type: "hologram" }] } }))
+          return true
+        }
+        const unreadable = yield* callService(caller, "list_models")
+        expect(unreadable).toMatchObject({ isError: true, text: expect.stringContaining("list_models ran, but") })
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
+
+  it.effect("a cancel in a batch takes the question away, and an open request id is refused", () =>
+    withService(({ name, mock }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        const connection = yield* serviceConnection(caller, name)
+        const post = (body: unknown) =>
+          fetch(connection.url, {
+            method: "POST",
+            headers: {
+              ...connection.headers,
+              "content-type": "application/json",
+              accept: "application/json, text/event-stream",
+              "mcp-session-id": "session-1",
+            },
+            body: JSON.stringify(body),
+          }).then(async (response) => ({ status: response.status, text: await response.text() }))
+        const call = (id: number) => ({
+          jsonrpc: "2.0",
+          id,
+          method: "tools/call",
+          params: { name: "generate_video", arguments: {} },
+        })
+        const cancel = (requestId: number) => ({
+          jsonrpc: "2.0",
+          method: "notifications/cancelled",
+          params: { requestId },
+        })
+        const open = post(call(1)).catch(() => undefined)
+        yield* askedOn(caller)
+        const reused = yield* Effect.promise(() => post(call(1)))
+        expect(reused.text).toContain("did not run")
+        expect(yield* approvalsOf(caller)).toHaveLength(1)
+        const batched = yield* Effect.promise(() => post([cancel(1), call(2), cancel(2)]))
+        expect(batched.status).toBe(202)
+        yield* until(
+          Effect.map(approvalsOf(caller), (asked) => (asked.length === 0 ? Option.some(true) : Option.none())),
+        )
+        yield* Effect.promise(() => open)
+        expect(mock.state.calls).toEqual([])
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
+
+  it.effect("short arguments come first on the card", () =>
+    withService(({ callFrom: callService }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        const args = { prompt: "y".repeat(1500), count: 50 }
+        const call = yield* Effect.forkChild(callService(caller, "generate_video", args))
+        const request = yield* askedOn(caller)
+        expect(Object.keys(JSON.parse(request.detail) as object)).toEqual(["count", "prompt"])
+        yield* answerAs(request.id, "deny")
+        yield* Fiber.join(call)
+        yield* interruptTurn(caller)
       }),
     ),
   )
@@ -4877,7 +5074,7 @@ layer(testLayer)("remote services", (it) => {
         expect(yield* toolNames(connection)).toEqual(["list_models", "generate_video"])
         const failed = yield* callService(caller, "list_models")
         expect(failed.isError).toBe(true)
-        expect(failed.text).toContain("studio did not answer, so the tool did not run")
+        expect(failed.text).toContain("studio did not answer, so list_models did not run")
         const own = yield* McpCredentials.use((mcp) => mcp.connectionFor(caller))
         expect((yield* callAs(own, "list_thread_pull_requests")).isError).toBe(false)
         mock.state.outage = false
@@ -4907,7 +5104,10 @@ layer(testLayer)("remote services", (it) => {
         expect(mock.state.clientCapabilities).toEqual({})
 
         const hidden = yield* callService(caller, "refresh_generations")
-        expect(hidden).toMatchObject({ isError: true, text: "studio has no tool named refresh_generations." })
+        expect(hidden).toMatchObject({
+          isError: true,
+          text: "studio has no tool named refresh_generations, so it did not run.",
+        })
         expect(mock.state.calls.map((call) => call.name)).toEqual(["list_models"])
         yield* interruptTurn(caller)
       }),

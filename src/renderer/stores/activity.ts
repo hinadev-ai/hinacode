@@ -39,8 +39,10 @@ const nextLine = (current: ThreadLine | undefined, event: AgentEvent): ThreadLin
   switch (event.type) {
     case "tool_call_started":
       return current?.kind === "ask" ? undefined : { text: toolLine(event), code: true, kind: "activity" }
-    case "approval_requested":
-      return { text: firstLine(event.request.detail) || event.request.title, code: true, kind: "ask" }
+    case "approval_requested": {
+      const { serviceTool, title, detail } = event.request
+      return { text: (serviceTool === undefined && firstLine(detail)) || title, code: true, kind: "ask" }
+    }
     case "approval_resolved":
       return current?.kind === "ask" ? { ...current, kind: "activity" } : undefined
     case "question_requested": {
