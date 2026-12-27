@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import { rewriteMarkdownExtras } from "./markdown-extras"
+import { replaceInteractiveBlocks, rewriteMarkdownExtras } from "./markdown-extras"
 
 it("leaves Markdown without keys or footnotes as is", () => {
   const markdown = "A <div> stays text, and so does <Suspense>.\n\n```ts\nconst a = 1\n```"
@@ -137,4 +137,15 @@ it("lifts a fenced code block out of a list item so it gets the scrolling code v
 it("leaves indented fences outside a list and inside another code block as written", () => {
   const markdown = ["    ```", "    indented code", "", "````md", "- item", "  ```", "  code", "  ```", "````"].join("\n")
   expect(rewriteMarkdownExtras(markdown)).toBe(markdown)
+})
+
+it("shows a note in place of an interactive block, even while it streams", () => {
+  const block = "```ui\nconst [n, setN] = useState(1)\n<text>{n}</text>"
+  expect(replaceInteractiveBlocks(`Before\n\n${block}\n\`\`\`\n\nAfter`, "Open it.")).toBe("Before\n\n> Open it.\n\nAfter")
+  expect(replaceInteractiveBlocks(`Before\n\n${block}`, "Open it.")).toBe("Before\n\n> Open it.")
+})
+
+it("keeps other code, including a ui fence quoted inside it", () => {
+  const markdown = "````md\n```ui\n<text>Hi</text>\n```\n````\n\n```tsx\nconst ui = 1\n```"
+  expect(replaceInteractiveBlocks(markdown, "Open it.")).toBe(markdown)
 })

@@ -21,6 +21,9 @@ import {
 } from "../lib/assistantPresentation.ts"
 import { useFollowLatest } from "../lib/followLatest.ts"
 import { faviconOrigins, linkify } from "../lib/linkify.ts"
+import { MessageUiScope } from "../lib/messageUi.ts"
+import { useThreadEnvironment } from "../lib/environments.ts"
+import { useSettings } from "../lib/settings.ts"
 import { useThreadRepository } from "../lib/threadRepository.ts"
 import { skillLabelsOf } from "../lib/toolCall.ts"
 import { m } from "../paraglide/messages.js"
@@ -527,6 +530,7 @@ function AssistantParts({
   showElapsedTime: boolean
   writingIndex?: number
 }) {
+  const interactive = useSettings(useThreadEnvironment(message.threadId)).experimental.messageUi
   const { waitingOnUser } = use(TranscriptContext)
   const latest = use(LastMessageContext) === message.id
   return blocks.map((block, position) => {
@@ -549,7 +553,9 @@ function AssistantParts({
     return (
       <FindPartContext key={index} value={index}>
         {part.type === "text" ? (
-          <Markdown text={part.text} streaming={index === writingIndex} quotable />
+          <MessageUiScope value={interactive ? { part: `${message.id}:${index}`, threadId: message.threadId } : null}>
+            <Markdown text={part.text} streaming={index === writingIndex} quotable />
+          </MessageUiScope>
         ) : part.type === "questions" ? (
           <QuestionsPart message={message} part={part} />
         ) : (

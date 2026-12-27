@@ -1,3 +1,4 @@
+import { MESSAGE_UI_GUIDE } from "@hinacode/message-ui/guide"
 import type { ExperimentalSettings } from "../../shared/domain.ts"
 import { type ModelInfo, RUN_SCRIPT_TIMEOUT_MINUTES, RUN_SCRIPT_TOOL } from "../../shared/agent.ts"
 import { providerInfo } from "../../shared/providers.ts"
@@ -186,6 +187,7 @@ export const agentInstructions = (
         ]
       : []),
     ...(experimental.devices ? [deviceInstructions(deviceHubName)] : []),
+    ...(experimental.messageUi ? [`<message-ui>\n${MESSAGE_UI_GUIDE}\n</message-ui>`] : []),
     ...(project === null ? [] : [project]),
   ].join("\n\n")
 

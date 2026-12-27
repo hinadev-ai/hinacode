@@ -32,6 +32,7 @@ import { remarkMentions } from "../lib/remarkMentions.ts"
 import { remarkPullRequests } from "../lib/remarkPullRequests.ts"
 import { rehypeFreshText } from "../lib/rehypeFreshText.ts"
 import { rehypeScopeIds } from "../lib/rehypeScopeIds.ts"
+import { MessageUiScope } from "../lib/messageUi.ts"
 import { useClientSettings } from "../lib/settings.ts"
 import { useThreadRepository } from "../lib/threadRepository.ts"
 import { ThreadFolder } from "../lib/threadRoot.ts"
@@ -42,6 +43,7 @@ import { FindPartContext, Highlighted, rehypeFindMarks, useFindPattern } from ".
 import { HighlightedCode } from "./HighlightedCode.tsx"
 import { Mention } from "./Mention.tsx"
 import { MentionThread } from "./MentionThread.ts"
+import { MessageUi } from "./messageUi/MessageUi.tsx"
 import { type DiagramFailure, MermaidDiagram } from "./MermaidDiagram.tsx"
 import { useTranscriptFiles } from "./transcriptFiles.ts"
 import { isWebUrl, PullRequestReference, WebLink } from "./WebLink.tsx"
@@ -57,6 +59,20 @@ const bareGitHubAsset = (paragraph: ExtraProps["node"]) => {
 }
 
 const BaseUrl = createContext<string | null>(null)
+
+const UI_LANGUAGE = "ui"
+
+const uiSourceOf = (block: string) => {
+  const opening = /^(`{3,}|~{3,})ui[ \t]*(?:\n|$)/.exec(block)
+  const fence = opening?.[1]
+  if (opening === null || fence === undefined) return null
+  const body = block.slice(opening[0].length)
+  const closing = new RegExp(`(?:^|\\n)${fence}${fence[0]}*[ \\t]*(?:\\n|$)`).exec(body)
+  if (closing === null) return body
+  return body.slice(closing.index + closing[0].length).trim() === "" ? body.slice(0, closing.index) : null
+}
+
+const BlockPlace = createContext({ offset: 0, growing: false })
 
 const pixelSize = (value: unknown) => {
   const parsed =
@@ -191,10 +207,11 @@ const components: Components = {
       className="mr-[0.5em] translate-y-px accent-primary"
     />
   ),
-  pre: ({ children }) => {
+  pre: ({ children, node }) => {
     if (!isValidElement<{ className?: string; children?: ReactNode }>(children)) return <pre>{children}</pre>
     const language = /language-(\S+)/.exec(children.props.className ?? "")?.[1]
     const code = String(children.props.children ?? "").replace(/\n$/, "")
+    if (language === UI_LANGUAGE) return <UiFence code={code} start={node?.position?.start.offset ?? 0} />
     return language === "mermaid" ? <MermaidFigure code={code} /> : <CodeBlock language={language} code={code} />
   },
   table: ({ children }) => (
@@ -220,10 +237,11 @@ const components: Components = {
 
 const streamingTailComponents: Components = {
   ...components,
-  pre: ({ children }) => {
+  pre: ({ children, node }) => {
     if (!isValidElement<{ className?: string; children?: ReactNode }>(children)) return <pre>{children}</pre>
     const language = /language-(\S+)/.exec(children.props.className ?? "")?.[1]
     const code = String(children.props.children ?? "").replace(/\n$/, "")
+    if (language === UI_LANGUAGE) return <UiFence code={code} start={node?.position?.start.offset ?? 0} />
     return <CodeBlock language={language} code={code} highlight={false} />
   },
 }
@@ -342,6 +360,8 @@ function MarkdownBlock({
   offset: number
   arrivals: ReadonlyArray<Arrival>
 }) {
+  const ui = use(MessageUiScope) === null ? null : uiSourceOf(text)
+  if (ui !== null) return <UiFence code={ui} start={0} />
   const segments: ReadonlyArray<MarkdownSegment> = growing
     ? [{ type: "markdown", text: stabilizeStreamingTail(text) }]
     : segmentServiceBlocks(text)
@@ -416,14 +436,16 @@ export function Markdown({
         {locateBlocks(text, blocks).map(({ block, offset, end }, index) => (
           <Fragment key={index}>
             {index > 0 && "\n"}
-            <MarkdownBlock
-              text={block}
-              remarkPlugins={remarkPlugins}
-              rehypePlugins={rehypePlugins}
-              growing={streaming && index === blocks.length - 1}
-              offset={offset}
-              arrivals={end > firstFresh ? arrivals : NO_ARRIVALS}
-            />
+            <BlockPlace value={{ offset, growing: streaming && index === blocks.length - 1 }}>
+              <MarkdownBlock
+                text={block}
+                remarkPlugins={remarkPlugins}
+                rehypePlugins={rehypePlugins}
+                growing={streaming && index === blocks.length - 1}
+                offset={offset}
+                arrivals={end > firstFresh ? arrivals : NO_ARRIVALS}
+              />
+            </BlockPlace>
           </Fragment>
         ))}
       </div>
@@ -476,6 +498,17 @@ function CodeBlock({
         <code>{highlight ? <HighlightedCode code={code} language={language} /> : <Highlighted text={code} />}</code>
       </pre>
     </CodeFigure>
+  )
+}
+
+function UiFence({ code, start }: { code: string; start: number }) {
+  const scope = use(MessageUiScope)
+  const { offset, growing } = use(BlockPlace)
+  const source = <CodeBlock language={UI_LANGUAGE} code={code} highlight={!growing} />
+  return scope === null ? (
+    source
+  ) : (
+    <MessageUi source={code} offset={offset + start} complete={!growing} scope={scope} fallback={source} />
   )
 }
 
