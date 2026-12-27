@@ -494,7 +494,7 @@ function FileContent({
     }
   }
 
-  const comments = allComments.filter((comment) => comment.path === path)
+  const comments = allComments.filter((comment) => comment.path === path && comment.side === undefined)
   const annotations: Array<LineAnnotation<Annotation>> = [
     ...comments.map((comment) => ({ lineNumber: comment.endLine, metadata: { kind: "comment" as const, comment } })),
     ...(form?.kind === "new" ? [{ lineNumber: form.endLine, metadata: form }] : []),

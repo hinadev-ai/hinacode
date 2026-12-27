@@ -1,5 +1,6 @@
 import { describe, expect, test } from "@effect/vitest"
-import type { LineComment } from "../stores/drafts.ts"
+import { Schema } from "effect"
+import { LineComment } from "../../shared/domain.ts"
 import { promptWithComments } from "./lineComments.ts"
 
 const comment = (overrides: Partial<LineComment>): LineComment => ({
@@ -51,4 +52,15 @@ describe("promptWithComments", () => {
   test("code with backticks cannot close its fence", () => {
     expect(promptWithComments("", [comment({ code: "const s = ```x```" })])).toContain("````\nconst s = ```x```\n````")
   })
+
+  test("a comment on removed lines says so", () => {
+    expect(promptWithComments("", [comment({ side: "LEFT" })])).toContain(
+      "src/api.ts:12 (removed lines, numbered as before the change)\n```\nawait fetch(url)\n```",
+    )
+  })
+})
+
+test("a comment stored before removed lines could be commented still decodes", () => {
+  const stored = comment({})
+  expect(Schema.decodeUnknownSync(LineComment)(stored)).toEqual(stored)
 })

@@ -340,6 +340,7 @@ export const LineComment = Schema.Struct({
   endLine: Schema.Int,
   code: Schema.String,
   body: Schema.String,
+  side: Schema.optional(Schema.Literal("LEFT")),
 })
 export type LineComment = typeof LineComment.Type
 

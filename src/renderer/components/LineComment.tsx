@@ -8,14 +8,19 @@ import { Button } from "./ui/button.tsx"
 import { Textarea } from "./ui/textarea.tsx"
 import { ChatIcon, CloseIcon, PencilIcon, TrashIcon } from "@hinacode/icons"
 
-const location = (comment: Pick<LineComment, "path" | "startLine" | "endLine">) =>
-  `${comment.path}:${lineRange(comment)}`
+export const commentLocation = (comment: Pick<LineComment, "path" | "startLine" | "endLine" | "side">) => {
+  const location = `${comment.path}:${lineRange(comment)}`
+  return comment.side === "LEFT" ? m.comment_location_removed({ location }) : location
+}
 
 interface LineCommentFormProps {
   readonly path: string
   readonly startLine: number
   readonly endLine: number
+  readonly side?: LineComment["side"]
   readonly initialBody?: string
+  readonly onBodyChange?: (body: string) => void
+  readonly takeFocus?: boolean
   readonly submitLabel?: string
   readonly placeholder?: string
   readonly onSubmit: (body: string) => void | Promise<void>
@@ -28,7 +33,10 @@ export function LineCommentForm({
   path,
   startLine,
   endLine,
+  side,
   initialBody = "",
+  onBodyChange,
+  takeFocus = true,
   submitLabel,
   placeholder = m.comment_placeholder(),
   onSubmit,
@@ -46,7 +54,7 @@ export function LineCommentForm({
   // FIXME: @pierre/diffs lays out annotations after React mounts them, and focus only sticks once the box has a size
   useEffect(() => {
     const textarea = textareaRef.current
-    if (!textarea) return
+    if (!textarea || !takeFocus) return
     const observer = new ResizeObserver(() => {
       textarea.focus()
       textarea.setSelectionRange(textarea.value.length, textarea.value.length)
@@ -54,7 +62,7 @@ export function LineCommentForm({
     })
     observer.observe(textarea)
     return () => observer.disconnect()
-  }, [])
+  }, [takeFocus])
 
   const send = (submitBody: (body: string) => void | Promise<void>) =>
     startTransition(async () => {
@@ -73,6 +81,7 @@ export function LineCommentForm({
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     event.stopPropagation()
+    if (event.nativeEvent.isComposing) return
     if (event.key === "Escape") onCancel()
     else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) submit(event)
   }
@@ -87,10 +96,13 @@ export function LineCommentForm({
     >
       <Textarea
         ref={textareaRef}
-        aria-label={m.comment_label({ location: location({ path, startLine, endLine }) })}
+        aria-label={m.comment_label({ location: commentLocation({ path, startLine, endLine, side }) })}
         placeholder={placeholder}
         value={body}
-        onChange={(event) => setBody(event.target.value)}
+        onChange={(event) => {
+          setBody(event.target.value)
+          onBodyChange?.(event.target.value)
+        }}
         onKeyDown={onKeyDown}
         rows={2}
         className="min-h-14 rounded-md text-xs"
@@ -134,7 +146,7 @@ export function LineCommentCard({
 }) {
   return (
     <article
-      aria-label={m.comment_label({ location: location(comment) })}
+      aria-label={m.comment_label({ location: commentLocation(comment) })}
       className="m-2 flex max-w-xl items-start gap-2 rounded-lg border border-border bg-background py-1.5 pr-1.5 pl-2.5 font-sans text-xs"
     >
       <ChatIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
@@ -164,7 +176,7 @@ export function PendingLineComment({ comment, onRemove }: { comment: LineComment
       >
         <span className="flex min-w-0 items-center gap-1.5">
           <ChatIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="truncate font-mono font-medium">{location(comment)}</span>
+          <span className="truncate font-mono font-medium">{commentLocation(comment)}</span>
         </span>
         <span className="truncate text-muted-foreground">{comment.body}</span>
       </span>
@@ -173,7 +185,7 @@ export function PendingLineComment({ comment, onRemove }: { comment: LineComment
         size="icon-xs"
         variant="secondary"
         onClick={onRemove}
-        aria-label={m.comment_remove({ location: location(comment) })}
+        aria-label={m.comment_remove({ location: commentLocation(comment) })}
         className="absolute -top-1.5 -right-1.5 rounded-full border border-border"
       >
         <CloseIcon aria-hidden />

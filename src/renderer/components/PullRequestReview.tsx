@@ -1,9 +1,9 @@
-import type { AnnotationSide, SelectedLineRange } from "@pierre/diffs"
+import type { AnnotationSide } from "@pierre/diffs"
 import { createContext, useState, useTransition } from "react"
 import { toast } from "sonner"
-import type { DiffSide, LineComment, PullRequestFile, ReviewThread } from "../../shared/domain.ts"
+import type { LineComment, PullRequestFile, ReviewThread } from "../../shared/domain.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
-import { patchLines } from "../lib/patchLines.ts"
+import { annotationSide, commentLines, type LineSelection, preferCurrentSide } from "../lib/patchLines.ts"
 import { callPromise, type EnvironmentId } from "../lib/rpc.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
@@ -24,21 +24,6 @@ export interface PullRequestReview {
 }
 
 export const PullRequestReviewContext = createContext<PullRequestReview | null>(null)
-
-export interface LineSelection {
-  readonly side: DiffSide
-  readonly startLine: number
-  readonly endLine: number
-}
-
-const diffSide = (side: AnnotationSide | undefined): DiffSide => (side === "deletions" ? "LEFT" : "RIGHT")
-
-export const annotationSide = (side: DiffSide): AnnotationSide => (side === "LEFT" ? "deletions" : "additions")
-
-export const lineSelection = ({ start, end, side, endSide = side }: SelectedLineRange): LineSelection =>
-  diffSide(side) === diffSide(endSide)
-    ? { side: diffSide(endSide), startLine: Math.min(start, end), endLine: Math.max(start, end) }
-    : { side: diffSide(endSide), startLine: end, endLine: end }
 
 export const threadsOnLines = (threads: ReadonlyArray<ReviewThread>, path: string) => {
   const byLine = new Map<string, { side: AnnotationSide; lineNumber: number; threads: Array<ReviewThread> }>()
@@ -89,9 +74,7 @@ export function ReviewCommentForm({
           await addToThread(threadId, {
             id: crypto.randomUUID(),
             path: file.path,
-            startLine,
-            endLine,
-            code: patchLines(file.patch, side, startLine, endLine),
+            ...commentLines(file.patch, preferCurrentSide(file.patch, selection)),
             body,
           })
           onDone()
