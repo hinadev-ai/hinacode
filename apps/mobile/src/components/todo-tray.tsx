@@ -1,11 +1,12 @@
 import type { Todo, TodoStatus } from "@shared/todos.ts"
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { Icon, type IconName } from "@/components/icon"
-import { dimOnPress, Disclosure, Rotate, Spinner } from "@/components/motion"
+import { Disclosure, Rotate, Spinner } from "@/components/motion"
 import { ActivityMeter, LINE_HEIGHT } from "@/components/activity-meter"
 import type { Palette } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
+import { dimOnPress } from "@/lib/dim-on-press"
 
 const ROW_HEIGHT = 28
 const VISIBLE_ROWS = 5.5

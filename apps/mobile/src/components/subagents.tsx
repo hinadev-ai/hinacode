@@ -7,10 +7,11 @@ import { useEffect, useState } from "react"
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { ActivityMeter, LINE_HEIGHT } from "@/components/activity-meter"
 import { Icon, type IconName } from "@/components/icon"
-import { dimOnPress, Disclosure, Rotate } from "@/components/motion"
+import { Disclosure, Rotate } from "@/components/motion"
 import { HIT, mono, type Palette, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { copy, locale } from "@/lib/copy"
+import { dimOnPress } from "@/lib/dim-on-press"
 import { useSubagentByCallId } from "@/stores/subagents"
 
 type ToolCall = Extract<MessagePart, { type: "tool_call" }>

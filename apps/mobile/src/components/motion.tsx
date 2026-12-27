@@ -1,14 +1,5 @@
 import { type ReactNode, useState } from "react"
-import {
-  Pressable,
-  type PressableProps,
-  type PressableStateCallbackType,
-  type StyleProp,
-  StyleSheet,
-  type TextStyle,
-  View,
-  type ViewStyle,
-} from "react-native"
+import { Pressable, type PressableProps, type StyleProp, StyleSheet, type TextStyle, View, type ViewStyle } from "react-native"
 import Animated, { useReducedMotion } from "react-native-reanimated"
 import { Icon } from "@/components/icon"
 import { cssEase, duration, ease, PRESSED_OPACITY, PRESSED_SCALE } from "@/constants/motion"
@@ -17,10 +8,6 @@ import { useScheme, useTheme } from "@/hooks/use-theme"
 import { motion } from "@/lib/motion"
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
-
-export const dimOnPress =
-  (style: StyleProp<ViewStyle>) =>
-  ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [style, pressed && { opacity: PRESSED_OPACITY }]
 
 export function PressableScale({
   style,

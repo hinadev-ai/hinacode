@@ -2,10 +2,10 @@ import { useRef, useState } from "react"
 import { Platform, Pressable, StyleSheet, TextInput, type TextInputInstance, View } from "react-native"
 import Animated, { useReducedMotion } from "react-native-reanimated"
 import { Icon } from "@/components/icon"
-import { dimOnPress } from "@/components/motion"
 import { cssEase, duration } from "@/constants/motion"
 import { HIT, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
+import { dimOnPress } from "@/lib/dim-on-press"
 import { selectionTap } from "@/lib/haptics"
 
 export function SearchField({

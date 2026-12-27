@@ -11,7 +11,7 @@ import {
 import { Fragment, startTransition, useState } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { Icon } from "@/components/icon"
-import { dimOnPress, Disclosure, Pulse, Rotate, Spinner } from "@/components/motion"
+import { Disclosure, Pulse, Rotate, Spinner } from "@/components/motion"
 import { Button, CopyButton } from "@/components/ui"
 import { HIT, mono, radius } from "@/constants/theme"
 import { useNow } from "@/hooks/use-now"
@@ -27,6 +27,7 @@ import {
   toolIconForCall,
   toolRowLabel,
 } from "@/lib/tool-call"
+import { dimOnPress } from "@/lib/dim-on-press"
 import { loadToolOutputAtom, toolOutputKey, useToolOutputs } from "@/stores/tool-outputs"
 
 const ROW_HEIGHT = 26
