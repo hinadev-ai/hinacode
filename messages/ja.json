@@ -660,7 +660,7 @@
   "error_boat_github_withheld": "このサンドボックスの boat 環境は GitHub へのアクセスを渡しませんが、このリポジトリは非公開です。GitHub repositories を渡し、第三者にも安全と設定されていない環境を選んでください。",
   "error_boat_no_env": "「環境なし」がオンのため、サンドボックスに GitHub へのアクセスが渡りませんが、このリポジトリは非公開です。「環境なし」をオフにしてください。",
   "error_github_login_missing": "クラウドのサンドボックスはこのマシンの GitHub ログインを使いますが、gh がインストールされていないか、サインインしていません。GitHub CLI がなければインストールし、ターミナルで gh auth login を実行してください。",
-  "error_boat_repository_unreadable": "サンドボックスにはこのリポジトリへの GitHub アクセスがありません。boat.dev の Environment で、このリポジトリにアクセスできる GitHub を接続してください。",
+  "error_boat_repository_unreadable": "サンドボックスにはこのリポジトリへの GitHub アクセスがありません。boat.dev の Environment で、このリポジトリにアクセスできる GitHub を接続してください。環境に GH_TOKEN が設定されている場合は、そのトークンを差し替えるか削除してください。",
   "error_github_login_unreadable": "サンドボックスが使うこのマシンの GitHub ログインでは、このリポジトリを読み取れません。読み取れるアカウントで、ターミナルから gh auth login を実行してください。",
   "error_instabox_repository_unreadable": "サンドボックスには、このリポジトリを読み取れる GitHub ログインがありません。読み取れる GH_TOKEN を InstaBox のシークレットに追加し、「自分の InstaBox シークレットを使う」をオンにしておいてください。",
   "error_machine_stopped": "{name} は停止しています。起動してから、もう一度お試しください。",

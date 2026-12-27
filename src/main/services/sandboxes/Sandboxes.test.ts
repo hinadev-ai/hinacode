@@ -964,6 +964,7 @@ describe("a boat thread's access to GitHub", () => {
       expect(result._tag).toBe("BoatRepositoryUnreadableError")
       expect(result.message).toContain("https://boat.dev/dashboard?tab=environment")
       expect(result.message).toContain("acme/app")
+      expect(result.message).toContain("GH_TOKEN")
       expect(result.message).not.toContain("failed:")
       expect(fake.sandboxIds()).toEqual([])
     })

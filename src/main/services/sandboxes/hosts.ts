@@ -135,16 +135,20 @@ export const boatHost = (client: BoatClient): BoatHost => ({
     })),
   ),
   githubAccess: ({ noEnv, environment }) =>
-    asSandboxError(Effect.all([client.environments(), client.hasGitHubAccess()], { concurrency: "unbounded" })).pipe(
-      Effect.map(([environments, isConnected]) => {
-        const chosen = environments.find(({ name, isDefault }) =>
-          environment === "" ? isDefault === true : name === environment,
-        )
-        if (!noEnv && chosen?.bringsGitHubToken === true) return "passed"
-        if (noEnv || chosen?.safeForThirdParties === true || chosen?.passGithub === false) return "withheld"
-        return isConnected ? "passed" : "notConnected"
-      }),
-    ),
+    noEnv
+      ? Effect.succeed("withheld")
+      : asSandboxError(
+          Effect.all([client.environments(), client.hasGitHubAccess()], { concurrency: "unbounded" }),
+        ).pipe(
+          Effect.map(([environments, isConnected]) => {
+            const chosen = environments.find(({ name, isDefault }) =>
+              environment === "" ? isDefault === true : name === environment,
+            )
+            if (chosen?.bringsGitHubToken === true) return "passed"
+            if (chosen?.safeForThirdParties === true || chosen?.passGithub === false) return "withheld"
+            return isConnected ? "passed" : "notConnected"
+          }),
+        ),
   create: (create, use, link) =>
     asSandboxError(
       client.createSandbox({

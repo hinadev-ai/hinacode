@@ -109,7 +109,7 @@ export class BoatRepositoryUnreadableError extends Schema.TaggedError<BoatReposi
   { repository: Schema.String },
 ) {
   override get message(): string {
-    return `The GitHub access that boat.dev gives the sandbox does not cover ${this.repository}. Ask the user to connect GitHub with access to it at ${BOAT_ENVIRONMENT_PAGE}.`
+    return `The GitHub access that boat.dev gives the sandbox does not cover ${this.repository}. Ask the user to connect GitHub with access to it at ${BOAT_ENVIRONMENT_PAGE}. If the environment sets a GH_TOKEN or GITHUB_TOKEN, that token is used instead and has to be replaced or removed.`
   }
 }
 
