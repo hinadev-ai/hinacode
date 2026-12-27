@@ -1259,14 +1259,14 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
 export const layer = Layer.effect(
   ClaudeProvider,
   Effect.gen(function* () {
-    const modelsByVersion = yield* Cache.makeWith((_version: string) => fetchModels, {
+    const modelsByCli = yield* Cache.makeWith((_cli: string) => fetchModels, {
       capacity: 1,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.minutes(10) : Duration.zero),
     })
-    const cachedModels = installedVersion("claude").pipe(
-      Effect.orElseSucceed(() => "unknown"),
-      Effect.flatMap((version) => Cache.get(modelsByVersion, version)),
-    )
+    const cachedModels = Effect.all([
+      installedBinary("claude", "claude"),
+      Effect.orElseSucceed(installedVersion("claude"), () => "unknown"),
+    ]).pipe(Effect.flatMap((cli) => Cache.get(modelsByCli, cli.join("\n"))))
     const harness = yield* makeClaudeHarness({
       id: "claude",
       listModels: Effect.orElseSucceed(cachedModels, () => FALLBACK_MODELS),

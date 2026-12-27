@@ -1476,6 +1476,7 @@
   "agent_update_installing": "正在更新…",
   "agent_update_dismiss": "忽略",
   "agent_update_done": "{agent} 已更新到 v{version}",
+  "agent_update_done_restart": "{agent} 已更新到 v{version}。重启 HinaCode 后才会使用新版本。",
   "limits_used": "已用 {percent}%",
   "limits_session": "5 小时",
   "limits_weekly": "每周",

@@ -1,6 +1,6 @@
 import { useAtom } from "@effect/atom-react"
 import { useNavigate } from "@tanstack/react-router"
-import { Cause, Option } from "effect"
+import { Cause, Exit, Option } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { useEffect } from "react"
 import { toast } from "sonner"
@@ -46,24 +46,30 @@ export function useAgentUpdateNotices() {
   }, [navigate])
 }
 
-const isSameUpdate = (a: AgentUpdate, b: AgentUpdate) => a.current === b.current && a.latest === b.latest
+const isSameUpdate = (a: AgentUpdate | undefined, b: AgentUpdate) => a?.current === b.current && a.latest === b.latest
 
 export function useInstallAgentUpdate(update: AgentUpdate) {
   const { provider } = update
-  const [result, startInstall] = useAtom(installAgentUpdateAtom(provider), { mode: "promise" })
+  const [result, startInstall] = useAtom(installAgentUpdateAtom(provider), { mode: "promiseExit" })
 
   const install = () =>
-    void startInstall(update).then(
-      (version) => {
+    void startInstall(update).then((exit) => {
+      if (Exit.isSuccess(exit)) {
+        const done = provider === "codex" ? m.agent_update_done_restart : m.agent_update_done
         toast.dismiss(noticeId(provider))
-        toast.success(m.agent_update_done({ agent: providerLabel[provider](), version }))
-      },
-      () => undefined,
-    )
+        toast.success(done({ agent: providerLabel[provider](), version: exit.value }))
+        return
+      }
+      const failed = Option.getOrNull(Cause.findErrorOption(exit.cause))
+      if (failed !== null && failed.remaining === undefined)
+        toast.error(errorMessage(failed.error), { id: noticeId(provider), duration: Infinity })
+    })
 
   const failure =
     AsyncResult.isFailure(result) && !result.waiting ? Option.getOrNull(Cause.findErrorOption(result.cause)) : null
-  const error = failure !== null && isSameUpdate(failure.update, update) ? errorMessage(failure.error) : null
+  const concerns =
+    failure !== null && [failure.attempted, failure.remaining].some((known) => isSameUpdate(known, update))
+  const error = concerns ? errorMessage(failure.error) : null
   return { install, isInstalling: result.waiting, error }
 }
 
@@ -113,7 +119,14 @@ function AgentUpdateNotice({ update, toastId, onSettings }: AgentUpdateNoticePro
         <Button variant="outline" size="sm" onClick={onSettings}>
           {m.agent_update_settings()}
         </Button>
-        <Button variant="outline" size="sm" onClick={install} disabled={isInstalling}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={install}
+          disabled={isInstalling}
+          focusableWhenDisabled
+          aria-busy={isInstalling || undefined}
+        >
           {isInstalling ? m.agent_update_installing() : m.agent_update_install()}
         </Button>
       </div>

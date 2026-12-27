@@ -1494,6 +1494,7 @@
   "agent_update_installing": "Updating…",
   "agent_update_dismiss": "Dismiss",
   "agent_update_done": "{agent} updated to v{version}",
+  "agent_update_done_restart": "{agent} updated to v{version}. Restart HinaCode to use it.",
   "limits_used": "{percent}% used",
   "limits_session": "5-hour",
   "limits_weekly": "Weekly",

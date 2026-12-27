@@ -384,7 +384,14 @@ function OutdatedCli({ update, installable }: { update: AgentUpdate; installable
           })}
         </p>
         {installable && (
-          <Button variant="outline" size="sm" onClick={install} disabled={isInstalling}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={install}
+            disabled={isInstalling}
+            focusableWhenDisabled
+            aria-busy={isInstalling || undefined}
+          >
             {isInstalling ? m.agent_update_installing() : m.agent_update_install()}
           </Button>
         )}

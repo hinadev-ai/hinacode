@@ -1485,6 +1485,7 @@
   "agent_update_installing": "更新しています…",
   "agent_update_dismiss": "閉じる",
   "agent_update_done": "{agent} を v{version} に更新しました",
+  "agent_update_done_restart": "{agent} を v{version} に更新しました。新しいバージョンを使うには HinaCode を再起動してください。",
   "limits_used": "{percent}% 消費",
   "limits_session": "5時間枠",
   "limits_weekly": "週間枠",
