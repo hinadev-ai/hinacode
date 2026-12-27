@@ -4136,7 +4136,7 @@
   "project_icon_key": "Access",
   "project_icon_tools": "Tools",
   "bot_archive": "Archive project",
-  "bot_archive_hint": "Archived projects leave the sidebar, and their wake-ups and routines stop until you restore them.",
+  "bot_archive_hint": "Archived projects leave the Projects page and the sidebar, and their wake-ups and routines stop until you restore them.",
   "bot_archive_done": "Archived {project}",
   "bot_archive_failed": "Could not archive the project: {message}",
   "bot_archived_badge": "Archived",
@@ -4273,5 +4273,37 @@
   "sheet_tab_name_taken": "Another sheet has this name",
   "mobile_artifacts_sheet": "Sheet",
   "mobile_artifact_untitled_sheet": "Untitled spreadsheet",
-  "mobile_sheet_empty": "This spreadsheet is empty"
+  "mobile_sheet_empty": "This spreadsheet is empty",
+  "projects_page_command_open": "Open projects",
+  "projects_page_search_label": "Search projects",
+  "projects_page_search_placeholder": "Project or folder name",
+  "projects_page_search_close": "Close search",
+  "projects_page_sort_label": "Sort by",
+  "projects_page_sort_activity": "Recent activity",
+  "projects_page_sort_name": "Name",
+  "projects_page_empty": "No projects yet",
+  "projects_page_no_matches": "No matching projects",
+  "projects_page_no_folders": "No folders",
+  "projects_page_load_failed": "Could not load projects: {message}",
+  "projects_need_you": "A project needs you",
+  "projects_threads_waiting": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} thread needs you",
+        "countPlural=other": "{count} threads need you"
+      }
+    }
+  ],
+  "projects_threads_running": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} thread running",
+        "countPlural=other": "{count} threads running"
+      }
+    }
+  ]
 }

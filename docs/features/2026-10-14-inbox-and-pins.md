@@ -16,6 +16,7 @@ The sidebar groups threads by project, in an order the user drags by hand. With 
 ## Design
 
 - `thread.pinned_at` (migration 0014), exposed as `Thread.pinnedAt: Timestamp | null`. Null is unpinned. The time orders the Pinned list, so it does not need its own sort index.
+- A pinned [project](2026-12-27-projects-page.md) is the pin of its conversation, in the same list and order.
 - `threads.update` takes `pinned: boolean`, and the server stamps the time. Pinning, like reordering, does not bump `updatedAt`, so it does not move the thread in the Inbox.
 - The renderer reads the Inbox from the thread store sorted by `updatedAt`. No new rpc.
 - The picker is a palette mode with the `+` prefix, whose source lists projects with a fixed `Mod+<n>` chord each. The palette runs an item when its chord is pressed.

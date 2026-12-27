@@ -25,7 +25,7 @@ export function useArchiveProject() {
       await updateProject({ id: project.id, archived: true })
     } catch (cause) {
       toast.error(m.bot_archive_failed({ message: errorMessage(cause) }))
-      return
+      return false
     }
     const state = useThreads.getState()
     const open = threadId === undefined ? undefined : selectOpenableThread(threadId)(state)
@@ -34,6 +34,7 @@ export function useArchiveProject() {
     toast(m.bot_archive_done({ project: project.name }), {
       action: { label: m.common_undo(), onClick: () => void restore(project) },
     })
+    return true
   }
 
   return { archive, restore }

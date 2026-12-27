@@ -176,6 +176,7 @@ AfterScenario(async ({ app, $testInfo }) => {
     localStorage.removeItem("hinacode.sidebarProjects")
     localStorage.removeItem("hinacode.sidebarTab")
     localStorage.removeItem("hinacode.location")
+    localStorage.removeItem("hinacode.projectsSort")
     localStorage.removeItem("hinacode.pullRequestFilters")
     localStorage.removeItem("hinacode.pullRequestViews")
     localStorage.removeItem("hinacode.pullRequestPanels")

@@ -11,6 +11,7 @@ import {
   HomeIcon,
   PinIcon,
   PlusIcon,
+  StackIcon,
   UnpinIcon,
 } from "@hinacode/icons"
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router"
@@ -594,7 +595,9 @@ function TabMenuRow({
       ? m.workspace_tab_home()
       : tab.kind === "pull-requests"
         ? m.workspace_tab_pull_requests()
-        : threadTitle(thread, project)
+        : tab.kind === "projects"
+          ? m.bots_title()
+          : threadTitle(thread, project)
 
   return (
     <DropdownMenuItem onClick={onClick} className="gap-2">
@@ -603,6 +606,8 @@ function TabMenuRow({
           <HomeIcon aria-hidden className="size-3.5" />
         ) : tab.kind === "pull-requests" ? (
           <RiGitPullRequestLine aria-hidden className="size-3.5" />
+        ) : tab.kind === "projects" ? (
+          <StackIcon aria-hidden className="size-3.5" />
         ) : (
           thread && <ThreadTabDot thread={thread} />
         )}
@@ -678,13 +683,17 @@ function StaticWorkspaceTabItem(props: WorkspaceTabItemProps) {
       ? m.workspace_tab_home()
       : props.tab.kind === "pull-requests"
         ? m.workspace_tab_pull_requests()
-        : m.mobile_notify_untitled()
+        : props.tab.kind === "projects"
+          ? m.bots_title()
+          : m.mobile_notify_untitled()
 
   const leading =
     props.tab.kind === "home" ? (
       <HomeIcon aria-hidden className="size-3.5 shrink-0" />
     ) : props.tab.kind === "pull-requests" ? (
       <RiGitPullRequestLine aria-hidden className="size-3.5 shrink-0" />
+    ) : props.tab.kind === "projects" ? (
+      <StackIcon aria-hidden className="size-3.5 shrink-0" />
     ) : null
 
   return <TabShell {...props} label={label} tooltip={label} leading={leading} />

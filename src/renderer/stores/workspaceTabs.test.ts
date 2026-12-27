@@ -14,6 +14,7 @@ import {
   normalizeWorkspaceTabs,
   openSplitTab,
   openTab,
+  projectsTab,
   pullRequestsTab,
   removeThreadTab,
   reopenTab,
@@ -301,6 +302,7 @@ describe("tabForLocation", () => {
   test("maps workspace routes and ignores settings", () => {
     expect(tabForLocation("/")).toStrictEqual(homeTab())
     expect(tabForLocation("/pull-requests")).toStrictEqual(pullRequestsTab())
+    expect(tabForLocation("/projects")).toStrictEqual(projectsTab())
     expect(tabForLocation("/thread/abc-123")).toStrictEqual(threadTab("abc-123"))
     expect(tabForLocation("/thread/a%20b")).toStrictEqual(threadTab("a b"))
     expect(tabForLocation("/settings")).toBeNull()
@@ -317,13 +319,14 @@ describe("normalizeWorkspaceTabs", () => {
         { kind: "broken" },
         threadTab("a"),
         pullRequestsTab(),
+        projectsTab(),
       ],
       activeId: "missing",
       closed: [threadTab("z"), threadTab("a"), "junk"],
       splitThreadId: "a",
     }
     const normalized = normalizeWorkspaceTabs(raw)
-    expect(idsOf(normalized)).toStrictEqual(["thread:b*", "thread:a", "pull-requests"])
+    expect(idsOf(normalized)).toStrictEqual(["thread:b*", "thread:a", "pull-requests", "projects"])
     expect(normalized.activeId).toBe(threadTabId("b"))
     expect(normalized.closed.map((tab) => tab.id)).toStrictEqual(["thread:z"])
     expect(normalized.splitThreadId).toBe("a")

@@ -19,6 +19,13 @@ export const PullRequestsWorkspaceTab = Schema.Struct({
 })
 export type PullRequestsWorkspaceTab = typeof PullRequestsWorkspaceTab.Type
 
+export const ProjectsWorkspaceTab = Schema.Struct({
+  id: Schema.Literal("projects"),
+  kind: Schema.Literal("projects"),
+  pinned: Schema.Boolean,
+})
+export type ProjectsWorkspaceTab = typeof ProjectsWorkspaceTab.Type
+
 export const HomeWorkspaceTab = Schema.Struct({
   id: Schema.Literal("home"),
   kind: Schema.Literal("home"),
@@ -26,7 +33,12 @@ export const HomeWorkspaceTab = Schema.Struct({
 })
 export type HomeWorkspaceTab = typeof HomeWorkspaceTab.Type
 
-export const WorkspaceTab = Schema.Union([ThreadWorkspaceTab, PullRequestsWorkspaceTab, HomeWorkspaceTab])
+export const WorkspaceTab = Schema.Union([
+  ThreadWorkspaceTab,
+  PullRequestsWorkspaceTab,
+  ProjectsWorkspaceTab,
+  HomeWorkspaceTab,
+])
 export type WorkspaceTab = typeof WorkspaceTab.Type
 
 export type WorkspaceTabIntent = "navigate" | "foreground" | "background"
@@ -59,6 +71,12 @@ export const threadTab = (threadId: string, pinned = false): ThreadWorkspaceTab 
 export const pullRequestsTab = (pinned = false): PullRequestsWorkspaceTab => ({
   id: "pull-requests",
   kind: "pull-requests",
+  pinned,
+})
+
+export const projectsTab = (pinned = false): ProjectsWorkspaceTab => ({
+  id: "projects",
+  kind: "projects",
   pinned,
 })
 
@@ -305,6 +323,7 @@ export const tabAtIndex = (state: WorkspaceTabsData, index: number): WorkspaceTa
 export const tabForLocation = (pathname: string): WorkspaceTab | null => {
   if (pathname === "/" || pathname === "") return homeTab()
   if (pathname === "/pull-requests") return pullRequestsTab()
+  if (pathname === "/projects") return projectsTab()
   if (pathname.startsWith("/thread/")) {
     const raw = pathname.slice("/thread/".length).split("/")[0] ?? ""
     if (raw === "") return null
@@ -324,6 +343,10 @@ export const navigateToTab = (navigate: ReturnType<typeof useNavigate>, tab: Wor
   }
   if (tab.kind === "pull-requests") {
     void navigate({ to: "/pull-requests" })
+    return
+  }
+  if (tab.kind === "projects") {
+    void navigate({ to: "/projects" })
     return
   }
   void navigate({ to: "/thread/$threadId", params: { threadId: tab.threadId } })
