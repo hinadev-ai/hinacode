@@ -1609,7 +1609,7 @@ export type Routine = typeof Routine.Type
 export const INSTRUCTIONS_FILE = "INSTRUCTIONS.md"
 export const MEMORY_FILE = "MEMORY.md"
 export const MEMORY_LINE_CAP = 200
-export const memoryLineCount = (memory: string) => memory.trimEnd().split("\n").length
+export const memoryLineCount = (memory: string) => (memory.trim() === "" ? 0 : memory.trimEnd().split("\n").length)
 
 const ROUTINE_AUTHOR = "routine:"
 export const routineAuthor = (routineId: string) => `${ROUTINE_AUTHOR}${routineId}`

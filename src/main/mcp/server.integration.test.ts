@@ -23,7 +23,7 @@ import {
   type RunTurnInput,
 } from "../../shared/agent.ts"
 import type { PushEvent } from "../../shared/contract.ts"
-import { type AccessMode, defaultSettings } from "../../shared/domain.ts"
+import { type AccessMode, defaultSettings, MEMORY_LINE_CAP } from "../../shared/domain.ts"
 import { lowMemoryOf } from "../../shared/turns.ts"
 import { AgentBinaries } from "../agents/binary.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
@@ -3311,15 +3311,63 @@ layer(testLayer)("bot workers", (it) => {
       const { b } = yield* Seeded
       const bot = yield* seedBot
 
+      const releaseContent = "# Release notes\n- Ship on Thursdays.\n"
       const written = yield* callFrom(bot.threadId, "write_project_note", {
         path: "memory/release.md",
-        content: "# Release notes\n- Ship on Thursdays.\n",
+        content: releaseContent,
       })
       expect(written.isError).toBe(false)
+      expect(written.text).toBe(`Saved memory/release.md (${releaseContent.length} chars).`)
 
       const readBack = yield* callFrom(bot.threadId, "read_project_note", { path: "memory/release.md" })
       expect(readBack.isError).toBe(false)
       expect(readBack.text).toContain("Ship on Thursdays.")
+
+      const instructionsContent = "# Bot\nKeep answers brief.\n"
+      const writtenInstructions = yield* callFrom(bot.threadId, "write_project_note", {
+        path: "INSTRUCTIONS.md",
+        content: instructionsContent,
+      })
+      expect(writtenInstructions.isError).toBe(false)
+      expect(writtenInstructions.text).toBe(`Saved INSTRUCTIONS.md (${instructionsContent.length} chars).`)
+
+      const emptyMemory = yield* callFrom(bot.threadId, "write_project_note", {
+        path: "MEMORY.md",
+        content: "",
+      })
+      expect(emptyMemory.isError).toBe(false)
+      expect(emptyMemory.text).toBe(`Saved MEMORY.md (0 chars, 0/${MEMORY_LINE_CAP} lines).`)
+
+      const shortMemory = "# Memory\n- 2026-12-27: Open PRs as drafts.\n"
+      const writtenMemory = yield* callFrom(bot.threadId, "write_project_note", {
+        path: "MEMORY.md",
+        content: shortMemory,
+      })
+      expect(writtenMemory.isError).toBe(false)
+      expect(writtenMemory.text).toBe(`Saved MEMORY.md (${shortMemory.length} chars, 2/${MEMORY_LINE_CAP} lines).`)
+
+      const atCapMemory = Array.from({ length: MEMORY_LINE_CAP }, (_, index) => `- line ${index + 1}`).join("\n") + "\n"
+      const writtenAtCap = yield* callFrom(bot.threadId, "write_project_note", {
+        path: "MEMORY.md",
+        content: atCapMemory,
+      })
+      expect(writtenAtCap.isError).toBe(false)
+      expect(writtenAtCap.text).toBe(
+        `Saved MEMORY.md (${atCapMemory.length} chars, ${MEMORY_LINE_CAP}/${MEMORY_LINE_CAP} lines).`,
+      )
+
+      const overCapMemory =
+        Array.from({ length: MEMORY_LINE_CAP + 1 }, (_, index) => `- line ${index + 1}`).join("\n") + "\n"
+      const writtenOverCap = yield* callFrom(bot.threadId, "write_project_note", {
+        path: "MEMORY.md",
+        content: overCapMemory,
+      })
+      expect(writtenOverCap.isError).toBe(false)
+      expect(writtenOverCap.text).toContain(
+        `Saved MEMORY.md (${overCapMemory.length} chars, ${MEMORY_LINE_CAP + 1}/${MEMORY_LINE_CAP} lines).`,
+      )
+      expect(writtenOverCap.text).toContain("Warning:")
+      expect(writtenOverCap.text).toContain("truncated in prompts")
 
       const traversal = yield* callFrom(bot.threadId, "write_project_note", {
         path: "../escape.md",
