@@ -38,12 +38,13 @@ vi.mock("../../lib/resourceUrl.ts", async (original) => ({
 const asked: Array<unknown> = []
 const sent: Array<unknown> = []
 let present = true
+let readable = true
 let kind: "web" | "desktop" = "desktop"
 const bridge = {
   rpc: async (method: string, payload: { readonly source: string }) => {
     if (method === "media.check") {
       asked.push(payload)
-      return { result: { status: present && urlOf(payload.source) !== undefined ? "ready" : "missing" } }
+      return { result: { status: present && urlOf(payload.source) !== undefined ? "ready" : "missing", readable } }
     }
     if (method === "media.read")
       return { result: { dataUrl: `data:text/vtt;base64,${btoa("WEBVTT\n\n00:00.000 --> 00:08.000\nHello\n")}` } }
@@ -68,6 +69,7 @@ beforeEach(() => {
   asked.length = 0
   sent.length = 0
   present = true
+  readable = true
   kind = "desktop"
   document.documentElement.classList.remove("dark")
 })
@@ -268,4 +270,14 @@ test("the web app keeps media from the web blocked", async () => {
   await render(reply('```ui\n<image alt="Still" src="https://cdn.example.com/a.png" />\n```'))
   await expect.element(page.getByText("opens only in the desktop app", { exact: false })).toBeVisible()
   expect(page.getByRole("button").elements()).toHaveLength(0)
+})
+
+test("a file too big to send says so in the browser and plays on the desktop", async () => {
+  readable = false
+  await render(reply(voices))
+  await vi.waitFor(() => expect(ui().element().querySelector("audio")).not.toBeNull())
+  kind = "web"
+  part++
+  await render(reply(voices))
+  await expect.element(page.getByText("over 6 MB", { exact: false }).first()).toBeVisible()
 })

@@ -29,6 +29,7 @@ const PROBLEMS: Record<MediaProblem, () => string> = {
   missing: m.message_ui_media_missing,
   blocked: m.message_ui_media_blocked,
   unsupported: m.message_ui_media_unsupported,
+  tooLarge: m.message_ui_media_too_large,
 }
 
 const fileName = (source: string | undefined) =>

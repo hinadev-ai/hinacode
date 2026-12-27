@@ -14,6 +14,8 @@ A reply can only be text. When a developer asks to compare plans, filter failure
 3. The app draws the block as it arrives. Each control works as soon as its own code is complete, and keeps its value while the rest streams.
 4. A button that calls `reply(text)` shows the exact message with Send and Cancel. Nothing goes to the agent until the developer presses Send.
 
+Every block carries the label "Made by the agent" above the area the agent draws in, so a block cannot pass as one of HinaCode's own prompts.
+
 All controls are native elements or Base UI components, so Tab, arrow keys, Space and Enter work. Tables that scroll sideways take focus.
 
 ## Design
@@ -42,7 +44,13 @@ Only the second approach was built and measured. The other two columns come from
 - `runtime.ts` is the small hook runtime inside QuickJS. State belongs to the hook's position, so it survives a longer version of the same program.
 - `elements.ts` checks the tree outside the sandbox. It keeps known elements and props and drops everything else.
 
-The renderer runs sessions in one worker, keeps eight open, and saves the state of older ones. State is lost when the app reloads.
+The renderer runs sessions in one worker, keeps eight open, and saves each block's state after every answer. State is lost when the app reloads.
+
+QuickJS does not check its time limit inside some built-in functions, so a call such as `indexOf` on a huge array-like object can run for hours. The renderer therefore sends the worker one request at a time and waits at most 3.3 seconds for the answer. After that it ends the worker, closes the block that was running and shows its source. The other blocks continue in a new worker from their saved state. A crashed worker is handled the same way. A closed block does not run again until the app reloads.
+
+### Size limits
+
+Each element, table cell, chart point and 20 characters of text adds to a block's size, weighted by how much it costs to draw. A block over 6,000, or blocks over 12,000 in one message, show their source instead. The check runs in the worker, before React sees the tree.
 
 React draws the tree and does the diffing, so there is no reconciler of our own.
 
@@ -57,7 +65,9 @@ React draws the tree and does the diffing, so there is no reconciler of our own.
 The program sees `reply`, number and date formatting, and nothing else from the host. There is no network, timer, page, file or token.
 
 - Media follows one source rule, described below. The program never receives file contents or learns whether a file exists.
-- `reply` throws unless a button click is being handled, works once per click, and still needs Send. The message would otherwise count as the user's own words.
+- `reply` throws unless the clicked button's own handler is running, works once per click, and still needs Send. The message would otherwise count as the user's own words.
+- The confirmation shows exactly what is sent. `replyText.ts` removes invisible, control and direction-changing characters and shortens long blank runs, and keeps emoji, joined scripts and Chinese or Japanese character variants.
+- Send works only after it has stayed in place for 700 ms and the end of the message has been on screen. It ignores the second half of a double-click and a held Enter or Space, because a block can move Send under the pointer.
 - `session.test.ts` attempts each escape.
 
 ### Media
@@ -73,7 +83,9 @@ The program sees `reply`, number and date formatting, and nothing else from the 
 | `https` URL written out in the source | On a click | On a click   | No     | No       |
 | Anything else                         | No         | No           | No     | No       |
 
-For a file, the host resolves symlinks on both the folder and the target, and refuses a target outside the folder. It also refuses the scratch folder's private parts, another thread's scratch, and a file whose real extension does not fit the element. It repeats the check on every request and answers byte ranges from disk, so seeking works. A thread in the cloud goes through `media.read`, which stops at 6 MB.
+With the setting off, the machine that runs the thread refuses every media request, and the desktop app refuses media from the web.
+
+For a file, the host resolves symlinks on both the folder and the target, and refuses a target outside the folder. It also refuses the scratch folder's private parts, another thread's scratch even through a link, and a file whose real extension does not fit the element. It repeats the check on every request, reads from the file it opened and checked, and answers byte ranges, so seeking works. Once a worktree is removed, its files count as missing. A thread on another machine and the web app go through `media.read`, which stops at 6 MB, and a larger file says so.
 
 Media from the web stays blocked until the user clicks Load, and the card names the host first. The URL must equal a string in the agent's source, so a URL built from typed text never loads. The request goes through the main process:
 
@@ -130,6 +142,6 @@ Both need a React Native version of the thirteen elements. Media also needs `exp
 - `MediaSources.integration.test.ts` tries traversal, symlinks, private scratch folders and another thread's scratch. `remoteMedia.test.ts` covers private addresses and redirects.
 - The component tests run eight examples in Chromium at 640 px light and 320 px dark with axe, and play, seek and swipe.
 - `interactive-replies.feature` moves a slider mid-stream, then plays, seeks and picks a take in the built app.
-- `pnpm eval:message-ui --models <a>,<b> --judge` runs the evals. It calls the signed-in CLIs, reuses saved replies, and writes to `--out`. `scripts/message-ui-evals/results` holds the pilot and round 2 in separate files.
+- `pnpm eval:message-ui --models <a>,<b> --judge` runs the evals. It calls the signed-in CLIs and writes to `--out`. It reuses a saved reply only for the same guide, prompt and model. `scripts/message-ui-evals/results.md` summarizes the pilot and round 2.
 
 Round 2 ran 14 prompts once on each of two models after the guide changed. Both chose the right format every time. In the pilot, both had asked for form details in prose in three prompts.

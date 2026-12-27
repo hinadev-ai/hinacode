@@ -295,22 +295,24 @@ function MarkdownSegments({
   rehypePlugins,
   components: elements = components,
 }: MarkdownSegmentsProps) {
+  const { offset, growing } = use(BlockPlace)
   return (
     <>
       {segments.map((segment, index) =>
         segment.type === "badges" ? (
           <ServiceBadges key={index} segment={segment} />
         ) : (
-          <ReactMarkdown
-            key={index}
-            remarkPlugins={remarkPlugins}
-            rehypePlugins={rehypePlugins}
-            remarkRehypeOptions={{ clobberPrefix: "" }}
-            components={elements}
-            urlTransform={keepLinkTargets}
-          >
-            {segment.text}
-          </ReactMarkdown>
+          <BlockPlace key={index} value={{ offset: offset + segment.offset, growing }}>
+            <ReactMarkdown
+              remarkPlugins={remarkPlugins}
+              rehypePlugins={rehypePlugins}
+              remarkRehypeOptions={{ clobberPrefix: "" }}
+              components={elements}
+              urlTransform={keepLinkTargets}
+            >
+              {segment.text}
+            </ReactMarkdown>
+          </BlockPlace>
         ),
       )}
     </>
@@ -363,7 +365,7 @@ function MarkdownBlock({
   const ui = use(MessageUiScope) === null ? null : uiSourceOf(text)
   if (ui !== null) return <UiFence code={ui} start={0} />
   const segments: ReadonlyArray<MarkdownSegment> = growing
-    ? [{ type: "markdown", text: stabilizeStreamingTail(text) }]
+    ? [{ type: "markdown", text: stabilizeStreamingTail(text), offset: 0 }]
     : segmentServiceBlocks(text)
   const needsEmbeddedHtml =
     !growing && segments.some((segment) => segment.type === "markdown" && mayContainEmbeddedHtml(segment.text))

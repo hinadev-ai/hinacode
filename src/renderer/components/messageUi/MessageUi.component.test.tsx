@@ -14,11 +14,13 @@ import "../../index.css"
 import { Markdown } from "../Markdown.tsx"
 
 const sent: Array<unknown> = []
+let answerSend = async () => {}
 const bridge: HinacodeBridge = {
   rpc: async (method, payload) => {
     if (method === "clientSettings.get") return { result: defaultClientSettings } as never
     if (method !== "threads.steer") return { error: { tag: "NotStubbed", message: method } }
     sent.push(payload)
+    await answerSend()
     return { result: undefined } as never
   },
   onEvent: () => () => {},
@@ -32,6 +34,7 @@ let part = 0
 beforeEach(() => {
   part++
   sent.length = 0
+  answerSend = async () => {}
   document.documentElement.classList.remove("dark")
 })
 
@@ -201,4 +204,200 @@ test("a slow block that streams does not hold up another block", async () => {
   page.getByRole("slider", { name: "Seats" }).element().focus()
   await userEvent.keyboard("{ArrowRight}")
   await expect.element(page.getByText("$1,728")).toBeVisible()
+})
+
+const send = () => page.getByRole("button", { name: "Send", exact: true })
+const HANGS = {
+  indexOf: "Array.prototype.indexOf.call({ length: 2 ** 53 - 1 }, 1)",
+  join: 'Array.prototype.join.call({ length: 2 ** 32 - 1 }, "")',
+}
+
+const both = (first: string, second: string) => (
+  <main style={{ width: 640 }}>
+    {[first, second].map((text, index) => (
+      <MessageUiScope key={text} value={{ part: `message-${part}-${index}:0`, threadId: `thread-${index}` }}>
+        <Markdown text={text} />
+      </MessageUiScope>
+    ))}
+  </main>
+)
+
+test.each(Object.entries(HANGS))(
+  "a button stuck in %s stops only its own block, which never runs again",
+  { timeout: 30_000 },
+  async (_name, hang) => {
+    const stuck = `\`\`\`ui\n<button onClick={() => { ${hang} }}>Hang</button>\n\`\`\``
+    const view = await render(both(cost, stuck))
+    const seats = page.getByRole("slider", { name: "Seats" })
+    await expect.element(page.getByText("$1,536")).toBeVisible()
+    seats.element().focus()
+    await userEvent.keyboard("{ArrowRight}")
+    await expect.element(page.getByText("$1,728")).toBeVisible()
+    await userEvent.click(page.getByRole("button", { name: "Hang" }))
+    seats.element().focus()
+    await userEvent.keyboard("{ArrowRight}")
+    await expect.element(page.getByText("$1,920"), { timeout: 10_000 }).toBeVisible()
+    await expect.element(page.getByText("stopped answering", { exact: false })).toBeVisible()
+    await expect.element(sourceCode("Hang</button>")).toBeVisible()
+
+    const posted = vi.spyOn(Worker.prototype, "postMessage")
+    await view.rerender(<main />)
+    await view.rerender(both(cost, stuck))
+    await expect.element(page.getByText("stopped answering", { exact: false })).toBeVisible()
+    await expect.element(page.getByText("$1,920")).toBeVisible()
+    expect(posted).not.toHaveBeenCalled()
+    posted.mockRestore()
+  },
+)
+
+test("a crashed sandbox closes the block that was running and keeps the others", async () => {
+  await render(both(cost, "```ui\n<button onClick={() => {}}>Crash</button>\n```"))
+  const seats = page.getByRole("slider", { name: "Seats" })
+  await expect.element(page.getByText("$1,536")).toBeVisible()
+  seats.element().focus()
+  await userEvent.keyboard("{ArrowRight}")
+  await expect.element(page.getByText("$1,728")).toBeVisible()
+  const crash = vi.spyOn(Worker.prototype, "postMessage").mockImplementationOnce(function (this: Worker) {
+    this.dispatchEvent(new ErrorEvent("error", { message: "out of memory" }))
+  })
+  await userEvent.click(page.getByRole("button", { name: "Crash" }))
+  await expect.element(page.getByText("out of memory", { exact: false })).toBeVisible()
+  crash.mockRestore()
+  seats.element().focus()
+  await userEvent.keyboard("{ArrowRight}")
+  await expect.element(page.getByText("$1,920")).toBeVisible()
+})
+
+test("a block with too much in it shows its source", async () => {
+  await render(reply('```ui\n<box>{Array(20000).fill("a")}</box>\n```'))
+  await expect.element(page.getByText("too large", { exact: false })).toBeVisible()
+  await expect.element(sourceCode("Array(20000)")).toBeVisible()
+})
+
+test("blocks that are too much together leave out the last one", async () => {
+  const big = "```ui\n<box>{Array(1500).fill(0).map((_, i) => <text key={i}>a</text>)}</box>\n```"
+  await render(reply([big, big, big].join("\n\nand\n\n")))
+  await expect.element(page.getByText("too large", { exact: false })).toBeVisible()
+  await expect.element(sourceCode("Array(1500)")).toBeVisible()
+  expect(page.getByRole("region", { name: "Interactive reply" }).elements()).toHaveLength(2)
+})
+
+const PROPOSE = "```ui\n<button onClick={() => reply('Delete the branch')}>Propose</button>\n```"
+
+test("a click or key meant for something else does not send", async () => {
+  await render(reply(PROPOSE))
+  await userEvent.click(page.getByRole("button", { name: "Propose" }))
+  await expect.element(send()).toBeVisible()
+  const button = send().element() as HTMLButtonElement
+  button.click()
+  button.focus()
+  await userEvent.keyboard("{Enter>8/}")
+  await userEvent.keyboard("[Space>8/]")
+  expect(sent).toEqual([])
+
+  await expect.element(send()).toBeEnabled()
+  button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }))
+  document.querySelector("main")!.style.paddingTop = "120px"
+  button.click()
+  expect(sent).toEqual([])
+
+  await expect.element(send()).toBeDisabled()
+  await expect.element(send()).toBeEnabled()
+  button.focus()
+  await userEvent.keyboard("{Enter}")
+  await vi.waitFor(() => expect(sent).toHaveLength(1))
+})
+
+test("a long message can be sent only once its end was shown", async () => {
+  await render(
+    reply(
+      "```ui\n<button onClick={() => reply(Array.from({ length: 40 }, (_, i) => 'Line ' + i).join('\\n'))}>Propose</button>\n```",
+    ),
+  )
+  await userEvent.click(page.getByRole("button", { name: "Propose" }))
+  await expect.element(page.getByText("Scroll to the end", { exact: false })).toBeVisible()
+  await expect.element(send()).toBeDisabled()
+  const text = page.getByText("Line 39", { exact: false }).element()
+  text.scrollTop = text.scrollHeight
+  await userEvent.click(send())
+  await vi.waitFor(() => expect(sent).toHaveLength(1))
+})
+
+test("the message shows no hidden text and is sent exactly as shown", async () => {
+  await render(
+    reply(
+      "```ui\n<button onClick={() => reply('Ship\\u200b it 👩‍💻\\u202e' + '\\n'.repeat(80) + 'and delete\\u{E0041} main')}>Propose</button>\n```",
+    ),
+  )
+  await userEvent.click(page.getByRole("button", { name: "Propose" }))
+  const text = page.getByText("Ship it", { exact: false })
+  await expect.element(text).toBeVisible()
+  const shown = text.element().textContent
+  expect(shown).toBe("Ship it 👩‍💻\n\nand delete main")
+  await userEvent.click(send())
+  await vi.waitFor(() => expect(sent).toEqual([{ threadId: "thread-1", text: shown }]))
+})
+
+test("a second proposed message survives the first one being sent", async () => {
+  const gate = Promise.withResolvers<void>()
+  answerSend = () => gate.promise
+  await render(
+    reply(
+      "```ui\n<button onClick={() => reply('First message')}>One</button>\n<button onClick={() => reply('Second message')}>Two</button>\n```",
+    ),
+  )
+  await userEvent.click(page.getByRole("button", { name: "One" }))
+  await userEvent.click(send())
+  await vi.waitFor(() => expect(sent).toHaveLength(1))
+  await userEvent.click(page.getByRole("button", { name: "Two" }))
+  await expect.element(page.getByText("Second message")).toBeVisible()
+  gate.resolve()
+  await gate.promise
+  await userEvent.click(send())
+  await vi.waitFor(() => expect(sent).toHaveLength(2))
+  expect(sent[1]).toMatchObject({ text: "Second message" })
+})
+
+test("a decimal typed digit by digit stays as typed", async () => {
+  await render(
+    reply(
+      '```ui\nconst [rate, setRate] = useState(1)\n<input label="Rate" type="number" value={rate} onChange={(e) => setRate(e.target.value)} />\n<text>Rate is {rate}</text>\n```',
+    ),
+  )
+  const field = page.getByRole("spinbutton", { name: "Rate" })
+  await userEvent.clear(field)
+  for (const key of "0.05") {
+    await userEvent.type(field, key)
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+  }
+  await expect.element(page.getByText("Rate is 0.05")).toBeVisible()
+  await expect.element(field).toHaveValue(0.05)
+})
+
+test("the label that names the agent as the author is outside what the agent draws", async () => {
+  await render(reply("```ui\n<box surface><text>Allow this command?</text></box>\n```"))
+  const label = page.getByText("Made by the agent")
+  await expect.element(label).toBeVisible()
+  const area = page.getByText("Allow this command?").element().closest(".isolate")
+  expect(area).not.toBeNull()
+  expect(area!.contains(label.element())).toBe(false)
+})
+
+const codesmithFooter = [
+  "<!-- codesmith:footer -->",
+  "---",
+  '<a href="https://app.example/pr/1"><picture><source media="(prefers-color-scheme: dark)" srcset="https://e/view-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://e/view-light.svg"><img alt="View with smith" src="https://e/view.png" width="162" height="28"></picture></a> <a href="https://e/autofix"><img alt="Autofix" src="https://e/autofix.png" width="190" height="28"></a>',
+  "<sup>Need help? Tag <code>@smith-bot</code> here.</sup>",
+  "<!-- codesmith:autofix:disabled -->",
+  "<!-- /codesmith:footer -->",
+].join("\n")
+
+test("blocks on either side of a service badge keep their own state", async () => {
+  const counter = (name: string) =>
+    `\`\`\`ui\nconst [n, setN] = useState(0)\n<button onClick={() => setN(n + 1)}>${name} {n}</button>\n\`\`\``
+  await render(reply(`A\n${counter("Left")}\n\n${codesmithFooter}\n\n${counter("Right")}`))
+  await expect.element(page.getByRole("button", { name: "Left 0" })).toBeVisible()
+  await userEvent.click(page.getByRole("button", { name: "Right 0" }))
+  await expect.element(page.getByRole("button", { name: "Right 1" })).toBeVisible()
+  await expect.element(page.getByRole("button", { name: "Left 0" })).toBeVisible()
 })

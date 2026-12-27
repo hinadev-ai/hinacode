@@ -143,14 +143,16 @@ function InputView({ element }: { element: ElementOf<"input"> }) {
   const { label, type = "text", value: given, placeholder, multiline = false, disabled = false, error } = element.props
   const [value, change] = useControl<string | number>(element, given, "")
   const [startedAsNumber] = useState(typeof given === "number")
+  const [typed, setTyped] = useState("")
   const onChange = (text: string) => {
+    setTyped(text)
     const next =
       type === "number" && (startedAsNumber || typeof given === "number") && text !== "" ? Number(text) : text
     change(next, { value: next })
   }
   const shared = {
     id,
-    value: String(value),
+    value: typeof value === "number" && typed !== "" && Number(typed) === value ? typed : String(value),
     placeholder,
     disabled,
     "aria-invalid": error === undefined ? undefined : true,
