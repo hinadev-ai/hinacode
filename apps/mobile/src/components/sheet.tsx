@@ -1,6 +1,5 @@
-import { type ReactNode, useEffect, useState } from "react"
+import type { ReactNode } from "react"
 import {
-  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -29,6 +28,7 @@ import { IconButton } from "@/components/ui"
 import { cssEase, duration, ease, listEntering, project, rubberband, sheetEntering } from "@/constants/motion"
 import { HIT, mono, radius, subheading } from "@/constants/theme"
 import { GroupedCard } from "@/components/grouped-card"
+import { useKeyboard } from "@/hooks/use-keyboard"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { impactLight } from "@/lib/haptics"
@@ -234,22 +234,12 @@ function SheetBody({
   )
 }
 
-const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow"
-const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide"
-
 // FIXME: A Modal draws edge to edge on Android, so its window does not shrink for the keyboard and this view lifts the sheet instead.
 function SheetFrame({ children }: { children: ReactNode }) {
   const insets = useSafeAreaInsets()
   const { height } = useWindowDimensions()
   const reduced = useReducedMotion()
-  const [keyboard, setKeyboard] = useState(0)
-  useEffect(() => {
-    const subscriptions = [
-      Keyboard.addListener(showEvent, (event) => setKeyboard(event.endCoordinates.height)),
-      Keyboard.addListener(hideEvent, () => setKeyboard(0)),
-    ]
-    return () => subscriptions.forEach((subscription) => subscription.remove())
-  }, [])
+  const keyboard = useKeyboard()?.height ?? 0
   // FIXME: iOS counts the bottom inset in the keyboard's height and Android does not, and the sheet already pads for that inset.
   const lift = Platform.OS === "ios" ? Math.max(0, keyboard - insets.bottom) : keyboard
   return (
