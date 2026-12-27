@@ -59,7 +59,7 @@ import {
 import { type SandboxRecord, SandboxRecords } from "./records.ts"
 import { type KeeperError, SandboxKeeper } from "./SandboxKeeper.ts"
 import { branchScript } from "./branchScript.ts"
-import { machineGitHubLogin, sendGitHubLogin } from "./githubLogin.ts"
+import { hasOwnGitHubLogin, machineGitHubLogin, sendGitHubLogin } from "./githubLogin.ts"
 import { WORK_CHECK_TIMEOUT_SECONDS, workCheckLines, workCheckScript } from "./workCheck.ts"
 import { DEV_PACKAGE_PATH, type MachineRelay, machineScript } from "./machineScript.ts"
 
@@ -109,7 +109,7 @@ export class BoatRepositoryUnreadableError extends Schema.TaggedError<BoatReposi
   { repository: Schema.String },
 ) {
   override get message(): string {
-    return `The GitHub access that boat.dev gives the sandbox does not cover ${this.repository}. Ask the user to connect GitHub with access to it at ${BOAT_ENVIRONMENT_PAGE}. If the environment sets a GH_TOKEN or GITHUB_TOKEN, that token is used instead and has to be replaced or removed.`
+    return `The GitHub access that boat.dev gives the sandbox does not cover ${this.repository}. Ask the user to connect GitHub with access to it at ${BOAT_ENVIRONMENT_PAGE}. If the environment sets a GH_TOKEN or GITHUB_TOKEN, or the setup script signs in to GitHub, that login is used instead and has to be replaced or removed.`
   }
 }
 
@@ -516,17 +516,20 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
     const gitHubPlan = (create: SandboxCreate, repository: GitHubRepository) =>
       Effect.gen(function* () {
         const named = { repository: `${repository.owner}/${repository.name}` }
-        if (create.provider !== "boat") return { login: null, refusal: new InstaboxRepositoryUnreadableError(named) }
+        if (create.provider !== "boat")
+          return { login: null, refusal: new InstaboxRepositoryUnreadableError(named), needsScript: false }
         const { githubAccess } = yield* hosts.boat
         const access = yield* (githubAccess?.(create) ?? Effect.succeed("passed" as const)).pipe(
           Effect.catch((error) =>
             Effect.as(Effect.logWarning("could not check boat's GitHub access", error.message), "passed" as const),
           ),
         )
-        if (access === "passed") return { login: null, refusal: new BoatRepositoryUnreadableError(named) }
+        if (access === "passed")
+          return { login: null, refusal: new BoatRepositoryUnreadableError(named), needsScript: false }
         const isAllowed = access === "notConnected" && (yield* settings.get).sandboxes.sendGitHubLogin
         const login = isAllowed ? yield* Effect.provideService(machineGitHubLogin, GitHub, github) : null
-        if (login !== null) return { login, refusal: new GitHubLoginUnreadableError(named) }
+        const hasScript = create.setupScript.trim() !== ""
+        if (login !== null) return { login, refusal: new GitHubLoginUnreadableError(named), needsScript: hasScript }
         const refusal = create.noEnv
           ? new BoatNoEnvError(named)
           : access === "withheld"
@@ -534,9 +537,9 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
             : isAllowed
               ? new GitHubLoginMissingError()
               : new BoatGitHubNotConnectedError(named)
-        const mayHoldLogin = create.from.trim() !== ""
-        if (!mayHoldLogin && (yield* github.isPrivate(repository))) return yield* refusal
-        return { login, refusal }
+        const isPrivate = yield* github.isPrivate(repository)
+        if (isPrivate && !hasScript && create.from.trim() === "") return yield* refusal
+        return { login, refusal, needsScript: isPrivate && hasScript }
       })
 
     const onThreadMachine = <A, E>(
@@ -554,16 +557,18 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
           })
         const relay = yield* relayConfig
         yield* requireSnapshot(input.create)
-        const { login, refusal } = yield* gitHubPlan(input.create, repository)
+        const { login, refusal, needsScript } = yield* gitHubPlan(input.create, repository)
         const record = yield* startingRecord(input.create.provider, projectId)
         const { host, id } = yield* threadSandbox(input.create, record)
+        if (needsScript && host.waitForSetupScript !== null) yield* host.waitForSetupScript(id)
         const environment = yield* pair(host, id, "thread", relay)
         yield* records.patch(record.id, { environmentId: environment.id })
-        const isStillAllowed = (yield* settings.get).sandboxes.sendGitHubLogin
-        if (login !== null && isStillAllowed) {
-          yield* sendGitHubLogin(host, id, login)
-          yield* records.patch(record.id, { githubLoginSent: true })
-        }
+        const hasOwnLogin = login !== null && needsScript && (yield* hasOwnGitHubLogin(host, id))
+        const isSent =
+          login !== null &&
+          !hasOwnLogin &&
+          (yield* Effect.provideService(sendGitHubLogin(host, id, login), Settings, settings))
+        if (isSent) yield* records.patch(record.id, { githubLoginSent: true })
         const linked = yield* Effect.forkScoped(relay.mode === "relay" ? linkRelay(environment.id) : Effect.void)
         const project = yield* Effect.gen(function* () {
           const cloned = yield* forwarded(
@@ -586,8 +591,9 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         }).pipe(
           Effect.mapError((error) => {
             if (!UNREADABLE_REPOSITORY.test(error.message)) return error
-            return login === null || isStillAllowed
-              ? refusal
+            if (login === null || isSent) return refusal
+            return hasOwnLogin
+              ? new BoatRepositoryUnreadableError({ repository: input.repository })
               : new BoatGitHubNotConnectedError({ repository: input.repository })
           }),
         )

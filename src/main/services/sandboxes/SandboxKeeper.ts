@@ -277,7 +277,7 @@ const make = Effect.gen(function* () {
       if (!(yield* settings.get).sandboxes.sendGitHubLogin || !(yield* hasLostGitHubLogin(host, sandboxId))) return
       const login = yield* Effect.provideService(machineGitHubLogin, GitHub, github)
       if (login === null) return yield* Effect.logWarning("gh is signed out, so a resumed sandbox has no GitHub login")
-      yield* sendGitHubLogin(host, sandboxId, login)
+      yield* Effect.provideService(sendGitHubLogin(host, sandboxId, login), Settings, settings)
     }).pipe(quietly("could not send this machine's GitHub login to a resumed sandbox"))
 
   const wakeAlone = (environmentId: string) =>

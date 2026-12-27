@@ -902,6 +902,104 @@ describe("a boat thread's access to GitHub", () => {
     })
   })
 
+  it("does not send the login when the setting is turned off while the sandbox makes its key", async () => {
+    await withFake(async (fake) => {
+      fake.disconnectGitHub()
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const { result } = await runSandboxes(
+        boatEnv(fake),
+        (sandboxes, stub) =>
+          Effect.gen(function* () {
+            const settings = yield* Settings.Settings
+            yield* settings.set({ sandboxes: { sendGitHubLogin: true } })
+            fake.answerScript("openssl genrsa", () => {
+              Effect.runSync(settings.set({ sandboxes: { sendGitHubLogin: false } }))
+              return publicKey
+            })
+            stub.failing = "projects.clone"
+            stub.failureMessage = "fatal: could not read Username for 'https://github.com'"
+            return yield* Effect.flip(start(sandboxes))
+          }),
+        { github: signedIn },
+      )
+      expect(fake.commands.some((command) => command.includes("openssl genrsa"))).toBe(true)
+      expect(unsealed(fake.commands)).toEqual([])
+      expect(result._tag).toBe("BoatGitHubNotConnectedError")
+      expect(fake.sandboxIds()).toEqual([])
+    })
+  })
+
+  it.each([
+    ["No env", { noEnv: true }],
+    ["an environment", { noEnv: false }],
+  ])("lets a setup script sign in to GitHub before the clone, with %s", async (_, fields) => {
+    await withFake(async (fake) => {
+      fake.disconnectGitHub()
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      let polls = 0
+      let isEarly = false
+      fake.answerSetupStatus(() => {
+        polls += 1
+        if (polls > 6) return "done"
+        isEarly ||= installScript(fake.commands) !== ""
+        return "running"
+      })
+      const { cloud } = await runSandboxes(
+        boatEnv(fake),
+        (sandboxes) =>
+          sandboxes.forThread(threadInput({ create: { ...create, ...fields, setupScript: "./sign-in.sh" } })),
+        { github: signedIn },
+      )
+      expect(cloud.forwarded.map(({ method }) => method)).toContain("projects.clone")
+      expect(polls).toBeGreaterThan(6)
+      expect(isEarly).toBe(false)
+    })
+  })
+
+  it("deletes the sandbox and names the fix when its setup script brought no usable login", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      fake.answerSetupStatus(() => "failed")
+      const { result } = await runSandboxes(
+        boatEnv(fake),
+        (sandboxes, stub) => {
+          stub.failing = "projects.clone"
+          stub.failureMessage = "fatal: could not read Username for 'https://github.com'"
+          return Effect.flip(
+            sandboxes.forThread(threadInput({ create: { ...create, noEnv: true, setupScript: "./sign-in.sh" } })),
+          )
+        },
+        { github: signedIn },
+      )
+      expect(result._tag).toBe("BoatNoEnvError")
+      expect(fake.createBodies).toHaveLength(1)
+      expect(fake.sandboxIds()).toEqual([])
+    })
+  })
+
+  it.each([
+    ["keeps the GitHub login its setup script made", 0, 0],
+    ["gets this machine's login when its setup script made none", 1, 1],
+  ])("%s", async (_, ownLogin, sent) => {
+    await withFake(async (fake) => {
+      fake.disconnectGitHub()
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      fake.answerSetupStatus(() => "done")
+      fake.answerScript("openssl genrsa", publicKey)
+      fake.answerScript("gh auth token", "", ownLogin)
+      await runSandboxes(
+        boatEnv(fake),
+        (sandboxes) =>
+          Effect.andThen(
+            configured({ sendGitHubLogin: true }),
+            sandboxes.forThread(threadInput({ create: { ...create, setupScript: "./sign-in.sh" } })),
+          ),
+        { github: signedIn },
+      )
+      expect(unsealed(fake.commands)).toHaveLength(sent)
+    })
+  })
+
   it("sends the login again to its own sandbox after a stop", async () => {
     await withFake(async (fake) => {
       fake.disconnectGitHub()

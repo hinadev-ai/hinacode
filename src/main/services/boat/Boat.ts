@@ -33,6 +33,7 @@ interface BoatSandbox {
   readonly type: string
   readonly subdomain: string
   readonly holdsCreatorLogins: boolean | null
+  readonly setupStatus: string | null
 }
 
 export interface BoatCreateOptions {
@@ -72,6 +73,7 @@ const FILES_TIMEOUT_SECONDS = 300
 const WAIT_READY_POLL_SECONDS = 2
 const WAIT_READY_MAX_ATTEMPTS = 120
 const SAVE_SNAPSHOT_MAX_ATTEMPTS = 300
+const SETUP_SCRIPT_MAX_ATTEMPTS = 300
 const DESKTOP_MAX_ATTEMPTS = 5
 const DEFAULT_TTL_SECONDS = 7200
 const SIGNED_URL_TTL_SECONDS = 900
@@ -89,6 +91,7 @@ const SandboxObject = Schema.Struct({
   type: Schema.optional(Schema.NullOr(Schema.String)),
   subdomain: Schema.optional(Schema.NullOr(Schema.String)),
   holdsCreatorLogins: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  setupStatus: Schema.optional(Schema.NullOr(Schema.String)),
 })
 
 const EnvironmentsResponse = Schema.Struct({
@@ -267,6 +270,7 @@ const toBoatSandbox = (value: typeof SandboxObject.Type): BoatSandbox => ({
   type: value.type ?? "",
   subdomain: value.subdomain ?? "",
   holdsCreatorLogins: value.holdsCreatorLogins ?? null,
+  setupStatus: value.setupStatus ?? null,
 })
 
 const clampTimeout = (seconds: number) => Math.min(600, Math.max(1, Math.round(seconds)))
@@ -451,6 +455,16 @@ export const boatClient = (input: {
       })
     return poll(1)
   }
+
+  const waitForSetupScript = (id: string) =>
+    Effect.gen(function* () {
+      for (let attempt = 1; attempt <= SETUP_SCRIPT_MAX_ATTEMPTS; attempt += 1) {
+        const { setupStatus } = yield* getSandbox(id)
+        if (setupStatus !== "pending" && setupStatus !== "running") return setupStatus
+        yield* Effect.sleep(`${pollSeconds} seconds`)
+      }
+      return "running"
+    })
 
   const rawCommand = (id: string, command: string, timeoutSeconds = 120) =>
     jsonRequest(CommandResponse, "POST /sandboxes/{id}/commands", "POST", sandboxPath(id, "/commands"), {
@@ -897,6 +911,7 @@ export const boatClient = (input: {
     saveSnapshot,
     getSandbox,
     waitReady,
+    waitForSetupScript,
   }
 }
 

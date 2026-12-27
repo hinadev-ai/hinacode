@@ -660,7 +660,7 @@
   "error_boat_github_withheld": "This sandbox's boat environment passes no GitHub access, and this repository is private. Pick an environment that passes GitHub repositories and is not marked safe for third parties.",
   "error_boat_no_env": "With No env on, the sandbox gets no GitHub access, and this repository is private. Turn off No env.",
   "error_github_login_missing": "Cloud sandboxes use this machine's GitHub login, but gh is not installed or not signed in here. Install the GitHub CLI if it is missing, then run gh auth login in a terminal.",
-  "error_boat_repository_unreadable": "The sandbox has no GitHub access to this repository. Connect GitHub with access to it at boat.dev under Environment. If the environment sets a GH_TOKEN, replace or remove that token.",
+  "error_boat_repository_unreadable": "The sandbox has no GitHub access to this repository. Connect GitHub with access to it at boat.dev under Environment. If the environment sets a GH_TOKEN or the setup script signs in to GitHub, replace or remove that login.",
   "error_github_login_unreadable": "This machine's GitHub login, which the sandbox uses, cannot read this repository. Run gh auth login in a terminal with an account that can.",
   "error_instabox_repository_unreadable": "The sandbox has no GitHub login that can read this repository. Add a GH_TOKEN that can to your InstaBox secrets, and keep “Use my InstaBox secrets” on.",
   "error_machine_stopped": "{name} is stopped. Start it, then try again.",

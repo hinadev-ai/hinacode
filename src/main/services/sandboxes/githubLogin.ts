@@ -1,6 +1,7 @@
 import { constants, publicEncrypt } from "node:crypto"
 import { Effect } from "effect"
 import { GitHub } from "../GitHub.ts"
+import { Settings } from "../Settings.ts"
 import { type AnyHost, SandboxError } from "./hosts.ts"
 
 const TIMEOUT_SECONDS = 60
@@ -51,12 +52,20 @@ export const sendGitHubLogin = (host: AnyHost, id: string, login: GitHubLogin) =
         ).toString("base64"),
       catch: () => new SandboxError({ message: "The sandbox could not prepare for this machine's GitHub login." }),
     })
+    const settings = yield* Settings
+    if (!(yield* settings.get).sandboxes.sendGitHubLogin) return false
     const { exitCode } = yield* host.exec(id, openLogin(sealed), TIMEOUT_SECONDS)
     if (exitCode !== 0)
       return yield* new SandboxError({
         message: `The sandbox could not take this machine's GitHub login (exit ${exitCode}).`,
       })
+    return true
   })
+
+const ownLogin = `[ -s ${GH_HOSTS} ] || gh auth token --hostname github.com >/dev/null 2>&1`
+
+export const hasOwnGitHubLogin = (host: AnyHost, id: string) =>
+  Effect.map(host.exec(id, ownLogin, TIMEOUT_SECONDS), ({ exitCode }) => exitCode === 0)
 
 export const hasLostGitHubLogin = (host: AnyHost, id: string) =>
   Effect.map(host.exec(id, lostLogin, TIMEOUT_SECONDS), ({ exitCode }) => exitCode === 0)

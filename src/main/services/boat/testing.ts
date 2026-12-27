@@ -43,6 +43,7 @@ export interface FakeBoat {
   readonly refuseStarts: (code: string, details: Readonly<Record<string, unknown>>) => void
   readonly withholdLogins: () => void
   readonly disconnectGitHub: () => void
+  readonly answerSetupStatus: (status: () => string) => void
   readonly failLists: () => void
   readonly seedSandbox: (id: string, state: string, labels?: Record<string, string>) => void
   readonly lastCreatedId: () => string | undefined
@@ -114,6 +115,7 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
     let startRefusal: Record<string, unknown> | undefined
     let holdsCreatorLogins = true
     let githubAccess = true
+    let setupStatus: (() => string) | undefined
     let origin = ""
 
     const handleCommand = (sandboxId: string, body: Record<string, unknown>, response: ServerResponse) => {
@@ -374,7 +376,13 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
         return sendJson(response, 200, {
           ok: true,
           type: "sandbox",
-          sandbox: { id: record.id, name: record.name, state: record.state, holdsCreatorLogins },
+          sandbox: {
+            id: record.id,
+            name: record.name,
+            state: record.state,
+            holdsCreatorLogins,
+            setupStatus: setupStatus?.(),
+          },
         })
       }
 
@@ -536,6 +544,9 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
         },
         withholdLogins: () => {
           holdsCreatorLogins = false
+        },
+        answerSetupStatus: (status) => {
+          setupStatus = status
         },
         disconnectGitHub: () => {
           githubAccess = false

@@ -394,6 +394,24 @@ describe("a resumed sandbox that ran on this machine's GitHub login", () => {
       { state: "archived", ...seed },
     ),
   )
+
+  it("does not get it when the setting is turned off while the sandbox makes its key", () =>
+    run(
+      ({ keeper, fake }) =>
+        Effect.gen(function* () {
+          const settings = yield* Settings.Settings
+          yield* settings.set({ sandboxes: { sendGitHubLogin: true } })
+          fake.answerScript("readlink", "", 0)
+          fake.answerScript("openssl genrsa", () => {
+            Effect.runSync(settings.set({ sandboxes: { sendGitHubLogin: false } }))
+            return publicKey
+          })
+          yield* keeper.wake(ENV)
+          expect(fake.commands.some((command) => command.includes("openssl genrsa"))).toBe(true)
+          expect(fake.commands.some((command) => command.includes("openssl pkeyutl"))).toBe(false)
+        }),
+      { state: "archived", githubLoginSent: true },
+    ))
 })
 
 describe("an idle cloud thread", () => {

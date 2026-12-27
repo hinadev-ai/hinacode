@@ -660,7 +660,7 @@
   "error_boat_github_withheld": "這個沙箱的 boat 環境不提供 GitHub 存取權，而這個儲存庫是私有的。請選擇提供 GitHub repositories 且未標記為對第三方安全的環境。",
   "error_boat_no_env": "「不帶環境」已開啟，沙箱得不到 GitHub 存取權，而這個儲存庫是私有的。請關閉「不帶環境」。",
   "error_github_login_missing": "雲端沙箱使用這台機器的 GitHub 登入，但這裡的 gh 尚未安裝或尚未登入。若未安裝 GitHub CLI，請先安裝，然後在終端機執行 gh auth login。",
-  "error_boat_repository_unreadable": "沙箱沒有這個儲存庫的 GitHub 存取權。請在 boat.dev 的 Environment 連接有權存取它的 GitHub。如果該環境設定了 GH_TOKEN，請更換或刪除該權杖。",
+  "error_boat_repository_unreadable": "沙箱沒有這個儲存庫的 GitHub 存取權。請在 boat.dev 的 Environment 連接有權存取它的 GitHub。如果該環境設定了 GH_TOKEN，或設定腳本登入了 GitHub，請更換或刪除該登入。",
   "error_github_login_unreadable": "沙箱使用的這台機器的 GitHub 登入無法讀取這個儲存庫。請在終端機用有權存取的帳號執行 gh auth login。",
   "error_instabox_repository_unreadable": "沙箱沒有能讀取這個儲存庫的 GitHub 登入。請在 InstaBox 密鑰加入有權存取的 GH_TOKEN，並保持「使用我的 InstaBox 密鑰」開啟。",
   "error_machine_stopped": "{name} 已停止。請先啟動它，然後再試一次。",

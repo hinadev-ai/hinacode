@@ -53,6 +53,7 @@ export interface SandboxHost<Create> {
   readonly list: Effect.Effect<ReadonlyArray<ListedSandbox>, SandboxError>
   readonly options: Effect.Effect<SandboxCreateOptions, SandboxError>
   readonly githubAccess: ((create: Create) => Effect.Effect<GitHubAccess, SandboxError>) | null
+  readonly waitForSetupScript: ((id: string) => Effect.Effect<void, SandboxError>) | null
   readonly create: (create: Create, use: SandboxUse, link: string | null) => Effect.Effect<string, SandboxError>
   readonly wake: (id: string) => Effect.Effect<void, SandboxError>
   readonly stop: (id: string) => Effect.Effect<void, SandboxError>
@@ -149,6 +150,12 @@ export const boatHost = (client: BoatClient): BoatHost => ({
             return isConnected ? "passed" : "notConnected"
           }),
         ),
+  waitForSetupScript: (id) =>
+    asSandboxError(client.waitForSetupScript(id)).pipe(
+      Effect.flatMap((status) =>
+        status === "done" ? Effect.void : Effect.logWarning("a sandbox's setup script did not finish", { id, status }),
+      ),
+    ),
   create: (create, use, link) =>
     asSandboxError(
       client.createSandbox({
@@ -281,6 +288,7 @@ export const instaboxHost = (client: InstaboxClient): InstaboxHost => {
       })),
     ),
     githubAccess: null,
+    waitForSetupScript: null,
     create: (create, use, link) =>
       Effect.gen(function* () {
         const name = instaboxName(create.name)
