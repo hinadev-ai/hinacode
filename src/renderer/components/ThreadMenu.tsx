@@ -451,6 +451,7 @@ export function ThreadTitleInput({ thread, onDone, className, inputClassName }: 
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return
     if (event.key === "Enter") {
       event.preventDefault()
       void commit()

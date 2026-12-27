@@ -73,6 +73,7 @@ export function LineCommentForm({
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     event.stopPropagation()
+    if (event.nativeEvent.isComposing) return
     if (event.key === "Escape") onCancel()
     else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) submit(event)
   }
