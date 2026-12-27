@@ -19,6 +19,19 @@ let updates: ReadonlyArray<AgentUpdate> = []
 let claudeModels: ReadonlyArray<string> = []
 let installs: Array<{ readonly fail: (message: string) => void }> = []
 let holdInstall = false
+let clouds: ReadonlyArray<object> = []
+
+const studio = {
+  id: "studio",
+  name: "Studio",
+  host: "studio.test",
+  port: 48080,
+  relay: null,
+  source: "pairing",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  status: "connected",
+  lastSeenAt: null,
+}
 
 const binaries = () => ({
   claude: { installed: true, path: "/usr/bin/claude" },
@@ -35,6 +48,7 @@ const binaries = () => ({
 const bridge: HinacodeBridge = {
   rpc: async (method, payload) => {
     if (method === "settings.get") return { result: stored }
+    if (method === "environments.list") return { result: { clouds } }
     if (method === "agents.binaries") return { result: binaries() }
     if (method === "agents.updates") return { result: updates }
     if (method === "agents.update" && holdInstall)
@@ -80,17 +94,19 @@ beforeEach(() => {
   claudeModels = []
   installs = []
   holdInstall = false
+  clouds = []
 })
 
 const renderSettings = async () => {
   const rootRoute = createRootRoute({ component: ModelSettings })
   const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory() })
   await router.load()
-  return render(
+  await render(
     <RegistryProvider>
       <RouterProvider router={router} />
     </RegistryProvider>,
   )
+  return router
 }
 
 test("keeps an earlier agent switch when a second one flips before the first save returns", async () => {
@@ -175,4 +191,39 @@ test("keeps a running install and its failure while another agent is open", asyn
   await page.getByRole("button", { name: "Claude Code Agent default" }).click()
   await expect.element(claude.getByText(/No space left on device/)).toBeVisible()
   await expect.element(claude.getByRole("button", { name: "Update" })).toBeEnabled()
+})
+
+const failClaudeUpdate = async () => {
+  holdInstall = true
+  claudeModels = ["Opus 5.5"]
+  updates = [{ provider: "claude", current: "2.1.353", latest: "2.1.358" }]
+  const router = await renderSettings()
+  const claude = page.getByRole("region", { name: "Claude Code" })
+  await claude.getByRole("button", { name: "Update" }).click()
+  await expect.poll(() => installs.length).toBe(1)
+  installs[0]?.fail("No space left on device")
+  await expect.element(claude.getByText(/No space left on device/)).toBeVisible()
+  return { router, claude }
+}
+
+test("a failed update leaves no error on a newer version", async () => {
+  const { claude } = await failClaudeUpdate()
+
+  updates = [{ provider: "claude", current: "2.1.353", latest: "2.1.359" }]
+  await claude.getByRole("textbox", { name: "CLI path" }).fill("/opt/other/claude")
+  await claude.getByRole("button", { name: "Save" }).first().click()
+
+  await expect.element(claude.getByText(/v2\.1\.359 is available/)).toBeVisible()
+  await expect.element(claude.getByText(/No space left on device/)).not.toBeInTheDocument()
+})
+
+test("a failed update on this machine shows no error on a paired one", async () => {
+  clouds = [studio]
+  const { router, claude } = await failClaudeUpdate()
+
+  router.history.push("/?environment=studio")
+
+  await expect.element(claude.getByRole("button", { name: "Update" })).not.toBeInTheDocument()
+  await expect.element(claude.getByText(/v2\.1\.358 is available/)).toBeVisible()
+  await expect.element(claude.getByText(/No space left on device/)).not.toBeInTheDocument()
 })
