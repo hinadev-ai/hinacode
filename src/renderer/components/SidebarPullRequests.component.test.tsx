@@ -75,3 +75,20 @@ test("retrying Merge all after a failure continues with the pull requests still 
 
   expect(mergeCalls).toStrictEqual([urls[0], urls[1], urls[1], urls[2]])
 })
+
+test("a linked pull requests button is at least 24px in both directions and keeps the row one text line tall", async () => {
+  const { container } = await render(
+    <div className="flex text-xs">
+      <SidebarPullRequests
+        threadId="thread"
+        links={urls.map((url) => ({ url }) as never)}
+        environment={"local" as never}
+      />
+    </div>,
+  )
+
+  const target = page.getByRole("button", { name: "3 linked pull requests" }).element().getBoundingClientRect()
+  expect(target.width).toBeGreaterThanOrEqual(24)
+  expect(target.height).toBeGreaterThanOrEqual(24)
+  expect(container.firstElementChild!.getBoundingClientRect().height).toBe(16)
+})

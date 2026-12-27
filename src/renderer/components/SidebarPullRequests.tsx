@@ -38,7 +38,7 @@ const canMerge = (pullRequest: PullRequest | undefined): pullRequest is PullRequ
   pullRequest?.status === "open" && pullRequest.mergeable !== "conflicting"
 
 const aboveRowLinkTrigger =
-  "relative z-10 flex shrink-0 items-center gap-0.5 rounded-sm font-mono underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+  "relative z-10 -my-1 flex min-h-6 shrink-0 items-center gap-0.5 rounded-sm font-mono underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-sidebar-ring"
 
 export function SidebarPullRequests({
   threadId,
