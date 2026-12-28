@@ -9,7 +9,7 @@ import { render } from "vitest-browser-react"
 import { type HinacodeBridge, RpcMethods } from "../../../shared/contract.ts"
 import { defaultClientSettings, defaultSettings, type Project, type Thread } from "../../../shared/domain.ts"
 import "../../index.css"
-import { type CommandContext, type CommandId, commands } from "../../keybindings/commands.ts"
+import { type Command, type CommandContext, type CommandId, commands } from "../../keybindings/commands.ts"
 import { notifyThreadEvent } from "../../lib/threadNotifications.ts"
 import { useDrafts } from "../../stores/drafts.ts"
 import { useMessages } from "../../stores/messages.ts"
@@ -124,7 +124,7 @@ beforeEach(async () => {
 const panels = () => useProjectPanels.getState()
 const openThreadId = () => selectProjectPanel(chat.id)(panels()).threadId
 
-const openPanel = async (threadId: string, open = true) => {
+const openPanel = async (threadId: string, open = true, ready = true) => {
   onTestFinished(panels().visit(chat.id))
   if (open) panels().openThread(chat.id, threadId)
   const root = createRootRoute({
@@ -146,7 +146,7 @@ const openPanel = async (threadId: string, open = true) => {
       </Suspense>
     </RegistryProvider>,
   )
-  await expect.element(composer()).toBeVisible()
+  if (ready) await expect.element(composer()).toBeVisible()
   return router
 }
 
@@ -178,10 +178,10 @@ for (const view of ["Changes", "Files"])
 
     panels().focusPane(null)
     await run("turn.interrupt")
-    expect(interrupted()).toStrictEqual([{ threadId: worker.id }])
+    await expect.poll(interrupted).toStrictEqual([{ threadId: worker.id }, { threadId: chat.id }])
   })
 
-test("Stop from a view without a composer holds the messages that wait for the machine", async () => {
+const waitingMessage = async () => {
   await outbox.enqueue({
     machine: "studio",
     threadId: worker.id,
@@ -198,15 +198,40 @@ test("Stop from a view without a composer holds the messages that wait for the m
   onTestFinished(async () => {
     for (const { id } of useOutbox.getState().messages) await outbox.take(id)
   })
+}
+const outboxStatuses = () => useOutbox.getState().messages.map(({ status }) => status)
+
+for (const view of [null, "Changes", "Files"])
+  test(`Stop holds the messages an idle thread has waiting for its machine, from ${view ?? "its own tab"}`, async () => {
+    useThreads.getState().upsert({ ...worker, status: "idle" })
+    await waitingMessage()
+    await openPanel(worker.id)
+    if (view !== null) await openTab(view)
+    panels().focusPane(worker.id)
+    await run("turn.interrupt")
+
+    await expect.poll(outboxStatuses).toStrictEqual([expect.objectContaining({ type: "failed", reason: "stopped" })])
+    expect(interrupted()).toStrictEqual([{ threadId: worker.id }])
+  })
+
+test("Stop works while the panel shows a sub-agent of the thread", async () => {
   await openPanel(worker.id)
-  await openTab("Files")
+  panels().showAgent("call-1")
+  await expect.element(composer()).not.toBeInTheDocument()
   panels().focusPane(worker.id)
   await run("turn.interrupt")
+  await expect.poll(interrupted).toStrictEqual([{ threadId: worker.id }])
+})
 
-  await expect
-    .poll(() => useOutbox.getState().messages.map(({ status }) => status))
-    .toStrictEqual([expect.objectContaining({ type: "failed", reason: "stopped" })])
-  expect(interrupted()).toStrictEqual([{ threadId: worker.id }])
+test("Stop leaves the key alone when the focused thread has nothing to stop", async () => {
+  await openPanel(other.id)
+  const stop = commands.find(({ id }) => id === "turn.interrupt") as Command
+  const applies = () => stop.applies?.({ threadId: panels().focusedThreadId, routeThreadId: chat.id } as CommandContext)
+
+  panels().focusPane(other.id)
+  expect(applies()).toBe(false)
+  panels().focusPane(null)
+  expect(applies()).toBe(true)
 })
 
 const sendDraft = async () => {

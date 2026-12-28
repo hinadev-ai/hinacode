@@ -33,7 +33,7 @@ import { focusSidePanel, requestClose, selectSurface, surfaceHost } from "../com
 import { selectBrowserTabs, useBrowserTabs } from "../stores/browserTabs.ts"
 import { DEVICE_LIST_TAB, deviceTabKey, selectAfterClosing, useDeviceTabs } from "../stores/deviceTabs.ts"
 import { toastError } from "../lib/errorMessage.ts"
-import { stopThread } from "../lib/stopThread.ts"
+import { stopThread, threadsToStop } from "../lib/stopThread.ts"
 import { chooseFilesToSend, useFileTransfers } from "../stores/fileTransfers.ts"
 import { useLocale } from "../stores/locale.ts"
 import { adjacent, selectThreadTabs, shownSurface, usePanelTabs } from "../stores/panelTabs.ts"
@@ -75,6 +75,7 @@ export interface Command {
   readonly title: () => string
   readonly run: (ctx: CommandContext) => void
   readonly when?: When
+  readonly applies?: (ctx: CommandContext) => boolean
   readonly experiment?: keyof ExperimentalSettings
   readonly mainWindowOnly?: true
   readonly desktopOnly?: true
@@ -696,11 +697,10 @@ export const commands = [
     section: "thread",
     defaultKeys: "mod+shift+c",
     title: m.command_turn_interrupt,
-    run: () => {
-      const { focusedThreadId } = useProjectPanels.getState()
-      if (focusedThreadId === null || shownPanelView(focusedThreadId) === null) useUi.getState().requestInterrupt()
-      else void stopThread(focusedThreadId).catch(toastError)
+    run: ({ routeThreadId }) => {
+      for (const threadId of threadsToStop(routeThreadId)) void stopThread(threadId).catch(toastError)
     },
+    applies: ({ routeThreadId }) => threadsToStop(routeThreadId).length > 0,
     when: "!terminalFocus",
   },
   {

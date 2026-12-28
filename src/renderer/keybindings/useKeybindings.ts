@@ -48,6 +48,7 @@ export const useCommandContext = (): CommandContext => {
 
 const runFromKeydown = (command: Command, event: KeyboardEvent, ctx: CommandContext) => {
   if (!whenHolds(command.when, { terminalFocus: isInTerminal(event.target) })) return false
+  if (command.applies?.(ctx) === false) return false
   event.preventDefault()
   if (!event.repeat) command.run(ctx)
   return true

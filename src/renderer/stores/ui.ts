@@ -127,7 +127,6 @@ export interface UiState {
   readonly gitGraphSplit: number
   readonly setGitGraphSplit: (split: number, persist?: boolean) => void
   readonly composerFocusRequest: number
-  readonly interruptRequest: number
   readonly threadActionRequest: { readonly threadId: string; readonly action: ThreadAction } | null
   readonly pickerRequest: { readonly picker: ComposerPicker; readonly inSidechat: boolean } | null
   readonly addProjectOpen: boolean
@@ -164,7 +163,6 @@ export interface UiState {
   readonly clearViewFocusRequest: () => void
   readonly requestViewFocus: (view: SidePanelViewId) => void
   readonly requestComposerFocus: () => void
-  readonly requestInterrupt: () => void
   readonly requestThreadAction: (threadId: string, action: ThreadAction) => void
   readonly requestPicker: (picker: ComposerPicker) => void
   readonly setAddProjectOpen: (open: boolean, environment?: EnvironmentId) => void
@@ -276,7 +274,6 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     set({ gitGraphSplit })
   },
   composerFocusRequest: 0,
-  interruptRequest: 0,
   threadActionRequest: null,
   pickerRequest: null,
   addProjectOpen: false,
@@ -368,7 +365,6 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
   clearViewFocusRequest: () => set({ viewFocusRequest: null }),
   requestViewFocus: (view) => set({ viewFocusRequest: view }),
   requestComposerFocus: () => set((state) => ({ composerFocusRequest: state.composerFocusRequest + 1 })),
-  requestInterrupt: () => set((state) => ({ interruptRequest: state.interruptRequest + 1 })),
   requestThreadAction: (threadId, action) => set({ threadActionRequest: { threadId, action } }),
   requestPicker: (picker) => {
     rememberOpener()
