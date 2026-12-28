@@ -62,6 +62,7 @@ interface ProjectPanelsState {
   readonly change: (hostId: string, next: (panel: ProjectPanel) => ProjectPanel) => void
   readonly openThread: (hostId: string, threadId: string) => void
   readonly closeThread: (hostId: string) => void
+  readonly replaceThread: (from: string, to: string) => void
   readonly focusPane: (threadId: string | null) => void
   readonly leavePane: (threadId: string) => void
   readonly showTranscript: (threadId: string) => () => void
@@ -124,6 +125,16 @@ export const useProjectPanels = create<ProjectPanelsState>()(
         get().change(hostId, closeThread)
         set({ focusedThreadId: null, agent: null })
       },
+      replaceThread: (from, to) =>
+        set(({ panels, focusedThreadId }) => ({
+          panels: Object.fromEntries(
+            Object.entries(panels).map(([hostId, panel]) => [
+              hostId,
+              panel.threadId === from ? { ...panel, threadId: to } : panel,
+            ]),
+          ),
+          focusedThreadId: focusedThreadId === from ? to : focusedThreadId,
+        })),
       focusPane: (focusedThreadId) => set({ focusedThreadId }),
       leavePane: (threadId) => {
         if (get().focusedThreadId === threadId) set({ focusedThreadId: null })

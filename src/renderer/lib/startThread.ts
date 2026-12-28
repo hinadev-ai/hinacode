@@ -44,11 +44,11 @@ export async function moveDraft(thread: Thread, projectId: string, navigate: Ret
   await moveDraftTo(thread, await callPromise("threads.draft", { projectId }), navigate)
 }
 
-const followThread = async (from: string, to: string, navigate: ReturnType<typeof useNavigate>) => {
+const followThread = async (from: string, to: string, onPage: boolean, navigate: ReturnType<typeof useNavigate>) => {
   const panels = useProjectPanels.getState()
-  const hostId = hostOf(from, panels)
-  if (hostId === null) await navigate({ to: "/thread/$threadId", params: { threadId: to }, replace: true })
-  else panels.openThread(hostId, to)
+  const inPanel = hostOf(from, panels) !== null
+  panels.replaceThread(from, to)
+  if (onPage && !inPanel) await navigate({ to: "/thread/$threadId", params: { threadId: to }, replace: true })
 }
 
 export async function placeDraft(
@@ -62,7 +62,7 @@ export async function placeDraft(
     const { byThreadId, setText } = useDrafts.getState()
     setText(placed.thread.id, byThreadId[thread.id]?.text ?? "")
     setText(thread.id, "")
-    if (follow.isShown()) await followThread(thread.id, placed.thread.id, follow.navigate)
+    await followThread(thread.id, placed.thread.id, follow.isShown(), follow.navigate)
   }
   return placed
 }
@@ -71,7 +71,7 @@ export async function moveDraftTo(thread: Thread, target: Thread, navigate: Retu
   useThreads.getState().upsert(target)
   const { text, comments } = useDrafts.getState().take(thread.id)
   useDrafts.getState().restore(target.id, { ...emptyDraft, text, comments })
-  await followThread(thread.id, target.id, navigate)
+  await followThread(thread.id, target.id, true, navigate)
   useUi.getState().requestComposerFocus()
   if (thread.status !== "draft" && thread.scheduled.length === 0)
     await callPromise("threads.delete", { id: thread.id, removeWorktree: false })
