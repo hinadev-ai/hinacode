@@ -205,7 +205,7 @@ const notSavedText = (cause: unknown) =>
 // Stop takes the place of Send as soon as the turn starts, so the second tap of a double tap lands on it.
 const DOUBLE_TAP_MS = 500
 
-export function Composer({ thread }: { thread: Thread }) {
+export function Composer({ thread, onSent }: { thread: Thread; onSent: (messageId: string) => void }) {
   const theme = useTheme()
   const hasText = useDrafts((state) => (state.byThreadId[thread.id] ?? "").trim() !== "")
   const images = useDrafts((state) => state.images[thread.id]) ?? noImages
@@ -273,7 +273,7 @@ export function Composer({ thread }: { thread: Thread }) {
     setError(null)
     saving.current.add(thread.id)
     try {
-      await outbox.enqueue(message)
+      onSent(await outbox.enqueue(message))
       drafts.clearSent(thread.id, sent)
       flushDocumentStorage()
     } catch (cause) {
