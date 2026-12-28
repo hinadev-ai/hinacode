@@ -342,3 +342,46 @@ test("a thread that comes back on its Changes tab loads its messages, so its com
   await openPanel(worker.id, false)
   expect(loaded).toContain(worker.id)
 })
+
+const failToLoad = async () => {
+  const failed = { status: "error", message: "The machine did not answer" } as const
+  let next: typeof failed | typeof history = failed
+  useMessages.setState(({ byThread }) => ({
+    byThread: { ...byThread, [worker.id]: failed },
+    load: async (threadId) =>
+      useMessages.setState((state) => ({
+        byThread: { ...state.byThread, [threadId]: threadId === worker.id ? next : history },
+      })),
+  }))
+  panels().change(chat.id, () => ({ threadId: worker.id, threadView: "changes", threadViews: ["changes"], views: [] }))
+  await openPanel(worker.id, false, false)
+  await expect.element(tab(/^Changes of/)).toHaveAttribute("aria-selected", "true")
+  return () => {
+    next = history
+  }
+}
+
+test("under Changes, an approval raises a toast while the thread's history has not loaded", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true)
+  onTestFinished(() => {
+    vi.restoreAllMocks()
+    toast.dismiss()
+  })
+  await failToLoad()
+  notifyThreadEvent(
+    worker.id,
+    { type: "approval_requested", request: { id: "a", title: "Edit .env", detail: "" } } as never,
+    { completed: true, needsInput: true, failed: true, sound: false, dockBounce: false, mutedUntil: null },
+  )
+  await expect.poll(() => toast.getToasts()).toHaveLength(1)
+})
+
+test("under Changes, a history that does not load says so, and Retry brings the message box", async () => {
+  const recover = await failToLoad()
+  const error = page.getByText("Could not load messages: The machine did not answer")
+  await expect.element(error).toBeVisible()
+  recover()
+  await page.getByRole("button", { name: "Retry", exact: true }).click()
+  await expect.element(composer()).toBeVisible()
+  await expect.element(error).not.toBeInTheDocument()
+})

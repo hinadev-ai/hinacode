@@ -133,7 +133,9 @@ const isOpen = (threadId: string) =>
   router.matchRoute({ to: "/thread/$threadId", params: { threadId } }) !== false ||
   useProjectPanels.getState().visibleThreadId === threadId
 
-const showsRequests = (threadId: string) => useProjectPanels.getState().composerThreadId === threadId
+const showsRequests = (threadId: string) =>
+  useProjectPanels.getState().composerThreadId === threadId &&
+  useMessages.getState().byThread[threadId]?.status === "ready"
 
 const surfaceFor = (threadId: string, alert: ThreadAlert): Surface | null => {
   if (!document.hasFocus()) return "desktop"
