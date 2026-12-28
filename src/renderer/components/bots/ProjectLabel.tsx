@@ -1,4 +1,3 @@
-import { RiPauseLine } from "react-icons/ri"
 import type { Project } from "../../../shared/domain.ts"
 import { projectIconId } from "../../../shared/projectIcons.ts"
 import { environmentOf, useCloud } from "../../lib/environments.ts"
@@ -23,24 +22,17 @@ export function ProjectLeadingMark({ project }: { project: Project }) {
 
 export function ProjectNameLine({ project }: { project: Project }) {
   const cloud = useCloud(environmentOf(project))
-  const paused = project.paused === true
   return (
     <>
       <span
         dir="auto"
-        data-paused={paused}
-        className="min-w-0 truncate text-start font-medium data-[paused=true]:text-muted-foreground"
+        data-slot="project-name"
+        className="min-w-0 truncate text-start font-medium"
         title={project.name}
       >
         {project.name}
       </span>
       {cloud && projectIconId(project) !== null && <CloudMark cloud={cloud} className="size-3.5" />}
-      {paused && (
-        <span title={m.bot_paused_badge()} className="inline-flex shrink-0 items-center text-muted-foreground">
-          <RiPauseLine aria-hidden className="size-3.5" />
-          <span className="sr-only">{m.bot_paused_badge()}</span>
-        </span>
-      )}
     </>
   )
 }

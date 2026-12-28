@@ -75,7 +75,6 @@ export const Project = Schema.Struct({
   kind: ProjectKind.pipe(Schema.withDecodingDefaultKey(Effect.succeed("folder" as const))),
   actions: Schema.Array(ProjectAction).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   folderIds: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-  paused: Schema.optional(Schema.Boolean),
   peerMessages: Schema.optional(Schema.Boolean),
   placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
   threadModel: Schema.optional(Schema.NullOr(ProjectThreadModel)),
@@ -85,11 +84,6 @@ export const Project = Schema.Struct({
 export type Project = typeof Project.Type
 
 export const isProjectArchived = ({ archivedAt }: Pick<Project, "archivedAt">) => (archivedAt ?? null) !== null
-
-export const projectOnHold = (project: Pick<Project, "paused" | "archivedAt">) => {
-  if (isProjectArchived(project)) return "archived"
-  return project.paused === true ? "paused" : null
-}
 
 export const worksIn = (project: Pick<Project, "id" | "folderIds">, projectId: string) =>
   project.id === projectId || project.folderIds.includes(projectId)
