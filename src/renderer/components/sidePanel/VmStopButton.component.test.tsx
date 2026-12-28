@@ -25,6 +25,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
 })
+
 const idle = page.getByRole("button", { name: "Stop VM", exact: true })
 const armed = page.getByRole("button", { name: "Click again to stop", exact: true })
 
@@ -68,6 +69,23 @@ test("a second click within half a second is ignored", async () => {
   await pause(1)
   await armed.click()
   expect(stop).toHaveBeenCalledTimes(1)
+})
+
+test("steady clicks 400 ms apart stop the VM once, even when the system counts them as one multi-click", async () => {
+  const stop = await renderButton()
+  await expect.element(idle).toBeVisible()
+  const button = idle.element()
+  const click = (detail: number) =>
+    act(() => button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail })))
+  await click(1)
+  await expect.element(armed).toBeVisible()
+  await pause(400)
+  await click(2)
+  expect(stop).not.toHaveBeenCalled()
+  await pause(400)
+  await click(3)
+  expect(stop).toHaveBeenCalledTimes(1)
+  await expect.element(idle).toBeVisible()
 })
 
 test("Escape and leaving the button reset it", async () => {

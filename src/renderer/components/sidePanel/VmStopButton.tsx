@@ -1,6 +1,6 @@
 import { StopCircleIcon, WarningIcon } from "@hinacode/icons"
 import { cn } from "cn"
-import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react"
+import { type KeyboardEvent, useEffect, useRef, useState } from "react"
 import { m } from "../../paraglide/messages.js"
 import { Button } from "../ui/button.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip.tsx"
@@ -30,13 +30,13 @@ export function VmStopButton({ disabled, onStop }: VmStopButtonProps) {
   }, [armedAt])
 
   // oxlint-disable hinacode/prefer-start-transition -- a transition would hold the armed state back until every pending async action in the app settles
-  const press = (event: MouseEvent<HTMLElement>) => {
+  const press = () => {
     if (armedAt === null) {
       setCollapsed(isLabelCollapsed(labelRef.current))
       setArmedAt(performance.now())
       return
     }
-    if (event.detail > 1 || performance.now() - armedAt < DOUBLE_CLICK_MS) return
+    if (performance.now() - armedAt < DOUBLE_CLICK_MS) return
     setArmedAt(null)
     onStop()
   }
