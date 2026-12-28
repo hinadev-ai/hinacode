@@ -2,7 +2,7 @@ import { useState } from "react"
 import { StyleSheet, Text } from "react-native"
 import { type AccessBehavior, accessBehavior } from "@shared/access.ts"
 import { trackAccessChange } from "@shared/accessChanges.ts"
-import type { ModelInfo } from "@shared/agent.ts"
+import type { ModelInfo, ProviderId } from "@shared/agent.ts"
 import { AccessMode, type Thread } from "@shared/domain.ts"
 import type { IconName } from "@/components/icon"
 import { OptionRow, Section } from "@/components/sheet"
@@ -29,6 +29,9 @@ const behaviorCopy: Record<AccessBehavior, { label: string; hint: string }> = {
   bypass: { label: copy("access_full"), hint: copy("access_hint_bypass") },
   unrestricted: { label: copy("access_full_muse"), hint: copy("access_hint_unrestricted") },
 }
+
+export const accessLabel = (provider: ProviderId, mode: AccessMode, model?: ModelInfo) =>
+  behaviorCopy[accessBehavior(provider, mode, model)].label
 
 export function AccessModeSection({
   thread,
