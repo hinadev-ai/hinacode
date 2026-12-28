@@ -36,8 +36,10 @@ interface FakeBoat {
   readonly audioConnections: (sandboxId: string) => number
   readonly whenAudioConnected: (sandboxId: string, count: number) => Promise<void>
   readonly whenAudioClosed: (sandboxId: string) => Promise<void>
+  readonly whenAudioConnectionsAtMost: (sandboxId: string, count: number) => Promise<void>
   readonly audioTokenFor: (sandboxId: string) => string | undefined
   readonly rejectAudioAuth: () => void
+  readonly failAudioBootstrap: (stderr: string) => void
   readonly refuseSnapshots: () => void
   readonly setFailStop: (fail: boolean) => void
   readonly expireNextResume: () => void
@@ -65,9 +67,10 @@ const startFakeBoat: Effect.Effect<FakeBoat, never, Scope.Scope> = Effect.gen(fu
   const audioClients = new Map<string, Set<WebSocket>>()
   const queuedAudio = new Map<string, Array<Uint8Array>>()
   const audioConnectWaiters = new Map<string, Array<{ readonly count: number; readonly resolve: () => void }>>()
-  const audioCloseWaiters = new Map<string, Array<() => void>>()
+  const audioCloseWaiters = new Map<string, Array<{ readonly count: number; readonly resolve: () => void }>>()
   const wsServer = new WebSocketServer({ noServer: true })
   let audioAuthRejected = false
+  let audioBootstrapFailure: string | undefined
   let snapshotsRefused = false
   const states = new Map<string, string>()
   let created = 0
@@ -85,6 +88,19 @@ const startFakeBoat: Effect.Effect<FakeBoat, never, Scope.Scope> = Effect.gen(fu
 
   const handleCommand = (_sandboxId: string, response: ServerResponse, command: string) => {
     commands.push(command)
+    if (command.includes("HINACODE_AUDIO_SUPERVISOR") && audioBootstrapFailure !== undefined) {
+      const err = /'(\/tmp\/\.hinacode-[^']+\.err)'/.exec(command)?.[1] ?? ""
+      const stderr = Buffer.from(audioBootstrapFailure)
+      if (err) files.set(err, stderr)
+      return sendJson(response, 200, {
+        ok: true,
+        type: "command.finished",
+        success: false,
+        exitCode: 1,
+        timedOut: false,
+        stdout: `hinacode-output-sizes 0 ${stderr.length}\n`,
+      })
+    }
     if (command.includes("bash -lc") && command.includes(".hinacode-")) {
       const out = /'(\/tmp\/\.hinacode-[^']+\.out)'/.exec(command)?.[1] ?? ""
       const err = /'(\/tmp\/\.hinacode-[^']+\.err)'/.exec(command)?.[1] ?? ""
@@ -386,10 +402,17 @@ const startFakeBoat: Effect.Effect<FakeBoat, never, Scope.Scope> = Effect.gen(fu
       clients.add(ws)
       ws.once("close", () => {
         clients.delete(ws)
-        if (clients.size === 0) {
-          const closeWaiters = audioCloseWaiters.get(sandboxId)
-          audioCloseWaiters.delete(sandboxId)
-          closeWaiters?.forEach((resolve) => resolve())
+        const closeWaiters = audioCloseWaiters.get(sandboxId)
+        if (closeWaiters !== undefined) {
+          const remaining = closeWaiters.filter((w) => {
+            if (clients.size <= w.count) {
+              w.resolve()
+              return false
+            }
+            return true
+          })
+          if (remaining.length === 0) audioCloseWaiters.delete(sandboxId)
+          else audioCloseWaiters.set(sandboxId, remaining)
         }
       })
       const pending = queuedAudio.get(sandboxId)
@@ -466,13 +489,24 @@ const startFakeBoat: Effect.Effect<FakeBoat, never, Scope.Scope> = Effect.gen(fu
       if ((audioClients.get(sandboxId)?.size ?? 0) === 0) return Promise.resolve()
       return new Promise<void>((resolve) => {
         const list = audioCloseWaiters.get(sandboxId) ?? []
-        list.push(resolve)
+        list.push({ count: 0, resolve })
+        audioCloseWaiters.set(sandboxId, list)
+      })
+    },
+    whenAudioConnectionsAtMost: (sandboxId, count) => {
+      if ((audioClients.get(sandboxId)?.size ?? 0) <= count) return Promise.resolve()
+      return new Promise<void>((resolve) => {
+        const list = audioCloseWaiters.get(sandboxId) ?? []
+        list.push({ count, resolve })
         audioCloseWaiters.set(sandboxId, list)
       })
     },
     audioTokenFor: (sandboxId) => audioTokens.get(sandboxId),
     rejectAudioAuth: () => {
       audioAuthRejected = true
+    },
+    failAudioBootstrap: (stderr) => {
+      audioBootstrapFailure = stderr
     },
     refuseSnapshots: () => {
       snapshotsRefused = true
@@ -860,6 +894,81 @@ it.effect("tears down a boat audio WebSocket after the viewer lease expires", ()
 
       yield* Effect.promise(() => fake.whenAudioClosed(started.sandboxId))
       expect(fake.audioConnections(started.sandboxId)).toBe(0)
+    }),
+  ),
+)
+
+it.effect(
+  "keeps the shared boat host audio endpoint alive when one of two threads stops, and releases it after the last",
+  () =>
+    withVm(null, { BOAT_ID: "bx_host" }, (fake, run) =>
+      Effect.gen(function* () {
+        yield* run(TinyVm.use((vm) => vm.start("thread-1")))
+        yield* run(TinyVm.use((vm) => vm.start("thread-2")))
+
+        const firstChunk = Buffer.from([0xfc, 1, 2, 3])
+        fake.pushAudio("bx_host", firstChunk)
+        const t1 = yield* run(TinyVm.use((vm) => vm.audio("thread-1", -1)))
+        expect(t1.chunks).toHaveLength(1)
+        expect(fake.hostRequests).toHaveLength(1)
+
+        const t2Pending = Effect.runPromise(run(TinyVm.use((vm) => vm.audio("thread-2", -1))))
+        yield* Effect.promise(() => fake.whenAudioConnected("bx_host", 2))
+        const secondChunk = Buffer.from([0xfc, 4, 5, 6])
+        fake.pushAudio("bx_host", secondChunk)
+        const t2 = yield* Effect.promise(() => t2Pending)
+        expect(t2.chunks).toHaveLength(1)
+        expect(fake.hostRequests).toHaveLength(1)
+
+        yield* run(TinyVm.use((vm) => vm.stop("thread-1")))
+        yield* Effect.promise(() => fake.whenAudioConnectionsAtMost("bx_host", 1))
+        expect(fake.audioConnections("bx_host")).toBe(1)
+
+        const t2NextPending = Effect.runPromise(run(TinyVm.use((vm) => vm.audio("thread-2", t2.chunks[0]!.sequence))))
+        const thirdChunk = Buffer.from([0xfc, 7, 8, 9])
+        fake.pushAudio("bx_host", thirdChunk)
+        const t2Next = yield* Effect.promise(() => t2NextPending)
+        expect(Buffer.from(t2Next.chunks[0]!.data, "base64")).toEqual(thirdChunk)
+
+        yield* run(TinyVm.use((vm) => vm.start("thread-3")))
+        const t3Pending = Effect.runPromise(run(TinyVm.use((vm) => vm.audio("thread-3", -1))))
+        yield* Effect.promise(() => fake.whenAudioConnected("bx_host", 2))
+        const fourthChunk = Buffer.from([0xfc, 10, 11, 12])
+        fake.pushAudio("bx_host", fourthChunk)
+        const t3 = yield* Effect.promise(() => t3Pending)
+        expect(Buffer.from(t3.chunks[0]!.data, "base64")).toEqual(fourthChunk)
+        expect(fake.hostRequests).toHaveLength(1)
+
+        yield* run(TinyVm.use((vm) => vm.stop("thread-2")))
+        yield* run(TinyVm.use((vm) => vm.stop("thread-3")))
+        yield* Effect.promise(() => fake.whenAudioClosed("bx_host"))
+        expect(fake.audioConnections("bx_host")).toBe(0)
+
+        yield* run(TinyVm.use((vm) => vm.start("thread-4")))
+        fake.pushAudio("bx_host", Buffer.from([0xfc, 13, 14, 15]))
+        yield* run(TinyVm.use((vm) => vm.audio("thread-4", -1)))
+        expect(fake.hostRequests).toHaveLength(2)
+      }),
+    ),
+)
+
+it.effect("never publishes port 5901 and keeps VM screen and control working when audio bootstrap fails", () =>
+  withVm(null, {}, (fake, run) =>
+    Effect.gen(function* () {
+      yield* run(TinyVm.use((vm) => vm.start("thread-1")))
+      fake.failAudioBootstrap("Port 5901 is already in use by another process.\n")
+
+      const error = yield* run(Effect.flip(TinyVm.use((vm) => vm.audio("thread-1", -1))))
+      expect(error._tag).toBe("VmError")
+      expect(error.message).toContain("Port 5901 is already in use")
+      expect(fake.hostRequests).toHaveLength(0)
+
+      expect(yield* run(TinyVm.use((vm) => vm.get("thread-1")))).toMatchObject({ status: "running" })
+      expect(Buffer.from(yield* run(TinyVm.use((vm) => vm.screenshot("thread-1"))))).toEqual(FAKE_PNG)
+      expect(
+        yield* run(TinyVm.use((vm) => vm.act("thread-1", [{ type: "click", x: 5, y: 6, button: "left", clicks: 1 }]))),
+      ).toBe("done")
+      expect(yield* run(TinyVm.use((vm) => vm.desktopUrl("thread-1")))).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/desktop\//)
     }),
   ),
 )

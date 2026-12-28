@@ -539,12 +539,29 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true, audi
       waiters.forEach((wake) => wake())
     }
 
+    const hasOtherRunningSandbox = (sandboxId: string, excludingOwner?: string) => {
+      for (const [owner, vm] of vms) {
+        if (owner !== excludingOwner && vm.status === "running" && vm.sandboxId === sandboxId) return true
+      }
+      return false
+    }
+
+    const hasActiveAudioForSandbox = (sandboxId: string, excludingSession?: AudioSession) => {
+      for (const session of audios.values()) {
+        if (session !== excludingSession && !session.closed && session.sandboxId === sandboxId) return true
+      }
+      return false
+    }
+
+    const releaseBoatAudioEndpoint = (sandboxId: string, excludingOwner?: string) => {
+      if (!hasOtherRunningSandbox(sandboxId, excludingOwner) && !hasActiveAudioForSandbox(sandboxId)) {
+        boatAudioEndpoints.delete(sandboxId)
+      }
+    }
+
     const closeAudioOf = (owner: string) => {
       for (const session of audios.values()) {
-        if (session.owner === owner) {
-          boatAudioEndpoints.delete(session.sandboxId)
-          closeAudio(session)
-        }
+        if (session.owner === owner) closeAudio(session)
       }
     }
 
@@ -815,7 +832,6 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true, audi
         dropped.delete(threadId)
         closeScreensOf(threadId)
         closeAudioOf(threadId)
-        if (vm.status === "running") boatAudioEndpoints.delete(vm.sandboxId)
         if (vm.status === "none") return
         if (vm.status === "running" && vm.provider === "sbx" && vm.profile === "owner" && profileEnabled) {
           yield* sbxClientEffect.pipe(
@@ -841,7 +857,10 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true, audi
         releaseProfileOwner(threadId)
         yield* setVm(threadId, NONE)
         if (vm.status !== "running") return
-        if (vm.provider === "boat") return
+        if (vm.provider === "boat") {
+          releaseBoatAudioEndpoint(vm.sandboxId)
+          return
+        }
         yield* sbxClientEffect.pipe(
           Effect.flatMap((sbx) => sbx.remove(vm.sandboxId)),
           Effect.catch((error) =>
@@ -1462,7 +1481,13 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true, audi
           ? getBoatAudioEndpoint(owner, vm.sandboxId).pipe(
               Effect.flatMap((endpoint) =>
                 openBoatAudio(endpoint, encoding, onFrame).pipe(
-                  Effect.tapError(() => Effect.sync(() => boatAudioEndpoints.delete(vm.sandboxId))),
+                  Effect.tapError((error) =>
+                    Effect.sync(() => {
+                      if (error.authRejected || !hasActiveAudioForSandbox(vm.sandboxId, session)) {
+                        boatAudioEndpoints.delete(vm.sandboxId)
+                      }
+                    }),
+                  ),
                   Effect.mapError(toVmError),
                 ),
               ),
