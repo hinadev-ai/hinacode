@@ -225,3 +225,135 @@ test("VmSound decodes Opus packets through AudioDecoder for both planar and inte
     nextAudioReply = { encoding: "opus", rate: 48_000, channels: 2, frameMs: 20, chunks: [] }
   }
 })
+
+test("VmSound drops excess burst frames instead of rewinding playAt and overlapping queued audio", async () => {
+  audioPolls.length = 0
+  audioError = null
+  const startsScheduled: Array<{ readonly when: number; readonly duration: number }> = []
+  const OriginalAudioContext = globalThis.AudioContext
+  const OriginalDecoder = globalThis.AudioDecoder
+  const OriginalChunk = globalThis.EncodedAudioChunk
+
+  class FakeAudioContext {
+    currentTime = 1.0
+    destination = {}
+    resume = async () => undefined
+    close = async () => undefined
+    createBuffer(channels: number, frames: number, rate: number) {
+      const channelData = Array.from({ length: channels }, () => new Float32Array(frames))
+      return {
+        duration: frames / rate,
+        getChannelData: (index: number) => channelData[index]!,
+      }
+    }
+    createBufferSource() {
+      const source = {
+        buffer: null as { readonly duration: number } | null,
+        connect: () => undefined,
+        start: (when: number) => {
+          startsScheduled.push({ when, duration: source.buffer?.duration ?? 0 })
+        },
+      }
+      return source
+    }
+  }
+
+  class BurstAudioDecoder {
+    state: CodecState = "unconfigured"
+    private readonly output: AudioDataOutputCallback
+    constructor(init: AudioDecoderInit) {
+      this.output = init.output
+    }
+    static isConfigSupported = async () => ({ supported: true })
+    configure() {
+      this.state = "configured"
+    }
+    decode() {
+      const fakeData = {
+        format: "f32-planar",
+        numberOfChannels: 2,
+        numberOfFrames: 960,
+        sampleRate: 48_000,
+        copyTo: (dest: Float32Array) => dest.fill(0.1),
+        close: () => undefined,
+      }
+      this.output(fakeData as unknown as AudioData)
+    }
+    close() {
+      this.state = "closed"
+    }
+  }
+
+  Object.defineProperty(globalThis, "AudioContext", { value: FakeAudioContext, configurable: true })
+  Object.defineProperty(globalThis, "AudioDecoder", { value: BurstAudioDecoder, configurable: true })
+  Object.defineProperty(globalThis, "EncodedAudioChunk", {
+    value: class FakeChunk {
+      readonly init: EncodedAudioChunkInit
+      constructor(init: EncodedAudioChunkInit) {
+        this.init = init
+      }
+    },
+    configurable: true,
+  })
+  nextAudioReply = {
+    encoding: "opus",
+    rate: 48_000,
+    channels: 2,
+    frameMs: 20,
+    chunks: Array.from({ length: 30 }, (_, index) => ({ sequence: index + 1, data: btoa("opus") })),
+  }
+  const errors: Array<string> = []
+  const sound = new VmSound("t-burst", (message) => errors.push(message))
+  try {
+    await expect.poll(() => startsScheduled.length).toBeGreaterThan(10)
+    expect(errors).toEqual([])
+    for (let i = 1; i < startsScheduled.length; i++) {
+      const prev = startsScheduled[i - 1]!
+      const curr = startsScheduled[i]!
+      expect(curr.when).toBeGreaterThanOrEqual(prev.when + prev.duration - 1e-6)
+    }
+    expect(startsScheduled.length).toBeLessThan(30)
+  } finally {
+    sound.dispose()
+    Object.defineProperty(globalThis, "AudioContext", { value: OriginalAudioContext, configurable: true })
+    Object.defineProperty(globalThis, "AudioDecoder", { value: OriginalDecoder, configurable: true })
+    Object.defineProperty(globalThis, "EncodedAudioChunk", { value: OriginalChunk, configurable: true })
+    nextAudioReply = { encoding: "opus", rate: 48_000, channels: 2, frameMs: 20, chunks: [] }
+  }
+})
+
+test("unmounting TinyVmView stops audio playback and closes the AudioContext immediately", async () => {
+  audioPolls.length = 0
+  audioError = null
+  let closed = 0
+  const OriginalAudioContext = globalThis.AudioContext
+  class TrackingAudioContext {
+    currentTime = 0
+    destination = {}
+    resume = async () => undefined
+    close = async () => {
+      closed += 1
+    }
+    createBuffer(channels: number, frames: number, rate: number) {
+      const channelData = Array.from({ length: channels }, () => new Float32Array(frames))
+      return { duration: frames / rate, getChannelData: (index: number) => channelData[index]! }
+    }
+    createBufferSource() {
+      return { buffer: null, connect: () => undefined, start: () => undefined }
+    }
+  }
+  Object.defineProperty(globalThis, "AudioContext", { value: TrackingAudioContext, configurable: true })
+  useUi.getState().setVmSound("t-unmount", null)
+  currentVm = boatVm
+  const routeTree = createRootRoute({ component: () => <TinyVmView thread={{ id: "t-unmount" } as Thread} /> })
+  const view = await render(<RouterProvider router={createRouter({ routeTree, history: createMemoryHistory() })} />)
+  try {
+    await page.getByRole("button", { name: "VM sound" }).click()
+    await expect.poll(() => audioPolls.length).toBeGreaterThan(0)
+    await view.unmount()
+    expect(closed).toBe(1)
+  } finally {
+    Object.defineProperty(globalThis, "AudioContext", { value: OriginalAudioContext, configurable: true })
+    useUi.getState().setVmSound("t-unmount", null)
+  }
+})

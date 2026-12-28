@@ -206,7 +206,8 @@ export class VmSound {
 
   private scheduleBuffer(buffer: AudioBuffer) {
     const now = this.context.currentTime
-    if (this.playAt < now || this.playAt > now + MAX_QUEUED_SECONDS) this.playAt = now + BUFFER_SECONDS
+    if (this.playAt < now) this.playAt = now + BUFFER_SECONDS
+    if (this.playAt > now + MAX_QUEUED_SECONDS) return
     const source = this.context.createBufferSource()
     source.buffer = buffer
     source.connect(this.context.destination)
