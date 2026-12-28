@@ -22,8 +22,7 @@ const noLinks: readonly PullRequestLink[] = []
 const LARGEST_TILE = 1.7
 const ICON = 18
 
-const restingState = ({ project, waiting, working }: ProjectSummary) => {
-  if (project.paused === true) return copy("bot_paused_badge")
+const restingState = ({ waiting, working }: ProjectSummary) => {
   if (working > 0) return copy("bot_bar_running", { count: String(working) })
   return waiting > 0 ? null : copy("mobile_status_idle")
 }
