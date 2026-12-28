@@ -12,6 +12,8 @@ export interface SeedProject {
   readonly name: string
   readonly rootPath: string
   readonly setupScript?: string | null
+  readonly kind?: "folder" | "bot"
+  readonly folderIds?: ReadonlyArray<string>
 }
 
 export interface SeedThread {
@@ -19,10 +21,11 @@ export interface SeedThread {
   readonly title: string
   readonly provider?: "claude" | "codex"
   readonly worktreeId?: string | null
-  readonly status?: "idle" | "running" | "archived"
+  readonly status?: "idle" | "running" | "interrupted" | "archived"
   readonly createdBy?: string
   readonly createdAt?: string | null
   readonly settledAt?: string | null
+  readonly ownerProjectId?: string | null
 }
 
 export class Seed {
@@ -41,15 +44,15 @@ export class Seed {
     }
   }
 
-  project({ name, rootPath, setupScript = null }: SeedProject): string {
+  project({ name, rootPath, setupScript = null, kind = "folder", folderIds = [] }: SeedProject): string {
     const id = randomUUID()
-    this.#with((db) =>
-      db
-        .prepare(
-          `INSERT INTO project (id, name, root_path, setup_script, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
-        )
-        .run(id, name, rootPath, setupScript, SEEDED_AT, SEEDED_AT),
-    )
+    this.#with((db) => {
+      db.prepare(
+        `INSERT INTO project (id, name, root_path, setup_script, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).run(id, name, rootPath, setupScript, kind, SEEDED_AT, SEEDED_AT)
+      for (const folderId of folderIds)
+        db.prepare("INSERT INTO project_folder (project_id, folder_id) VALUES (?, ?)").run(id, folderId)
+    })
     return id
   }
 
@@ -62,17 +65,31 @@ export class Seed {
     createdBy = "user",
     createdAt = null,
     settledAt = null,
+    ownerProjectId = null,
   }: SeedThread): string {
     const id = randomUUID()
     this.#with((db) =>
       db
         .prepare(
-          `INSERT INTO thread (id, project_id, worktree_id, title, provider, model, provider_session_id, status, created_by, settled_at, sort_index, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 'claude-sonnet-5-5', NULL, ?, ?, ?,
+          `INSERT INTO thread (id, project_id, worktree_id, title, provider, model, provider_session_id, status, created_by, settled_at, owner_project_id, sort_index, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'claude-sonnet-5-5', NULL, ?, ?, ?, ?,
                    (SELECT COALESCE(MAX(sort_index) + 1, 0) FROM thread WHERE project_id = ?),
                    COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))`,
         )
-        .run(id, projectId, worktreeId, title, provider, status, createdBy, settledAt, projectId, createdAt, createdAt),
+        .run(
+          id,
+          projectId,
+          worktreeId,
+          title,
+          provider,
+          status,
+          createdBy,
+          settledAt,
+          ownerProjectId,
+          projectId,
+          createdAt,
+          createdAt,
+        ),
     )
     return id
   }

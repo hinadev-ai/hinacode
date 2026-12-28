@@ -77,6 +77,7 @@ import projectPeerMessages from "./migrations/0077_project_peer_messages.ts"
 import threadLastStop from "./migrations/0075_thread_last_stop.ts"
 import deliveredMessage from "./migrations/0078_delivered_message.ts"
 import workerReport from "./migrations/0079_worker_report.ts"
+import sandboxGithubLogin from "./migrations/0080_sandbox_github_login.ts"
 
 const run = Migrator.make({})
 
@@ -159,6 +160,7 @@ export const runMigrations = run({
     "77_project_peer_messages": projectPeerMessages,
     "78_delivered_message": deliveredMessage,
     "79_worker_report": workerReport,
+    "80_sandbox_github_login": sandboxGithubLogin,
   }),
 }).pipe(
   Effect.tap((ran) =>

@@ -21,8 +21,9 @@ import {
   snapshotItems,
 } from "../BoatSpecFields.tsx"
 import { SandboxOptions } from "../SandboxSpecFields.tsx"
-import { Field, FieldError, FieldLabel } from "../ui/field.tsx"
+import { Field, FieldContent, FieldDescription, FieldError, FieldLabel } from "../ui/field.tsx"
 import { Input } from "../ui/input.tsx"
+import { Switch } from "../ui/switch.tsx"
 import { SettingsGroup, SettingsSection } from "./SettingsSection.tsx"
 
 const ACCOUNT_DEFAULT = ""
@@ -114,6 +115,17 @@ function CloudThreadFields({ options }: { options: ConfiguredBoatOptions }) {
             ]}
             value={sandboxes.environment ?? ACCOUNT_DEFAULT}
             onChange={(name) => save({ environment: name || null })}
+          />
+        </Field>
+        <Field orientation="horizontal">
+          <FieldContent>
+            <FieldLabel htmlFor="cloud-threads-github-login">{m.cloud_threads_github_login()}</FieldLabel>
+            <FieldDescription>{m.cloud_threads_github_login_hint()}</FieldDescription>
+          </FieldContent>
+          <Switch
+            id="cloud-threads-github-login"
+            checked={sandboxes.sendGitHubLogin}
+            onCheckedChange={(sendGitHubLogin) => save({ sendGitHubLogin })}
           />
         </Field>
       </SettingsGroup>

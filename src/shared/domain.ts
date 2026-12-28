@@ -340,6 +340,10 @@ export const LineComment = Schema.Struct({
   endLine: Schema.Int,
   code: Schema.String,
   body: Schema.String,
+  side: Schema.optional(Schema.Literal("LEFT")),
+  partlyRemoved: Schema.optional(Schema.Literal(true)),
+  before: Schema.optional(Schema.Array(Schema.String)),
+  after: Schema.optional(Schema.Array(Schema.String)),
 })
 export type LineComment = typeof LineComment.Type
 
@@ -924,6 +928,7 @@ export const SandboxSettings = Schema.Struct({
   maxRunning: Schema.Int.check(Schema.isBetween(MAX_RUNNING_RANGE)).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(10)),
   ),
+  sendGitHubLogin: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 })
 export type SandboxSettings = typeof SandboxSettings.Type
 
@@ -935,6 +940,7 @@ const defaultSandboxSettings: SandboxSettings = {
   stopAfterIdleMinutes: 10,
   placement: "local",
   maxRunning: 10,
+  sendGitHubLogin: false,
 }
 
 export const SandboxProvider = Schema.Literals(["boat", "instabox"])
@@ -1627,7 +1633,7 @@ export type Routine = typeof Routine.Type
 export const INSTRUCTIONS_FILE = "INSTRUCTIONS.md"
 export const MEMORY_FILE = "MEMORY.md"
 export const MEMORY_LINE_CAP = 200
-export const memoryLineCount = (memory: string) => memory.trimEnd().split("\n").length
+export const memoryLineCount = (memory: string) => (memory.trim() === "" ? 0 : memory.trimEnd().split("\n").length)
 
 const ROUTINE_AUTHOR = "routine:"
 export const routineAuthor = (routineId: string) => `${ROUTINE_AUTHOR}${routineId}`

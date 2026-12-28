@@ -23,7 +23,7 @@ import {
   type RunTurnInput,
 } from "../../shared/agent.ts"
 import type { PushEvent } from "../../shared/contract.ts"
-import { type AccessMode, defaultSettings } from "../../shared/domain.ts"
+import { type AccessMode, defaultSettings, MEMORY_LINE_CAP } from "../../shared/domain.ts"
 import { lowMemoryOf } from "../../shared/turns.ts"
 import { AgentBinaries } from "../agents/binary.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
@@ -32,6 +32,7 @@ import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { sessionToolFields } from "../agents/antigravity/toolCalls.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
 import { GrokProvider } from "../agents/grok/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
@@ -3311,15 +3312,63 @@ layer(testLayer)("bot workers", (it) => {
       const { b } = yield* Seeded
       const bot = yield* seedBot
 
+      const releaseContent = "# Release notes\n- Ship on Thursdays.\n"
       const written = yield* callFrom(bot.threadId, "write_project_note", {
         path: "memory/release.md",
-        content: "# Release notes\n- Ship on Thursdays.\n",
+        content: releaseContent,
       })
       expect(written.isError).toBe(false)
+      expect(written.text).toBe(`Saved memory/release.md (${releaseContent.length} chars).`)
 
       const readBack = yield* callFrom(bot.threadId, "read_project_note", { path: "memory/release.md" })
       expect(readBack.isError).toBe(false)
       expect(readBack.text).toContain("Ship on Thursdays.")
+
+      const instructionsContent = "# Bot\nKeep answers brief.\n"
+      const writtenInstructions = yield* callFrom(bot.threadId, "write_project_note", {
+        path: "INSTRUCTIONS.md",
+        content: instructionsContent,
+      })
+      expect(writtenInstructions.isError).toBe(false)
+      expect(writtenInstructions.text).toBe(`Saved INSTRUCTIONS.md (${instructionsContent.length} chars).`)
+
+      const emptyMemory = yield* callFrom(bot.threadId, "write_project_note", {
+        path: "MEMORY.md",
+        content: "",
+      })
+      expect(emptyMemory.isError).toBe(false)
+      expect(emptyMemory.text).toBe(`Saved MEMORY.md (0 chars, 0/${MEMORY_LINE_CAP} lines).`)
+
+      const shortMemory = "# Memory\n- 2026-12-27: Open PRs as drafts.\n"
+      const writtenMemory = yield* callFrom(bot.threadId, "write_project_note", {
+        path: "MEMORY.md",
+        content: shortMemory,
+      })
+      expect(writtenMemory.isError).toBe(false)
+      expect(writtenMemory.text).toBe(`Saved MEMORY.md (${shortMemory.length} chars, 2/${MEMORY_LINE_CAP} lines).`)
+
+      const atCapMemory = Array.from({ length: MEMORY_LINE_CAP }, (_, index) => `- line ${index + 1}`).join("\n") + "\n"
+      const writtenAtCap = yield* callFrom(bot.threadId, "write_project_note", {
+        path: "MEMORY.md",
+        content: atCapMemory,
+      })
+      expect(writtenAtCap.isError).toBe(false)
+      expect(writtenAtCap.text).toBe(
+        `Saved MEMORY.md (${atCapMemory.length} chars, ${MEMORY_LINE_CAP}/${MEMORY_LINE_CAP} lines).`,
+      )
+
+      const overCapMemory =
+        Array.from({ length: MEMORY_LINE_CAP + 1 }, (_, index) => `- line ${index + 1}`).join("\n") + "\n"
+      const writtenOverCap = yield* callFrom(bot.threadId, "write_project_note", {
+        path: "MEMORY.md",
+        content: overCapMemory,
+      })
+      expect(writtenOverCap.isError).toBe(false)
+      expect(writtenOverCap.text).toContain(
+        `Saved MEMORY.md (${overCapMemory.length} chars, ${MEMORY_LINE_CAP + 1}/${MEMORY_LINE_CAP} lines).`,
+      )
+      expect(writtenOverCap.text).toContain("Warning:")
+      expect(writtenOverCap.text).toContain("truncated in prompts")
 
       const traversal = yield* callFrom(bot.threadId, "write_project_note", {
         path: "../escape.md",
@@ -3879,6 +3928,35 @@ layer(testLayer)("tiny vm tools", (it) => {
       expect(fake.created() - before).toBe(1)
       expect(yield* vm.get(a)).toMatchObject({ status: "running", control: "agent" })
       expect(pushes).toContainEqual({ type: "vm.updated", threadId: a, vm: { status: "starting" } })
+    }),
+  )
+
+  it.effect("gives Antigravity's tool row the screenshot that agy replaces with a file path", () =>
+    Effect.gen(function* () {
+      const { a } = yield* Seeded
+      yield* setTinyVm(true)
+      const conversation = randomUUID()
+      const artifacts = `/home/dev/.gemini/antigravity-cli/brain/${conversation}`
+      const _meta = {
+        "antigravity.google/artifacts_dir": artifacts,
+        "antigravity.google/conversation_id": conversation,
+        progressToken: "client:7",
+      }
+      const toolFields = yield* sessionToolFields(conversation)
+      yield* withClient(yield* (yield* McpCredentials).connectionFor(a), (client) =>
+        client.callTool({ name: "vm_screenshot", arguments: { save: false }, _meta }),
+      )
+      const text = `Screen.\n[Resource offloaded to file://${artifacts}/.system_generated/steps/7/media_0.png]`
+      const fields = toolFields({
+        toolCallId: "c1",
+        name: "call_mcp_tool",
+        rawInput: { ServerName: "hinacode", ToolName: "vm_screenshot", Arguments: { save: false } },
+        content: [{ type: "content", content: { type: "text", text } }],
+      })
+      expect(fields.content).toStrictEqual([
+        { type: "content", content: { type: "text", text: "Screen." } },
+        { type: "content", content: { type: "image", data: FAKE_PNG.toString("base64"), mimeType: "image/png" } },
+      ])
     }),
   )
 

@@ -10,6 +10,8 @@ import {
   INSTRUCTIONS_FILE,
   isProjectArchived,
   MEMORY_FILE,
+  MEMORY_LINE_CAP,
+  memoryLineCount,
   narrowerAccess,
   type Project,
   projectOnHold,
@@ -108,7 +110,7 @@ export const ProjectTools = Toolkit.make(
   }),
   McpTool.make("write_project_note", {
     description:
-      "Write or update one of this project's note files (`INSTRUCTIONS.md`, `MEMORY.md`, or `memory/<topic>.md`). Only available in a project's coordinator conversation.",
+      "Write or update one of this project's note files (`INSTRUCTIONS.md`, `MEMORY.md`, or `memory/<topic>.md`). Only available in a project's coordinator conversation. Use sparingly; most turns should not update `MEMORY.md`. Only write to `MEMORY.md` when the user asks you to remember something or establishes a durable preference, workflow rule, or cross-task constraint that cannot be derived from the codebase, git history, or threads. Never use `MEMORY.md` as a work log, changelog, codebase summary, or work-in-progress tracker. Only create or update `memory/<topic>.md` when the user explicitly asks to save a detailed reference note.",
     parameters: Schema.Struct({
       path: Schema.String.annotate({
         description:
@@ -372,7 +374,8 @@ export const projectToolsLayer = ProjectTools.toLayer(
       write_project_note: ({ path, content }) =>
         Effect.gen(function* () {
           const project = yield* botProject
-          const target = resolveProjectNotePath(project.rootPath, path)
+          const normalized = path.trim().replaceAll("\\", "/")
+          const target = resolveProjectNotePath(project.rootPath, normalized)
           if (target === null) {
             return yield* Effect.fail({
               message: `Only ${INSTRUCTIONS_FILE}, ${MEMORY_FILE}, or memory/<topic>.md can be written here.`,
@@ -384,6 +387,13 @@ export const projectToolsLayer = ProjectTools.toLayer(
           yield* fs
             .writeFileString(target, content)
             .pipe(Effect.mapError((error) => ({ message: `Could not write ${path}: ${error.message}` })))
+          if (normalized === MEMORY_FILE) {
+            const lines = memoryLineCount(content)
+            const summary = `Saved ${MEMORY_FILE} (${content.length} chars, ${lines}/${MEMORY_LINE_CAP} lines).`
+            return lines > MEMORY_LINE_CAP
+              ? `${summary} Warning: lines past ${MEMORY_LINE_CAP} are truncated in prompts; prune stale entries.`
+              : summary
+          }
           return `Saved ${path.trim()} (${content.length} chars).`
         }),
       list_projects: () =>

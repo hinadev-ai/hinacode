@@ -27,6 +27,7 @@ import { downloadFile } from "../lib/downloadFile.ts"
 import { callPromise, onPushEvent } from "../lib/rpc.ts"
 import { inBrowser } from "../lib/runtime.ts"
 import { m } from "../paraglide/messages.js"
+import { useChanges } from "../stores/changes.ts"
 import { useDrafts } from "../stores/drafts.ts"
 import {
   canMoveInto,
@@ -260,7 +261,8 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
   const open = (entry: FsEntry, mode: TabMode) => (entry.kind === "dir" ? toggle(entry) : openFile(entry.path, mode))
 
   const showChanges = (entry: FsEntry) => {
-    useUi.getState().setChangesPath(entry.path)
+    useUi.getState().setChangesScope(thread.id, "worktree")
+    useChanges.getState().reveal(thread.id, entry.path)
     useUi.getState().showView(thread.id, "changes")
   }
 

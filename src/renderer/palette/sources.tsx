@@ -35,6 +35,7 @@ import { themes } from "../lib/appearance.ts"
 import { toastError } from "../lib/errorMessage.ts"
 import { pickChats } from "../lib/chats.ts"
 import { environmentOf } from "../lib/environments.ts"
+import { linkedFolders } from "../lib/linkedFolders.ts"
 import { projectName } from "../lib/projectName.ts"
 
 const isNotBot = (project: Project) => project.kind !== "bot"
@@ -97,6 +98,11 @@ function startItem(project: Project, ctx: PaletteContext, picker: boolean): Pale
       ...base,
       group: "projects",
       title: project.name,
+      label: m.palette_project(),
+      subtitle: linkedFolders(project, ctx.projects)
+        .map((folder) => folder.name)
+        .join(" · "),
+      subtitleMatchesLast: true,
       icon: <ProjectMark project={project} className={iconClass} />,
     }
   return {

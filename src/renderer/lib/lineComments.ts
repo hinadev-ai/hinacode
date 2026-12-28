@@ -6,7 +6,13 @@ export const lineRange = ({ startLine, endLine }: Pick<LineComment, "startLine" 
 
 const commentBlock = (comment: LineComment) => {
   const fence = fenceFor(comment.code)
-  return [`${comment.path}:${lineRange(comment)}`, fence, comment.code, fence, comment.body].join("\n")
+  const removed =
+    comment.side !== "LEFT"
+      ? ""
+      : comment.partlyRemoved
+        ? " (lines from before the change, some removed)"
+        : " (removed lines, numbered as before the change)"
+  return [`${comment.path}:${lineRange(comment)}${removed}`, fence, comment.code, fence, comment.body].join("\n")
 }
 
 export const promptWithComments = (text: string, comments: ReadonlyArray<LineComment>) => {

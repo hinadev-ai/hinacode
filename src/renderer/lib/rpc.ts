@@ -1,6 +1,6 @@
-import { Duration, Effect, Option, Schedule, Schema } from "effect"
+import { Cause, Duration, Effect, Exit, Option, Schedule, Schema } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
-import { type ModelInfo, ProviderId } from "../../shared/agent.ts"
+import { type AgentUpdate, type ModelInfo, ProviderId, type UpdatableProviderId } from "../../shared/agent.ts"
 import type { ArtifactSnapshot, SnapshotFile } from "../../shared/artifactShare.ts"
 import {
   PushEvent,
@@ -372,6 +372,29 @@ export const removeRelayMachineAtom = Atom.fn((id: string) =>
 
 export const modelsAtom = familyOf((environment: EnvironmentId, provider: ProviderId) =>
   Atom.make(call("models.list", { provider }, { environment })).pipe(Atom.keepAlive),
+)
+
+export const agentUpdatesAtom = familyOf((environment: EnvironmentId) =>
+  Atom.make(call("agents.updates", undefined, { environment })),
+)
+
+const rereadUpdate = (provider: UpdatableProviderId) =>
+  Atom.refresh(agentUpdatesAtom(null)).pipe(
+    Effect.andThen(Atom.getResult(agentUpdatesAtom(null), { suspendOnWaiting: true })),
+    Effect.map((updates) => updates.find((update) => update.provider === provider)),
+    Effect.orElseSucceed(() => undefined),
+  )
+
+export const installAgentUpdateAtom = Atom.family((provider: UpdatableProviderId) =>
+  Atom.fn((update: AgentUpdate) =>
+    Effect.gen(function* () {
+      const installed = yield* Effect.exit(call("agents.update", { provider }))
+      yield* Atom.refresh(modelsAtom(null, provider))
+      const remaining = yield* rereadUpdate(provider)
+      if (Exit.isSuccess(installed)) return installed.value
+      return yield* Effect.fail({ attempted: update, remaining, error: Cause.squash(installed.cause) })
+    }),
+  ).pipe(Atom.keepAlive),
 )
 
 export const binariesAtom = familyOf((environment: EnvironmentId) =>

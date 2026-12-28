@@ -110,6 +110,17 @@ export function composerDecorations(
   return decorations
 }
 
+export function draftPreview(text: string, decorations: readonly Decoration[]) {
+  let preview = ""
+  let end = 0
+  for (const decoration of decorations) {
+    if (decoration.kind !== "mention") continue
+    preview += text.slice(end, decoration.start) + decoration.label
+    end = decoration.end
+  }
+  return (preview + text.slice(end)).replace(/\s+/g, " ").trim()
+}
+
 const MARKDOWN_LINK = /\[([^\]\n]+)\]\(([^)\s]*)\)/g
 const BARE_URL = /https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"]/g
 const EMPHASIS = /(?<![\w*])\*(?=[^\s*])[^*\n]*?[^\s*]?\*(?![\w*])/g

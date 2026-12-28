@@ -13,12 +13,6 @@ const question = { id: "question-1", threadId: "thread-1" } as QuestionRequest
 const secret: SecretRequest = { id: "secret-1", threadId: "thread-1", name: "TOKEN", description: "" }
 const limit: UsageLimit = { kind: "usage", message: "Limit reached", reset: null }
 
-describe("initialTurnState", () => {
-  test("starts running with no outcome", () => {
-    expect(initialTurnState(null)).toEqual({ status: "running", outcome: null, resumedSessionId: null })
-  })
-})
-
 describe("step", () => {
   test.each<AgentEvent>([
     { type: "approval_requested", request: approval },

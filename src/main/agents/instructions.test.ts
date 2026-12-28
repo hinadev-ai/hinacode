@@ -1,7 +1,7 @@
 import { expect, test } from "@effect/vitest"
 import { agentInstructions, instructionsUpdate } from "./instructions.ts"
 import { projectInstructions } from "./projectInstructions.ts"
-import { defaultSettings } from "../../shared/domain.ts"
+import { defaultSettings, MEMORY_LINE_CAP } from "../../shared/domain.ts"
 
 const { experimental } = defaultSettings
 const environment = {
@@ -80,3 +80,19 @@ test.each([false, true])(
     )
   },
 )
+
+test("defaults the coordinator to not writing MEMORY.md and stops workers from feeding it facts", () => {
+  const brief = { name: "Billing", instructions: "# Billing\n", memory: "# Memory\n" }
+  const coordinator = projectInstructions({ role: "coordinator", brief, folders: [] })
+  expect(coordinator).toContain("default to not writing")
+  expect(coordinator).toContain(`${MEMORY_LINE_CAP} lines`)
+  expect(coordinator).toContain("codebase facts")
+  expect(coordinator).toContain("completed task/PR/bugfix logs")
+  expect(coordinator).toContain("work-in-progress state")
+
+  for (const inCloudSandbox of [false, true]) {
+    const worker = projectInstructions({ role: "thread", brief, inCloudSandbox })
+    expect(worker).toContain("Do not edit MEMORY.md or INSTRUCTIONS.md yourself")
+    expect(worker).not.toContain("durable project fact")
+  }
+})

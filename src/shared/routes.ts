@@ -143,7 +143,7 @@ export const routes: Record<RpcMethod, Route> = {
   "updates.status": named,
   "updates.check": named,
   "updates.install": named,
-  "agents.updates": client,
+  "agents.updates": named,
   "agents.update": client,
   "links.favicon": client,
   "projects.list": all,

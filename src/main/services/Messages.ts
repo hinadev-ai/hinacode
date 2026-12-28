@@ -31,6 +31,13 @@ const USER_MESSAGE = `user-${"[0-9]".repeat(13)}-*`
 
 export const userMessageId = Effect.map(Clock.currentTimeMillis, (now) => userMessageIdAt(now, randomUUID()))
 
+const lastActivityAt = (message: Message) =>
+  message.parts.reduce(
+    (latest, part) =>
+      part.type === "tool_call" && part.startedAt !== undefined && part.startedAt > latest ? part.startedAt : latest,
+    message.createdAt,
+  )
+
 const BYTES_PER_TURN = 1024 * 1024
 
 interface MessagePosition {
@@ -220,7 +227,6 @@ const make = Effect.gen(function* () {
     )
 
   const closeInterrupted = Effect.gen(function* () {
-    const now = yield* nowIso
     const interrupted = (yield* findInterrupted(undefined).pipe(
       Effect.mapError(persistence("messages.closeInterrupted")),
     )).map(toMessage)
@@ -228,7 +234,11 @@ const make = Effect.gen(function* () {
       interrupted,
       (message) =>
         update(
-          { ...message, parts: failRunningParts(message.parts), completedAt: message.completedAt ?? now },
+          {
+            ...message,
+            parts: failRunningParts(message.parts),
+            completedAt: message.completedAt ?? lastActivityAt(message),
+          },
           message,
         ),
       { discard: true },

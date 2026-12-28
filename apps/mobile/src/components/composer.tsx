@@ -17,10 +17,9 @@ import { providerInfo } from "@shared/providers.ts"
 import { mentionableThreads, threadMention } from "@shared/mentions.ts"
 import { Effect, Option } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
-import { type ReactNode, useEffect, useRef, useState } from "react"
+import { type ReactNode, type RefObject, useRef, useState } from "react"
 import {
   Image,
-  Keyboard,
   Platform,
   Pressable,
   ScrollView,
@@ -40,17 +39,19 @@ import { PastedSecretsReview } from "@/components/pasted-secrets"
 import { OptionRow, Section, Sheet, sheetStyles } from "@/components/sheet"
 import { ProviderMark, Toggle } from "@/components/ui"
 import { WorkspaceChip } from "@/components/workspace-picker"
-import { cssEase, duration, PRESSED_SCALE } from "@/constants/motion"
+import { cssEase, duration, PRESSED_OPACITY, PRESSED_SCALE } from "@/constants/motion"
 import { BAR_TEXT_MAX_SCALE, HIT, mono, ProviderColors, radius } from "@/constants/theme"
 import { useThreadsWhen } from "@/hooks/use-active"
+import { useComposerFocus } from "@/hooks/use-composer-focus"
 import { useNow } from "@/hooks/use-now"
 import { serverName, useThreadServer } from "@/hooks/use-server"
 import { useScheme, useTheme } from "@/hooks/use-theme"
 import { call, request, type RpcError } from "@/lib/connection"
 import { artifactSkillCommands } from "@/lib/artifact-skills"
+import { dimOnPress } from "@/lib/dim-on-press"
 import { resetThread } from "@/lib/reset-thread"
 import { isResetCommand, resetCommand, withResetCommand } from "@shared/resetCommand.ts"
-import { composerDecorations, editedRange, keepMentionsWhole, keepSkillWhole } from "@/lib/composer-text"
+import { composerDecorations, draftPreview, editedRange, keepMentionsWhole, keepSkillWhole } from "@/lib/composer-text"
 import { copy, locale } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
 import { impactLight } from "@/lib/haptics"
@@ -77,12 +78,22 @@ type OnError = (message: string) => void
 const LINE_HEIGHT = 20
 const INPUT_PADDING = 6
 const MAX_LINES = 5
+const INPUT_INSET = 8
+const ROW_HEIGHT = LINE_HEIGHT + INPUT_PADDING * 2
+const INPUT_MAX_HEIGHT = LINE_HEIGHT * MAX_LINES + INPUT_PADDING * 2
+const BAR_PADDING = 10
+const BAR_TOP = 12
+const BAR_GAP = 10
+const CHIP_GAP = 8
 const CHIP_HEIGHT = 36
 const SEND_SIZE = 40
+const CLOSED_TEXT_SHIFT = CHIP_HEIGHT + CHIP_GAP - INPUT_INSET
+const TARGET = Platform.OS === "android" ? 48 : HIT
 const COMPOSER_RADIUS = 28
 const IMAGE_SIZE = 56
 const SUGGESTION_HEIGHT = 48
 const VISIBLE_SUGGESTIONS = 4.5
+const CHIP_REVEAL_DELAY = 80
 
 function useUnstarted(thread: Thread) {
   return useMessages((state) => {
@@ -202,6 +213,8 @@ export function Composer({ thread }: { thread: Thread }) {
   const busy = isThreadBusy(thread.status)
   const steers = providerInfo[thread.provider].steersRunningTurn
   const hasDraft = hasText || images.length > 0
+  const inputRef = useRef<ComposerInputHandle>(null)
+  const focus = useComposerFocus(inputRef)
 
   useAtomMount(modelsLoadAtom(server, thread.provider))
   useAtomSubscribe(modelsLoadAtom(server, thread.provider), reportFailure(setError))
@@ -281,17 +294,26 @@ export function Composer({ thread }: { thread: Thread }) {
     if (failed) setError(errorText(failed.reason))
   }
 
-  const attachImages = async () => stageImages(await pickImages())
+  const attachImages = async () => {
+    focus.cover()
+    await stageImages(await pickImages().finally(focus.uncover))
+  }
 
   const leading = images.length > 0 && (
     <DraftImages images={images} onRemove={(id) => useDrafts.getState().removeImage(thread.id, id)} />
   )
 
-  const trailing = (
-    <View style={styles.toolbar}>
-      <View style={styles.chips}>
+  const toolbar = (open: boolean) => (
+    <>
+      <View style={[styles.chips, styles.passTouches]}>
         <AttachButton staging={staging} onPress={() => void attachImages()} />
-        <SettingsChip thread={thread} onError={setError} />
+        <SettingsChip
+          thread={thread}
+          hidden={!open}
+          onOpen={focus.cover}
+          onClose={focus.uncover}
+          onError={setError}
+        />
       </View>
       <SendButton
         busy={busy}
@@ -300,7 +322,7 @@ export function Composer({ thread }: { thread: Thread }) {
         onSend={() => void send()}
         onStop={() => void stop()}
       />
-    </View>
+    </>
   )
 
   return (
@@ -315,10 +337,13 @@ export function Composer({ thread }: { thread: Thread }) {
         thread={thread}
         busy={busy}
         steers={steers}
+        inputRef={inputRef}
+        focus={focus}
+        needsRows={unstarted || images.length > 0}
         onPasteImages={(pasted) => void stageImages(pasted)}
         onError={setError}
         leading={leading}
-        trailing={trailing}
+        toolbar={toolbar}
       />
       {error !== null && (
         <Text
@@ -338,25 +363,31 @@ function ComposerDraftShell({
   thread,
   busy,
   steers,
+  inputRef,
+  focus,
+  needsRows,
   onPasteImages,
   onError,
   leading,
-  trailing,
+  toolbar,
 }: {
   thread: Thread
   busy: boolean
   steers: boolean
+  inputRef: RefObject<ComposerInputHandle | null>
+  focus: ReturnType<typeof useComposerFocus>
+  needsRows: boolean
   onPasteImages: (images: readonly Parameters<typeof stageImage>[1][]) => void
   onError: OnError
   leading: ReactNode
-  trailing: ReactNode
+  toolbar: (open: boolean) => ReactNode
 }) {
   const theme = useTheme()
   const text = useDrafts((state) => state.byThreadId[thread.id] ?? "")
-  const [focused, setFocused] = useState(false)
+  const reduced = useReducedMotion()
+  const [row, setRow] = useState(ROW_HEIGHT)
   const [caret, setCaret] = useState(0)
   const [placedCaret, setPlacedCaret] = useState<{ start: number } | undefined>()
-  const inputRef = useRef<ComposerInputHandle>(null)
   const placeCaret = (position: number) => {
     setCaret(position)
     setPlacedCaret({ start: position })
@@ -378,11 +409,16 @@ function ComposerDraftShell({
   }
   const mentionLabels = new Map(mentioned.map((other) => [threadMention(other.id), other.title]))
 
-  useEffect(() => {
-    if (Platform.OS !== "android") return
-    const hidden = Keyboard.addListener("keyboardDidHide", () => inputRef.current?.blur())
-    return () => hidden.remove()
-  }, [])
+  const open = Platform.OS === "web" || focus.open || needsRows || pasted.length > 0
+  const timing = {
+    transitionDuration: reduced || !focus.used ? 0 : duration.keyboard,
+    transitionTimingFunction: cssEase.drawer,
+  }
+  const placeholder = busy
+    ? copy(steers ? "mobile_composer_steer_placeholder" : "mobile_composer_queue_placeholder")
+    : copy("mobile_composer_placeholder")
+  const decorations = composerDecorations(text, commands, known, mentionLabels)
+  const preview = draftPreview(text, decorations)
 
   return (
     <>
@@ -394,15 +430,15 @@ function ComposerDraftShell({
             await saveSecrets(thread.id, named).finally(() =>
               placeCaret((useDrafts.getState().byThreadId[thread.id] ?? "").length),
             )
-            inputRef.current?.focus()
+            focus.refocus()
           }}
           onKeep={() => {
+            focus.refocus()
             forgetSecrets(thread.id, pasted)
-            inputRef.current?.focus()
           }}
         />
       )}
-      {completion !== null && (
+      {open && completion !== null && (
         <Suggestions
           text={text}
           completion={completion}
@@ -414,55 +450,96 @@ function ComposerDraftShell({
           }}
         />
       )}
-      <View
+      <Animated.View
         style={[
           styles.bar,
+          { paddingBottom: open ? BAR_PADDING : BAR_TOP + (row - SEND_SIZE) / 2, transitionProperty: "paddingBottom" },
+          timing,
           {
             backgroundColor: liquidGlass ? "transparent" : theme.background,
-            borderColor: focused ? theme.primary : theme.border,
+            borderColor: focus.focused ? theme.primary : theme.border,
           },
           styles.raised,
-          focused && { boxShadow: `0 0 0 2px ${theme.primary}` },
+          focus.focused && { boxShadow: `0 0 0 2px ${theme.primary}` },
         ]}
       >
         <GlassFill style={styles.barGlass} />
         {leading}
-        <ComposerInput
-          ref={inputRef}
-          testID="composer-input"
-          accessibilityLabel={copy("mobile_composer_message")}
-          value={text}
-          commands={commands}
-          known={known}
-          mentionLabels={mentionLabels}
-          selection={placedCaret && { start: placedCaret.start, end: placedCaret.start }}
-          onChangeText={(typed) => {
-            const decorations = composerDecorations(text, commands, known, mentionLabels)
-            const next = keepMentionsWhole(text, keepSkillWhole(text, typed, commands), decorations)
-            // FIXME: react-native-web fires no selection event while typing, so the caret is derived from the edit.
-            const position = editedRange(text, next).end
-            // FIXME: The native input leaves the caret where a whole-chip deletion happened, so it is put back explicitly.
-            setPlacedCaret(next === typed ? undefined : { start: position })
-            setCaret(position)
-            useDrafts.getState().setText(thread.id, next)
-            detectPastedSecrets(thread.id, text, next)
-          }}
-          onChangeSelection={(selection) => {
-            setCaret(selection.end)
-            if (selection.end !== placedCaret?.start) setPlacedCaret(undefined)
-          }}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          onPasteImages={onPasteImages}
-          placeholder={
-            busy
-              ? copy(steers ? "mobile_composer_steer_placeholder" : "mobile_composer_queue_placeholder")
-              : copy("mobile_composer_placeholder")
-          }
-          style={styles.input}
-        />
-        {trailing}
-      </View>
+        <Animated.View
+          style={[styles.field, { maxHeight: open ? INPUT_MAX_HEIGHT : row, transitionProperty: "maxHeight" }, timing]}
+        >
+          <Animated.View
+            style={[
+              { transform: [{ translateX: open ? 0 : CLOSED_TEXT_SHIFT }], transitionProperty: "transform" },
+              timing,
+            ]}
+          >
+            {/* FIXME: Fabric flattens a View that loses its last style, which moves the native editor to another parent and drops its focus. */}
+            <View collapsable={false} aria-hidden={!open} style={!open && styles.unseen}>
+              <ComposerInput
+                ref={inputRef}
+                testID="composer-input"
+                accessibilityLabel={copy("mobile_composer_message")}
+                value={text}
+                commands={commands}
+                known={known}
+                mentionLabels={mentionLabels}
+                selection={placedCaret && { start: placedCaret.start, end: placedCaret.start }}
+                onChangeText={(typed) => {
+                  const next = keepMentionsWhole(text, keepSkillWhole(text, typed, commands), decorations)
+                  // FIXME: react-native-web fires no selection event while typing, so the caret is derived from the edit.
+                  const position = editedRange(text, next).end
+                  // FIXME: The native input leaves the caret where a whole-chip deletion happened, so it is put back explicitly.
+                  setPlacedCaret(next === typed ? undefined : { start: position })
+                  setCaret(position)
+                  useDrafts.getState().setText(thread.id, next)
+                  detectPastedSecrets(thread.id, text, next)
+                }}
+                onChangeSelection={(selection) => {
+                  setCaret(selection.end)
+                  if (selection.end !== placedCaret?.start) setPlacedCaret(undefined)
+                }}
+                onFocus={focus.onFocus}
+                onBlur={focus.onBlur}
+                onPasteImages={onPasteImages}
+                placeholder={placeholder}
+                style={styles.input}
+              />
+            </View>
+            <Text
+              aria-hidden
+              numberOfLines={1}
+              allowFontScaling={Platform.OS === "android"}
+              onLayout={({ nativeEvent }) => setRow(Math.round(nativeEvent.layout.height) + INPUT_PADDING * 2)}
+              style={[styles.preview, { color: preview === "" ? theme.textMuted : theme.text }, open && styles.unseen]}
+            >
+              {preview || placeholder}
+            </Text>
+          </Animated.View>
+        </Animated.View>
+        {!open && (
+          <Pressable
+            testID="composer-open"
+            accessibilityRole="button"
+            accessibilityLabel={copy("mobile_composer_message")}
+            accessibilityValue={{ text: preview || placeholder }}
+            onPress={() => inputRef.current?.focus()}
+            style={StyleSheet.absoluteFill}
+          />
+        )}
+        <Animated.View
+          onFocus={focus.refocusWithin}
+          onBlur={focus.onBlur}
+          style={[
+            styles.toolbar,
+            styles.passTouches,
+            { marginTop: open ? 0 : -(BAR_GAP + (row + SEND_SIZE) / 2), transitionProperty: "marginTop" },
+            timing,
+          ]}
+        >
+          {toolbar(open)}
+        </Animated.View>
+      </Animated.View>
     </>
   )
 }
@@ -477,7 +554,7 @@ function AttachButton({ staging, onPress }: { staging: boolean; onPress: () => v
       accessibilityState={{ busy: staging, disabled: staging }}
       disabled={staging}
       onPress={onPress}
-      hitSlop={(HIT - CHIP_HEIGHT) / 2}
+      hitSlop={(TARGET - CHIP_HEIGHT) / 2}
       style={styles.attach}
     >
       {staging ? <Spinner size={18} color={theme.textMuted} /> : <Icon name="Plus" size={20} color={theme.textMuted} />}
@@ -506,7 +583,7 @@ function DraftImages({ images, onRemove }: { images: readonly DraftImage[]; onRe
             accessibilityLabel={copy("mobile_composer_remove_image", { name: attachment.name })}
             onPress={() => onRemove(attachment.id)}
             hitSlop={12}
-            style={styles.removeImage}
+            style={dimOnPress(styles.removeImage)}
           >
             <Icon name="XCircleFill" size={20} color={theme.text} />
           </Pressable>
@@ -656,7 +733,7 @@ function SendButton({
         if (action === "stop") onStop()
         else onSend()
       }}
-      hitSlop={(HIT - SEND_SIZE) / 2}
+      hitSlop={(TARGET - SEND_SIZE) / 2}
       pressRetentionOffset={16}
       style={[
         styles.send,
@@ -664,8 +741,9 @@ function SendButton({
           backgroundColor: background,
           borderColor: disabled ? theme.border : "transparent",
           transform: [{ scale: pressed && !reduced ? PRESSED_SCALE : 1 }],
-          transitionProperty: ["transform", "backgroundColor"],
-          transitionDuration: [reduced ? 0 : duration.press, duration.base],
+          opacity: pressed && reduced ? PRESSED_OPACITY : 1,
+          transitionProperty: [reduced ? "opacity" : "transform", "backgroundColor"],
+          transitionDuration: [duration.press, duration.base],
           transitionTimingFunction: [cssEase.out, cssEase.swap],
         },
       ]}
@@ -800,21 +878,51 @@ export function useSettingsSummary(thread: Thread) {
   return { providerLabel: providers[thread.provider].label, modelLabel, effortText: effort ? effortLabel(effort) : null }
 }
 
-function SettingsChip({ thread, onError }: { thread: Thread; onError: OnError }) {
+function SettingsChip({
+  thread,
+  hidden,
+  onOpen,
+  onClose,
+  onError,
+}: {
+  thread: Thread
+  hidden: boolean
+  onOpen: () => void
+  onClose: () => void
+  onError: OnError
+}) {
   const theme = useTheme()
+  const reduced = useReducedMotion()
   const [open, setOpen] = useState(false)
   const { providerLabel, modelLabel, effortText } = useSettingsSummary(thread)
   return (
-    <>
+    <Animated.View
+      aria-hidden={hidden}
+      pointerEvents={hidden ? "none" : "auto"}
+      style={[
+        styles.chipSlot,
+        {
+          opacity: hidden ? 0 : 1,
+          transitionProperty: "opacity",
+          transitionDuration: reduced ? 0 : duration.press,
+          transitionDelay: reduced || hidden ? 0 : CHIP_REVEAL_DELAY,
+          transitionTimingFunction: cssEase.swap,
+        },
+      ]}
+    >
       <PressableScale
         testID="composer-settings"
+        focusable={!hidden}
         accessibilityRole="button"
         accessibilityLabel={copy("mobile_composer_settings")}
         accessibilityValue={{
           text: [providerLabel, modelLabel, effortText].filter(Boolean).join(", "),
         }}
-        onPress={() => setOpen(true)}
-        hitSlop={{ top: (HIT - CHIP_HEIGHT) / 2, bottom: (HIT - CHIP_HEIGHT) / 2 }}
+        onPress={() => {
+          onOpen()
+          setOpen(true)
+        }}
+        hitSlop={{ top: (TARGET - CHIP_HEIGHT) / 2, bottom: (TARGET - CHIP_HEIGHT) / 2 }}
         style={styles.chip}
       >
         <ProviderMark provider={thread.provider} size={14} />
@@ -829,8 +937,16 @@ function SettingsChip({ thread, onError }: { thread: Thread; onError: OnError })
         {thread.accessMode === "full" && <Icon name={accessModes.full.icon} size={14} color={theme.danger} />}
         <Icon name="ChevronDown" size={12} color={theme.textMuted} />
       </PressableScale>
-      <SettingsSheet thread={thread} open={open} onClose={() => setOpen(false)} onError={onError} />
-    </>
+      <SettingsSheet
+        thread={thread}
+        open={open}
+        onClose={() => {
+          setOpen(false)
+          onClose()
+        }}
+        onError={onError}
+      />
+    </Animated.View>
   )
 }
 
@@ -1006,13 +1122,24 @@ function ToggleRow({
 
 const styles = StyleSheet.create({
   composer: { paddingHorizontal: 12, paddingBottom: 12, paddingTop: 4, gap: 6 },
-  bar: { borderRadius: COMPOSER_RADIUS, borderWidth: StyleSheet.hairlineWidth, padding: 10, paddingTop: 12, gap: 10 },
+  bar: { borderRadius: COMPOSER_RADIUS, borderWidth: StyleSheet.hairlineWidth, padding: BAR_PADDING, paddingTop: BAR_TOP, gap: BAR_GAP },
   raised: { boxShadow: "0 4px 16px rgba(0, 0, 0, 0.06)" },
   barGlass: { borderRadius: COMPOSER_RADIUS, overflow: "hidden" },
+  field: { overflow: "hidden" },
+  unseen: { opacity: 0 },
+  preview: {
+    pointerEvents: "none",
+    position: "absolute",
+    top: INPUT_PADDING,
+    left: INPUT_INSET,
+    right: CLOSED_TEXT_SHIFT + CHIP_GAP + SEND_SIZE,
+    fontSize: 17,
+    lineHeight: LINE_HEIGHT,
+  },
   input: {
-    minHeight: LINE_HEIGHT + INPUT_PADDING * 2,
-    maxHeight: LINE_HEIGHT * MAX_LINES + INPUT_PADDING * 2,
-    paddingHorizontal: 8,
+    minHeight: ROW_HEIGHT,
+    maxHeight: INPUT_MAX_HEIGHT,
+    paddingHorizontal: INPUT_INSET,
     paddingVertical: INPUT_PADDING,
     fontSize: 17,
     lineHeight: LINE_HEIGHT,
@@ -1021,7 +1148,9 @@ const styles = StyleSheet.create({
     ...Platform.select({ web: { fieldSizing: "content", outlineStyle: "none" } as object }),
   },
   toolbar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
-  chips: { flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 8 },
+  passTouches: { pointerEvents: "box-none" },
+  chips: { flexShrink: 1, flexDirection: "row", alignItems: "center", gap: CHIP_GAP },
+  chipSlot: { flexShrink: 1 },
   startOptions: { paddingHorizontal: 10 },
   suggestions: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth },
   suggestion: { minHeight: SUGGESTION_HEIGHT, justifyContent: "center", gap: 2, paddingHorizontal: 12, paddingVertical: 6 },

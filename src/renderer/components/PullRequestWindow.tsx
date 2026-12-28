@@ -12,8 +12,9 @@ import { cn } from "../lib/utils.ts"
 import { pullRequestName } from "../lib/pullRequestRefs.ts"
 import { m } from "../paraglide/messages.js"
 import { inBrowser } from "../lib/runtime.ts"
-import { DiffStyleContext, type DiffStyle } from "./FilePatch.tsx"
+import { DiffStyleContext, DiffStyleTabs } from "./FilePatch.tsx"
 import { PullRequestFileRow } from "./PullRequestCode.tsx"
+import type { DiffStyle } from "../stores/changes.ts"
 import { useViewedFiles, useViewedPaths } from "../stores/viewedFiles.ts"
 import { PullRequestReviewContext } from "./PullRequestReview.tsx"
 import { pullRequestStatusLabel, StatusIcon, statusIndicator } from "./ThreadPullRequests.tsx"
@@ -21,7 +22,6 @@ import { CheckIcon, ChevronRightIcon, FileIcon, FolderIcon, SearchIcon } from "@
 import { Button, buttonVariants } from "./ui/button.tsx"
 import { Input } from "./ui/input.tsx"
 import { SkeletonList } from "./ui/skeleton.tsx"
-import { Tabs, TabsList, TabsTrigger } from "./ui/tabs.tsx"
 
 const besideTrafficLights = () => detectPlatform() === "mac" && !inBrowser()
 
@@ -128,16 +128,7 @@ function FilesChanged({
           <span className="hidden min-w-0 truncate font-mono text-xs text-muted-foreground md:block">
             {m.pr_branches_into({ base: pullRequest.baseRef, head: pullRequest.headRef })}
           </span>
-          <Tabs value={diffStyle} changeAction={(value: DiffStyle) => setDiffStyle(value)} className="ms-auto">
-            <TabsList aria-label={m.diff_style_label()} className="group-data-horizontal/tabs:h-7">
-              <TabsTrigger value="unified" className="px-2 text-xs">
-                {m.diff_unified()}
-              </TabsTrigger>
-              <TabsTrigger value="split" className="px-2 text-xs">
-                {m.diff_split()}
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
+          <DiffStyleTabs value={diffStyle} onChange={setDiffStyle} className="ms-auto" />
         </>
       }
     >
