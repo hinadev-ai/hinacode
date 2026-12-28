@@ -7,7 +7,7 @@ Feature: Projects page
     And a coordinator "Billing" that works in "ledger"
     And a coordinator "Release" without folders
 
-  Scenario: The sidebar opens the page, where search finds a project by its folder
+  Scenario: The sidebar and command palette open the page, where search finds a project by its folder
     When I open the projects page from the sidebar
     Then the projects page lists "Billing, Release"
     And the sidebar does not list the coordinator "Billing"
@@ -15,8 +15,6 @@ Feature: Projects page
     Then the projects page lists "Billing"
     When I open the coordinator "Billing" from the page
     Then the conversation of "Billing" is open
-
-  Scenario: The command palette opens the page
     When I press "ControlOrMeta+Shift+p"
     And I type "Open projects" into the palette
     Then the first palette result reads "Open projects"

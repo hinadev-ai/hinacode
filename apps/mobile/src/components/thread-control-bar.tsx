@@ -3,16 +3,16 @@ import Animated, { useReducedMotion } from "react-native-reanimated"
 import { GlassFill, liquidGlass } from "@/components/glass"
 import { Icon } from "@/components/icon"
 import { cssEase, duration } from "@/constants/motion"
-import { HIT, radius } from "@/constants/theme"
+import { radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { selectionTap } from "@/lib/haptics"
 import { barTabs, type ThreadTab } from "@/lib/thread-tabs"
 
-const BAR_PADDING = 3
-const TAB_WIDTH = 56
-const TAB_HEIGHT = 32
-const TAB_SLOP = { top: (HIT - TAB_HEIGHT) / 2, bottom: (HIT - TAB_HEIGHT) / 2 }
+const BAR_PADDING = 4
+const TAB_WIDTH = 64
+const TAB_HEIGHT = 48
+const ICON_SIZE = 24
 
 export function ThreadControlBar({
   tab,
@@ -62,14 +62,13 @@ export function ThreadControlBar({
                 accessibilityLabel={item.label}
                 accessibilityState={{ selected }}
                 aria-selected={selected}
-                hitSlop={TAB_SLOP}
                 onPress={() => {
                   if (!selected) selectionTap()
                   onSelect(item.value)
                 }}
                 style={styles.tab}
               >
-                <Icon name={item.icon} size={18} color={selected ? theme.text : theme.textMuted} />
+                <Icon name={item.icon} size={ICON_SIZE} color={selected ? theme.text : theme.textMuted} />
               </Pressable>
             )
           })}

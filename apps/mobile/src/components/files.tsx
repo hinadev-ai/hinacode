@@ -25,6 +25,7 @@ import { HIT, type Palette, mono, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { call, request } from "@/lib/connection"
 import { copy } from "@/lib/copy"
+import { dimOnPress } from "@/lib/dim-on-press"
 import { errorText } from "@/lib/error-text"
 import { basename, dirname, entryIcon } from "@/lib/file-kinds"
 import { confirmAction } from "@/lib/confirm"
@@ -375,7 +376,7 @@ function Breadcrumbs({
               accessibilityState={{ disabled: current, selected: current }}
               disabled={current}
               onPress={() => onSelect(depth)}
-              style={styles.crumb}
+              style={dimOnPress(styles.crumb)}
             >
               <Text
                 numberOfLines={1}

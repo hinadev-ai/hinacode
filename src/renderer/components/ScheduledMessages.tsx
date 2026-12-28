@@ -11,6 +11,7 @@ import { formatSnoozeTime } from "../lib/snooze.ts"
 import { useNow } from "../lib/useNow.ts"
 import { m } from "../paraglide/messages.js"
 import { getLocale } from "../paraglide/runtime.js"
+import { saveOpenEdits } from "../stores/changes.ts"
 import { useDrafts } from "../stores/drafts.ts"
 import { ActivityRow } from "./ActivityRow.tsx"
 import { AlertIcon, CalendarIcon, ClockIcon, CloseIcon, HourglassFillIcon, PencilIcon } from "@hinacode/icons"
@@ -82,6 +83,7 @@ export function ScheduleButton({
   const [isScheduling, startScheduling] = useTransition()
 
   const schedule = (at: Date) => {
+    saveOpenEdits(thread.id)
     const sent = useDrafts.getState().take(thread.id)
     const workspace =
       unstarted && sent.workspace

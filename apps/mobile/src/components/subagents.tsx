@@ -11,6 +11,7 @@ import { Disclosure, Rotate } from "@/components/motion"
 import { HIT, mono, type Palette, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { copy, locale } from "@/lib/copy"
+import { dimOnPress } from "@/lib/dim-on-press"
 import { useSubagentByCallId } from "@/stores/subagents"
 
 type ToolCall = Extract<MessagePart, { type: "tool_call" }>
@@ -194,7 +195,7 @@ export function SubagentActivity({
         accessibilityLabel={[copy("mobile_subagent_list_label"), progress, failedText].filter(Boolean).join(", ")}
         aria-expanded={expanded}
         onPress={onToggle}
-        style={styles.header}
+        style={dimOnPress(styles.header)}
       >
         <ActivityMeter
           segments={subagents.map((subagent) => ({ key: subagent.id, color: segmentColor(theme, subagent.status) }))}

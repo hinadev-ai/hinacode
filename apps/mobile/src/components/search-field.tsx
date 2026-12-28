@@ -5,6 +5,7 @@ import { Icon } from "@/components/icon"
 import { cssEase, duration } from "@/constants/motion"
 import { HIT, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
+import { dimOnPress } from "@/lib/dim-on-press"
 import { selectionTap } from "@/lib/haptics"
 
 export function SearchField({
@@ -74,7 +75,7 @@ export function SearchField({
           tabIndex={filled ? 0 : -1}
           hitSlop={10}
           onPress={clear}
-          style={styles.clear}
+          style={dimOnPress(styles.clear)}
         >
           <Icon name="XCircleFill" size={18} color={theme.textMuted} />
         </Pressable>
