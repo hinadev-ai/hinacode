@@ -39,6 +39,11 @@ export const projectTabKey = (view: SidePanelViewId) => `project-${view}`
 export const threadTabKey = (view: SidePanelViewId) => `thread-${view}`
 export const panelTabId = (hostId: string, key: string) => `project-panel-tab-${encodeURIComponent(hostId)}-${key}`
 
+const focusShownThread = (hostId: string) => {
+  const shown = useUi.getState().sidePanelViews[hostId] ?? "bot"
+  useProjectPanels.getState().focusPane(shown === "bot" ? shownBeside(hostId) : null)
+}
+
 const selectTab = (hostId: string, tab: PanelTab, selected: boolean) => {
   const panels = useProjectPanels.getState()
   if (tab.thread !== null) panels.change(hostId, (panel) => showThreadView(panel, tab.view.id))
@@ -47,6 +52,7 @@ const selectTab = (hostId: string, tab: PanelTab, selected: boolean) => {
     else if (shownBeside(hostId) !== null) panels.closeThread(hostId)
   }
   useUi.getState().showView(hostId, tab.thread === null ? tab.view.id : "bot")
+  focusShownThread(hostId)
 }
 
 const closeTab = (hostId: string, tab: PanelTab, selected: boolean) => {
@@ -54,6 +60,7 @@ const closeTab = (hostId: string, tab: PanelTab, selected: boolean) => {
     .getState()
     .change(hostId, (panel) => (tab.thread === null ? closeView : closeThreadView)(panel, tab.view.id))
   if (selected) useUi.getState().showView(hostId, "bot")
+  focusShownThread(hostId)
 }
 
 interface ProjectPanelTabsProps {
@@ -304,6 +311,7 @@ export const closeShownTab = (hostId: string): boolean => {
     if (fixedProjectViews.includes(shown)) return false
     panels.change(hostId, (panel) => closeView(panel, shown))
     useUi.getState().showView(hostId, "bot")
+    focusShownThread(hostId)
     return true
   }
   if (threadId === null || shownBeside(hostId) === null) return false

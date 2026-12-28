@@ -64,6 +64,8 @@ function OpenPanel({ thread: host, project, compact }: Required<ProjectSidePanel
   const panelId = `side-panel-${host.id}`
   const width = beside ? paneWidth : listWidth
   const half = beside && width === null
+  const focusPane = () => useProjectPanels.getState().focusPane(paneShown ? openThreadId : null)
+  const tracksFocus = { onFocusCapture: focusPane, onPointerDownCapture: focusPane }
 
   return (
     <aside
@@ -96,7 +98,10 @@ function OpenPanel({ thread: host, project, compact }: Required<ProjectSidePanel
             }
           />
         )}
-        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-2 window-drag">
+        <div
+          {...tracksFocus}
+          className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-2 window-drag"
+        >
           <ProjectPanelTabs
             hostId={host.id}
             projectId={project.id}
@@ -112,6 +117,7 @@ function OpenPanel({ thread: host, project, compact }: Required<ProjectSidePanel
           <PanelControls compact={compact} expanded={expanded} />
         </div>
         <section
+          {...tracksFocus}
           ref={contentRef}
           id={panelId}
           role="tabpanel"
