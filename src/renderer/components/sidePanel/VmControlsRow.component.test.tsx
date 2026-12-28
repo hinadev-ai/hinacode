@@ -1,11 +1,12 @@
-import { RegistryProvider } from "@effect/atom-react"
+import { RegistryProvider, useAtomValue } from "@effect/atom-react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
-import type { HinacodeBridge } from "../../../shared/contract.ts"
+import type { HinacodeBridge, PushEvent } from "../../../shared/contract.ts"
 import { defaultSettings, Locale, type Thread, type VmControl } from "../../../shared/domain.ts"
 import "../../index.css"
 import { loadLocale } from "../../lib/localeCatalogs.ts"
+import { threadVmAtom } from "../../lib/rpc.ts"
 import { setLocale } from "../../paraglide/runtime.js"
 import { useUi } from "../../stores/ui.ts"
 import { TooltipProvider } from "../ui/tooltip.tsx"
@@ -31,19 +32,28 @@ const states = {
 
 let vm: RunningVm = running
 const control = vi.fn<(control: VmControl) => void>()
+const stop = vi.fn<(payload: unknown) => void>()
+const listeners = new Set<(event: PushEvent) => void>()
 
 const bridge: HinacodeBridge = {
   rpc: async (method, payload) => {
     if (method === "settings.get") return { result: defaultSettings }
     if (method === "vm.get") return { result: vm }
     if (method === "vm.screen.open") return new Promise(() => {})
+    if (method === "vm.stop") {
+      stop(payload)
+      return { result: null }
+    }
     if (method === "vm.control") {
       control((payload as { control: VmControl }).control)
       return { result: vm }
     }
     return { error: { tag: "NotStubbed", message: method } }
   },
-  onEvent: () => () => undefined,
+  onEvent: (listener) => {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  },
   pathForFile: () => "",
   liquidGlass: false,
   runtime: { kind: "desktop" },
@@ -52,6 +62,7 @@ Object.defineProperty(window, "hinacode", { value: bridge })
 
 beforeEach(() => {
   control.mockClear()
+  stop.mockClear()
   vm = running
 })
 
@@ -91,6 +102,41 @@ const expectFits = (label: string) => {
     expect(box.left, label).toBeGreaterThanOrEqual(index === 0 ? bounds.left : sorted[index - 1]!.right)
   }
 }
+
+test("a new VM in the same thread resets an armed Stop", async () => {
+  await renderPanel(700)
+  await idle.click()
+  await expect.element(armed).toBeVisible()
+  const threadId = `t-${threads}`
+  for (const listener of listeners) listener({ type: "vm.updated", threadId, vm: { ...running, sandboxId: "sbx-2" } })
+  await expect.element(idle, { timeout: 1000 }).toBeVisible()
+  expect(stop).not.toHaveBeenCalled()
+})
+
+function LoadedVm({ threadId }: { threadId: string }) {
+  return <output data-testid="loaded">{useAtomValue(threadVmAtom(threadId))._tag}</output>
+}
+
+const besideLoadedVm = (threadId: string) => (
+  <RegistryProvider>
+    <TooltipProvider>
+      <LoadedVm threadId="t-other" />
+      <div className="flex h-96 flex-col" style={{ width: 700 }}>
+        <TinyVmView thread={{ id: threadId } as Thread} />
+      </div>
+    </TooltipProvider>
+  </RegistryProvider>
+)
+
+test("switching to a thread whose VM is already loaded resets an armed Stop", async () => {
+  const { rerender } = await render(besideLoadedVm("t-first"))
+  await expect.element(page.getByTestId("loaded")).toHaveTextContent("Success")
+  await idle.click()
+  await expect.element(armed).toBeVisible()
+  await rerender(besideLoadedVm("t-other"))
+  await expect.element(idle, { timeout: 1000 }).toBeVisible()
+  expect(stop).not.toHaveBeenCalled()
+})
 
 test("a narrow panel keeps names and tooltips on its icon-only buttons", async () => {
   await renderPanel(280)
