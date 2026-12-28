@@ -33,6 +33,7 @@ import { focusSidePanel, requestClose, selectSurface, surfaceHost } from "../com
 import { selectBrowserTabs, useBrowserTabs } from "../stores/browserTabs.ts"
 import { DEVICE_LIST_TAB, deviceTabKey, selectAfterClosing, useDeviceTabs } from "../stores/deviceTabs.ts"
 import { toastError } from "../lib/errorMessage.ts"
+import { stopThread } from "../lib/stopThread.ts"
 import { chooseFilesToSend, useFileTransfers } from "../stores/fileTransfers.ts"
 import { useLocale } from "../stores/locale.ts"
 import { adjacent, selectThreadTabs, shownSurface, usePanelTabs } from "../stores/panelTabs.ts"
@@ -698,7 +699,7 @@ export const commands = [
     run: () => {
       const { focusedThreadId } = useProjectPanels.getState()
       if (focusedThreadId === null || shownPanelView(focusedThreadId) === null) useUi.getState().requestInterrupt()
-      else void callPromise("threads.interrupt", { threadId: focusedThreadId }).catch(toastError)
+      else void stopThread(focusedThreadId).catch(toastError)
     },
     when: "!terminalFocus",
   },

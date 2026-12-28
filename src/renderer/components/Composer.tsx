@@ -63,6 +63,7 @@ import { m } from "../paraglide/messages.js"
 import { saveOpenEdits } from "../stores/changes.ts"
 import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
 import { placeDraft } from "../lib/startThread.ts"
+import { stopThread } from "../lib/stopThread.ts"
 import { isMachineReachable, outbox, useOutbox } from "../stores/outbox.ts"
 import { trackSend } from "../stores/sending.ts"
 import { useMessages } from "../stores/messages.ts"
@@ -502,8 +503,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   }
 
   const stop = () => {
-    outbox.hold(thread.id).catch((cause: unknown) => setError(errorMessage(cause)))
-    callPromise("threads.interrupt", { threadId: thread.id }).catch((cause: unknown) => setError(errorMessage(cause)))
+    stopThread(thread.id).catch((cause: unknown) => setError(errorMessage(cause)))
   }
 
   const focusWhenReady = useComposerRequests(thread.id, inputRef, isSidechat, () => {
