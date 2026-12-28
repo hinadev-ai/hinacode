@@ -140,7 +140,6 @@ const bridge: HinacodeBridge = {
       const patch = payload as {
         id: string
         folderIds?: ReadonlyArray<string>
-        paused?: boolean
         placement?: Project["placement"]
         threadModel?: Project["threadModel"]
         archived?: boolean
@@ -151,7 +150,6 @@ const bridge: HinacodeBridge = {
           ? {
               ...each,
               ...(patch.folderIds !== undefined ? { folderIds: patch.folderIds } : {}),
-              ...(patch.paused !== undefined ? { paused: patch.paused } : {}),
               ...(patch.placement !== undefined ? { placement: patch.placement } : {}),
               ...(patch.threadModel !== undefined ? { threadModel: patch.threadModel } : {}),
               ...(patch.icon !== undefined ? { icon: patch.icon } : {}),
@@ -329,11 +327,6 @@ test("context links folders, runs routines and starts the VM", async () => {
   await expect
     .poll(() => calls.findLast((call) => call.method === "projects.update")?.payload)
     .toStrictEqual({ id: "Conductor", placement: "cloud" })
-
-  await page.getByRole("button", { name: "Pause project" }).click()
-  await expect
-    .poll(() => calls.findLast((call) => call.method === "projects.update")?.payload)
-    .toStrictEqual({ id: "Conductor", paused: true })
 })
 
 test("the project bar counts running threads and leaves pull requests to the Threads panel", async () => {

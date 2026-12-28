@@ -240,17 +240,17 @@ layer(appLayer, { excludeTestServices: true })("ProjectWorkers", (it) => {
     }),
   )
 
-  it.effect("tells a paused project about a finished thread, also after a message to it was stopped", () =>
+  it.effect("tells a restored project about a finished thread, also after a message to it was stopped", () =>
     Effect.gen(function* () {
       const projects = yield* Projects
       const owner = yield* seedBot
       const worker = yield* startWorker(owner)
-      yield* projects.update({ id: owner.projectId, paused: true })
+      yield* projects.update({ id: owner.projectId, archived: true })
       yield* runWorker(worker)
       yield* quiet
       yield* Threads.use((threads) => threads.stopBeforeStart(worker, "user"))
 
-      yield* projects.update({ id: owner.projectId, paused: false })
+      yield* projects.update({ id: owner.projectId, archived: false })
       expect((yield* Queue.take(delivered)).text).toContain(`@thread:${worker}`)
     }),
   )
@@ -265,27 +265,27 @@ layer(appLayer, { excludeTestServices: true })("ProjectWorkers", (it) => {
       yield* Effect.sleep("5 millis")
       yield* threads.update({ id: worker, title: "Stopped before it began" })
       yield* threads.stopBeforeStart(worker, "user")
-      yield* projects.update({ id: owner.projectId, paused: true })
-      yield* projects.update({ id: owner.projectId, paused: false })
+      yield* projects.update({ id: owner.projectId, archived: true })
+      yield* projects.update({ id: owner.projectId, archived: false })
       yield* quiet
     }),
   )
 
-  it.effect("holds a stop while the project is paused and tells it once when it resumes", () =>
+  it.effect("holds a stop while the project is archived and tells it once when it is restored", () =>
     Effect.gen(function* () {
       const projects = yield* Projects
       const owner = yield* seedBot
       const worker = yield* startWorker(owner)
-      yield* projects.update({ id: owner.projectId, paused: true })
+      yield* projects.update({ id: owner.projectId, archived: true })
       yield* runWorker(worker)
       yield* quiet
 
-      yield* projects.update({ id: owner.projectId, paused: false })
+      yield* projects.update({ id: owner.projectId, archived: false })
       expect((yield* Queue.take(delivered)).text).toContain(`@thread:${worker}`)
       yield* quiet
 
-      yield* projects.update({ id: owner.projectId, paused: true })
-      yield* projects.update({ id: owner.projectId, paused: false })
+      yield* projects.update({ id: owner.projectId, archived: true })
+      yield* projects.update({ id: owner.projectId, archived: false })
       yield* quiet
     }),
   )
@@ -620,12 +620,12 @@ describe("ProjectWorkers across restarts", () => {
     )
   })
 
-  test("a paused project hears once when it resumes, also after a restart", async () => {
+  test("an archived project hears once when it is restored, also after a restart", async () => {
     const app = starts()
     const { owner, workers } = await app(
       Effect.gen(function* () {
         const seeded = yield* setUp(2)
-        yield* Projects.use((projects) => projects.update({ id: seeded.owner.projectId, paused: true }))
+        yield* Projects.use((projects) => projects.update({ id: seeded.owner.projectId, archived: true }))
         yield* runWorker(seeded.workers[0]!)
         yield* work([seeded.workers[1]!])
         yield* quiet
@@ -635,12 +635,59 @@ describe("ProjectWorkers across restarts", () => {
     await app(
       Effect.gen(function* () {
         yield* quiet
-        yield* Projects.use((projects) => projects.update({ id: owner.projectId, paused: false }))
+        yield* Projects.use((projects) => projects.update({ id: owner.projectId, archived: false }))
         const { text } = yield* Queue.take(delivered)
         for (const id of workers) expect(text).toContain(`@thread:${id}`)
         yield* quiet
       }),
     )
+  })
+
+  test("a project paused before the update stays quiet until the user writes, then hears once", async () => {
+    const app = starts()
+    const { owner, workers } = await app(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const seeded = yield* setUp(2)
+        const id = seeded.owner.projectId
+        yield* Projects.use((projects) => projects.update({ id, archived: true }))
+        yield* Effect.forEach(seeded.workers, (worker) => runWorker(worker))
+        yield* quiet
+        const at = "2026-12-01T00:00:00.000Z"
+        yield* sql`INSERT INTO routine ${sql.insert({
+          id: "overdue",
+          projectId: id,
+          name: "Triage",
+          enabled: 1,
+          prompt: "Triage",
+          provider: "claude",
+          model: "",
+          workspace: "local",
+          schedule: JSON.stringify({ cron: "0 9 * * *", timezone: "UTC" }),
+          nextRunAt: at,
+          createdAt: at,
+          updatedAt: at,
+        })}`
+        yield* sql`UPDATE project SET archived_at = NULL, paused = 1 WHERE id = ${id}`
+        yield* sql`DELETE FROM effect_sql_migrations WHERE name = 'project_unpause'`
+        return seeded
+      }),
+    )
+    await app(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* quiet
+        expect(yield* sql`SELECT paused FROM project WHERE id = ${owner.projectId}`).toEqual([{ paused: 0 }])
+        expect(yield* sql`SELECT next_run_at FROM routine`).toEqual([{ nextRunAt: null }])
+
+        yield* AgentRunner.use((runner) => runner.send(owner.threadId, "Go on", []))
+        expect(yield* Queue.take(delivered)).toEqual({ threadId: owner.threadId, text: "Go on" })
+        const { text } = yield* Queue.take(delivered)
+        for (const id of workers) expect(text).toContain(`@thread:${id}`)
+        yield* quiet
+      }),
+    )
+    await app(quiet)
   })
 
   test("a crash after the claim sends it, and one after the message does not repeat it", async () => {

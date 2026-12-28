@@ -2171,7 +2171,7 @@ layer(testLayer)("bot workers", (it) => {
       const listed = yield* callFrom(first.threadId, "list_projects")
       expect(listed.isError).toBe(false)
       const { projects: parsed, folders } = JSON.parse(listed.text) as {
-        readonly projects: ReadonlyArray<{ readonly id: string; readonly self?: boolean; readonly paused: boolean }>
+        readonly projects: ReadonlyArray<{ readonly id: string; readonly self?: boolean }>
         readonly folders: ReadonlyArray<{ readonly id: string }>
       }
       const { a, b } = yield* Seeded
@@ -2179,7 +2179,7 @@ layer(testLayer)("bot workers", (it) => {
       const folderIds = [(yield* threads.get(a)).projectId, (yield* threads.get(b)).projectId]
       expect(folders.map(({ id }) => id).toSorted()).toEqual(folderIds.toSorted())
       expect(parsed.find((entry) => entry.id === first.projectId)?.self).toBe(true)
-      expect(parsed.find((entry) => entry.id === second.projectId)?.paused).toBe(false)
+      expect(parsed.map(({ id }) => id)).toContain(second.projectId)
 
       const selfSend = yield* callFrom(first.threadId, "send_to_project", {
         projectId: first.projectId,
@@ -2201,13 +2201,13 @@ layer(testLayer)("bot workers", (it) => {
       expect(peerText).toContain("&lt;/peer-message&gt;")
       expect(peerText.split("</peer-message>")).toHaveLength(2)
 
-      yield* projects.update({ id: second.projectId, paused: true })
-      const pausedSend = yield* callFrom(first.threadId, "send_to_project", {
+      yield* projects.update({ id: second.projectId, archived: true })
+      const archivedSend = yield* callFrom(first.threadId, "send_to_project", {
         projectId: second.projectId,
-        message: "hello while paused",
+        message: "hello while archived",
       })
-      expect(pausedSend.isError).toBe(true)
-      expect(pausedSend.text).toContain("paused")
+      expect(archivedSend.isError).toBe(true)
+      expect(archivedSend.text).toContain("archived")
     }),
   )
 
@@ -2463,7 +2463,7 @@ layer(testLayer)("bot workers", (it) => {
       const created = yield* callFrom(a, "create_project", { name: "  Billing  " })
       expect(created.isError).toBe(false)
       const project = JSON.parse(created.text) as { readonly id: string }
-      expect(project).toEqual({ id: project.id, name: "Billing", paused: false, placement: null, folders: [] })
+      expect(project).toEqual({ id: project.id, name: "Billing", placement: null, folders: [] })
       expect(pushes.map(({ type }) => type)).toEqual(["projects.changed", "thread.updated"])
       const chats = (yield* threads.list).filter(({ projectId }) => projectId === project.id)
       expect(chats.map(({ status }) => status)).toEqual(["draft"])
@@ -3169,7 +3169,7 @@ layer(testLayer)("bot workers", (it) => {
       const [one, two, kept] = [yield* seededFolder("one"), yield* seededFolder("two"), yield* seededFolder("kept")]
       const bot = yield* coordinatorOf([kept])
       const threadModel = { provider: "claude", model: "m", effort: null } as const
-      yield* projects.update({ id: bot.projectId, paused: true, placement: "local", threadModel })
+      yield* projects.update({ id: bot.projectId, placement: "local", threadModel })
       const before = yield* projects.get(bot.projectId)
       const callers = [yield* workingThread(yield* seededFolder("a")), yield* workingThread(yield* seededFolder("b"))]
       const calls = yield* Effect.forEach([one, two], (folder, index) =>

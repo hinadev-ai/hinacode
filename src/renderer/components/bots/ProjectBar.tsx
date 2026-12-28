@@ -1,15 +1,12 @@
-import { useAtomSet, useAtomValue } from "@effect/atom-react"
-import { ArchiveIcon, CloudIcon, LaptopIcon, MoonIcon, PlayIcon, SettingsIcon } from "@hinacode/icons"
-import { cn } from "cn"
+import { useAtomValue } from "@effect/atom-react"
+import { ArchiveIcon, CloudIcon, LaptopIcon, MoonIcon, SettingsIcon } from "@hinacode/icons"
 import { AsyncResult } from "effect/reactivity"
 import { RiPauseLine } from "react-icons/ri"
-import { toast } from "sonner"
 import { useShallow } from "zustand/react/shallow"
 import { isStopped } from "../../../shared/threadLifecycle.ts"
 import { isProjectArchived, type Project, type ProjectPlacement, type Thread } from "../../../shared/domain.ts"
 import { environmentOf, useClouds } from "../../lib/environments.ts"
-import { errorMessage } from "../../lib/errorMessage.ts"
-import { projectsAtom, updateProjectAtom } from "../../lib/rpc.ts"
+import { projectsAtom } from "../../lib/rpc.ts"
 import { useProjectThreads } from "../../lib/projectThreads.ts"
 import { windowRole } from "../../lib/windowEntry.ts"
 import { useArchiveProject } from "../../lib/useArchiveProject.ts"
@@ -55,7 +52,6 @@ function ProjectBarContent({
   const started = useThreads(useShallow(selectThreadsStartedByBot(thread.projectId)))
   const clouds = useClouds()
   const showView = useUi((state) => state.showView)
-  const updateProject = useAtomSet(updateProjectAtom, { mode: "promise" })
 
   const cloudStatusById = new Map(clouds.map((cloud) => [cloud.id, cloud.status]))
   const projectById = new Map(projects.map((project) => [project.id, project]))
@@ -65,39 +61,21 @@ function ProjectBarContent({
     return childEnv !== null && cloudStatusById.get(childEnv) === "stopped"
   }).length
   const archived = isProjectArchived(bot)
-  const paused = !archived && bot.paused === true
-  const holdsReports = !archived && !paused && thread.status === "idle" && isStopped(thread)
+  const holdsReports = !archived && thread.status === "idle" && isStopped(thread)
   const { restore } = useArchiveProject()
-
-  const togglePaused = async () => {
-    try {
-      await updateProject({ id: bot.id, paused: !paused })
-    } catch (cause) {
-      toast.error(m.bot_pause_failed({ message: errorMessage(cause) }))
-    }
-  }
 
   const openPanel = (view: "bot" | "context") => showView(thread.id, view, { focus: true })
 
   return (
     <section
       aria-label={m.bot_bar_label()}
-      className={cn(
-        "flex shrink-0 flex-wrap items-center gap-1.5 border-b px-3 py-1.5 text-xs transition-colors duration-150 ease-out motion-reduce:transition-none",
-        paused ? "border-attention/30 bg-attention/5" : "border-border/60 bg-muted/25",
-      )}
+      className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 bg-muted/25 px-3 py-1.5 text-xs"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         {archived && (
           <span className="inline-flex h-6 items-center gap-1 rounded-md border border-border/70 bg-muted px-2 font-medium text-muted-foreground">
             <ArchiveIcon aria-hidden className="size-3.5 shrink-0" />
             {m.bot_archived_badge()}
-          </span>
-        )}
-        {paused && (
-          <span className="inline-flex h-6 items-center gap-1 rounded-md border border-attention/35 bg-attention/10 px-2 font-medium text-attention">
-            <RiPauseLine aria-hidden className="size-3.5 shrink-0" />
-            {m.bot_paused_badge()}
           </span>
         )}
         {holdsReports && (
@@ -151,19 +129,9 @@ function ProjectBarContent({
           )}
           <span>{placementLabel(bot.placement)}</span>
         </button>
-        {archived ? (
+        {archived && (
           <Button size="xs" className="active:scale-[0.98]" action={() => restore(bot)}>
             {m.bot_restore()}
-          </Button>
-        ) : (
-          <Button
-            variant={paused ? "default" : "ghost"}
-            size="xs"
-            className="active:scale-[0.98]"
-            action={togglePaused}
-          >
-            {paused ? <PlayIcon aria-hidden /> : <RiPauseLine aria-hidden className="size-3.5" />}
-            {paused ? m.bot_resume() : m.bot_pause()}
           </Button>
         )}
         {windowRole.kind === "main" && (

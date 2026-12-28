@@ -498,7 +498,6 @@ export const RpcMethods = {
       actions: Schema.optional(Schema.Array(ProjectAction)),
       folderIds: Schema.optional(Schema.Array(Schema.String)),
       seenFolderIds: Schema.optional(Schema.Array(Schema.String)),
-      paused: Schema.optional(Schema.Boolean),
       peerMessages: Schema.optional(Schema.Boolean),
       placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
       threadModel: Schema.optional(Schema.NullOr(ProjectThreadModel)),
