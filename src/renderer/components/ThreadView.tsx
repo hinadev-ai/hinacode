@@ -64,6 +64,7 @@ interface ThreadViewProps {
   readonly overlay?: ReactNode
   readonly leading?: ReactNode
   readonly headerClassName?: string | undefined
+  readonly content?: ReactNode
 }
 
 export function ThreadHeader({
@@ -72,7 +73,7 @@ export function ThreadHeader({
   actions,
   leading,
   headerClassName,
-}: Omit<ThreadViewProps, "overlay" | "agent"> & { readonly agent?: string | undefined }) {
+}: Omit<ThreadViewProps, "overlay" | "agent" | "content"> & { readonly agent?: string | undefined }) {
   return (
     <header
       className={cn(
@@ -87,7 +88,15 @@ export function ThreadHeader({
   )
 }
 
-export function ThreadView({ thread, agent, actions, overlay, leading, headerClassName }: ThreadViewProps) {
+export function ThreadView({
+  thread,
+  agent,
+  actions,
+  overlay,
+  leading,
+  headerClassName,
+  content = null,
+}: ThreadViewProps) {
   const repository = AsyncResult.getOrElse(useAtomValue(repositoryAtom(thread.projectId)), () => null)
   const folder = useThreadRoot(thread)?.path ?? null
   const regionRef = useRef<HTMLDivElement>(null)
@@ -99,12 +108,16 @@ export function ThreadView({ thread, agent, actions, overlay, leading, headerCla
       .load(thread.id)
       .catch(() => undefined)
   }, [thread.id])
+  const load = useMessages((state) => state.load)
+  useEffect(() => {
+    void load(thread.id)
+  }, [load, thread.id])
   const findOpen = useUi((state) => state.findThreadId === thread.id)
   const deviceFloating = useUi((state) => state.devicePlacements[thread.id] === "floating")
   const loaded = useMessages((state) => state.byThread[thread.id]?.status === "ready")
   const centered = useMessages((state) => {
     const history = state.byThread[thread.id]
-    return agent === undefined && history?.status === "ready" && history.messages.length === 0
+    return content === null && agent === undefined && history?.status === "ready" && history.messages.length === 0
   })
   const notices = (
     <>
@@ -123,7 +136,7 @@ export function ThreadView({ thread, agent, actions, overlay, leading, headerCla
         headerClassName={headerClassName}
       />
       {agent === undefined && <ProjectBar thread={thread} />}
-      {agent === undefined && <RaceBar thread={thread} />}
+      {agent === undefined && content === null && <RaceBar thread={thread} />}
       <div
         ref={regionRef}
         className={cn(
@@ -131,13 +144,19 @@ export function ThreadView({ thread, agent, actions, overlay, leading, headerCla
           agent === undefined ? "[container:thread/size]" : "@container-size",
         )}
       >
-        <div className="flex min-h-0 flex-1 scrollbar-gutter-auto flex-col overflow-auto">
-          <ThreadRepository value={repository}>
-            <ThreadFolder value={folder}>
-              <Transcript thread={thread} agent={agent} />
-            </ThreadFolder>
-          </ThreadRepository>
-        </div>
+        {content === null ? (
+          <div className="flex min-h-0 flex-1 scrollbar-gutter-auto flex-col overflow-auto">
+            <ThreadRepository value={repository}>
+              <ThreadFolder value={folder}>
+                <Transcript thread={thread} agent={agent} />
+              </ThreadFolder>
+            </ThreadRepository>
+          </div>
+        ) : (
+          <div className="absolute inset-x-0 top-0 bottom-[var(--dock-height,0px)] flex min-h-0 flex-col">
+            {content}
+          </div>
+        )}
         <div
           className={cn(
             "absolute inset-e-4 z-10 flex max-w-[calc(100%-2rem)] flex-col items-end gap-2 empty:hidden",
@@ -145,8 +164,8 @@ export function ThreadView({ thread, agent, actions, overlay, leading, headerCla
             centered ? "max-h-[calc(50%-var(--dock-height)/2-1.5rem)]" : "max-h-[calc(100%-var(--dock-height)-1.5rem)]",
           )}
         >
-          {overlay}
-          {agent === undefined && deviceFloating && (
+          {content === null && overlay}
+          {content === null && agent === undefined && deviceFloating && (
             <Suspense>
               <FloatingDevice threadId={thread.id} />
             </Suspense>
@@ -320,10 +339,6 @@ function Transcript({ thread, agent }: { thread: Thread; agent: string | undefin
   )
   const pattern = findOpen ? findPattern(findQuery) : null
   const listRef = useRef<LegendListRef>(null)
-
-  useEffect(() => {
-    void load(thread.id)
-  }, [load, thread.id])
 
   const retry = () => {
     useUi.getState().requestComposerFocus()

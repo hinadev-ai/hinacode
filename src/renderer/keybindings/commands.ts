@@ -37,7 +37,7 @@ import { stopThread } from "../lib/stopThread.ts"
 import { chooseFilesToSend, useFileTransfers } from "../stores/fileTransfers.ts"
 import { useLocale } from "../stores/locale.ts"
 import { adjacent, selectThreadTabs, shownSurface, usePanelTabs } from "../stores/panelTabs.ts"
-import { fixedProjectViews, showThreadView, useProjectPanels } from "../stores/projectPanels.ts"
+import { fixedProjectViews, showsComposer, showThreadView, useProjectPanels } from "../stores/projectPanels.ts"
 import { useTerminals } from "../stores/terminals.ts"
 import { isStartedByBot, selectProjectThreads, useThreads } from "../stores/threads.ts"
 import { openAppUpdate } from "../lib/openAppUpdate.ts"
@@ -390,8 +390,8 @@ export const commands = [
     section: "thread",
     defaultKeys: "mod+l",
     title: m.command_composer_focus,
-    run: () => {
-      showFocusedConversation()
+    run: (ctx) => {
+      if (ctx.threadId !== null && !showsComposer(shownPanelView(ctx.threadId))) showFocusedConversation()
       useUi.getState().requestComposerFocus()
     },
     when: "!terminalFocus",

@@ -18,6 +18,8 @@ export const EMPTY_PROJECT_PANEL: ProjectPanel = { threadId: null, threadView: n
 
 export const fixedProjectViews: ReadonlyArray<SidePanelViewId> = ["bot", "context"]
 
+export const showsComposer = (threadView: SidePanelViewId | null) => threadView === null || threadView === "changes"
+
 const withView = (views: ReadonlyArray<SidePanelViewId>, view: SidePanelViewId) =>
   views.includes(view) ? views : [...views, view]
 
@@ -57,6 +59,7 @@ interface ProjectPanelsState {
   readonly hostId: string | null
   readonly focusedThreadId: string | null
   readonly visibleThreadId: string | null
+  readonly composerThreadId: string | null
   readonly agent: string | null
   readonly visit: (hostId: string) => () => void
   readonly change: (hostId: string, next: (panel: ProjectPanel) => ProjectPanel) => void
@@ -66,6 +69,7 @@ interface ProjectPanelsState {
   readonly focusPane: (threadId: string | null) => void
   readonly leavePane: (threadId: string) => void
   readonly showTranscript: (threadId: string) => () => void
+  readonly showComposer: (threadId: string) => () => void
   readonly showAgent: (agent: string | null) => void
   readonly forget: (threadId: string) => void
 }
@@ -108,6 +112,7 @@ export const useProjectPanels = create<ProjectPanelsState>()(
       hostId: null,
       focusedThreadId: null,
       visibleThreadId: null,
+      composerThreadId: null,
       agent: null,
       visit: (hostId) => {
         set({ hostId })
@@ -143,6 +148,12 @@ export const useProjectPanels = create<ProjectPanelsState>()(
         set({ visibleThreadId })
         return () => {
           if (get().visibleThreadId === visibleThreadId) set({ visibleThreadId: null })
+        }
+      },
+      showComposer: (composerThreadId) => {
+        set({ composerThreadId })
+        return () => {
+          if (get().composerThreadId === composerThreadId) set({ composerThreadId: null })
         }
       },
       showAgent: (agent) => set({ agent }),

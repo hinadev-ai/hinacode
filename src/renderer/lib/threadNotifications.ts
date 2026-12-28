@@ -133,9 +133,11 @@ const isOpen = (threadId: string) =>
   router.matchRoute({ to: "/thread/$threadId", params: { threadId } }) !== false ||
   useProjectPanels.getState().visibleThreadId === threadId
 
-const surfaceFor = (threadId: string): Surface | null => {
+const showsRequests = (threadId: string) => useProjectPanels.getState().composerThreadId === threadId
+
+const surfaceFor = (threadId: string, alert: ThreadAlert): Surface | null => {
   if (!document.hasFocus()) return "desktop"
-  return isOpen(threadId) ? null : "toast"
+  return isOpen(threadId) || (alert === "needsInput" && showsRequests(threadId)) ? null : "toast"
 }
 
 const continuesFromQueue = (threadId: string, event: AgentEvent) =>
@@ -250,7 +252,7 @@ export const notifyThreadEvent = (threadId: string, event: AgentEvent, settings:
     continuesFromQueue(threadId, event)
   )
     return
-  const surface = surfaceFor(threadId)
+  const surface = surfaceFor(threadId, raised.alert)
   if (surface === null) return
   raise(surface, thread, raised, settings, {
     supportsReply:

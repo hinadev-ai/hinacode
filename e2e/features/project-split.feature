@@ -89,3 +89,16 @@ Feature: Project and thread side by side
     And I open the project to the side
     And I swap the two sides
     Then the panel shows the thread "Fix webhooks" beside the conversation of "Billing"
+
+  Scenario: I answer the thread from its changes, and Stop there leaves the project running
+    When I send "Plan the migration" to the project
+    And I open "Migrate invoices" from the project's thread list
+    And I open the panel tab "Changes" of the thread
+    And I send "/mock-approvals" to the panel's thread
+    Then the panel's thread asks for an approval
+    When I allow the request in the panel
+    Then the panel's thread asks for the next approval
+    And the panel has the tab "Changes of Migrate invoices"
+    When I press stop in the panel's thread with the keyboard
+    Then the panel's thread is not running
+    And the project is running

@@ -1,13 +1,13 @@
 import { ArrowLeftIcon, ExpandIcon } from "@hinacode/icons"
 import { useNavigate } from "@tanstack/react-router"
-import { createElement, type ReactNode, Suspense, useEffect } from "react"
+import { createElement, type ReactNode, Suspense, useEffect, useEffectEvent } from "react"
 import { flushSync } from "react-dom"
 import type { Thread } from "../../../shared/domain.ts"
 import { PaneThread } from "../../lib/paneThread.ts"
 import { dismissThreadNotification } from "../../lib/threadNotifications.ts"
 import { useMarkSeen } from "../../lib/useMarkSeen.ts"
 import { m } from "../../paraglide/messages.js"
-import { useProjectPanels } from "../../stores/projectPanels.ts"
+import { showsComposer, useProjectPanels } from "../../stores/projectPanels.ts"
 import { useThreadWindows } from "../../stores/threadWindows.ts"
 import { useUi } from "../../stores/ui.ts"
 import { FloatingTinyVm } from "../FloatingTinyVm.tsx"
@@ -81,18 +81,11 @@ interface ProjectThreadPaneProps {
 export function ProjectThreadPane({ hostId, threadId, thread, title, view }: ProjectThreadPaneProps) {
   const inOtherWindow = useThreadWindows((state) => state.threadIds.has(threadId))
   const back = <BackButton hostId={hostId} threadId={threadId} />
-  const focusPane = () => useProjectPanels.getState().focusPane(threadId)
   useEffect(() => () => useProjectPanels.getState().leavePane(threadId), [threadId])
 
   return (
     <PaneThread value={threadId}>
-      <section
-        aria-label={title}
-        data-thread-pane
-        onFocusCapture={focusPane}
-        onPointerDownCapture={focusPane}
-        className="flex min-h-0 min-w-0 flex-1 flex-col"
-      >
+      <section aria-label={title} data-thread-pane className="flex min-h-0 min-w-0 flex-1 flex-col">
         {thread === undefined || inOtherWindow ? (
           <>
             <header className="flex min-h-12 shrink-0 items-center gap-2 px-3 py-2">{back}</header>
@@ -100,18 +93,20 @@ export function ProjectThreadPane({ hostId, threadId, thread, title, view }: Pro
           </>
         ) : (
           <>
-            {view === null ? (
-              <Conversation thread={thread} leading={back} />
+            {showsComposer(view?.id ?? null) ? (
+              <Conversation thread={thread} leading={back} view={view} />
             ) : (
-              <>
-                <ThreadHeader thread={thread} leading={back} actions={<PaneActions threadId={threadId} />} />
-                {view.header && (
-                  <div className="flex h-10 shrink-0 items-center gap-2 px-2">
-                    {createElement(view.header, { key: threadId, thread })}
-                  </div>
-                )}
-                <Suspense>{createElement(view.component, { key: threadId, thread })}</Suspense>
-              </>
+              view !== null && (
+                <>
+                  <ThreadHeader thread={thread} leading={back} actions={<PaneActions threadId={threadId} />} />
+                  {view.header && (
+                    <div className="flex h-10 shrink-0 items-center gap-2 px-2">
+                      {createElement(view.header, { key: threadId, thread })}
+                    </div>
+                  )}
+                  <Suspense>{createElement(view.component, { key: threadId, thread })}</Suspense>
+                </>
+              )
             )}
             <TerminalDrawer threadId={threadId} />
           </>
@@ -130,28 +125,42 @@ function PaneActions({ threadId }: { threadId: string }) {
   )
 }
 
-function Conversation({ thread, leading }: { thread: Thread; leading: ReactNode }) {
-  const agent = useProjectPanels((state) => state.agent) ?? undefined
-  useMarkSeen(thread.id)
-  useEffect(() => useProjectPanels.getState().showTranscript(thread.id), [thread.id])
-  useEffect(() => {
-    dismissThreadNotification(thread.id)
-    const onFocus = () => dismissThreadNotification(thread.id)
-    window.addEventListener("focus", onFocus)
-    return () => window.removeEventListener("focus", onFocus)
-  }, [thread.id])
-  useEffect(() => {
-    if (useProjectPanels.getState().focusedThreadId === thread.id) useUi.getState().requestComposerFocus()
-  }, [thread.id])
+const inTabList = () => document.activeElement?.closest("[role=tablist]") != null
+
+function Conversation({ thread, leading, view }: { thread: Thread; leading: ReactNode; view: SidePanelView | null }) {
+  const agent = useProjectPanels((state) => state.agent)
+  const transcriptShown = view === null
+  const focusOnOpen = useEffectEvent((threadId: string) => {
+    if (transcriptShown && !inTabList() && useProjectPanels.getState().focusedThreadId === threadId)
+      useUi.getState().requestComposerFocus()
+  })
+  useEffect(() => focusOnOpen(thread.id), [thread.id])
+  useEffect(() => useProjectPanels.getState().showComposer(thread.id), [thread.id])
 
   return (
-    <ThreadView
-      key={thread.id}
-      thread={thread}
-      {...(agent !== undefined && { agent })}
-      leading={leading}
-      overlay={<FloatingTinyVm threadId={thread.id} />}
-      actions={<PaneActions threadId={thread.id} />}
-    />
+    <>
+      {transcriptShown && <TranscriptSeen threadId={thread.id} />}
+      <ThreadView
+        key={thread.id}
+        thread={thread}
+        {...(transcriptShown && agent !== null && { agent })}
+        leading={leading}
+        overlay={<FloatingTinyVm threadId={thread.id} />}
+        actions={<PaneActions threadId={thread.id} />}
+        content={view && <Suspense>{createElement(view.component, { key: thread.id, thread })}</Suspense>}
+      />
+    </>
   )
+}
+
+function TranscriptSeen({ threadId }: { threadId: string }) {
+  useMarkSeen(threadId)
+  useEffect(() => useProjectPanels.getState().showTranscript(threadId), [threadId])
+  useEffect(() => {
+    const dismiss = () => dismissThreadNotification(threadId)
+    dismiss()
+    window.addEventListener("focus", dismiss)
+    return () => window.removeEventListener("focus", dismiss)
+  }, [threadId])
+  return null
 }
