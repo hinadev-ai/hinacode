@@ -153,6 +153,7 @@ export function ProjectPanelTabs({
             tab={tab}
             title={tab.thread === null ? null : openThreadTitle}
             selected={tab.key === selectedKey}
+            crowded={tabs.length > fixedProjectViews.length}
             needsYou={tab.key === projectTabKey("bot") ? needsYou : 0}
             panelId={panelId}
             onClose={() => close(tab)}
@@ -224,12 +225,13 @@ interface TabProps {
   readonly tab: PanelTab
   readonly title: string | null
   readonly selected: boolean
+  readonly crowded: boolean
   readonly needsYou: number
   readonly panelId: string
   readonly onClose: () => void
 }
 
-function Tab({ hostId, tab, title, selected, needsYou, panelId, onClose }: TabProps) {
+function Tab({ hostId, tab, title, selected, crowded, needsYou, panelId, onClose }: TabProps) {
   const ref = useRef<HTMLButtonElement>(null)
   const id = panelTabId(hostId, tab.key)
   const label = tab.view.title()
@@ -243,9 +245,11 @@ function Tab({ hostId, tab, title, selected, needsYou, panelId, onClose }: TabPr
   return (
     <div
       className={cn(
-        "group relative flex h-7 min-w-0 shrink-0 items-center rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-        title !== null && "max-w-52",
+        "group relative flex h-7 items-center rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+        needsYou > 0 || tab.view.badge ? "min-w-12" : "min-w-7.5",
+        title !== null && "max-w-52 min-w-32 shrink-100",
         selected && "bg-muted text-foreground hover:bg-muted",
+        title === null && (selected || crowded) && "shrink-0",
       )}
     >
       <button
@@ -270,7 +274,14 @@ function Tab({ hostId, tab, title, selected, needsYou, panelId, onClose }: TabPr
         )}
       >
         {createElement(tab.view.icon, { "aria-hidden": true, className: "size-3.5 shrink-0" })}
-        <span className="shrink-0">{label}</span>
+        <span
+          className={cn(
+            title === null ? "min-w-0 truncate" : "shrink-0",
+            !selected && !closable && (crowded ? "@max-[32rem]/strip:hidden" : "@max-[23rem]/strip:hidden"),
+          )}
+        >
+          {label}
+        </span>
         {title !== null && <span className="min-w-0 truncate text-muted-foreground">{title}</span>}
         <ViewStatus view={tab.view} threadId={tab.thread?.id ?? hostId} id={id} />
         {needsYou > 0 && (

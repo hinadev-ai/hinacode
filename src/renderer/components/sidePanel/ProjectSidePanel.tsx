@@ -100,7 +100,7 @@ function OpenPanel({ thread: host, project, compact }: Required<ProjectSidePanel
         )}
         <div
           {...tracksFocus}
-          className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-2 window-drag"
+          className="@container/strip flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-2 window-drag"
         >
           <ProjectPanelTabs
             hostId={host.id}

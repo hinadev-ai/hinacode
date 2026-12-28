@@ -373,18 +373,18 @@ test("+ opens a closed view as a tab, and closing it returns to Threads", async 
   await open(<ThreadSidePanel thread={botChat} />)
   onTestFinished(useProjectPanels.getState().visit(botChat.id))
 
-  await expect.element(page.getByRole("tab", { name: "Agents" })).not.toBeInTheDocument()
+  await expect.element(page.getByRole("tab", { name: "Artifacts" })).not.toBeInTheDocument()
   await page.getByRole("button", { name: "Open a tab" }).click()
-  await page.getByRole("menuitem", { name: "Agents" }).click()
-  await expect.element(page.getByRole("tab", { name: "Agents" })).toHaveAttribute("aria-selected", "true")
+  await page.getByRole("menuitem", { name: "Artifacts" }).click()
+  await expect.element(page.getByRole("tab", { name: "Artifacts" })).toHaveAttribute("aria-selected", "true")
 
   await page.getByRole("tab", { name: "Context" }).click()
-  await expect.element(page.getByRole("tab", { name: "Agents" })).toHaveAttribute("aria-selected", "false")
+  await expect.element(page.getByRole("tab", { name: "Artifacts" })).toHaveAttribute("aria-selected", "false")
 
-  await page.getByRole("tab", { name: "Agents" }).click()
-  page.getByRole("tab", { name: "Agents" }).element().focus()
+  await page.getByRole("tab", { name: "Artifacts" }).click()
+  page.getByRole("tab", { name: "Artifacts" }).element().focus()
   await userEvent.keyboard("{Delete}")
-  await expect.element(page.getByRole("tab", { name: "Agents" })).not.toBeInTheDocument()
+  await expect.element(page.getByRole("tab", { name: "Artifacts" })).not.toBeInTheDocument()
   await expect.element(page.getByRole("tab", { name: "Threads" })).toHaveAttribute("aria-selected", "true")
 })
 

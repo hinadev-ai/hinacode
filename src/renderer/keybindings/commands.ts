@@ -37,7 +37,7 @@ import { stopThread } from "../lib/stopThread.ts"
 import { chooseFilesToSend, useFileTransfers } from "../stores/fileTransfers.ts"
 import { useLocale } from "../stores/locale.ts"
 import { adjacent, selectThreadTabs, shownSurface, usePanelTabs } from "../stores/panelTabs.ts"
-import { fixedProjectViews, showsComposer, showThreadView, useProjectPanels } from "../stores/projectPanels.ts"
+import { projectOnlyViews, showsComposer, showThreadView, useProjectPanels } from "../stores/projectPanels.ts"
 import { useTerminals } from "../stores/terminals.ts"
 import { isStartedByBot, selectProjectThreads, useThreads } from "../stores/threads.ts"
 import { openAppUpdate } from "../lib/openAppUpdate.ts"
@@ -112,7 +112,7 @@ const cycleRecentThreads = (ctx: CommandContext, step: 1 | -1) => {
 }
 
 const showView = (ctx: CommandContext, view: SidePanelViewId) => {
-  const threadId = fixedProjectViews.includes(view) ? ctx.routeThreadId : ctx.threadId
+  const threadId = projectOnlyViews.includes(view) ? ctx.routeThreadId : ctx.threadId
   if (threadId && view === "bot" && shownBeside(threadId) !== null && shownPanelView(threadId) === "bot") {
     useProjectPanels.getState().closeThread(threadId)
     requestAnimationFrame(focusSidePanel)

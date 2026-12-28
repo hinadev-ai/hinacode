@@ -16,7 +16,8 @@ export type ProjectPanel = typeof ProjectPanel.Type
 
 export const EMPTY_PROJECT_PANEL: ProjectPanel = { threadId: null, threadView: null, threadViews: [], views: [] }
 
-export const fixedProjectViews: ReadonlyArray<SidePanelViewId> = ["bot", "context"]
+export const projectOnlyViews: ReadonlyArray<SidePanelViewId> = ["bot", "context"]
+export const fixedProjectViews: ReadonlyArray<SidePanelViewId> = [...projectOnlyViews, "agents"]
 
 export const showsComposer = (threadView: SidePanelViewId | null) => threadView === null || threadView === "changes"
 
