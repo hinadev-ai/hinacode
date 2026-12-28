@@ -30,6 +30,10 @@ const sidebarTabs = ["inbox", "threads"] as const
 export type SidebarTab = (typeof sidebarTabs)[number]
 
 type VmPlacement = "panel" | "floating"
+export interface VmSoundState {
+  readonly sandboxId: string
+  readonly unavailable: string | null
+}
 type DevicePlacement = "panel" | "floating"
 export type ComposerPicker = "model" | "effort"
 export type ThreadAction = "rename" | "regenerateTitle" | "fork" | "pin" | "settle" | "reopen" | "archive"
@@ -116,8 +120,10 @@ export interface UiState {
   readonly setChangesScope: (threadId: string, scope: ChangesScope) => void
   readonly vmPlacements: Readonly<Record<string, VmPlacement>>
   readonly vmFloatingWidth: number
+  readonly vmSounds: Readonly<Record<string, VmSoundState>>
   readonly setVmPlacement: (threadId: string, placement: VmPlacement) => void
   readonly setVmFloatingWidth: (width: number | null) => void
+  readonly setVmSound: (threadId: string, sound: VmSoundState | null) => void
   readonly devicePlacements: Readonly<Record<string, DevicePlacement>>
   readonly deviceFloatingWidth: number
   readonly setDevicePlacement: (threadId: string, placement: DevicePlacement) => void
@@ -247,6 +253,7 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     set((state) => ({ changesScopes: { ...state.changesScopes, [threadId]: scope } })),
   vmPlacements: {},
   vmFloatingWidth: loadSize(VM_FLOATING_WIDTH_KEY, VM_FLOATING_BOUNDS) ?? VM_FLOATING_DEFAULT_WIDTH,
+  vmSounds: {},
   setVmPlacement: (threadId, placement) =>
     set((state) => ({ vmPlacements: { ...state.vmPlacements, [threadId]: placement } })),
   setVmFloatingWidth: (width) => {
@@ -254,6 +261,15 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     saveSize(VM_FLOATING_WIDTH_KEY, clamped)
     set({ vmFloatingWidth: clamped ?? VM_FLOATING_DEFAULT_WIDTH })
   },
+  setVmSound: (threadId, sound) =>
+    set((state) => {
+      if (sound === null) {
+        if (!(threadId in state.vmSounds)) return state
+        const { [threadId]: _removed, ...rest } = state.vmSounds
+        return { vmSounds: rest }
+      }
+      return { vmSounds: { ...state.vmSounds, [threadId]: sound } }
+    }),
   devicePlacements: {},
   deviceFloatingWidth: loadSize(DEVICE_FLOATING_WIDTH_KEY, DEVICE_FLOATING_BOUNDS) ?? DEVICE_FLOATING_DEFAULT_WIDTH,
   setDevicePlacement: (threadId, placement) =>

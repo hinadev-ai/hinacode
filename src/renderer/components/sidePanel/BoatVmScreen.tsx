@@ -2,7 +2,7 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { type ReactNode, useEffect, useEffectEvent, useState } from "react"
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react"
 import type { VmControl } from "../../../shared/domain.ts"
 import { errorMessage, toastError } from "../../lib/errorMessage.ts"
 import { vmDesktopUrlAtom } from "../../lib/rpc.ts"
@@ -11,6 +11,10 @@ import { m } from "../../paraglide/messages.js"
 import { Button } from "../ui/button.tsx"
 import { Spinner, type VmDrop, VmDropOverlay, vmScreenId } from "./TinyVmView.tsx"
 import { FullscreenExitIcon } from "@hinacode/icons"
+
+interface BoatWebviewElement extends HTMLElement {
+  setAudioMuted?: (muted: boolean) => void
+}
 
 interface BoatVmScreenProps {
   readonly threadId: string
@@ -41,6 +45,7 @@ export default function BoatVmScreen({
   const url = AsyncResult.isSuccess(desktop) ? desktop.value.url : null
   const failure = AsyncResult.isFailure(desktop) && !desktop.waiting ? errorMessage(Cause.squash(desktop.cause)) : null
   const [fullscreen, setFullscreen] = useState(false)
+  const webviewRef = useRef<BoatWebviewElement | null>(null)
 
   const handBack = useEffectEvent(() => {
     if (control === "user") onHandBack()
@@ -58,6 +63,21 @@ export default function BoatVmScreen({
     document.addEventListener("fullscreenchange", onChange)
     return () => document.removeEventListener("fullscreenchange", onChange)
   }, [id])
+
+  useEffect(() => {
+    const webview = webviewRef.current
+    if (url === null || !webview || inBrowser()) return
+    const muteWebview = () => {
+      try {
+        webview.setAudioMuted?.(true)
+      } catch {
+        // FIXME: Electron throws before the guest WebContents finishes attaching; dom-ready retries
+      }
+    }
+    muteWebview()
+    webview.addEventListener("dom-ready", muteWebview)
+    return () => webview.removeEventListener("dom-ready", muteWebview)
+  }, [url])
 
   return (
     <section
@@ -81,7 +101,7 @@ export default function BoatVmScreen({
             className="absolute inset-0 flex size-full border-0"
           />
         ) : (
-          <webview src={url} title={m.vm_screen()} className="absolute inset-0 flex size-full" />
+          <webview ref={webviewRef} src={url} title={m.vm_screen()} className="absolute inset-0 flex size-full" />
         ))}
       {url !== null && control !== "user" && <div aria-hidden className="absolute inset-0" />}
       {fullscreen && (
