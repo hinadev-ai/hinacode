@@ -2,22 +2,23 @@ import { useAtomSuspense } from "@effect/atom-react"
 import { cn } from "cn"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Suspense, useDeferredValue } from "react"
-import type { ChangesScope, Thread } from "../../shared/domain.ts"
+import { Suspense, useDeferredValue, useEffect, useRef } from "react"
+import type { Changes, ChangesScope, Thread } from "../../shared/domain.ts"
 import { useThreadChanges } from "../lib/threadChanges.ts"
 import { isBinaryPatch, lineCounts } from "../lib/patch.ts"
 import { threadChangesAtom } from "../lib/rpc.ts"
 import { useThreadRoot } from "../lib/threadRoot.ts"
 import { m } from "../paraglide/messages.js"
+import { opensByDefault, selectOpenPaths, useChanges } from "../stores/changes.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
 import { ErrorNotice } from "./ErrorNotice.tsx"
 import { openFileTab } from "./sidePanel/surfaces.ts"
-import { FileDiffRow, fileStatusMark } from "./FilePatch.tsx"
+import { DiffStyleContext, DiffStyleTabs, FileDiffRow, fileStatusMark } from "./FilePatch.tsx"
 import { LineCounts } from "./LineCounts.tsx"
 import { useUi } from "../stores/ui.ts"
 import { Button } from "./ui/button.tsx"
 import { Tabs, TabsList, TabsTrigger } from "./ui/tabs.tsx"
-import { FileTextIcon, RefreshIcon } from "@hinacode/icons"
+import { CollapseIcon, ExpandIcon, FileTextIcon, RefreshIcon } from "@hinacode/icons"
 
 interface FileDiff {
   readonly patch: string
@@ -80,7 +81,7 @@ const splitPatch = (patch: string, paths: ReadonlyArray<string>) => {
   return byPath
 }
 
-export function ThreadDiff({ thread }: { thread: Thread }) {
+export function ThreadDiff({ thread, fitsSplit }: { thread: Thread; fitsSplit: boolean }) {
   const worktree = useWorktrees((state) => (thread.worktreeId ? state.byId[thread.worktreeId] : undefined))
   const hasWorktree = worktree !== undefined && worktree.status !== "removed"
   const scope = useUi((state) => state.changesScopes[thread.id]) ?? (hasWorktree ? "worktree" : "turn")
@@ -99,6 +100,7 @@ export function ThreadDiff({ thread }: { thread: Thread }) {
         thread={thread}
         scope={shownScope}
         stale={shownScope !== scope}
+        fitsSplit={fitsSplit}
         baseLabel={
           shownScope === "worktree" && worktree
             ? m.diff_base_worktree({ baseRef: worktree.baseRef })
@@ -113,10 +115,11 @@ interface ChangesListProps {
   readonly thread: Thread
   readonly scope: ChangesScope
   readonly stale: boolean
+  readonly fitsSplit: boolean
   readonly baseLabel: string
 }
 
-function ChangesList({ thread, scope, stale, baseLabel }: ChangesListProps) {
+function ChangesList({ thread, scope, stale, fitsSplit, baseLabel }: ChangesListProps) {
   const { changes, refresh } = useThreadChanges(thread, scope)
 
   return (
@@ -134,20 +137,48 @@ function ChangesList({ thread, scope, stale, baseLabel }: ChangesListProps) {
         </Button>
       </div>
       <Suspense fallback={<p className="animate-reveal text-xs text-muted-foreground">{m.diff_loading()}</p>}>
-        <ChangedFiles key={scope} thread={thread} scope={scope} />
+        <ChangedFiles key={scope} thread={thread} scope={scope} fitsSplit={fitsSplit} />
       </Suspense>
     </section>
   )
 }
 
-function ChangedFiles({ thread, scope }: { thread: Thread; scope: ChangesScope }) {
+interface ChangedFilesProps {
+  readonly thread: Thread
+  readonly scope: ChangesScope
+  readonly fitsSplit: boolean
+}
+
+function ChangedFiles({ thread, scope, fitsSplit }: ChangedFilesProps) {
   const changes = useAtomSuspense(threadChangesAtom(`${thread.id}\n${scope}`), { includeFailure: true })
   const root = useThreadRoot(thread)
-  const openPath = useUi((state) => state.changesPath)
-  const setOpenPath = useUi((state) => state.setChangesPath)
+  const decided = useChanges(selectOpenPaths(thread.id, scope))
+  const setOpen = useChanges((state) => state.setOpen)
+  const diffStyle = useChanges((state) => state.diffStyle)
+  const setDiffStyle = useChanges((state) => state.setDiffStyle)
+  const revealPath = useChanges(({ revealRequest }) =>
+    scope === "worktree" && revealRequest?.threadId === thread.id ? revealRequest.path : null,
+  )
 
   const loaded = AsyncResult.isSuccess(changes) ? changes.value : null
-  const diffs = splitPatch(loaded?.patch ?? "", loaded?.files.map((file) => file.path) ?? [])
+  const paths = loaded?.files.map((file) => file.path) ?? []
+  const diffs = splitPatch(loaded?.patch ?? "", paths)
+  let added = 0
+  let removed = 0
+  for (const diff of diffs.values()) {
+    added += diff.added
+    removed += diff.removed
+  }
+  const autoOpen = opensByDefault(paths.length, added + removed)
+
+  useEffect(() => {
+    if (autoOpen) useChanges.getState().openUndecided(thread.id, scope, loaded?.files.map((file) => file.path) ?? [])
+  }, [autoOpen, thread.id, scope, loaded])
+
+  const revealMissing = revealPath !== null && !changes.waiting && !paths.includes(revealPath)
+  useEffect(() => {
+    if (revealMissing) useChanges.getState().clearRevealRequest()
+  }, [revealMissing])
 
   if (AsyncResult.isFailure(changes)) {
     return <ErrorNotice cause={Cause.squash(changes.cause)} describe={(message) => m.diff_failed({ message })} />
@@ -160,52 +191,105 @@ function ChangedFiles({ thread, scope }: { thread: Thread; scope: ChangesScope }
   }
   if (result.files.length === 0) return <p className="text-xs text-muted-foreground">{m.diff_empty()}</p>
 
-  let added = 0
-  let removed = 0
-  for (const diff of diffs.values()) {
-    added += diff.added
-    removed += diff.removed
-  }
-  const openFile = (path: string) => {
-    if (root !== undefined) openFileTab(thread.id, { root: root.path, path, mode: "preview" })
-  }
+  const isOpen = (path: string) => decided[path] ?? autoOpen
+  const allOpen = paths.every(isOpen)
+  const allLabel = allOpen ? m.diff_collapse_all() : m.diff_expand_all()
 
   return (
-    <>
-      <p className="text-xs text-muted-foreground">
-        {m.diff_summary({ count: result.files.length })} <LineCounts added={added} removed={removed} />
-      </p>
+    <DiffStyleContext value={fitsSplit ? diffStyle : "unified"}>
+      <div className="flex min-h-7 items-center gap-2 text-xs text-muted-foreground">
+        <p className="min-w-0 flex-1">
+          {m.diff_summary({ count: result.files.length })} <LineCounts added={added} removed={removed} />
+        </p>
+        {fitsSplit && <DiffStyleTabs value={diffStyle} onChange={setDiffStyle} />}
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={allLabel}
+          title={allLabel}
+          onClick={() => setOpen(thread.id, scope, paths, !allOpen)}
+        >
+          {allOpen ? <CollapseIcon aria-hidden /> : <ExpandIcon aria-hidden />}
+        </Button>
+      </div>
       <ul className="flex flex-col gap-0.5">
         {result.files.map((file) => (
-          <FileDiffRow
+          <ChangedFileRow
             key={file.path}
-            path={file.path}
-            mark={fileStatusMark[file.status]}
-            added={diffs.get(file.path)?.added ?? 0}
-            removed={diffs.get(file.path)?.removed ?? 0}
-            patch={diffs.get(file.path)?.patch}
-            binary={diffs.get(file.path)?.binary}
-            open={openPath === file.path}
-            onToggle={() => setOpenPath(openPath === file.path ? null : file.path)}
-            actions={
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={m.diff_open_file({ path: file.path })}
-                title={m.diff_open_file({ path: file.path })}
-                disabled={file.status === "deleted" || root === undefined}
-                onClick={() => openFile(file.path)}
-                className={cn(
-                  "group-hover/row:opacity-100 focus-visible:opacity-100 disabled:invisible",
-                  openPath !== file.path && "opacity-0",
-                )}
-              >
-                <FileTextIcon aria-hidden />
-              </Button>
+            file={file}
+            diff={diffs.get(file.path)}
+            open={isOpen(file.path)}
+            revealed={revealPath === file.path}
+            onToggle={() => setOpen(thread.id, scope, [file.path], !isOpen(file.path))}
+            onOpenFile={
+              file.status === "deleted" || root === undefined
+                ? undefined
+                : () => openFileTab(thread.id, { root: root.path, path: file.path, mode: "preview" })
             }
           />
         ))}
       </ul>
-    </>
+    </DiffStyleContext>
+  )
+}
+
+const USER_INPUTS = ["wheel", "touchstart", "pointerdown", "keydown"] as const
+
+interface ChangedFileRowProps {
+  readonly file: Changes["files"][number]
+  readonly diff: FileDiff | undefined
+  readonly open: boolean
+  readonly revealed: boolean
+  readonly onToggle: () => void
+  readonly onOpenFile: (() => void) | undefined
+}
+
+function ChangedFileRow({ file, diff, open, revealed, onToggle, onOpenFile }: ChangedFileRowProps) {
+  const { path } = file
+  const toggleRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    const toggle = toggleRef.current
+    const row = toggle?.closest("li")
+    if (!revealed || !row?.parentElement) return
+    toggle?.focus({ preventScroll: true })
+    const keepInPlace = new ResizeObserver(() => row.scrollIntoView({ block: "start" }))
+    keepInPlace.observe(row.parentElement)
+    const { clearRevealRequest } = useChanges.getState()
+    for (const input of USER_INPUTS) window.addEventListener(input, clearRevealRequest, { capture: true })
+    return () => {
+      keepInPlace.disconnect()
+      for (const input of USER_INPUTS) window.removeEventListener(input, clearRevealRequest, { capture: true })
+    }
+  }, [revealed])
+
+  return (
+    <FileDiffRow
+      path={path}
+      mark={fileStatusMark[file.status]}
+      added={diff?.added ?? 0}
+      removed={diff?.removed ?? 0}
+      patch={diff?.patch}
+      binary={diff?.binary}
+      open={open}
+      onToggle={onToggle}
+      toggleRef={toggleRef}
+      actions={
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={m.diff_open_file({ path })}
+          title={m.diff_open_file({ path })}
+          disabled={onOpenFile === undefined}
+          onClick={onOpenFile}
+          className={cn(
+            "group-hover/row:opacity-100 focus-visible:opacity-100 disabled:invisible",
+            !open && "opacity-0",
+          )}
+        >
+          <FileTextIcon aria-hidden />
+        </Button>
+      }
+    />
   )
 }
