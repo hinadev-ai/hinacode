@@ -9,6 +9,7 @@ import { useUi } from "../stores/ui.ts"
 import { environmentOf } from "./environments.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { callPromise } from "./rpc.ts"
+import type { FollowDraft } from "./useFollowDraft.ts"
 
 async function pickRememberedWorkspace(thread: Thread, project: Project) {
   if (project.kind !== "folder" || useDrafts.getState().byThreadId[thread.id]?.workspace) return
@@ -40,21 +41,24 @@ export async function startThread(
   }
 }
 
-export async function moveDraft(thread: Thread, projectId: string, navigate: ReturnType<typeof useNavigate>) {
-  await moveDraftTo(thread, await callPromise("threads.draft", { projectId }), navigate)
+export async function moveDraft(thread: Thread, projectId: string, follow: FollowDraft) {
+  await moveDraftTo(thread, await callPromise("threads.draft", { projectId }), follow)
 }
 
-const followThread = async (from: string, to: string, onPage: boolean, navigate: ReturnType<typeof useNavigate>) => {
+const followThread = async (from: string, to: string, { isShown, navigate }: FollowDraft) => {
   const panels = useProjectPanels.getState()
   const inPanel = hostOf(from, panels) !== null
   panels.replaceThread(from, to)
-  if (onPage && !inPanel) await navigate({ to: "/thread/$threadId", params: { threadId: to }, replace: true })
+  if (inPanel) return true
+  const onPage = isShown()
+  if (onPage) await navigate({ to: "/thread/$threadId", params: { threadId: to }, replace: true })
+  return onPage
 }
 
 export async function placeDraft(
   thread: Thread,
   draft: Omit<RpcRequest<"threads.place">, "threadId">,
-  follow: { readonly isShown: () => boolean; readonly navigate: ReturnType<typeof useNavigate> },
+  follow: FollowDraft,
 ) {
   const placed = await callPromise("threads.place", { threadId: thread.id, ...draft })
   if (placed.thread.id !== thread.id) {
@@ -62,17 +66,16 @@ export async function placeDraft(
     const { byThreadId, setText } = useDrafts.getState()
     setText(placed.thread.id, byThreadId[thread.id]?.text ?? "")
     setText(thread.id, "")
-    await followThread(thread.id, placed.thread.id, follow.isShown(), follow.navigate)
+    await followThread(thread.id, placed.thread.id, follow)
   }
   return placed
 }
 
-export async function moveDraftTo(thread: Thread, target: Thread, navigate: ReturnType<typeof useNavigate>) {
+export async function moveDraftTo(thread: Thread, target: Thread, follow: FollowDraft) {
   useThreads.getState().upsert(target)
   const { text, comments } = useDrafts.getState().take(thread.id)
   useDrafts.getState().restore(target.id, { ...emptyDraft, text, comments })
-  await followThread(thread.id, target.id, true, navigate)
-  useUi.getState().requestComposerFocus()
+  if (await followThread(thread.id, target.id, follow)) useUi.getState().requestComposerFocus()
   if (thread.status !== "draft" && thread.scheduled.length === 0)
     await callPromise("threads.delete", { id: thread.id, removeWorktree: false })
 }
