@@ -5,7 +5,7 @@ import { MESSAGE_UI_GUIDE } from "@hinacode/message-ui"
 import { blocksIn, gradeReply, type Prompt } from "./grade.ts"
 import { ask } from "./models.ts"
 import { renderReplies } from "./render.ts"
-import { type Case, casesOf, type Result, summarize, type Verdict } from "./score.ts"
+import { type Case, casesOf, promptsNamed, type Result, summarize, type Verdict } from "./score.ts"
 
 const { values } = parseArgs({
   options: {
@@ -18,14 +18,13 @@ const { values } = parseArgs({
 
 const out = resolve(values.out)
 const shots = join(out, "shots")
-mkdirSync(join(out, "replies"), { recursive: true })
 const read = <A>(path: string) => JSON.parse(readFileSync(path, "utf8")) as A
 const all = read<{ version: number; prompts: ReadonlyArray<Prompt> }>(join(import.meta.dirname, "prompts.json"))
-const only = values.only?.split(",")
-const prompts = all.prompts.filter(({ id }) => only === undefined || only.includes(id))
+const prompts = promptsNamed(all.prompts, values.only)
 const models = values.models.split(",").filter((model) => model !== "")
 
 const cases = casesOf(models, prompts, MESSAGE_UI_GUIDE)
+mkdirSync(join(out, "replies"), { recursive: true })
 
 const inParallel = async <A, B>(items: ReadonlyArray<A>, limit: number, run: (item: A) => Promise<B>) => {
   const results: Array<B> = []

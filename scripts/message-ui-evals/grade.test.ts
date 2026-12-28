@@ -56,3 +56,12 @@ test("UI on a plain question does not fit", async () => {
   expect((await gradeReply(example("cost"), { expect: "markdown" })).formatFits).toBe(false)
   expect((await gradeReply("It means the server is a teapot.", { expect: "markdown" })).formatFits).toBe(true)
 })
+
+test.each([
+  ["throws", "missing()"],
+  ["does nothing", ""],
+])("the probe fails a fixed answer whose control %s", async (_name, body) => {
+  const text = `\`\`\`ui\n<slider label="Seats" value={1} onChange={() => { ${body} }} />\n<text>1,920</text>\n\`\`\``
+  const probe = { set: { type: ["slider"], label: "seats", value: 10 }, shows: "1,920" }
+  expect((await gradeReply(text, { expect: "ui", probe })).probe).toBe(false)
+})

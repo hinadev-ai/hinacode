@@ -115,7 +115,10 @@ const checkProbe = (source: string, probe: NonNullable<Prompt["probe"]>) =>
     const { value } = probe.set
     const typed = target.type === "input" && typeof target.props.value !== "number"
     const next = session.dispatch(target.id, eventOf(target), { value: typed ? String(value) : value })
-    return new RegExp(probe.shows).test(JSON.stringify(next.view))
+    const shown = JSON.stringify(next.view)
+    const wasSet = "value" in target.props && Number(target.props.value) === value
+    const reacted = wasSet || shown !== JSON.stringify(state.view)
+    return next.error === null && reacted && new RegExp(probe.shows).test(shown)
   })
 
 const firstControl = async (text: string, block: { readonly source: string; readonly start: number }) => {

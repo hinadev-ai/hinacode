@@ -1,7 +1,7 @@
 import { expect, test } from "vitest"
 import type { Grade, Prompt } from "./grade.ts"
 import type { Rendered } from "./render.ts"
-import { casesOf, type Result, summarize } from "./score.ts"
+import { casesOf, promptsNamed, type Result, summarize } from "./score.ts"
 
 const prompt: Prompt = { id: "cost", language: "en", expect: "ui", baseline: true, prompt: "What does it cost?" }
 const grade: Grade = {
@@ -47,4 +47,11 @@ test("a changed guide or prompt asks again, and the baseline ignores the guide",
   expect(ids(prompt, "new guide")[0]).not.toBe(guided)
   expect(ids(prompt, "new guide")[1]).toBe(baseline)
   expect(ids({ ...prompt, prompt: "Something else" }, "guide")[0]).not.toBe(guided)
+})
+
+test("a run without a model or with an unknown prompt stops before it writes results", () => {
+  expect(() => casesOf([], [prompt], "guide")).toThrow("--models")
+  expect(() => promptsNamed([prompt], "cost,csot")).toThrow("csot")
+  expect(promptsNamed([prompt], "cost")).toEqual([prompt])
+  expect(promptsNamed([prompt], undefined)).toEqual([prompt])
 })

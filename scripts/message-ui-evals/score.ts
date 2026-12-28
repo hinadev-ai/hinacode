@@ -34,13 +34,23 @@ const caseOf = (model: string, prompt: Prompt, guide: string | null): Case => {
   return { id: `${model}--${condition}--${prompt.id}--${asked}`, model, condition, prompt }
 }
 
-export const casesOf = (models: ReadonlyArray<string>, prompts: ReadonlyArray<Prompt>, guide: string) =>
-  models.flatMap((model) =>
+export const promptsNamed = (prompts: ReadonlyArray<Prompt>, only: string | undefined) => {
+  if (only === undefined) return prompts
+  const wanted = only.split(",")
+  const unknown = wanted.filter((id) => !prompts.some((prompt) => prompt.id === id))
+  if (unknown.length > 0) throw new Error(`No prompt is named ${unknown.join(", ")}.`)
+  return prompts.filter(({ id }) => wanted.includes(id))
+}
+
+export const casesOf = (models: ReadonlyArray<string>, prompts: ReadonlyArray<Prompt>, guide: string) => {
+  if (models.length === 0) throw new Error("Name at least one model with --models.")
+  return models.flatMap((model) =>
     prompts.flatMap((prompt) => [
       caseOf(model, prompt, guide),
       ...(prompt.baseline ? [caseOf(model, prompt, null)] : []),
     ]),
   )
+}
 
 const wasShown = (grade: Grade | null, rendered: Rendered | null): rendered is Rendered =>
   grade !== null && rendered !== null && rendered.shown === grade.blocks
