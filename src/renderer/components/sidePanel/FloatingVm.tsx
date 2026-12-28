@@ -14,6 +14,7 @@ import {
   ScreenFallback,
   ScreenshotButton,
   showVmFullscreen,
+  SoundButton,
   useVmAction,
   VmScreen,
   useVmDrop,
@@ -32,8 +33,11 @@ function FloatingScreen({ threadId, vm }: { threadId: string; vm: RunningVm }) {
   const width = useUi((state) => state.vmFloatingWidth)
   const setWidth = useUi((state) => state.setVmFloatingWidth)
   const setPlacement = useUi((state) => state.setVmPlacement)
+  const sound = useUi((state) => state.vmSounds[threadId])
+  const setVmSound = useUi((state) => state.setVmSound)
   const ref = useRef<HTMLDivElement>(null)
   const [attempt, setAttempt] = useState(0)
+  const listening = sound?.sandboxId === vm.sandboxId && sound.unavailable === null
   const waiting = vm.control === "user" && vm.agentWaiting
   const control = <ControlButton threadId={threadId} vm={vm} pending={pending} run={run} />
 
@@ -58,6 +62,7 @@ function FloatingScreen({ threadId, vm }: { threadId: string; vm: RunningVm }) {
         <div className="@container/vm-controls flex h-8 shrink-0 items-center gap-1 border-b border-border pr-1 pl-2.5">
           <ControlStatus vm={vm} />
           {control}
+          <SoundButton threadId={threadId} sandboxId={vm.sandboxId} />
           <ScreenshotButton threadId={threadId} run={run} />
           <IconAction icon={FullscreenIcon} label={m.vm_fullscreen()} onClick={() => showVmFullscreen(threadId)} />
           <IconAction icon={PipExitIcon} label={m.vm_dock()} onClick={() => setPlacement(threadId, "panel")} />
@@ -74,7 +79,10 @@ function FloatingScreen({ threadId, vm }: { threadId: string; vm: RunningVm }) {
             vm={vm}
             bare
             fullscreenControls={control}
+            listening={listening}
+            onSoundError={(message) => setVmSound(threadId, { sandboxId: vm.sandboxId, unavailable: message })}
             onHandBack={() => run(() => callPromise("vm.control", { threadId, control: "agent" }))}
+            // oxlint-disable-next-line hinacode/prefer-start-transition -- a transition would hold this back until every pending async action in the app settles
             onReconnect={() => setAttempt((count) => count + 1)}
             drop={drop}
           />

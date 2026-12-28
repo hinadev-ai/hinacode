@@ -292,6 +292,7 @@ export const routes: Record<RpcMethod, Route> = {
   "vm.control": thread,
   "vm.desktop.url": thread,
   "vm.screen.open": thread,
+  "vm.audio": thread,
   "vm.files.drop": thread,
   "vm.profile.save": thread,
   "vm.screenshot.save": thread,

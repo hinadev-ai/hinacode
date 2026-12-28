@@ -1,7 +1,17 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
-import { type DragEvent, lazy, type ReactNode, Suspense, useRef, useState, useTransition } from "react"
+import {
+  type DragEvent,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useTransition,
+} from "react"
 import type { RpcRequest } from "../../../shared/contract.ts"
 import type { Thread, ThreadVm, VmControl, VmTemplate } from "../../../shared/domain.ts"
 import { useThreadEnvironment } from "../../lib/environments.ts"
@@ -21,6 +31,7 @@ import {
   ComputerIcon,
   CursorIcon,
   FullscreenIcon,
+  HeadphonesIcon,
   type IconComponent,
   PipExitIcon,
   PipIcon,
@@ -33,6 +44,7 @@ import {
 import { withCode } from "../withCode.tsx"
 import { Link } from "@tanstack/react-router"
 import { isLabelCollapsed, VmStopButton } from "./VmStopButton.tsx"
+import { VmSound } from "./vmSound.ts"
 
 export const TinyVmScreen = lazy(() => import("./TinyVmScreen.tsx"))
 const BoatVmScreen = lazy(() => import("./BoatVmScreen.tsx"))
@@ -43,6 +55,8 @@ interface VmScreenProps {
   readonly bare?: boolean
   readonly screenId?: string
   readonly fullscreenControls?: ReactNode
+  readonly listening?: boolean
+  readonly onSoundError?: (message: string) => void
   readonly onHandBack: () => void
   readonly onReconnect: () => void
   readonly drop: VmDrop
@@ -50,7 +64,15 @@ interface VmScreenProps {
 
 export const vmScreenKind = (vm: RunningVm) => (vm.provider === "boat" ? "boat" : "noVnc")
 
-export function VmScreen({ vm, ...rest }: VmScreenProps) {
+export function VmScreen({ vm, listening = false, onSoundError, ...rest }: VmScreenProps) {
+  const reportSoundError = useEffectEvent((message: string) => onSoundError?.(message))
+
+  useEffect(() => {
+    if (!listening) return
+    const player = new VmSound(rest.threadId, reportSoundError)
+    return () => player.dispose()
+  }, [listening, rest.threadId])
+
   switch (vmScreenKind(vm)) {
     case "boat":
       return <BoatVmScreen control={vm.control} sandboxId={vm.sandboxId} {...rest} />
@@ -359,7 +381,10 @@ function Running({ threadId, vm }: { threadId: string; vm: RunningVm }) {
   const drop = useVmDrop(threadId, run)
   const floating = useUi((state) => state.vmPlacements[threadId] === "floating")
   const setPlacement = useUi((state) => state.setVmPlacement)
+  const sound = useUi((state) => state.vmSounds[threadId])
+  const setVmSound = useUi((state) => state.setVmSound)
   const [attempt, setAttempt] = useState(0)
+  const listening = sound?.sandboxId === vm.sandboxId && sound.unavailable === null
   const control = <ControlButton threadId={threadId} vm={vm} pending={pending} run={run} />
   const request = vm.control === "user" && vm.agentWaiting ? vm.request : undefined
 
@@ -375,6 +400,7 @@ function Running({ threadId, vm }: { threadId: string; vm: RunningVm }) {
             onClick={() => run(() => callPromise("vm.profile.save", { threadId }))}
           />
         )}
+        <SoundButton threadId={threadId} sandboxId={vm.sandboxId} />
         <ScreenshotButton threadId={threadId} run={run} />
         {!floating && (
           <>
@@ -426,6 +452,8 @@ function Running({ threadId, vm }: { threadId: string; vm: RunningVm }) {
               threadId={threadId}
               vm={vm}
               fullscreenControls={control}
+              listening={listening}
+              onSoundError={(message) => setVmSound(threadId, { sandboxId: vm.sandboxId, unavailable: message })}
               onHandBack={() => run(() => callPromise("vm.control", { threadId, control: "agent" }))}
               // oxlint-disable-next-line hinacode/prefer-start-transition -- a transition would hold this back until every pending async action in the app settles
               onReconnect={() => setAttempt((count) => count + 1)}
@@ -514,6 +542,39 @@ export function ControlButton({ threadId, vm, pending, run }: ControlButtonProps
 interface VmActionButtonProps {
   readonly threadId: string
   readonly run: (action: () => Promise<unknown>) => void
+}
+
+export function SoundButton({ threadId, sandboxId }: { readonly threadId: string; readonly sandboxId: string }) {
+  const sound = useUi((state) => state.vmSounds[threadId])
+  const setVmSound = useUi((state) => state.setVmSound)
+  const unavailable = sound?.sandboxId === sandboxId ? sound.unavailable : null
+  const listening = sound?.sandboxId === sandboxId && unavailable === null
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant={listening ? "secondary" : "ghost"}
+            size="icon-sm"
+            aria-label={m.vm_sound()}
+            aria-pressed={listening}
+            onClick={() => setVmSound(threadId, listening ? null : { sandboxId, unavailable: null })}
+            className={cn(listening && "text-primary", unavailable !== null && "text-destructive")}
+          />
+        }
+      >
+        <HeadphonesIcon aria-hidden />
+      </TooltipTrigger>
+      <TooltipContent>
+        {unavailable !== null
+          ? m.vm_sound_unavailable({ reason: unavailable })
+          : listening
+            ? m.vm_sound_stop()
+            : m.vm_sound_play()}
+      </TooltipContent>
+    </Tooltip>
+  )
 }
 
 export function ScreenshotButton({ threadId, run }: VmActionButtonProps) {
