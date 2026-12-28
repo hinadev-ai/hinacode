@@ -196,7 +196,7 @@ export function ApprovalCard({
           accessibilityRole="button"
           onPress={() => setWholeShown(true)}
           hitSlop={8}
-          style={styles.more}
+          style={dimOnPress(styles.more)}
         >
           <Text style={[styles.moreLabel, { color: theme.textMuted }]}>
             {copy("mobile_chat_approval_show_all", { total: block.length.toLocaleString(locale) })}
