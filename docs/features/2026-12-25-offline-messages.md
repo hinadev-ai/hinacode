@@ -11,7 +11,7 @@ You write to a thread on another machine from the phone, the desktop app or the 
 1. Press Send while the machine is unreachable. The composer clears once the message is saved on this device, and the message appears above the composer with `Sends when Build box is back`.
 2. Write more messages. They wait behind the first one. Close the app if you like.
 3. When the machine is back and the app is open, the messages go out in order. A message that arrives during a running turn follows the thread's usual queue or steer rule.
-4. Edit takes a waiting message out and puts it in an empty composer. Remove deletes it. If it may already have arrived, the app says so. Both are away while the message is being sent, because it can still arrive. Files of an edited message are kept only until the app closes, and the app says that too.
+4. Edit takes a waiting message out and puts it in an empty composer. Remove deletes it. If it may already have arrived, the app says so. Both are away while the message is being sent, because it can still arrive. On the desktop and in the browser, files of an edited message are kept only until the app closes, and the app says that too. The phone app keeps them with the draft.
 5. Stop also holds the messages that wait for that thread, until you press Send anyway on the first one. If you pressed Stop on another device, a message written before that Stop asks when it arrives.
 6. If the thread was archived, reset or deleted in the meantime, has wider access than when you pressed Send, or the machine refuses the message, the queue of that thread stops. The message shows why, with Send anyway or Try again, and Remove. Other threads continue.
 
