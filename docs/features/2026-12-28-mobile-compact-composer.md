@@ -22,6 +22,7 @@ The composer in a thread is two rows tall even when nobody is typing. While a de
 - **Focus on a toolbar button counts as focus in the composer**, so Tab on a hardware keyboard reaches the model chip.
 - **The editor never unmounts or changes width.** Either would drop an IME composition or re-wrap the text. The closed composer hides the editor and shows a one-line label in the same place, and a clip around both animates its height. Screen readers get a Message button instead of the hidden editor.
 - **It stays open when something needs a row**: attached images, pasted secrets waiting for a name, and the start options of a thread that has not started.
+- **The tab bar below it is as tall as the closed composer.** It was 38 high with 32 high tabs, under the 44 pt and 48 dp that Apple and Google ask for. Its tabs are now 64 by 48 with 24 icons. That takes back 18 of the roughly 50 the closed composer frees, so a thread at rest shows about 30 more of the transcript than before both changes.
 
 The transcript's spacer and the Jump to latest pill read the dock's height from a shared value, so a height that changes on every frame does not render the chat on every frame.
 
