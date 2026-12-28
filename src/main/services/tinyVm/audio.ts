@@ -20,14 +20,12 @@ const SETUP_OUTPUT_TAIL = 1000
 const TOKEN_FILE = ".hinacode-audio.token"
 const DEFAULT_STATE_DIR = "/tmp"
 const PULSE_SOCKET_PATH = "/tmp/hinacode-pulse.sock"
-const PULSE_RUNTIME_DIR = "/tmp/hinacode-pulse-runtime"
 const SINK_NAME = "hinacode_out"
 
 export interface VmAudioBootstrapOptions {
   readonly port?: number
   readonly stateDir?: string
   readonly pulseSocketPath?: string
-  readonly pulseRuntimeDir?: string
 }
 
 const shellQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`
@@ -86,11 +84,14 @@ TOKEN_PATH = ${JSON.stringify(tokenPath)}
 SINK_NAME = "${SINK_NAME}"
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 KEEPALIVE_SECONDS = 10.0
+HANDSHAKE_TIMEOUT_SECONDS = 5.0
 MAX_HEADER_BYTES = 16384
 MAX_CONNECTIONS = 8
+MAX_PENDING_HANDSHAKES = 32
 
 shutdown_event = threading.Event()
 connection_slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+handshake_slots = threading.BoundedSemaphore(MAX_PENDING_HANDSHAKES)
 
 
 def read_token():
@@ -141,18 +142,22 @@ def ws_frame(opcode, payload=b""):
     return header + payload
 
 
-def read_http_request(conn):
+def read_http_request(conn, timeout=None):
     buf = b""
-    conn.settimeout(5.0)
+    deadline = time.monotonic() + (HANDSHAKE_TIMEOUT_SECONDS if timeout is None else timeout)
     try:
         while b"\r\n\r\n" not in buf:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None, None
+            conn.settimeout(remaining)
             chunk = conn.recv(4096)
             if not chunk:
                 return None, None
             buf += chunk
             if len(buf) > MAX_HEADER_BYTES:
                 return None, None
-    except OSError:
+    except (socket.timeout, OSError):
         return None, None
     head = buf.split(b"\r\n\r\n", 1)[0].decode("latin1", errors="replace")
     lines = head.split("\r\n")
@@ -438,11 +443,20 @@ def send_http_error(conn, status_line):
         pass
 
 
-def handle_client(conn, expected_token=None):
+def handle_client(conn, expected_token=None, hold_handshake=False):
     stop_event = threading.Event()
     parec = None
     ffmpeg = None
     reader = None
+    handshake_held = hold_handshake
+    stream_slot_held = False
+
+    def release_handshake():
+        nonlocal handshake_held
+        if handshake_held:
+            handshake_held = False
+            handshake_slots.release()
+
     try:
         target, headers = read_http_request(conn)
         if target is None or headers is None:
@@ -488,6 +502,12 @@ def handle_client(conn, expected_token=None):
         except UnicodeEncodeError:
             send_http_error(conn, "400 Bad Request")
             return
+
+        if not connection_slots.acquire(blocking=False):
+            send_http_error(conn, "503 Service Unavailable")
+            return
+        stream_slot_held = True
+        release_handshake()
 
         query = urllib.parse.parse_qs(parsed.query)
         requested = query.get("encoding", ["opus"])[0]
@@ -542,7 +562,9 @@ def handle_client(conn, expected_token=None):
             conn.close()
         except OSError:
             pass
-        connection_slots.release()
+        if stream_slot_held:
+            connection_slots.release()
+        release_handshake()
 
 
 def main():
@@ -550,7 +572,7 @@ def main():
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((HOST, PORT))
-    srv.listen(8)
+    srv.listen(MAX_PENDING_HANDSHAKES)
     srv.settimeout(0.5)
 
     def on_signal(_signum, _frame):
@@ -563,18 +585,18 @@ def main():
         while not shutdown_event.is_set():
             try:
                 conn, _ = srv.accept()
-            except TimeoutError:
+            except socket.timeout:
                 continue
             except OSError:
                 break
-            if not connection_slots.acquire(blocking=False):
+            if not handshake_slots.acquire(blocking=False):
                 send_http_error(conn, "503 Service Unavailable")
                 try:
                     conn.close()
                 except OSError:
                     pass
                 continue
-            threading.Thread(target=handle_client, args=(conn,), daemon=True).start()
+            threading.Thread(target=handle_client, args=(conn, None, True), daemon=True).start()
     finally:
         shutdown_event.set()
         try:
@@ -591,7 +613,6 @@ export const vmAudioBootstrapScript = (options: VmAudioBootstrapOptions = {}) =>
   const port = options.port ?? VM_AUDIO_PORT
   const stateDir = options.stateDir ?? DEFAULT_STATE_DIR
   const pulseSocketPath = options.pulseSocketPath ?? PULSE_SOCKET_PATH
-  const pulseRuntimeDir = options.pulseRuntimeDir ?? PULSE_RUNTIME_DIR
   const tokenPath = `${stateDir}/${TOKEN_FILE}`
   const serverPath = `${stateDir}/.hinacode-audio-server.py`
   const metaPath = `${stateDir}/.hinacode-audio.meta`
@@ -623,6 +644,7 @@ SCRIPT_B64 = ${JSON.stringify(serverScriptBase64)}
 SCRIPT_HASH = ${JSON.stringify(serverScriptHash)}
 PULSE_SERVER = os.environ.get("HINACODE_PULSE_SERVER", "")
 PULSE_CLIENTCONFIG = os.environ.get("HINACODE_PULSE_CLIENTCONFIG", "")
+XDG_RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR", "")
 
 
 def proc_start_time(pid):
@@ -820,6 +842,7 @@ def main():
             if (
                 meta.get("scriptHash") == SCRIPT_HASH
                 and meta.get("pulseServer", "") == PULSE_SERVER
+                and meta.get("xdgRuntimeDir", "") == XDG_RUNTIME_DIR
                 and pid_owns_port(old_pid, PORT)
                 and probe_health(PORT, token, old_pid, old_start)
             ):
@@ -856,7 +879,13 @@ def main():
         sys.exit(1)
 
     meta_bytes = json.dumps(
-        {"pid": new_pid, "start": new_start, "scriptHash": SCRIPT_HASH, "pulseServer": PULSE_SERVER}
+        {
+            "pid": new_pid,
+            "start": new_start,
+            "scriptHash": SCRIPT_HASH,
+            "pulseServer": PULSE_SERVER,
+            "xdgRuntimeDir": XDG_RUNTIME_DIR,
+        }
     ).encode("utf-8")
     write_private_file(META_PATH, meta_bytes)
 
@@ -895,6 +924,7 @@ if __name__ == "__main__":
     "fi",
     "HINACODE_PULSE_SERVER=''",
     "HINACODE_PULSE_CLIENTCONFIG=''",
+    'if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then export XDG_RUNTIME_DIR="/run/user/$(id -u)"; fi',
     "if pactl info >/dev/null 2>&1; then",
     `  default_sink=$(pactl get-default-sink 2>/dev/null || pactl info | awk -F': ' '/^Default Sink:/{print $2}')`,
     '  if [ -z "$default_sink" ] || [ "$default_sink" = "n/a" ]; then',
@@ -910,9 +940,8 @@ if __name__ == "__main__":
     "  fi",
     "else",
     "  command -v pulseaudio >/dev/null || sudo apt-get install -y -qq --no-install-recommends pulseaudio >/dev/null",
-    `  mkdir -p ${shellQuote(pulseRuntimeDir)}`,
-    `  chmod 700 ${shellQuote(pulseRuntimeDir)}`,
-    `  XDG_RUNTIME_DIR=${shellQuote(pulseRuntimeDir)} pulseaudio --daemonize=yes --exit-idle-time=-1 --disallow-exit=yes \\`,
+    "  pulseaudio --daemonize=yes --exit-idle-time=-1 --disallow-exit=yes \\",
+    '    --load="module-native-protocol-unix" \\',
     `    --load=${shellQuote(`module-native-protocol-unix socket=${pulseSocketPath}`)} \\`,
     `    --load="module-null-sink sink_name=${SINK_NAME} rate=${VM_AUDIO_RATE} channels=${VM_AUDIO_CHANNELS} sink_properties=device.description=HinaCode" \\`,
     `    --load="module-always-sink" -n`,
