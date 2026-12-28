@@ -75,8 +75,14 @@ const typeOf = (mime: string | undefined) => mime?.split(";")[0]!.trim().toLower
 
 const savedExtension = (path: string) => extension(safeFileName(path))
 
+// FIXME: Android reads the extension of a file it opens as if the path were a URL, so `app.apk#1` is an app package to it.
+const hasExtension = (path: string, extensions: ReadonlySet<string>) =>
+  safeFileName(path)
+    .split("#")
+    .some((part) => extensions.has(extension(part)))
+
 export const isWebPage = (path: string, mime?: string) =>
-  webPages.has(savedExtension(path)) || webPageTypes.has(typeOf(mime))
+  hasExtension(path, webPages) || webPageTypes.has(typeOf(mime))
 
 function kindOfType(type: string): FileKind {
   if (type.startsWith("image/")) return "image"
@@ -88,13 +94,14 @@ function kindOfType(type: string): FileKind {
 export function fileKind(path: string, mime?: string): FileKind {
   const ext = savedExtension(path)
   const type = typeOf(mime)
-  if (androidPackages.has(ext) || type === "application/vnd.android.package-archive") return "blocked"
+  if (hasExtension(path, androidPackages) || type === "application/vnd.android.package-archive") return "blocked"
   if (ext === "svg" || type === "image/svg+xml") return "svg"
   if (isWebPage(path, mime)) return "text"
   if (images.has(ext)) return "image"
   if (videos.has(ext)) return "video"
   if (markdown.has(ext)) return "markdown"
-  if (documentTypes.has(ext)) return "document"
+  // FIXME: `.key` is a Keynote document or a text key such as server.key. The text viewer hands binary files to another app.
+  if (documentTypes.has(ext) && ext !== "key") return "document"
   if (code.has(ext) || text.has(ext)) return "text"
   return kindOfType(type)
 }

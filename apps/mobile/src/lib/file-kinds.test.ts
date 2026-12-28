@@ -32,6 +32,9 @@ describe("fileKind", () => {
     ["scan", "application/octet-stream", "text"],
     ["index.ts", "video/mp2t", "text"],
     ["photo.jpg", "application/octet-stream", "image"],
+    ["server.key", undefined, "text"],
+    ["slides.key", "application/vnd.apple.keynote", "document"],
+    ["notes #1.txt", undefined, "text"],
   ] as const)("falls back to the type only when the name of %s (%s) says nothing", (name, mime, kind) => {
     expect(fileKind(name, mime)).toBe(kind)
   })
@@ -40,6 +43,7 @@ describe("fileKind", () => {
     ["app-release.apk", undefined],
     ["app.APK. ", undefined],
     ["bundle.xapk", undefined],
+    ["app-release.apk#1", undefined],
     ["report.pdf", "application/vnd.android.package-archive"],
   ])("never opens the Android package %s (%s)", (name, mime) => {
     expect(fileKind(name, mime)).toBe("blocked")
@@ -49,6 +53,7 @@ describe("fileKind", () => {
     ["page.html", undefined],
     ["page.HTM ", undefined],
     ["page.html.", undefined],
+    ["page.html#top", undefined],
     ["page.xhtml", undefined],
     ["saved.webarchive", undefined],
     ["report.pdf", "Text/HTML; charset=utf-8"],
