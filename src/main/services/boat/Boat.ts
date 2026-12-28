@@ -8,6 +8,11 @@ import { describeCause, SandboxGoneError, type ExecInput, type ExecResult } from
 
 export const BOAT_API_KEY_SECRET = "boat.apiKey"
 
+export const xdgRuntimeDirPreamble = (runUserBase = "/run/user") =>
+  `if [ -z "\${XDG_RUNTIME_DIR:-}" ] && [ -d "${runUserBase}/$(id -u)" ]; then export XDG_RUNTIME_DIR="${runUserBase}/$(id -u)"; fi`
+
+export const XDG_RUNTIME_DIR_PREAMBLE = xdgRuntimeDirPreamble()
+
 export class BoatError extends Schema.TaggedError<BoatError>()("BoatError", { message: Schema.String }) {}
 
 export class BoatNotConfiguredError extends Schema.TaggedError<BoatNotConfiguredError>()("BoatNotConfiguredError", {}) {
@@ -653,7 +658,10 @@ export const boatClient = (input: {
   const execDetached = (id: string, execInput: ExecInput) =>
     jsonRequest(CommandStartedResponse, "POST /sandboxes/{id}/commands", "POST", sandboxPath(id, "/commands"), {
       sandboxId: id,
-      body: { command: `DISPLAY=:0 bash -lc ${shellQuote(execInput.script)}`, detached: true },
+      body: {
+        command: `${XDG_RUNTIME_DIR_PREAMBLE}; DISPLAY=:0 bash -lc ${shellQuote(execInput.script)}`,
+        detached: true,
+      },
     }).pipe(
       within(REQUEST_TIMEOUT_SECONDS),
       Effect.flatMap((response) => {
@@ -677,7 +685,7 @@ export const boatClient = (input: {
     const outPath = `/tmp/.hinacode-${token}.out`
     const errPath = `/tmp/.hinacode-${token}.err`
     const reportSizes = reportOutputSizes(outPath, errPath)
-    const command = `DISPLAY=:0 bash -lc ${shellQuote(execInput.script)} >${shellQuote(outPath)} 2>${shellQuote(errPath)}; rc=$?; ${reportSizes}; exit $rc`
+    const command = `${XDG_RUNTIME_DIR_PREAMBLE}; DISPLAY=:0 bash -lc ${shellQuote(execInput.script)} >${shellQuote(outPath)} 2>${shellQuote(errPath)}; rc=$?; ${reportSizes}; exit $rc`
     const measureAgain = rawCommand(id, reportSizes, REQUEST_TIMEOUT_SECONDS).pipe(
       Effect.flatMap((result) => {
         const sizes = parseOutputSizes(result.stdout)
