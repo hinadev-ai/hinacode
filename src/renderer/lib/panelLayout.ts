@@ -9,7 +9,7 @@ export const CONTENT_MIN_WIDTH = `calc(${MIN_MESSAGE_WIDTH}px + ${COMPOSER_PADDI
 
 const mainWidth = () => document.querySelector("main")?.getBoundingClientRect().width ?? window.innerWidth
 
-const rootFontSize = () => Number.parseFloat(getComputedStyle(document.documentElement).fontSize)
+export const rootFontSize = () => Number.parseFloat(getComputedStyle(document.documentElement).fontSize)
 const panelSpace = (fontSize: number) =>
   mainWidth() - MIN_MESSAGE_WIDTH - (COMPOSER_PADDING_REM + ACTIVITY_BAR_WIDTH_REM) * fontSize - 3
 

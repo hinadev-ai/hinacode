@@ -60,6 +60,7 @@ import { useBotName } from "../lib/useIsChat.ts"
 import { askSidechat, sidechatCommand, sidechatQuestion } from "../lib/sidechat.ts"
 import { useIsChat } from "../lib/useIsChat.ts"
 import { m } from "../paraglide/messages.js"
+import { saveOpenEdits } from "../stores/changes.ts"
 import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
 import { placeDraft } from "../lib/startThread.ts"
 import { isMachineReachable, outbox, useOutbox } from "../stores/outbox.ts"
@@ -306,6 +307,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
       else setResettingThreadId(thread.id)
       return
     }
+    saveOpenEdits(thread.id)
     const draft = useDrafts.getState().byThreadId[thread.id] ?? emptyDraft
     const prompt = promptWithComments(promptWithQuotes(draft.text, draft.quotes), draft.comments)
     const question = offersSidechat ? sidechatQuestion(prompt) : null

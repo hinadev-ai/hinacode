@@ -112,7 +112,6 @@ export interface UiState {
   readonly threadPanelWidth: number | null
   readonly sidePanelExpanded: boolean
   readonly viewFocusRequest: SidePanelViewId | null
-  readonly changesPath: string | null
   readonly changesScopes: Readonly<Record<string, ChangesScope>>
   readonly setChangesScope: (threadId: string, scope: ChangesScope) => void
   readonly vmPlacements: Readonly<Record<string, VmPlacement>>
@@ -164,7 +163,6 @@ export interface UiState {
   readonly toggleView: (threadId: string, view: SidePanelViewId, options?: { readonly focus?: boolean }) => void
   readonly clearViewFocusRequest: () => void
   readonly requestViewFocus: (view: SidePanelViewId) => void
-  readonly setChangesPath: (path: string | null) => void
   readonly requestComposerFocus: () => void
   readonly requestInterrupt: () => void
   readonly requestThreadAction: (threadId: string, action: ThreadAction) => void
@@ -246,7 +244,6 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
   threadPanelWidth: loadSize(THREAD_PANEL_WIDTH_KEY, THREAD_PANEL_BOUNDS),
   sidePanelExpanded: false,
   viewFocusRequest: null,
-  changesPath: null,
   changesScopes: {},
   setChangesScope: (threadId, scope) =>
     set((state) => ({ changesScopes: { ...state.changesScopes, [threadId]: scope } })),
@@ -370,7 +367,6 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
   },
   clearViewFocusRequest: () => set({ viewFocusRequest: null }),
   requestViewFocus: (view) => set({ viewFocusRequest: view }),
-  setChangesPath: (changesPath) => set({ changesPath }),
   requestComposerFocus: () => set((state) => ({ composerFocusRequest: state.composerFocusRequest + 1 })),
   requestInterrupt: () => set((state) => ({ interruptRequest: state.interruptRequest + 1 })),
   requestThreadAction: (threadId, action) => set({ threadActionRequest: { threadId, action } }),
