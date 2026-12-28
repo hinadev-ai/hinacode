@@ -1,6 +1,6 @@
 import axe from "axe-core"
 import { beforeEach, expect, test, vi } from "vitest"
-import { page, userEvent } from "vitest/browser"
+import { type Locator, page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import cost from "../../../../packages/message-ui/examples/cost.md?raw"
 import form from "../../../../packages/message-ui/examples/form.md?raw"
@@ -47,6 +47,11 @@ const reply = (text: string, { streaming = false, width = 640 } = {}) => (
   </main>
 )
 
+const focus = async (control: Locator) => {
+  await expect.element(control).toBeInTheDocument()
+  control.element().focus()
+}
+
 const sourceCode = (text: string) => page.getByRole("figure").filter({ hasText: text })
 
 const EXAMPLES = { weather, cost, table, form, gallery }
@@ -71,7 +76,7 @@ test.each(
 test("the cost follows the slider from the keyboard", async () => {
   await render(reply(cost))
   await expect.element(page.getByText("$1,536")).toBeVisible()
-  page.getByRole("slider", { name: "Seats" }).element().focus()
+  await focus(page.getByRole("slider", { name: "Seats" }))
   await userEvent.keyboard("{ArrowRight}{ArrowRight}")
   await expect.element(page.getByText("$1,920")).toBeVisible()
 })
@@ -79,7 +84,7 @@ test("the cost follows the slider from the keyboard", async () => {
 test("a control moved mid-stream keeps its value when the reply ends", async () => {
   const view = await render(reply(cost.slice(0, cost.indexOf("<box columns")), { streaming: true }))
   await expect.element(page.getByRole("slider", { name: "Seats" })).toBeVisible()
-  page.getByRole("slider", { name: "Seats" }).element().focus()
+  await focus(page.getByRole("slider", { name: "Seats" }))
   await userEvent.keyboard("{ArrowRight}")
   await view.rerender(reply(cost, { streaming: true }))
   await view.rerender(reply(cost))
@@ -202,7 +207,7 @@ test("a slow block that streams does not hold up another block", async () => {
   const view = await render(reply(slow.slice(0, 40), { streaming: true }))
   for (let length = 60; length < slow.length; length += 20)
     await view.rerender(reply(slow.slice(0, length), { streaming: true }))
-  page.getByRole("slider", { name: "Seats" }).element().focus()
+  await focus(page.getByRole("slider", { name: "Seats" }))
   await userEvent.keyboard("{ArrowRight}")
   await expect.element(page.getByText("$1,728")).toBeVisible()
 })
@@ -231,11 +236,11 @@ test.each(Object.entries(HANGS))(
     const view = await render(both(cost, stuck))
     const seats = page.getByRole("slider", { name: "Seats" })
     await expect.element(page.getByText("$1,536")).toBeVisible()
-    seats.element().focus()
+    await focus(seats)
     await userEvent.keyboard("{ArrowRight}")
     await expect.element(page.getByText("$1,728")).toBeVisible()
     await userEvent.click(page.getByRole("button", { name: "Hang" }))
-    seats.element().focus()
+    await focus(seats)
     await userEvent.keyboard("{ArrowRight}")
     await expect.element(page.getByText("$1,920"), { timeout: 10_000 }).toBeVisible()
     await expect.element(page.getByText("stopped answering", { exact: false })).toBeVisible()
@@ -255,7 +260,7 @@ test("a crashed sandbox closes the block that was running and keeps the others",
   await render(both(cost, "```ui\n<button onClick={() => {}}>Crash</button>\n```"))
   const seats = page.getByRole("slider", { name: "Seats" })
   await expect.element(page.getByText("$1,536")).toBeVisible()
-  seats.element().focus()
+  await focus(seats)
   await userEvent.keyboard("{ArrowRight}")
   await expect.element(page.getByText("$1,728")).toBeVisible()
   const crash = vi.spyOn(Worker.prototype, "postMessage").mockImplementationOnce(function (this: Worker) {
@@ -264,7 +269,7 @@ test("a crashed sandbox closes the block that was running and keeps the others",
   await userEvent.click(page.getByRole("button", { name: "Crash" }))
   await expect.element(page.getByText("out of memory", { exact: false })).toBeVisible()
   crash.mockRestore()
-  seats.element().focus()
+  await focus(seats)
   await userEvent.keyboard("{ArrowRight}")
   await expect.element(page.getByText("$1,920")).toBeVisible()
 })
