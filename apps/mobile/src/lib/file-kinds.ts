@@ -1,5 +1,7 @@
 import { safeFileName } from "@shared/fileTransfer.ts"
 
+export const ATTACHMENT_LIMIT_BYTES = 5 * 1024 * 1024
+
 export type FileKind = "image" | "svg" | "video" | "markdown" | "text" | "document" | "blocked"
 
 export type FileIcon =

@@ -9,8 +9,6 @@ import { basename } from "./file-kinds"
 import { type FileKey, findFile, type LocalFile, openInAnotherApp, readText, startsLike, writeFile } from "./file-store"
 import { familyOf } from "./remote"
 
-export const ATTACHMENT_LIMIT_BYTES = 5 * 1024 * 1024
-
 export type FileSource =
   | { readonly type: "project"; readonly server: string; readonly root: string; readonly path: string }
   | { readonly type: "attachment"; readonly server: string; readonly path: string; readonly name: string; readonly bytes: number }

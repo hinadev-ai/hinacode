@@ -9,9 +9,10 @@ import { ImageLightbox } from "@/components/image-lightbox"
 import { radius } from "@/constants/theme"
 import { useThreadServer } from "@/hooks/use-server"
 import { useScheme, useTheme } from "@/hooks/use-theme"
-import { copy, locale } from "@/lib/copy"
+import { copy } from "@/lib/copy"
 import { dimOnPress } from "@/lib/dim-on-press"
 import { entryIcon, fileKind } from "@/lib/file-kinds"
+import { formatBytes } from "@/lib/format-bytes"
 import { asLoaded, familyOf, rpcFamily } from "@/lib/remote"
 
 const SINGLE_THUMB = 168
@@ -21,16 +22,6 @@ const attachmentRead = rpcFamily("attachments.read")
 const attachmentImage = familyOf((path: string, server: string | null) =>
   attachmentRead({ path }, server).pipe(Atom.setIdleTTL("5 minutes")),
 )
-
-const formatUnit = (value: number, unit: string, unitDisplay: "short" | "long" = "short") =>
-  new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay }).format(Math.round(value * 10) / 10)
-
-export function formatBytes(bytes: number) {
-  if (bytes >= 1024 ** 3) return formatUnit(bytes / 1024 ** 3, "gigabyte")
-  if (bytes >= 1024 ** 2) return formatUnit(bytes / 1024 ** 2, "megabyte")
-  if (bytes >= 1024) return formatUnit(bytes / 1024, "kilobyte")
-  return formatUnit(bytes, "byte", "long")
-}
 
 export function AttachmentView({
   attachment,
