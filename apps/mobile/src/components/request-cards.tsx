@@ -36,6 +36,7 @@ import { approvalCommand } from "@/lib/approval-command"
 import type { WaitingSender } from "@/lib/bots"
 import { call } from "@/lib/connection"
 import { useMentionNames } from "@/hooks/use-mention-names"
+import { dimOnPress } from "@/lib/dim-on-press"
 import { plainMentions } from "@/lib/mentions"
 import { questionText } from "@/lib/waiting-card"
 import { copy, locale } from "@/lib/copy"
@@ -232,7 +233,7 @@ export function ApprovalCard({
             aria-expanded={moreShown}
             onPress={() => setMoreShown(!moreShown)}
             hitSlop={8}
-            style={styles.more}
+            style={dimOnPress(styles.more)}
           >
             <Text style={[styles.moreLabel, { color: theme.textMuted }]}>
               {copy(moreShown ? "mobile_chat_fewer_options" : "mobile_chat_more_options")}
@@ -729,7 +730,7 @@ function QuestionCard({
         disabled={busy}
         {...answerPress(() => respond({}))}
         hitSlop={8}
-        style={styles.more}
+        style={dimOnPress(styles.more)}
       >
         <Text style={[styles.moreLabel, { color: theme.textMuted }]}>{skipLabel}</Text>
       </Pressable>

@@ -8,11 +8,12 @@ import {
 } from "@pierre/diffs"
 import { cn } from "cn"
 import { PatchDiff } from "@pierre/diffs/react"
-import { createContext, type ReactNode, Suspense, use, useId, useState } from "react"
+import { createContext, type ReactNode, type Ref, Suspense, use, useId, useState } from "react"
 import type { ChangedFileStatus, PullRequestFileStatus } from "../../shared/domain.ts"
 import { useTheme } from "../lib/appearance.ts"
 import { useClientSettings } from "../lib/settings.ts"
 import { m } from "../paraglide/messages.js"
+import type { DiffStyle } from "../stores/changes.ts"
 import {
   ArrowRightIcon,
   ChevronRightIcon,
@@ -23,6 +24,7 @@ import {
   WarningIcon,
 } from "@hinacode/icons"
 import { Button } from "./ui/button.tsx"
+import { Tabs, TabsList, TabsTrigger } from "./ui/tabs.tsx"
 import "../lib/codeThemes.ts"
 
 interface FileMark {
@@ -95,9 +97,30 @@ export function FilePath({
   )
 }
 
-export type DiffStyle = "unified" | "split"
-
 export const DiffStyleContext = createContext<DiffStyle>("unified")
+
+export function DiffStyleTabs({
+  value,
+  onChange,
+  className,
+}: {
+  value: DiffStyle
+  onChange: (value: DiffStyle) => void
+  className?: string
+}) {
+  return (
+    <Tabs value={value} changeAction={onChange} className={className}>
+      <TabsList aria-label={m.diff_style_label()} className="group-data-horizontal/tabs:h-7">
+        <TabsTrigger value="unified" className="px-2 text-xs">
+          {m.diff_unified()}
+        </TabsTrigger>
+        <TabsTrigger value="split" className="px-2 text-xs">
+          {m.diff_split()}
+        </TabsTrigger>
+      </TabsList>
+    </Tabs>
+  )
+}
 
 const highlighters = new Map<string, Promise<unknown>>()
 
@@ -134,6 +157,7 @@ interface FileDiffRowProps<A> {
   readonly binary?: boolean
   readonly open: boolean
   readonly onToggle: () => void
+  readonly toggleRef?: Ref<HTMLButtonElement>
   readonly badge?: ReactNode
   readonly muted?: boolean
   readonly actions?: ReactNode
@@ -156,6 +180,7 @@ export function FileDiffRow<A>({
   binary = false,
   open,
   onToggle,
+  toggleRef,
   badge,
   muted = false,
   actions,
@@ -177,6 +202,7 @@ export function FileDiffRow<A>({
         className={cn("group/row flex min-w-0 items-center gap-0.5 rounded-md", open && "sticky top-0 z-10 bg-muted")}
       >
         <button
+          ref={toggleRef}
           type="button"
           aria-expanded={open}
           aria-controls={diffId}

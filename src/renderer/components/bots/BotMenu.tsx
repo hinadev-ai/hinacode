@@ -4,14 +4,12 @@ import {
   MoreIcon,
   PencilIcon,
   PinIcon,
-  PlayIcon,
   RefreshIcon,
   SettingsIcon,
   TrashIcon,
   UnpinIcon,
 } from "@hinacode/icons"
 import { type RefObject, startTransition, useEffect, useRef, useState } from "react"
-import { RiPauseLine } from "react-icons/ri"
 import { toast } from "sonner"
 import type { Project, Thread } from "../../../shared/domain.ts"
 import { environmentOf } from "../../lib/environments.ts"
@@ -52,7 +50,6 @@ export function BotMenu({
   const [resetting, setResetting] = useState(false)
   const updateProject = useAtomSet(updateProjectAtom, { mode: "promise" })
   const busy = useProjectBusy(bot.id)
-  const paused = bot.paused === true
   const pinned = isProjectPinned(chat)
   const { archive } = useArchiveProject()
 
@@ -84,14 +81,6 @@ export function BotMenu({
     }
   }
 
-  const togglePaused = async () => {
-    try {
-      await updateProject({ id: bot.id, paused: !paused })
-    } catch (cause) {
-      toast.error(m.bot_pause_failed({ message: errorMessage(cause) }))
-    }
-  }
-
   return (
     <>
       <DropdownMenu open={open} onOpenChange={onOpenChange}>
@@ -115,10 +104,6 @@ export function BotMenu({
           <DropdownMenuItem onClick={() => startTransition(() => setRenaming(true))}>
             <PencilIcon aria-hidden />
             {m.sidebar_group_rename()}
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => void togglePaused()}>
-            {paused ? <PlayIcon aria-hidden /> : <RiPauseLine aria-hidden className="size-4 shrink-0" />}
-            {paused ? m.bot_resume() : m.bot_pause()}
           </DropdownMenuItem>
           <DropdownMenuItem disabled={chat === undefined} onClick={() => startTransition(() => setResetting(true))}>
             <RefreshIcon aria-hidden />

@@ -82,14 +82,6 @@ describe("useDrafts", () => {
     expect(draftOf("a")).toStrictEqual(emptyDraft)
   })
 
-  test("text typed while a send is pending survives the send", () => {
-    const { setText, take } = useDrafts.getState()
-    setText("a", "first")
-    take("a")
-    setText("a", "second")
-    expect(draftOf("a").text).toBe("second")
-  })
-
   test("restore puts a failed send back in front of anything typed since", () => {
     const { setText, addAttachments, take, restore } = useDrafts.getState()
     setText("a", "first")

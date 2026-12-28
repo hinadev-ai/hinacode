@@ -199,6 +199,7 @@ function CommentComposer({ pullRequest, onSent }: { pullRequest: PullRequestDeta
         value={body}
         onChange={(event) => updatePullRequestView(url, { comment: event.target.value })}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return
           const submitting =
             event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey
           if (submitting && (!empty || drafts.length > 0) && !pending) submit()

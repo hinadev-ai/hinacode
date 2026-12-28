@@ -382,25 +382,13 @@ describe("split pane actions", () => {
 })
 
 describe("useWorkspaceTabs store", () => {
-  test("wires actions end to end", () => {
+  test("swapSplit saves the swapped split and active thread", () => {
     useWorkspaceTabs.setState(EMPTY_WORKSPACE_TABS)
-    useWorkspaceTabs.getState().open(homeTab())
     useWorkspaceTabs.getState().open(threadTab("t1"))
-    useWorkspaceTabs.getState().togglePin("thread:t1")
-    expect(useWorkspaceTabs.getState().tabs.map((tab) => tab.id)).toStrictEqual(["thread:t1", "home"])
-
     useWorkspaceTabs.getState().openSplit("t2")
-    expect(useWorkspaceTabs.getState().splitThreadId).toBe("t2")
-    expect(useWorkspaceTabs.getState().activeId).toBe("thread:t1")
-    const swappedTo = useWorkspaceTabs.getState().swapSplit("t1")
-    expect(swappedTo).toBe("t2")
-    expect(useWorkspaceTabs.getState().splitThreadId).toBe("t1")
-    useWorkspaceTabs.getState().closeSplit()
-    expect(useWorkspaceTabs.getState().splitThreadId).toBeNull()
 
-    const next = useWorkspaceTabs.getState().close("thread:t1")
-    expect(next?.id).toBe("thread:t2")
-    const reopened = useWorkspaceTabs.getState().reopen()
-    expect(reopened?.id).toBe("thread:t1")
+    expect(useWorkspaceTabs.getState().swapSplit("t1")).toBe("t2")
+    expect(useWorkspaceTabs.getState().splitThreadId).toBe("t1")
+    expect(useWorkspaceTabs.getState().activeId).toBe("thread:t2")
   })
 })

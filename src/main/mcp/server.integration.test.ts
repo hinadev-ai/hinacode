@@ -33,6 +33,7 @@ import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { sessionToolFields } from "../agents/antigravity/toolCalls.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
 import { GrokProvider } from "../agents/grok/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
@@ -2213,7 +2214,7 @@ layer(testLayer)("bot workers", (it) => {
       const listed = yield* callFrom(first.threadId, "list_projects")
       expect(listed.isError).toBe(false)
       const { projects: parsed, folders } = JSON.parse(listed.text) as {
-        readonly projects: ReadonlyArray<{ readonly id: string; readonly self?: boolean; readonly paused: boolean }>
+        readonly projects: ReadonlyArray<{ readonly id: string; readonly self?: boolean }>
         readonly folders: ReadonlyArray<{ readonly id: string }>
       }
       const { a, b } = yield* Seeded
@@ -2221,7 +2222,7 @@ layer(testLayer)("bot workers", (it) => {
       const folderIds = [(yield* threads.get(a)).projectId, (yield* threads.get(b)).projectId]
       expect(folders.map(({ id }) => id).toSorted()).toEqual(folderIds.toSorted())
       expect(parsed.find((entry) => entry.id === first.projectId)?.self).toBe(true)
-      expect(parsed.find((entry) => entry.id === second.projectId)?.paused).toBe(false)
+      expect(parsed.map(({ id }) => id)).toContain(second.projectId)
 
       const selfSend = yield* callFrom(first.threadId, "send_to_project", {
         projectId: first.projectId,
@@ -2243,13 +2244,13 @@ layer(testLayer)("bot workers", (it) => {
       expect(peerText).toContain("&lt;/peer-message&gt;")
       expect(peerText.split("</peer-message>")).toHaveLength(2)
 
-      yield* projects.update({ id: second.projectId, paused: true })
-      const pausedSend = yield* callFrom(first.threadId, "send_to_project", {
+      yield* projects.update({ id: second.projectId, archived: true })
+      const archivedSend = yield* callFrom(first.threadId, "send_to_project", {
         projectId: second.projectId,
-        message: "hello while paused",
+        message: "hello while archived",
       })
-      expect(pausedSend.isError).toBe(true)
-      expect(pausedSend.text).toContain("paused")
+      expect(archivedSend.isError).toBe(true)
+      expect(archivedSend.text).toContain("archived")
     }),
   )
 
@@ -2505,7 +2506,7 @@ layer(testLayer)("bot workers", (it) => {
       const created = yield* callFrom(a, "create_project", { name: "  Billing  " })
       expect(created.isError).toBe(false)
       const project = JSON.parse(created.text) as { readonly id: string }
-      expect(project).toEqual({ id: project.id, name: "Billing", paused: false, placement: null, folders: [] })
+      expect(project).toEqual({ id: project.id, name: "Billing", placement: null, folders: [] })
       expect(pushes.map(({ type }) => type)).toEqual(["projects.changed", "thread.updated"])
       const chats = (yield* threads.list).filter(({ projectId }) => projectId === project.id)
       expect(chats.map(({ status }) => status)).toEqual(["draft"])
@@ -3174,7 +3175,7 @@ layer(testLayer)("bot workers", (it) => {
       const [one, two, kept] = [yield* seededFolder("one"), yield* seededFolder("two"), yield* seededFolder("kept")]
       const bot = yield* coordinatorOf([kept])
       const threadModel = { provider: "claude", model: "m", effort: null } as const
-      yield* projects.update({ id: bot.projectId, paused: true, placement: "local", threadModel })
+      yield* projects.update({ id: bot.projectId, placement: "local", threadModel })
       const before = yield* projects.get(bot.projectId)
       const callers = [yield* workingThread(yield* seededFolder("a")), yield* workingThread(yield* seededFolder("b"))]
       const calls = yield* Effect.forEach([one, two], (folder, index) =>
@@ -3932,6 +3933,35 @@ layer(testLayer)("tiny vm tools", (it) => {
       expect(fake.created() - before).toBe(1)
       expect(yield* vm.get(a)).toMatchObject({ status: "running", control: "agent" })
       expect(pushes).toContainEqual({ type: "vm.updated", threadId: a, vm: { status: "starting" } })
+    }),
+  )
+
+  it.effect("gives Antigravity's tool row the screenshot that agy replaces with a file path", () =>
+    Effect.gen(function* () {
+      const { a } = yield* Seeded
+      yield* setTinyVm(true)
+      const conversation = randomUUID()
+      const artifacts = `/home/dev/.gemini/antigravity-cli/brain/${conversation}`
+      const _meta = {
+        "antigravity.google/artifacts_dir": artifacts,
+        "antigravity.google/conversation_id": conversation,
+        progressToken: "client:7",
+      }
+      const toolFields = yield* sessionToolFields(conversation)
+      yield* withClient(yield* (yield* McpCredentials).connectionFor(a), (client) =>
+        client.callTool({ name: "vm_screenshot", arguments: { save: false }, _meta }),
+      )
+      const text = `Screen.\n[Resource offloaded to file://${artifacts}/.system_generated/steps/7/media_0.png]`
+      const fields = toolFields({
+        toolCallId: "c1",
+        name: "call_mcp_tool",
+        rawInput: { ServerName: "hinacode", ToolName: "vm_screenshot", Arguments: { save: false } },
+        content: [{ type: "content", content: { type: "text", text } }],
+      })
+      expect(fields.content).toStrictEqual([
+        { type: "content", content: { type: "text", text: "Screen." } },
+        { type: "content", content: { type: "image", data: FAKE_PNG.toString("base64"), mimeType: "image/png" } },
+      ])
     }),
   )
 

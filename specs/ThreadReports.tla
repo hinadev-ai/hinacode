@@ -15,7 +15,7 @@ CONSTANTS
   Variant,
   MaxTurns,     \* turns, questions and messages that lift a Stop, per worker
   MaxRestarts,  \* quits and crashes, on either machine
-  MaxHolds,     \* times the user pauses the project
+  MaxHolds,     \* times the user archives the project
   MaxDrops,     \* times the link to the other machine drops
   MaxChats      \* messages the user sends the coordinator, or limits it hits
 
@@ -28,7 +28,7 @@ VARIABLES
   phase,     \* in memory: where the sweep is; a crash forgets it
   coord,     \* the coordinator's conversation; "limited" also stands for one that waits for the user
   chats,
-  paused,
+  archived,
   holds,
   told,      \* stored: the number of the last stop claimed for a report, per thread
   batch,     \* stored: the claimed report that is not marked sent
@@ -44,10 +44,10 @@ VARIABLES
 thread == <<row, turns>>
 app == <<up, restarts>>
 chat == <<coord, chats>>
-hold == <<paused, holds>>
+hold == <<archived, holds>>
 msgs == <<sent, heard, cuts, broken>>
 net == <<link, drops, kept, older>>
-vars == <<row, turns, up, restarts, poke, phase, coord, chats, paused, holds, told, batch, sent, heard, cuts,
+vars == <<row, turns, up, restarts, poke, phase, coord, chats, archived, holds, told, batch, sent, heard, cuts,
           broken, link, drops, kept, older>>
 
 Local == Workers \ Remote
@@ -64,7 +64,7 @@ Fresh == [status |-> "idle", stop |-> "none", asked |-> FALSE, settled |-> FALSE
 Init ==
   /\ row = [w \in Workers |-> Fresh] /\ turns = [w \in Workers |-> 0]
   /\ up = TRUE /\ restarts = 0 /\ poke = FALSE /\ phase = "rest"
-  /\ coord = "idle" /\ chats = 0 /\ paused = FALSE /\ holds = 0
+  /\ coord = "idle" /\ chats = 0 /\ archived = FALSE /\ holds = 0
   /\ told = [w \in Workers |-> 0] /\ batch = NoBatch /\ sent = NoBatch
   /\ heard = [w \in Workers |-> 0] /\ cuts = {} /\ broken = {}
   /\ link = TRUE /\ drops = 0
@@ -248,14 +248,14 @@ CoordinatorRests ==
   /\ coord' = "idle" /\ poke' = TRUE
   /\ UNCHANGED <<chats, hold, net>> /\ Around
 
-Pause ==
-  /\ up /\ ~paused /\ holds < MaxHolds
-  /\ paused' = TRUE /\ holds' = holds + 1
+Archive ==
+  /\ up /\ ~archived /\ holds < MaxHolds
+  /\ archived' = TRUE /\ holds' = holds + 1
   /\ UNCHANGED <<poke, chat, net>> /\ Around
 
-Resume ==
-  /\ up /\ paused
-  /\ paused' = FALSE /\ poke' = TRUE
+Restore ==
+  /\ up /\ archived
+  /\ archived' = FALSE /\ poke' = TRUE
   /\ UNCHANGED <<holds, chat, net>> /\ Around
 
 Drop ==
@@ -286,7 +286,7 @@ IsNew(w, r) == IF Variant = "anyDifferent" THEN r.seq # told[w] /\ r.seq > 0 ELS
 Item(w, r) == [w |-> w, n |-> r.seq, why |-> r.stop, byUser |-> r.byUser, cut |-> r.cut]
 
 IgnoresHold == Variant = "ignoresHold"
-Ready == (coord = "idle" /\ ~paused) \/ (IgnoresHold /\ coord # "running")
+Ready == (coord = "idle" /\ ~archived) \/ (IgnoresHold /\ coord # "running")
 
 \* The message enters the transcript. A number seen before is a double, and a lower one is out of order.
 Deliver(id, items) ==
@@ -333,7 +333,7 @@ Holds(item) == (item.w \in Remote /\ ~link) \/ \E r \in Views(item.w) : r.seq = 
 Send ==
   /\ up /\ phase = "claimed"
   /\ LET items == {item \in batch : Holds(item)}
-     IN IF ~IgnoresHold /\ (paused \/ coord \notin {"idle", "running"})
+     IN IF ~IgnoresHold /\ (archived \/ coord \notin {"idle", "running"})
         THEN phase' = "rest" /\ UNCHANGED <<poke, coord, batch, msgs>>
         ELSE IF items = {}
         THEN phase' = "rest" /\ batch' = NoBatch /\ poke' = TRUE /\ UNCHANGED <<coord, msgs>>
@@ -357,22 +357,22 @@ Next ==
        StartTurn(w) \/ StartsItself(w) \/ Finish(w) \/ Fail(w) \/ HitLimit(w) \/ Ask(w) \/ Answer(w) \/ PressStop(w) \/ StopBeforeStart(w) \/ LiftStop(w)
        \/ Settle(w)
   \/ Crash \/ Quit \/ Start \/ RemoteRestart
-  \/ UserWrites \/ UserStopsCoordinator \/ CoordinatorLimited \/ CoordinatorRests \/ Pause \/ Resume \/ Drop \/ Reconnect
+  \/ UserWrites \/ UserStopsCoordinator \/ CoordinatorLimited \/ CoordinatorRests \/ Archive \/ Restore \/ Drop \/ Reconnect
   \/ Look \/ Send \/ MarkSent
 
 Spec == Init /\ [][Next]_vars
 
-\* The app is started again, the coordinator's turn ends or the user continues it, a paused project is resumed and the
+\* The app is started again, the coordinator's turn ends or the user continues it, an archived project is restored and the
 \* other machine comes back. Nothing is assumed about the threads: they may stay stopped or busy for ever.
 LiveSpec ==
   /\ Spec
-  /\ WF_vars(Start) /\ WF_vars(CoordinatorRests) /\ WF_vars(Resume) /\ WF_vars(Reconnect)
+  /\ WF_vars(Start) /\ WF_vars(CoordinatorRests) /\ WF_vars(Restore) /\ WF_vars(Reconnect)
   /\ WF_vars(Look) /\ WF_vars(Send) /\ WF_vars(MarkSent)
 
 TypeOK ==
   /\ \A w \in Workers : row[w] \in Rows /\ turns[w] \in 0..MaxTurns
   /\ phase \in {"rest", "claimed", "sent"} /\ coord \in {"idle", "running", "interrupted", "limited", "stopped"}
-  /\ {up, poke, paused, link} \subseteq BOOLEAN
+  /\ {up, poke, archived, link} \subseteq BOOLEAN
 
 \* Every change of a row is a step of ThreadLifecycle.tla.
 OnlyLifecycleSteps == [][\A w \in Workers : Lifecycle(w)!Next \/ UNCHANGED Lifecycle(w)!vars]_vars
@@ -384,9 +384,9 @@ UserStopIsQuiet == "user" \notin broken
 \* Threads cut by one restart of a machine are listed in one message.
 OneMessagePerRestart == "split" \notin broken
 
-\* A paused project is left alone, and so is a coordinator that was interrupted, limited or stopped. It can be
+\* An archived project is left alone, and so is a coordinator that was interrupted, limited or stopped. It can be
 \* running if the user wrote to it between the look and the send; the message then joins that turn.
-HoldIsQuiet == [][heard' # heard => ~paused /\ coord \in {"idle", "running"}]_vars
+HoldIsQuiet == [][heard' # heard => ~archived /\ coord \in {"idle", "running"}]_vars
 
 IsReported(w) == heard[w] = row[w].seq
 Owed(w) == Wakes(row[w]) /\ ~row[w].byUser /\ ~IsReported(w)

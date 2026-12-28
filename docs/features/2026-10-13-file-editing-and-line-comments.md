@@ -34,6 +34,13 @@ interface LineComment {
   /** The commented lines as the user saw them, so the agent finds them even after the file moved on. */
   readonly code: string
   readonly body: string
+  /** Set when the lines were removed. They are numbered as before the change. */
+  readonly side?: "LEFT"
+  /** Set with `side` when the range also covers unchanged lines. */
+  readonly partlyRemoved?: true
+  /** Up to three lines on each side of `code`, so a diff can tell the same code in another place apart. */
+  readonly before?: ReadonlyArray<string>
+  readonly after?: ReadonlyArray<string>
 }
 interface Draft { text; attachments; worktree; comments: ReadonlyArray<LineComment> }
 
@@ -62,12 +69,13 @@ interface ExplorerTree { …; unsaved: Readonly<Record<string, string>> }  // pa
 
 The viewer passes `enableGutterUtility` and `onGutterUtilityClick`, which give the + and a dragged line range. One state, `CommentForm`, holds the open box: a new comment on a range, or an edit of one comment, so two boxes cannot be open at once. Comments for the open path and a new-comment box render as `lineAnnotations` through `renderAnnotation`, and the range is highlighted only while its box is open. The box takes focus once it has a size, because the library lays annotations out after React mounts them.
 
+The Changes panel uses the same form, card and draft, see `2026-12-28-review-changes.md`. The viewer skips comments on removed lines, because their numbers belong to the old file.
+
 `promptWithComments(text, comments)` in `lib/lineComments.ts` builds what is sent. The typed text comes first, then one block per comment with `path:start-end`, the code, and the comment. The code sits in a fence longer than any backtick run inside it. `fenceFor` moved to `src/shared/fence.ts` so the element picker and this share it. The transcript shows that text, so the developer sees exactly what the agent read.
 
 ## Out of scope
 
 - Creating, renaming and deleting files. Agents do that, and the explorer shows it.
-- Comments in the Changes diff. The diff view can reuse `LineComment` and the annotation renderer later.
 - Persisting unsaved edits or comments across restarts. Composer drafts do not persist either.
 - Moving a comment when the file changes under it. The comment quotes its code, so the agent can find it.
 - Rebindable save and comment shortcuts. `mod+s` and `mod+alt+c` only act inside the viewer, where `mod+s` is the convention everywhere.

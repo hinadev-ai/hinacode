@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react"
 import { todosInCall } from "../../shared/todos.ts"
 import { TodoRow } from "./TodoActivity.tsx"
 import { RiGitPullRequestLine, RiSendToBack } from "react-icons/ri"
-import { useParams } from "@tanstack/react-router"
+import { useShownThreadId } from "../lib/paneThread.ts"
 import { createContext, Fragment, type ReactNode, use, useId, useState } from "react"
 import { AnimatePresence, m as Motion, type Transition } from "motion/react"
 import { toast } from "sonner"
@@ -275,7 +275,7 @@ function useFullOutput(shipped: ToolCall) {
 }
 
 function SubagentCallPart({ part }: { part: Extract<MessagePart, { type: "tool_call" }> }) {
-  const { threadId } = useParams({ from: "/thread/$threadId" })
+  const threadId = useShownThreadId() ?? ""
   const provider = useThreads((state) => state.byId[threadId]?.provider)
   const model = useThreads((state) => state.byId[threadId]?.model ?? "")
   const subagent = useSubagentByCallId(threadId, part.callId)

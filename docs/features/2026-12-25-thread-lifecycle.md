@@ -67,7 +67,7 @@ The readers of the row are correct after a restart. The readers of events are no
 | Agent dies while it waits for an answer                                                      | lost                 | Only a change from `running` counts (`:114`)                                                         |
 | Failed turn                                                                                  | wrong text           | `turn_failed` and `turn_completed` both become `idle` (`turnState.ts:37-39`)                         |
 | User stops a thread on another machine                                                       | reported             | `wasInterrupted` is asked only for local threads (`ProjectWorkers.ts:81`)                            |
-| User stops a thread, HinaCode restarts, the project is resumed                               | reported             | `wasInterrupted` is a set in memory (`AgentRunner.ts:599`)                                           |
+| User stops a thread, HinaCode restarts, the project is restored                              | reported             | `wasInterrupted` is a set in memory (`AgentRunner.ts:599`)                                           |
 | Crash between Stop and the end of the turn                                                   | shown as Interrupted | The press is not saved, so the next start cannot tell                                                |
 | User stops the coordinator while threads work                                                | it starts again      | Its status is `idle`, so the next report opens a new turn                                            |
 | A stop already told, then a message is scheduled on that thread, then its machine reconnects | doubled              | The message id holds `updatedAt` (`ProjectWorkers.ts:97`), which most writes move                    |
@@ -170,7 +170,7 @@ An outbox table of events was the main alternative. It would also store stops th
 
 A report goes to the conversation that started the thread. A project can have several, because each Slack or Telegram conversation is one. If that conversation is archived or deleted, the newest one gets the report. A deleted author counts as a conversation unless HinaCode knows it as a thread of the project, from an earlier report or from another machine's list. "Coordinator" below means that conversation, and each one is held on its own.
 
-One sweep per project, one at a time, a quarter of a second after the change that asked for it. Threads that stop together, for example when another machine quits, then share a message. It runs when an owned thread changes, the coordinator comes to rest, the project is resumed, a machine connects, and HinaCode starts.
+One sweep per project, one at a time, a quarter of a second after the change that asked for it. Threads that stop together, for example when another machine quits, then share a message. It runs when an owned thread changes, the coordinator comes to rest, the project is restored, a machine connects, and HinaCode starts.
 
 1. If the project is on hold or the coordinator is not at rest, do nothing. At rest means idle, with no pressed Stop left from its last turn. The change that ends this runs the sweep again.
 2. Read the owned threads. Take every one with a reportable stop newer than its `worker_report`.
@@ -200,7 +200,7 @@ If HinaCode dies after step 3, the next sweep finds the claim without `sent_at`.
 | Coordinator was interrupted too              | The report waits until the user continues it or writes to it. Its row is under Needs you. This keeps the rule that an interrupted conversation does not start on its own                                  |
 | The user pressed Stop on the coordinator     | The report waits until the user writes to it. Archiving the stopped conversation also ends the wait, and a new one gets the report.                                                                       |
 | Coordinator is limited or waits for the user | The report waits                                                                                                                                                                                          |
-| Project is paused or archived                | The report waits, across restarts too, and comes as one message on resume                                                                                                                                 |
+| Project is archived                          | The report waits, across restarts too, and comes as one message on restore                                                                                                                                |
 | Conversation was reset                       | A new conversation gets the report, as today                                                                                                                                                              |
 | Paired machine goes away                     | Nothing is sent, because its threads may still work. The sweep asks connected machines and sleeping sandboxes only, never the list remembered for one that is offline. On reconnect it reads the new list |
 | Sandbox goes to sleep                        | The sweep reads the list kept from before it slept                                                                                                                                                        |
@@ -221,7 +221,7 @@ A thread on another machine is known from its last `thread.updated` push, and it
 
 **No endless restarts.** This is the CI rule again: two tries, and the third failure goes to the user. `failures` counts turns in a row that failed or were interrupted. At three, `send_to_thread` and `manage_thread` refuse to start the thread, and tell the agent to report to the user. A turn that finishes sets the count back to 0, and so does the user writing to the thread or pressing Continue. A usage limit or a Stop leaves it as it is. A thread that crashes HinaCode on every try is therefore started three times and then left alone.
 
-**Reports on hold.** While the conversation is stopped, the project bar says "Reports on hold until you write", next to where it says Paused. The phone shows neither, because it has no place for a project's state yet. A message from another project is refused during the hold, as it is while the project is paused. It is also refused when the conversation was interrupted or keeps failing. News of a watched pull request waits too. A routine still runs on its schedule or when the user presses Run, and its turn ends the hold. An agent's `run_routine` is refused until the user presses Run or writes there. The agent cannot claim that the user asked.
+**Reports on hold.** While the conversation is stopped, the project bar says "Reports on hold until you write". The phone does not show it, because it has no place for a project's state yet. A message from another project is refused during the hold, as it is while the project is archived. It is also refused when the conversation was interrupted or keeps failing. News of a watched pull request waits too. A routine still runs on its schedule or when the user presses Run, and its turn ends the hold. An agent's `run_routine` is refused until the user presses Run or writes there. The agent cannot claim that the user asked.
 
 ### CI limit
 
@@ -350,7 +350,7 @@ Elsewhere:
 ## Verification
 
 - `pnpm check:specs` for the models.
-- `ProjectWorkers.integration.test.ts`: a restart with three cut threads gives one message; a crash after the claim and after the send gives one message; Stop then a crash gives none; a paused project hears once on resume, across a restart; an interrupted coordinator hears after Continue.
+- `ProjectWorkers.integration.test.ts`: a restart with three cut threads gives one message; a crash after the claim and after the send gives one message; Stop then a crash gives none; an archived project hears once when it is restored, across a restart; an interrupted coordinator hears after Continue.
 - `crossMachine.integration.test.ts`: the same for a machine that restarts, one that goes away and comes back, and one without `lastStop`.
 - `PullRequestWatcher.integration.test.ts`: three failed rounds, a rerun between polls, cancelled jobs, and each reset.
 - In the real app: kill HinaCode with three project threads running, start it, and see one message in the conversation.

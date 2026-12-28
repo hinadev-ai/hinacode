@@ -5,7 +5,6 @@ import { Toggle } from "@base-ui/react/toggle"
 import { ToggleGroup } from "@base-ui/react/toggle-group"
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { formatForDisplay } from "@tanstack/react-hotkeys"
-import { useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
@@ -61,8 +60,10 @@ import { useInstalledProviders, useSettings } from "../lib/settings.ts"
 import { useAltHeld } from "../lib/useModifierHeld.ts"
 import { m } from "../paraglide/messages.js"
 import { type Draft, useDrafts } from "../stores/drafts.ts"
+import { takesPaneRequests, useProjectPanels } from "../stores/projectPanels.ts"
 import { useThreads } from "../stores/threads.ts"
 import { type ComposerPicker, returnFocus, useUi } from "../stores/ui.ts"
+import { useFollowDraft } from "../lib/useFollowDraft.ts"
 import { SandboxThreadDialog } from "./SandboxThreadDialog.tsx"
 import { EffortIcon } from "./icons/EffortIcon.tsx"
 import { ProviderIcon, providerLabel } from "./ProviderIcon.tsx"
@@ -332,9 +333,10 @@ export function ThreadPicker({
       useUi.subscribe((state, previous) => {
         const request = state.pickerRequest
         if (request === previous.pickerRequest || request === null || request.inSidechat !== isSidechat) return
+        if (!isSidechat && !takesPaneRequests(thread.id, useProjectPanels.getState())) return
         showFromShortcut(request.picker)
       }),
-    [isSidechat],
+    [isSidechat, thread.id],
   )
 
   const pick = async (next: ModelInfo, target: AgentTab = tab) => {
@@ -982,7 +984,7 @@ function ContextSwitch({
 }
 
 export function ThreadProjectSwitch({ thread }: { thread: Thread }) {
-  const navigate = useNavigate()
+  const follow = useFollowDraft(thread.id)
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), (): ReadonlyArray<Project> => [])
   const [adding, setAdding] = useState(false)
   const current = projects.find((project) => project.id === thread.projectId)
@@ -994,7 +996,7 @@ export function ThreadProjectSwitch({ thread }: { thread: Thread }) {
       <ContextSwitch
         label={current ? projectName(current) : ""}
         value={thread.projectId}
-        onChoose={(projectId) => moveDraft(thread, projectId, navigate)}
+        onChoose={(projectId) => moveDraft(thread, projectId, follow)}
         options={options}
       >
         <DropdownMenuSeparator />
@@ -1008,7 +1010,7 @@ export function ThreadProjectSwitch({ thread }: { thread: Thread }) {
           onOpenChange={(open) => !open && setAdding(false)}
           environment={environmentOf(current)}
           onCreated={(created) =>
-            moveDraft(thread, created.id, navigate).catch((cause: unknown) => toast.error(errorMessage(cause)))
+            moveDraft(thread, created.id, follow).catch((cause: unknown) => toast.error(errorMessage(cause)))
           }
         />
       )}
@@ -1053,7 +1055,7 @@ function usePlaceChoice(threadId: string, isPlaceable: boolean) {
 }
 
 export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
-  const navigate = useNavigate()
+  const follow = useFollowDraft(thread.id)
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), (): ReadonlyArray<Project> => [])
   const clouds = useClouds()
   const [creatingOn, setCreatingOn] = useState<EnvironmentId | undefined>(undefined)
@@ -1087,7 +1089,7 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
         label={choice?.label ?? inlineName(environment)}
         value={choice?.place ?? thread.projectId}
         onChoose={async (value) => {
-          if (!choice?.choose(value)) await moveDraft(thread, value, navigate)
+          if (!choice?.choose(value)) await moveDraft(thread, value, follow)
         }}
         options={options}
       >
@@ -1114,6 +1116,7 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
         <SandboxThreadDialog
           thread={thread}
           project={sandboxProject}
+          follow={follow}
           open={sandboxOpen}
           onOpenChange={setSandboxOpen}
         />
@@ -1125,7 +1128,7 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
           environment={creatingOn}
           source={cloneSource}
           onCreated={(created) =>
-            moveDraft(thread, created.id, navigate).catch((cause: unknown) => toast.error(errorMessage(cause)))
+            moveDraft(thread, created.id, follow).catch((cause: unknown) => toast.error(errorMessage(cause)))
           }
         />
       )}

@@ -231,7 +231,7 @@ export function SettingsNav() {
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             const first = results[0]
-            if (event.key === "Enter" && first) onOpen(first.page.id)
+            if (event.key === "Enter" && !event.nativeEvent.isComposing && first) onOpen(first.page.id)
           }}
           aria-label={m.settings_search()}
           placeholder={m.settings_search()}

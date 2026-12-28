@@ -6,6 +6,7 @@ import { ActivityMeter, LINE_HEIGHT } from "@/components/activity-meter"
 import type { Palette } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
+import { dimOnPress } from "@/lib/dim-on-press"
 
 const ROW_HEIGHT = 28
 const VISIBLE_ROWS = 5.5
@@ -78,7 +79,7 @@ export function TodoActivity({
         accessibilityLabel={`${copy("mobile_chat_todos_label")}, ${progress}`}
         aria-expanded={expanded}
         onPress={onToggle}
-        style={styles.header}
+        style={dimOnPress(styles.header)}
       >
         <ActivityMeter
           segments={todoKeys(todos).map(([key, todo]) => ({ key, color: todoColor(theme, todo.status) }))}

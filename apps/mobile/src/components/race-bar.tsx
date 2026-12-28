@@ -10,6 +10,7 @@ import { useTheme } from "@/hooks/use-theme"
 import { confirmAction } from "@/lib/confirm"
 import { call } from "@/lib/connection"
 import { copy } from "@/lib/copy"
+import { dimOnPress } from "@/lib/dim-on-press"
 import { notifySuccess } from "@/lib/haptics"
 import { useThreads } from "@/stores/threads"
 
@@ -58,11 +59,11 @@ export function RaceBar({ thread }: { thread: Thread }) {
                 disabled={active}
                 hitSlop={PILL_SLOP}
                 onPress={() => router.replace({ pathname: "/thread/[id]", params: { id: candidate.id } })}
-                style={[
+                style={dimOnPress([
                   styles.pill,
                   { borderColor: active ? theme.border : "transparent" },
                   { backgroundColor: active ? theme.background : theme.surface },
-                ]}
+                ])}
               >
                 <ProviderMark provider={candidate.provider} size={14} />
                 <Text

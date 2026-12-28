@@ -2,6 +2,7 @@ import { Context, Effect, Option, Schema, Stream } from "effect"
 import { AiError, McpSchema, McpServer, Tool, type Toolkit } from "effect/ai"
 import { HttpServerRequest } from "effect/http"
 import { WAIT_CALL_TOOL } from "../../../shared/agent.ts"
+import { keepResultImages } from "../../agents/antigravity/toolCalls.ts"
 import { McpCredentials } from "../credentials.ts"
 import { PendingCalls } from "../pendingCalls.ts"
 
@@ -29,6 +30,13 @@ export const callingThreadId = (credentials: typeof McpCredentials.Service) =>
   Effect.map(Effect.serviceOption(HttpServerRequest.HttpServerRequest), (request) =>
     Option.flatMap(request, (current) => credentials.authenticate(current.headers["authorization"])),
   )
+
+const keepImagesForAgent =
+  (tool: string, input: unknown) =>
+  ({ content }: McpSchema.CallToolResult) =>
+    Effect.map(Effect.serviceOption(McpSchema.McpServerClient), (client) => {
+      if (Option.isSome(client)) keepResultImages(client.value.requestMetadata, { tool, input }, content)
+    })
 
 // FIXME: `McpServer.toolkit` JSON-encodes every result, which quotes text and cannot return images
 export const toolsFor = <Caller, R, RunR = never>(
@@ -85,6 +93,7 @@ export const toolsFor = <Caller, R, RunR = never>(
             )
             return yield* run === undefined ? call : run(callerId.value, tool.name, call)
           }).pipe(
+            Effect.tap(keepImagesForAgent(tool.name, payload ?? {})),
             Effect.catchDefect((defect) =>
               Effect.logError("mcp tool defect", tool.name, defect).pipe(
                 Effect.as(text(`${tool.name} failed unexpectedly. See the HinaCode logs.`, true)),
