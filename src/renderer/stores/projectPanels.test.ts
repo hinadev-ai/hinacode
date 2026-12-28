@@ -1,0 +1,94 @@
+import { beforeEach, describe, expect, test, vi } from "vitest"
+
+vi.hoisted(() => {
+  const stored = new Map<string, string>()
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, value),
+    removeItem: (key: string) => void stored.delete(key),
+  })
+  vi.stubGlobal("window", { location: { search: "" }, localStorage: globalThis.localStorage })
+})
+
+const {
+  closeThreadView,
+  EMPTY_PROJECT_PANEL,
+  hostOf,
+  normalizePanels,
+  openThread,
+  selectProjectPanel,
+  showThreadView,
+  takesPaneRequests,
+  useProjectPanels,
+} = await import("./projectPanels.ts")
+
+const store = () => useProjectPanels.getState()
+
+beforeEach(() =>
+  useProjectPanels.setState({ panels: {}, hostId: null, focusedThreadId: null, visibleThreadId: null, agent: null }),
+)
+
+describe("tabs of the open thread", () => {
+  const withChanges = showThreadView(openThread(EMPTY_PROJECT_PANEL, "a"), "changes")
+
+  test("opening it again shows its conversation and keeps its tabs", () => {
+    expect(openThread(withChanges, "a")).toMatchObject({ threadId: "a", threadView: null, threadViews: ["changes"] })
+  })
+
+  test("another thread starts without them", () => {
+    expect(openThread(withChanges, "b")).toMatchObject({ threadId: "b", threadView: null, threadViews: [] })
+  })
+
+  test("closing the shown one shows the conversation, closing another changes nothing on screen", () => {
+    const both = showThreadView(withChanges, "files")
+    expect(closeThreadView(both, "files")).toMatchObject({ threadView: null, threadViews: ["changes"] })
+    expect(closeThreadView(both, "changes")).toMatchObject({ threadView: "files", threadViews: ["files"] })
+  })
+})
+
+describe("shortcuts", () => {
+  test("go to the side that has the focus, and only there", () => {
+    store().visit("project")
+    store().openThread("project", "worker")
+    expect([takesPaneRequests("project", store()), takesPaneRequests("worker", store())]).toStrictEqual([false, true])
+    store().focusPane(null)
+    expect([takesPaneRequests("project", store()), takesPaneRequests("worker", store())]).toStrictEqual([true, false])
+  })
+
+  test("reach every other thread as before", () => {
+    expect(takesPaneRequests("plain", store())).toBe(true)
+  })
+
+  test("a side that closes gives up the focus only when it still has it", () => {
+    store().visit("project")
+    store().openThread("project", "a")
+    store().openThread("project", "b")
+    store().leavePane("a")
+    expect(store().focusedThreadId).toBe("b")
+    store().leavePane("b")
+    expect(store().focusedThreadId).toBeNull()
+  })
+})
+
+test("a thread belongs to the panel only while its project is on screen", () => {
+  const leave = store().visit("project")
+  store().openThread("project", "worker")
+  expect(hostOf("worker", store())).toBe("project")
+  leave()
+  expect(hostOf("worker", store())).toBeNull()
+})
+
+test("deleting a thread closes it in every project and forgets the deleted project", () => {
+  store().openThread("one", "worker")
+  store().openThread("two", "other")
+  store().forget("worker")
+  store().forget("two")
+  expect(selectProjectPanel("one")(store()).threadId).toBeNull()
+  expect(Object.keys(store().panels)).toStrictEqual(["one"])
+})
+
+test("a stored panel that does not decode is dropped", () => {
+  const good = openThread(EMPTY_PROJECT_PANEL, "worker")
+  expect(normalizePanels({ good, bad: { ...good, threadView: "nope" }, worse: null })).toStrictEqual({ good })
+  expect(normalizePanels("junk")).toStrictEqual({})
+})

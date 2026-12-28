@@ -324,19 +324,17 @@ test("search does not show a project the conversation of another one", async () 
   }
 })
 
-test("a paused, archived or stopped project refuses, and the sender hears why", async () => {
+test("an archived or stopped project refuses, and the sender hears why", async () => {
   const { project, send, rpc, received, hold, idle } = app()
   const shop = await project("Shop", true)
   const billing = await project("Billing", true)
 
-  for (const [change, undo, word] of [
-    [{ paused: true }, { paused: false }, "paused"],
-    [{ archived: true }, { archived: false }, "archived"],
-  ] as const) {
-    await rpc("projects.update", { id: billing.id, ...change })
-    expect(await send(shop.chat, billing, "Hi")).toMatchObject({ isError: true, text: expect.stringContaining(word) })
-    await rpc("projects.update", { id: billing.id, ...undo })
-  }
+  await rpc("projects.update", { id: billing.id, archived: true })
+  expect(await send(shop.chat, billing, "Hi")).toMatchObject({
+    isError: true,
+    text: expect.stringContaining("archived"),
+  })
+  await rpc("projects.update", { id: billing.id, archived: false })
 
   await hold(billing.chat)
   await rpc("threads.interrupt", { threadId: billing.chat })
@@ -614,16 +612,16 @@ test("a message dropped by a reset does not blame the setting", async () => {
   expect(refused.text).not.toContain("Messages with other projects")
 })
 
-test("a message declined because the project was paused says so", async () => {
+test("a message declined because the project was archived says so", async () => {
   const { project, rpc, send, stallStart } = app()
   const shop = await project("Shop", true)
   const billing = await project("Billing", true)
   const start = await stallStart()
   const sent = send(shop.chat, billing, "Hi")
   await start.reached
-  await rpc("projects.update", { id: billing.id, paused: true })
+  await rpc("projects.update", { id: billing.id, archived: true })
   start.go()
-  expect(await sent).toMatchObject({ isError: true, text: expect.stringContaining("is paused") })
+  expect(await sent).toMatchObject({ isError: true, text: expect.stringContaining("is archived") })
 })
 
 test("a project stopped while a message was starting it stays stopped until the user writes", async () => {

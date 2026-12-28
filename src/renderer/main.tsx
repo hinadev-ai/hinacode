@@ -41,6 +41,7 @@ import { errorMessage } from "./lib/errorMessage.ts"
 import { openSidechat } from "./lib/sidechat.ts"
 import { useDeviceActivity } from "./stores/deviceActivity.ts"
 import { selectThread, useThreads } from "./stores/threads.ts"
+import { reloadProjectPanel, useProjectPanels } from "./stores/projectPanels.ts"
 import { reloadThreadSidePanelView } from "./stores/ui.ts"
 import { useUnseen } from "./stores/unseen.ts"
 import { useWorkspaceTabs } from "./stores/workspaceTabs.ts"
@@ -97,7 +98,9 @@ async function revealArtifact(threadId: string, id: string) {
   if (!ownsThread(threadId)) return
   registry.refresh(artifactsAtom)
   await Effect.runPromise(Effect.ignore(AtomRegistry.getResult(registry, artifactsAtom, { suspendOnWaiting: true })))
-  const onScreen = router.matchRoute({ to: "/thread/$threadId", params: { threadId } }) !== false
+  const onScreen =
+    router.matchRoute({ to: "/thread/$threadId", params: { threadId } }) !== false ||
+    useProjectPanels.getState().visibleThreadId === threadId
   if (onScreen) openArtifact(threadId, id)
   else useArtifacts.getState().select(threadId, id)
 }
@@ -113,6 +116,7 @@ onPushEvent((event) => {
       useActivity.getState().forget(event.id)
       useUnseen.getState().clear(event.id)
       useWorkspaceTabs.getState().removeThread(event.id)
+      useProjectPanels.getState().forget(event.id)
       useMessages.getState().unload(event.id)
       return useThreads.getState().remove(event.id)
     }
@@ -199,6 +203,7 @@ onPushEvent((event) => {
         reloadThreadDraft(threadId)
         reloadThreadTabs(threadId)
         reloadThreadSidePanelView(threadId)
+        reloadProjectPanel(threadId)
         reloadThreadArtifact(threadId)
         const sidechat = useThreads.getState().sidechats[threadId]
         if (sidechat !== undefined) reloadThreadDraft(sidechat.id)

@@ -13,7 +13,7 @@ import { move } from "@dnd-kit/helpers"
 import { DragDropProvider } from "@dnd-kit/react"
 import { useSortable } from "@dnd-kit/react/sortable"
 import { useAtomValue } from "@effect/atom-react"
-import { Link, useNavigate } from "@tanstack/react-router"
+import { Link } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import {
   type ComponentProps,
@@ -58,7 +58,7 @@ import { lastActivity, useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { SidebarRow, SidebarRowPresence } from "./SidebarRowMotion.tsx"
 import { useUnseen } from "../stores/unseen.ts"
-import { navigateToTab, threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
+import { useThreadTabActions } from "../lib/useThreadTabActions.ts"
 import { ProjectIcon } from "./ProjectIcon.tsx"
 import { ThreadProviderIcon } from "./ProviderIcon.tsx"
 import { SidebarPullRequests } from "./SidebarPullRequests.tsx"
@@ -402,28 +402,20 @@ function ProjectLine({ project, projectId, trailing }: { project: string; projec
   )
 }
 
-function useThreadTabActions(thread: Thread) {
-  const navigate = useNavigate()
+function useSidebarTabActions(thread: Thread) {
+  const { onClick, onAuxClick } = useThreadTabActions(thread.id)
   return {
     onClick(event: MouseEvent<HTMLAnchorElement>) {
       const ui = useUi.getState()
       if (ui.sidePanelOverlayOpen) ui.setSidePanelOverlayOpen(false)
-      if (!event.metaKey && !event.ctrlKey) return
-      event.preventDefault()
-      const tab = threadTab(thread.id)
-      useWorkspaceTabs.getState().open(tab)
-      navigateToTab(navigate, tab)
+      onClick(event)
     },
-    onAuxClick(event: MouseEvent<HTMLAnchorElement>) {
-      if (event.button !== 1) return
-      event.preventDefault()
-      useWorkspaceTabs.getState().open(threadTab(thread.id), "background")
-    },
+    onAuxClick,
   }
 }
 
 function DraftRow({ thread, title, project }: { thread: Thread; title: string; project: string | null }) {
-  const tabActions = useThreadTabActions(thread)
+  const tabActions = useSidebarTabActions(thread)
   const discard = () => {
     const discarded = useDrafts.getState().take(thread.id)
     toast(m.sidebar_unsent_discarded(), {
@@ -530,7 +522,7 @@ const ThreadRow = memo(function ThreadRow({
     return draft !== undefined && hasContent(draft)
   })
   const when = drafted ? m.sidebar_thread_draft() : <ActivityTime {...meta} />
-  const tabActions = useThreadTabActions(thread)
+  const tabActions = useSidebarTabActions(thread)
 
   const draggable = reorderable && menu.mode !== "renaming" && !menu.reopenable
   const rowElRef = useRef<HTMLLIElement | null>(null)
