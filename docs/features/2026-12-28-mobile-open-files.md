@@ -12,14 +12,14 @@ A developer away from the desk gets a PDF, a recording or a log in a thread and 
 2. A project file downloads with a progress bar and Cancel, which goes back and drops the partial file.
 3. The file opens where its type belongs:
 
-| Type                                         | Opens in                                        |
-| -------------------------------------------- | ----------------------------------------------- |
-| Images, including HEIC                       | The image viewer                                |
-| Text, code, Markdown                         | The text viewer                                 |
-| Video                                        | The video player                                |
-| PDF, audio, archives, Office files, the rest | Quick Look on iOS, an installed app on Android  |
-| HTML, and SVG in a message                   | The text viewer, as source                      |
-| Android app packages                         | Nothing. A screen says to use the computer      |
+| Type                                         | Opens in                                       |
+| -------------------------------------------- | ---------------------------------------------- |
+| Images, including HEIC                       | The image viewer                               |
+| Text, code, Markdown                         | The text viewer                                |
+| Video                                        | The video player                               |
+| PDF, audio, archives, Office files, the rest | Quick Look on iOS, an installed app on Android |
+| HTML, and SVG in a message                   | The text viewer, as source                     |
+| Android app packages                         | Nothing. A screen says to use the computer     |
 
 4. After Quick Look or the other app closes, a card with the name, the size and Open remains.
 
