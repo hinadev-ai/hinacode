@@ -67,7 +67,7 @@ const uiSourceOf = (block: string) => {
   const fence = opening?.[1]
   if (opening === null || fence === undefined) return null
   const body = block.slice(opening[0].length)
-  const closing = new RegExp(`(?:^|\\n)${fence}${fence[0]}*[ \\t]*(?:\\n|$)`).exec(body)
+  const closing = new RegExp(`(?:^|\\n) {0,3}${fence}${fence[0]}*[ \\t]*(?:\\n|$)`).exec(body)
   if (closing === null) return body
   return body.slice(closing.index + closing[0].length).trim() === "" ? body.slice(0, closing.index) : null
 }

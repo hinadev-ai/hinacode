@@ -1,5 +1,6 @@
 import { TOO_LARGE, type UiEvent, type UiPayload, type UiView } from "@hinacode/message-ui"
 import { createContext, useSyncExternalStore } from "react"
+import { errorMessage } from "./errorMessage.ts"
 import type {
   MessageUiAction,
   MessageUiAnswer,
@@ -7,6 +8,7 @@ import type {
   MessageUiRequest,
   MessageUiResponse,
 } from "./messageUi.worker.ts"
+import { callPromise } from "./rpc.ts"
 
 export interface MessageUiScopeValue {
   readonly part: string
@@ -18,6 +20,8 @@ export const MessageUiScope = createContext<MessageUiScopeValue | null>(null)
 export interface ProposedReply {
   readonly id: number
   readonly text: string
+  readonly sending: boolean
+  readonly error: string | null
 }
 
 export interface MessageUiSnapshot {
@@ -35,6 +39,7 @@ interface Job {
 
 const ANSWER_MS = 3_000
 const GRACE_MS = 300
+const BOOT_MS = 10_000
 const MAX_PART_SIZE = 12_000
 const NOTHING: UiView = { elements: [], issues: [], size: 0 }
 const EMPTY: MessageUiSnapshot = { view: NOTHING, error: null, acked: 0, reply: null, finished: false }
@@ -88,7 +93,12 @@ const receive = ({ state, saved: next }: MessageUiAnswer) => {
   }
   const text = state.reply ?? null
   if (text !== null) unseenReplies.add(key)
-  change(key, { view, error, acked: action.seq, ...(text === null ? {} : { reply: { id: action.seq, text } }) })
+  change(key, {
+    view,
+    error,
+    acked: action.seq,
+    ...(text === null ? {} : { reply: { id: action.seq, text, sending: false, error: null } }),
+  })
 }
 
 const endWorker = () => {
@@ -124,20 +134,27 @@ const watch = () => {
   }, ANSWER_MS)
 }
 
+const failWaiting = (error: string) => {
+  endWorker()
+  fail(new Set(jobs.map(({ key }) => key)), error)
+}
+
 const startWorker = () => {
+  watchdog = setTimeout(() => failWaiting("The sandbox could not start."), BOOT_MS)
   const started = new Worker(new URL("./messageUi.worker.ts", import.meta.url), { type: "module" })
   started.addEventListener("message", ({ data }: MessageEvent<MessageUiResponse>) => {
     if (worker !== started) return
-    if (data === "ready") ready = true
-    else receive(data)
+    if (data === "ready") {
+      clearTimeout(watchdog)
+      ready = true
+    } else receive(data)
     next()
   })
   started.addEventListener("error", (event) => {
     if (worker !== started) return
     const error = event.message || "The sandbox could not start."
     if (running !== null) return stopRunning(error)
-    endWorker()
-    fail(new Set(jobs.map(({ key }) => key)), error)
+    failWaiting(error)
   })
   return started
 }
@@ -184,6 +201,21 @@ export const takeUnseenReply = (key: string) => unseenReplies.delete(key)
 
 export const dismissReply = (key: string, id: number) => {
   if (snapshots.get(key)?.reply?.id === id) change(key, { reply: null })
+}
+
+export const sendReply = async (key: string, threadId: string) => {
+  const reply = snapshots.get(key)?.reply ?? null
+  if (reply === null || reply.sending) return
+  const settle = (next: ProposedReply | null) => {
+    if (snapshots.get(key)?.reply?.id === reply.id) change(key, { reply: next })
+  }
+  settle({ ...reply, sending: true, error: null })
+  try {
+    await callPromise("threads.steer", { threadId, text: reply.text })
+    settle(null)
+  } catch (cause) {
+    settle({ ...reply, error: errorMessage(cause) })
+  }
 }
 
 export const useMessageUi = (key: string) =>

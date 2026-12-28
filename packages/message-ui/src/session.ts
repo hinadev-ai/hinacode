@@ -174,11 +174,13 @@ export const createSession = async ({ state }: { readonly state?: string } = {})
       if (compiled.code === failure?.code) return { view, error: complete ? failure.error : null }
       const before = literals
       literals = compiled.literals
+      let swapped = false
       const result = attempt(() => {
         const program = unwrap(
           context.evalCode(`(function (__h, __emit) {"use strict";\n${compiled.code}\n})`, "interface.js"),
         )
         call("load", program).dispose()
+        swapped = true
         render()
       })
       if (result.error === null) {
@@ -187,7 +189,7 @@ export const createSession = async ({ state }: { readonly state?: string } = {})
       } else {
         failure = { code: compiled.code, error: result.error }
         literals = before
-        recover("unload")
+        if (swapped) recover("unload")
       }
       return { view, error: complete ? result.error : null }
     },
