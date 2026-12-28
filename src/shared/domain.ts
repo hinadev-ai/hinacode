@@ -1059,6 +1059,7 @@ export const ExperimentalSettings = Schema.Struct({
   tinyVmSetupScript: Schema.String,
   devices: Schema.Boolean,
   devicesOn: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  messageUi: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 })
 export type ExperimentalSettings = typeof ExperimentalSettings.Type
 
@@ -1275,6 +1276,7 @@ export const defaultSettings: Settings = {
     tinyVmTemplate: "default",
     tinyVmProfile: false,
     devices: false,
+    messageUi: false,
     devicesOn: null,
     tinyVmEnv: {},
     tinyVmSetupScript: "",
@@ -1852,3 +1854,9 @@ export const AppConnectionsStatus = Schema.Struct({
   connections: Schema.Array(AppConnection),
 })
 export type AppConnectionsStatus = typeof AppConnectionsStatus.Type
+
+export const MediaKind = Schema.Literals(["image", "video", "audio", "captions"])
+export type MediaKind = typeof MediaKind.Type
+
+export const MediaStatus = Schema.Literals(["ready", "missing", "blocked", "unsupported"])
+export type MediaStatus = typeof MediaStatus.Type

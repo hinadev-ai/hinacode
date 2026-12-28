@@ -50,6 +50,7 @@ import * as Git from "./services/Git.ts"
 import * as GitHub from "./services/GitHub.ts"
 import * as SourceControl from "./services/SourceControl.ts"
 import * as Linear from "./services/Linear.ts"
+import * as MediaSources from "./services/MediaSources.ts"
 import * as Messages from "./services/Messages.ts"
 import * as Ports from "./services/Ports.ts"
 import * as SystemResources from "./services/SystemResources.ts"
@@ -98,7 +99,7 @@ export const makeTestAppLayer = (
   dbPath: string,
   { providers, events = makeEventsLayer(sendToWindows), relay: relayOptions = {}, bots = {}, machines }: TestAppOptions,
 ) => {
-  const domain = Layer.mergeAll(
+  const store = Layer.mergeAll(
     Threads.layer.pipe(
       Layer.provideMerge(Scratch.layer(join(dirname(dbPath), "scratch"), { tmpRoot: join(dirname(dbPath), "tmp") })),
       Layer.provideMerge(Bots.layer(join(dirname(dbPath), "bots"))),
@@ -109,10 +110,14 @@ export const makeTestAppLayer = (
       Layer.provideMerge(AgentAccounts.layer),
       Layer.provideMerge(Settings.layer(dirname(dbPath))),
     ),
-    ClientSettings.layer(dirname(dbPath)),
     Messages.layer,
     Attachments.layer(join(dirname(dbPath), "attachments"), { artifactsRoot: join(dirname(dbPath), "artifacts") }),
     Artifacts.layer(join(dirname(dbPath), "artifacts")),
+  )
+  const domain = Layer.mergeAll(
+    store,
+    MediaSources.layer.pipe(Layer.provide(store)),
+    ClientSettings.layer(dirname(dbPath)),
     ArtifactInspector.unavailable,
     Search.layer,
     Files.layer,

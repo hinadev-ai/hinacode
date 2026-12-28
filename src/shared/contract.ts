@@ -83,6 +83,8 @@ import {
   FsEntry,
   DirectorySuggestion,
   FsFileContent,
+  MediaKind,
+  MediaStatus,
   CommitDiff,
   GitCommit,
   Machine,
@@ -766,6 +768,14 @@ export const RpcMethods = {
     Schema.Struct({ threadId: Schema.String, query: Schema.String, limit: Schema.optional(Schema.Number) }),
     Schema.Array(FileSearchHit),
   ),
+  "media.check": rpc(
+    Schema.Struct({ threadId: Schema.String, source: Schema.String, kind: MediaKind }),
+    Schema.Struct({ status: MediaStatus, readable: Schema.Boolean }),
+  ),
+  "media.read": rpc(
+    Schema.Struct({ threadId: Schema.String, source: Schema.String, kind: MediaKind }),
+    Schema.Struct({ dataUrl: Schema.String }),
+  ),
   "fs.list": rpc(Schema.Struct({ root: Schema.String, path: Schema.String }), Schema.Array(FsEntry)),
   "fs.read": rpc(Schema.Struct({ root: Schema.String, path: Schema.String }), FsFileContent),
   "fs.preview": rpc(
@@ -1361,6 +1371,8 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "files.list": "read",
   "search.threads": "read",
   "search.files": "read",
+  "media.check": "read",
+  "media.read": "read",
   "fs.list": "read",
   "fs.read": "read",
   "fs.preview": "read",
