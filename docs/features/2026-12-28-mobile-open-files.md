@@ -32,7 +32,7 @@ No RPC changes, so this works with desktops already released.
 - **The type comes from the name, then the MIME type**, in `lib/file-kinds.ts`. `Attachment.kind` gets no new value: an older phone fails to decode one and loses its connection.
 - **Project files load through `fs.readChunk`**, advancing by the bytes each call returned, because older desktops may ignore `length`. Desktops without that method answer with `fs.preview`. Attachments load through `attachments.read` on the server that holds the thread, since those reads are not routed by thread.
 - **A changed file is noticed by its size**, which every chunk reports, and by reading the first 48 KB again at the end. No released RPC reports a modified time. `fs.watch` would replace the paths the desktop itself watches.
-- **The cache is keyed by server and path** and holds up to 500 MB, evicting the oldest first. Reopening a project file compares its size and first 48 KB before using the copy. Removing a server deletes its files.
+- **The cache is keyed by server and path** and holds up to 500 MB, evicting the oldest first. Reopening a project file compares its size and first 48 KB before using the copy. A copy opened before the desktop is connected is compared once it is. Each download gets a path of its own, because Android keeps decoded images in memory by path. Removing a server deletes its files.
 - **Names are made safe before they reach the disk or another app**, and the type is decided from the safe name, so a trailing dot or space cannot hide an app package.
 - **HTML and SVG never reach a WebView or another app.** An SVG in the project is still drawn by `react-native-svg`, which runs no scripts, as before.
 

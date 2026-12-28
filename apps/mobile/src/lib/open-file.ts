@@ -61,7 +61,7 @@ async function save(
   signal: AbortSignal,
 ) {
   if (signal.aborted) throw new Error("The download was cancelled")
-  const writer = writeFile(keyOf(source))
+  const writer = writeFile(keyOf(source), first.size)
   try {
     await downloadChunks({ read, first, write: writer.append, onProgress, signal })
     return writer.finish()
@@ -89,31 +89,43 @@ function failure(source: FileSource, cause: unknown): FileLoad {
 
 export const fileLoads = familyOf((source: FileSource) =>
   Atom.readable((get): FileLoad => {
-    if (!isConnected(source.server)) {
-      const cached = findFile(keyOf(source))
-      if (cached !== null) return { status: "ready", file: cached }
-    }
     const controller = new AbortController()
     const { signal } = controller
-    let waiting = false
-    const show = (load: FileLoad) => {
+    const unchecked = isConnected(source.server) ? null : findFile(keyOf(source))
+    let waiting = unchecked !== null
+    let shown = unchecked
+    const load = (onProgress: OnProgress) =>
+      source.type === "project" ? loadProjectFile(source, onProgress, signal) : loadAttachment(source, onProgress, signal)
+    const show = (next: FileLoad) => {
       if (signal.aborted) return
-      waiting = load.status === "offline"
-      get.setSelf(load)
+      get.setSelf(next)
+    }
+    const replaceShown = (file: LocalFile) => {
+      if (file.uri === shown?.uri) return
+      shown = file
+      show({ status: "ready", file })
+    }
+    const recheck = () => {
+      waiting = false
+      if (shown === null) return get.refreshSelf()
+      load(() => {}).then(replaceShown, (cause: unknown) => {
+        waiting = lostConnection(cause)
+      })
     }
     get.addFinalizer(() => controller.abort())
     get.addFinalizer(
       useConnection.subscribe(() => {
-        if (waiting && isConnected(source.server)) get.refreshSelf()
+        if (waiting && isConnected(source.server)) recheck()
       }),
     )
     const onProgress = (received: number, size: number) => show({ status: "loading", received, size })
-    const load =
-      source.type === "project" ? loadProjectFile(source, onProgress, signal) : loadAttachment(source, onProgress, signal)
-    load.then(
-      (file) => show({ status: "ready", file }),
-      (cause: unknown) => show(failure(source, cause)),
-    )
+    if (unchecked !== null) return { status: "ready", file: unchecked }
+    load(onProgress).then(replaceShown, (cause: unknown) => {
+      const failed = failure(source, cause)
+      waiting = lostConnection(cause)
+      if (failed.status === "ready") shown = failed.file
+      show(failed)
+    })
     return { status: "loading", received: 0, size: null }
   }),
 )

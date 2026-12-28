@@ -4,8 +4,11 @@ import { sha256 } from "@noble/hashes/sha2.js"
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js"
 import { randomUUID } from "expo-crypto"
 import { Directory, File, Paths } from "expo-file-system"
+import { copy } from "./copy"
 import { evictions, fileText, TEXT_LIMIT_BYTES } from "./file-cache"
 import { HEAD_BYTES, startsWithHead } from "./file-download"
+
+const SPARE_BYTES = 50 * 1024 * 1024
 
 export interface FileKey {
   readonly server: string
@@ -28,8 +31,6 @@ const serverFolder = (server: string) => new Directory(Paths.cache, "files", enc
 
 const folderOf = ({ server, id }: FileKey) => new Directory(serverFolder(server), bytesToHex(sha256(utf8ToBytes(id))))
 
-const fileOf = (key: FileKey) => new File(folderOf(key), safeFileName(key.name))
-
 const localFile = (file: File): LocalFile => ({ uri: file.uri, size: file.size })
 
 const foldersIn = (folder: Directory) =>
@@ -39,7 +40,9 @@ function cachedFolders() {
   return foldersIn(new Directory(Paths.cache, "files"))
     .flatMap(foldersIn)
     .map((folder) => {
-      const files = folder.list().filter((entry): entry is File => entry instanceof File)
+      const files = foldersIn(folder)
+        .flatMap((version) => version.list())
+        .filter((entry): entry is File => entry instanceof File)
       return {
         folder,
         size: files.reduce((sum, file) => sum + file.size, 0),
@@ -49,7 +52,9 @@ function cachedFolders() {
 }
 
 export function findFile(key: FileKey): LocalFile | null {
-  const file = fileOf(key)
+  const [version] = foldersIn(folderOf(key))
+  if (version === undefined) return null
+  const file = new File(version, safeFileName(key.name))
   return file.exists ? localFile(file) : null
 }
 
@@ -70,10 +75,13 @@ export const readText = async (file: LocalFile): Promise<FsFileContent> =>
 
 const writing = new Set<string>()
 
-export function writeFile(key: FileKey): FileWriter {
+export function writeFile(key: FileKey, size: number): FileWriter {
   const downloads = new Directory(Paths.cache, "file-downloads")
   downloads.create({ intermediates: true, idempotent: true })
   for (const left of downloads.list()) if (!writing.has(left.name)) left.delete()
+
+  // FIXME: On iOS a write that finds the disk full raises an exception JavaScript cannot catch, which ends the app.
+  if (Paths.availableDiskSpace < size + SPARE_BYTES) throw new Error(copy("mobile_files_no_space", { name: key.name }))
 
   const partial = new File(downloads, randomUUID())
   writing.add(partial.name)
@@ -88,10 +96,13 @@ export function writeFile(key: FileKey): FileWriter {
       const folder = folderOf(key)
       if (folder.exists) folder.delete()
       for (const old of evictions(cachedFolders(), partial.size)) old.folder.delete()
-      folder.create({ intermediates: true })
-      new File(partial.uri).moveSync(fileOf(key), { overwrite: true })
+      // FIXME: Android keeps decoded images in memory by path, so every download needs a path of its own.
+      const version = new Directory(folder, randomUUID())
+      version.create({ intermediates: true })
+      const saved = new File(version, safeFileName(key.name))
+      new File(partial.uri).moveSync(saved)
       discard()
-      return localFile(fileOf(key))
+      return localFile(saved)
     },
     discard,
   }

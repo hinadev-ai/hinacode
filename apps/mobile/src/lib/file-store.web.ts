@@ -18,7 +18,7 @@ export const readText = async (file: LocalFile): Promise<FsFileContent> =>
 
 let lastUri: string | null = null
 
-export function writeFile(_key: FileKey): FileWriter {
+export function writeFile(_key: FileKey, _size: number): FileWriter {
   const chunks: Uint8Array<ArrayBuffer>[] = []
   return {
     append: async (base64) => void chunks.push(Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))),

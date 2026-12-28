@@ -2433,6 +2433,7 @@
   "mobile_files_progress": "{received} of {size}",
   "mobile_files_cancel": "Cancel",
   "mobile_files_changed_midway": "{name} changed while it was loading. Try again to get the new version.",
+  "mobile_files_no_space": "There is not enough free space on this phone for {name}",
   "mobile_files_opening": "Opening file",
   "mobile_files_open": "Open",
   "mobile_files_no_app": "Nothing on this phone can open {name}",

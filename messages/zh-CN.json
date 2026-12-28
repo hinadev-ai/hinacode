@@ -2415,6 +2415,7 @@
   "mobile_files_progress": "{received} / {size}",
   "mobile_files_cancel": "取消",
   "mobile_files_changed_midway": "{name} 在加载时发生了更改。请重试以获取新版本。",
+  "mobile_files_no_space": "手机的可用空间不足，无法打开 {name}",
   "mobile_files_opening": "正在打开文件",
   "mobile_files_open": "打开",
   "mobile_files_no_app": "这部手机没有可打开 {name} 的应用",
