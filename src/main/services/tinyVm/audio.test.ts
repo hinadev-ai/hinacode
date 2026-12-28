@@ -590,3 +590,209 @@ test("bootstrap reuses an already-healthy managed audio server without restartin
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test("bootstrap exports XDG_RUNTIME_DIR from /run/user/<uid> to attach to an existing session daemon", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hinacode-audio-xdg-"))
+  const binDir = join(dir, "bin")
+  mkdirSync(binDir, { recursive: true })
+  const runUserBase = join(dir, "run-user")
+  const uid = process.getuid?.() ?? 0
+  const sessionRuntimeDir = join(runUserBase, String(uid))
+  mkdirSync(sessionRuntimeDir, { recursive: true })
+  writeExecutable(
+    binDir,
+    "pactl",
+    `#!/bin/sh
+if [ "\${XDG_RUNTIME_DIR:-}" = "${sessionRuntimeDir}" ]; then
+  if [ "$1" = "get-default-sink" ]; then echo "session_out"; exit 0; fi
+  exit 0
+fi
+exit 1
+`,
+  )
+  writeExecutable(binDir, "pulseaudio", "#!/bin/sh\necho 'should not start a second daemon' >&2\nexit 1\n")
+  writeExecutable(binDir, "parec", "#!/bin/sh\nexit 0\n")
+  writeExecutable(binDir, "ffmpeg", "#!/bin/sh\nexit 0\n")
+  const homeDir = join(dir, "home")
+  mkdirSync(homeDir, { recursive: true })
+  const port = await reserveFreePort()
+  try {
+    writeFileSync(join(dir, ".hinacode-audio.token"), `${"2".repeat(64)}\n`, { mode: 0o600 })
+    const script = vmAudioBootstrapScript({
+      port,
+      stateDir: dir,
+      pulseSocketPath: join(dir, "pulse.sock"),
+      runUserBase,
+    })
+    const result = spawnSync("bash", ["-c", script], {
+      env: { PATH: `${binDir}:${process.env.PATH ?? ""}`, HOME: homeDir },
+      encoding: "utf8",
+    })
+    expect(result.status).toBe(0)
+  } finally {
+    stopManagedServer(dir)
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("reused private daemon loads the session runtime socket once and fails if loading fails", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hinacode-audio-reuse-xdg-"))
+  const binDir = join(dir, "bin")
+  mkdirSync(binDir, { recursive: true })
+  const runUserBase = join(dir, "run-user")
+  const uid = process.getuid?.() ?? 0
+  const sessionRuntimeDir = join(runUserBase, String(uid))
+  const pulseSock = join(dir, "pulse.sock")
+  const modulesFile = join(dir, "modules.txt")
+  const loadLog = join(dir, "loads.log")
+  const failLoadFlag = join(dir, "fail-load")
+  const realPython = execFileSync("which", ["python3"], { encoding: "utf8" }).trim()
+  const sockHolderPidFile = join(dir, "sockholder.pid")
+
+  writeExecutable(
+    binDir,
+    "pulseaudio",
+    `#!/bin/sh
+"${realPython}" -c 'import os, socket, time
+p = ${JSON.stringify(pulseSock)}
+try: os.unlink(p)
+except OSError: pass
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind(p)
+s.listen(1)
+open(${JSON.stringify(sockHolderPidFile)}, "w").write(str(os.getpid()))
+time.sleep(20)
+' >/dev/null 2>&1 </dev/null &
+for _ in $(seq 30); do [ -S "${pulseSock}" ] && break; sleep 0.02; done
+touch "${modulesFile}"
+exit 0
+`,
+  )
+  writeExecutable(
+    binDir,
+    "pactl",
+    `#!/bin/sh
+if [ "$1" = "list" ] && [ "$2" = "short" ] && [ "$3" = "modules" ]; then
+  cat "${modulesFile}" 2>/dev/null || true
+  exit 0
+fi
+if [ "$1" = "load-module" ] && [ "$2" = "module-native-protocol-unix" ]; then
+  [ -f "${failLoadFlag}" ] && exit 1
+  sock="\${3#socket=}"
+  echo "$3" >> "${loadLog}"
+  echo "99 module-native-protocol-unix $3" >> "${modulesFile}"
+  "${realPython}" -c 'import os, socket, sys
+p = sys.argv[1]
+try: os.unlink(p)
+except OSError: pass
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind(p)
+s.listen(1)
+' "$sock"
+  exit 0
+fi
+if [ -n "\${PULSE_SERVER:-}" ]; then
+  [ -S "${pulseSock}" ] || exit 1
+elif [ -n "\${XDG_RUNTIME_DIR:-}" ]; then
+  [ -S "\${XDG_RUNTIME_DIR}/pulse/native" ] || exit 1
+else
+  [ -S "${pulseSock}" ] || exit 1
+fi
+if [ "$1" = "get-default-sink" ]; then echo "hinacode_out"; exit 0; fi
+exit 0
+`,
+  )
+  writeExecutable(binDir, "parec", "#!/bin/sh\nexit 0\n")
+  writeExecutable(binDir, "ffmpeg", "#!/bin/sh\nexit 0\n")
+  const homeDir = join(dir, "home")
+  mkdirSync(homeDir, { recursive: true })
+  const port = await reserveFreePort()
+  const opts = { port, stateDir: dir, pulseSocketPath: pulseSock, runUserBase }
+  const runBootstrap = () =>
+    spawnSync("bash", ["-c", vmAudioBootstrapScript(opts)], {
+      env: { PATH: `${binDir}:${process.env.PATH ?? ""}`, HOME: homeDir },
+      encoding: "utf8",
+    })
+  try {
+    writeFileSync(join(dir, ".hinacode-audio.token"), `${"3".repeat(64)}\n`, { mode: 0o600 })
+    expect(runBootstrap().status).toBe(0)
+
+    mkdirSync(sessionRuntimeDir, { recursive: true })
+    writeFileSync(failLoadFlag, "1")
+    expect(runBootstrap().status).not.toBe(0)
+    rmSync(failLoadFlag)
+
+    expect(runBootstrap().status).toBe(0)
+    expect(runBootstrap().status).toBe(0)
+    const loads = readFileSync(loadLog, "utf8").trim().split("\n").filter(Boolean)
+    expect(loads).toEqual([`socket=${sessionRuntimeDir}/pulse/native`])
+  } finally {
+    try {
+      const holderPid = Number(readFileSync(sockHolderPidFile, "utf8").trim())
+      if (Number.isInteger(holderPid) && holderPid > 1) process.kill(holderPid, "SIGKILL")
+    } catch {}
+    stopManagedServer(dir)
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("guest audio server survives a RuntimeError when spawning a client thread without leaking slots", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hinacode-audio-thread-err-"))
+  const source = extractServerSource(vmAudioBootstrapScript({ stateDir: dir }))
+  const port = await reserveFreePort()
+  try {
+    const token = "4".repeat(64)
+    writeFileSync(join(dir, ".hinacode-audio.token"), `${token}\n`, { mode: 0o600 })
+    writeFileSync(join(dir, "server.py"), source, "utf8")
+    const out = execFileSync(
+      "python3",
+      [
+        "-c",
+        `import json, socket, sys, threading, time
+sys.path.insert(0, ${JSON.stringify(dir)})
+import server
+
+server.PORT = ${port}
+server.MAX_PENDING_HANDSHAKES = 1
+server.handshake_slots = threading.BoundedSemaphore(1)
+server.signal.signal = lambda *_: None
+
+real_start = threading.Thread.start
+failed_once = {"done": False}
+def flaky_start(self):
+    if self._target is server.handle_client and not failed_once["done"]:
+        failed_once["done"] = True
+        raise RuntimeError("can't start new thread")
+    return real_start(self)
+
+threading.Thread.start = flaky_start
+t = threading.Thread(target=server.main, daemon=True)
+t.start()
+
+for _ in range(40):
+    try:
+        with socket.create_connection(("127.0.0.1", ${port}), timeout=0.1) as s:
+            s.sendall(b"GET /health HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\n\\r\\n")
+            first = s.recv(4096).decode("latin1").splitlines()[0]
+            break
+    except OSError:
+        time.sleep(0.02)
+
+with socket.create_connection(("127.0.0.1", ${port}), timeout=1.0) as s:
+    s.sendall(f"GET /health HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nAuthorization: Bearer ${token}\\r\\n\\r\\n".encode())
+    second = s.recv(4096).decode("latin1").splitlines()[0]
+
+server.shutdown_event.set()
+t.join(timeout=2.0)
+print(json.dumps({"first": first, "second": second}))`,
+      ],
+      { encoding: "utf8" },
+    )
+    expect(JSON.parse(out)).toEqual({
+      first: "HTTP/1.1 503 Service Unavailable",
+      second: "HTTP/1.1 200 OK",
+    })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

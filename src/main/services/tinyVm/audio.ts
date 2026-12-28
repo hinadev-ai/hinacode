@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { Effect, Schema } from "effect"
 import { type RawData, WebSocket } from "ws"
 import { VmAudioEncoding } from "../../../shared/domain.ts"
-import type { BoatClient } from "../boat/Boat.ts"
+import { type BoatClient, xdgRuntimeDirPreamble } from "../boat/Boat.ts"
 import type { SandboxGoneError, SbxClient, SbxError } from "./sbx.ts"
 import { encodeTar } from "./tar.ts"
 
@@ -26,6 +26,7 @@ export interface VmAudioBootstrapOptions {
   readonly port?: number
   readonly stateDir?: string
   readonly pulseSocketPath?: string
+  readonly runUserBase?: string
 }
 
 const shellQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`
@@ -596,7 +597,15 @@ def main():
                 except OSError:
                     pass
                 continue
-            threading.Thread(target=handle_client, args=(conn, None, True), daemon=True).start()
+            try:
+                threading.Thread(target=handle_client, args=(conn, None, True), daemon=True).start()
+            except RuntimeError:
+                handshake_slots.release()
+                send_http_error(conn, "503 Service Unavailable")
+                try:
+                    conn.close()
+                except OSError:
+                    pass
     finally:
         shutdown_event.set()
         try:
@@ -924,7 +933,7 @@ if __name__ == "__main__":
     "fi",
     "HINACODE_PULSE_SERVER=''",
     "HINACODE_PULSE_CLIENTCONFIG=''",
-    'if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then export XDG_RUNTIME_DIR="/run/user/$(id -u)"; fi',
+    xdgRuntimeDirPreamble(options.runUserBase),
     "if pactl info >/dev/null 2>&1; then",
     `  default_sink=$(pactl get-default-sink 2>/dev/null || pactl info | awk -F': ' '/^Default Sink:/{print $2}')`,
     '  if [ -z "$default_sink" ] || [ "$default_sink" = "n/a" ]; then',
@@ -933,10 +942,20 @@ if __name__ == "__main__":
     "  fi",
     `elif [ -S ${shellQuote(pulseSocketPath)} ] && PULSE_SERVER=${shellQuote(`unix:${pulseSocketPath}`)} pactl info >/dev/null 2>&1; then`,
     `  HINACODE_PULSE_SERVER=${shellQuote(`unix:${pulseSocketPath}`)}`,
+    '  if [ -n "${XDG_RUNTIME_DIR:-}" ]; then',
+    '    mkdir -p "$XDG_RUNTIME_DIR/pulse" && chmod 700 "$XDG_RUNTIME_DIR/pulse"',
+    '    if ! [ -S "$XDG_RUNTIME_DIR/pulse/native" ] || ! PULSE_SERVER="$HINACODE_PULSE_SERVER" pactl list short modules 2>/dev/null | grep -Fq "socket=$XDG_RUNTIME_DIR/pulse/native"; then',
+    '      PULSE_SERVER="$HINACODE_PULSE_SERVER" pactl load-module module-native-protocol-unix "socket=$XDG_RUNTIME_DIR/pulse/native" >/dev/null',
+    "    fi",
+    "    pactl info >/dev/null",
+    "  fi",
     `  default_sink=$(PULSE_SERVER="$HINACODE_PULSE_SERVER" pactl get-default-sink 2>/dev/null || PULSE_SERVER="$HINACODE_PULSE_SERVER" pactl info | awk -F': ' '/^Default Sink:/{print $2}')`,
     '  if [ -z "$default_sink" ] || [ "$default_sink" = "n/a" ]; then',
     `    PULSE_SERVER="$HINACODE_PULSE_SERVER" pactl load-module module-null-sink sink_name=${SINK_NAME} rate=${VM_AUDIO_RATE} channels=${VM_AUDIO_CHANNELS} sink_properties=device.description=HinaCode >/dev/null 2>&1 || true`,
     `    PULSE_SERVER="$HINACODE_PULSE_SERVER" pactl set-default-sink ${SINK_NAME} >/dev/null 2>&1 || true`,
+    "  fi",
+    '  if [ -n "${XDG_RUNTIME_DIR:-}" ]; then',
+    "    HINACODE_PULSE_SERVER=''",
     "  fi",
     "else",
     "  command -v pulseaudio >/dev/null || sudo apt-get install -y -qq --no-install-recommends pulseaudio >/dev/null",
