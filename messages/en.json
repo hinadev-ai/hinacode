@@ -4184,18 +4184,6 @@
   "bot_bar_running": "{count} running",
   "bot_bar_sleeping": "{count} sleeping",
   "bot_bar_sleeping_tip": "Idle boat.dev sandboxes stop automatically to save cost. Reading stays instant; sending wakes them.",
-  "bot_bar_needs_you": "{count} needs you",
-  "bot_bar_prs": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} PR",
-        "countPlural=other": "{count} PRs"
-      }
-    }
-  ],
-  "bot_bar_new_thread": "New thread",
   "bot_folder_cloud_ready": "GitHub repository, ready for cloud sandboxes",
   "bot_event_worker_update": "Worker update",
   "bot_event_peer_message": "From {project}",

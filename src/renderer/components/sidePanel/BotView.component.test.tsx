@@ -336,7 +336,7 @@ test("context links folders, runs routines and starts the VM", async () => {
     .toStrictEqual({ id: "Conductor", paused: true })
 })
 
-test("project bar shows live counts and aggregates pull requests across project threads", async () => {
+test("the project bar counts running threads and leaves pull requests to the Threads panel", async () => {
   usePullRequests.getState().replace("worker-running", [
     {
       id: "pr-1",
@@ -354,7 +354,6 @@ test("project bar shows live counts and aggregates pull requests across project 
   )
 
   await expect.element(page.getByText("1 running")).toBeVisible()
-  await expect.element(page.getByText("1 PR")).toBeVisible()
   await expect.element(page.getByText("#42")).toBeVisible()
 })
 
