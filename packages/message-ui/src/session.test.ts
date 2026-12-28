@@ -471,3 +471,26 @@ test("a state too big to copy leaves the session running", async () => {
   expect(() => session.snapshot()).toThrow()
   expect(session.dispatch(view.elements[0]!.id, "onClick", {}).error).toBeNull()
 })
+
+test("an update QuickJS rejects keeps the program that was running", async () => {
+  const session = await start()
+  const button = (label: string) =>
+    `const [n, setN] = useState(0)\n<button onClick={() => setN(n + 1)}>${label} {n}</button>`
+  session.update(button("Old"), { complete: false })
+  const newer = session.update(button("New"), { complete: false })
+  session.update(`${button("New")}\nconst bad = 010`, { complete: true })
+  const next = session.dispatch(find(newer, "button").id, "onClick", {})
+  expect(find(next, "button").text).toBe("New 1")
+})
+
+test("an update that fails leaves the state as it was", async () => {
+  const session = await start()
+  const draft = `const [draft, setDraft] = useState("")\n<input label="Draft" value={draft} onChange={(e) => setDraft(e.target.value)} />`
+  const first = session.update(draft, { complete: false })
+  session.dispatch(find(first, "input").id, "onChange", { value: "Keep me" })
+  const failing = `${draft}\nconst [extra] = useState("wrong")\nif (draft !== "") setDraft("")\nif (draft === "") missing()`
+  expect(session.update(failing, { complete: true }).error).toContain("missing")
+  const fixed = session.update(`${draft}\nconst [extra] = useState("right")\n<text>{extra}</text>`, { complete: true })
+  expect(find(fixed, "input").props).toMatchObject({ value: "Keep me" })
+  expect(find(fixed, "text").text).toBe("right")
+})

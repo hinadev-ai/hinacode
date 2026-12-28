@@ -31,7 +31,11 @@ const unpack = (value) => {
   if ("$map" in value) return new Map(value.$map.map(unpack))
   return Object.fromEntries(Object.entries(value).map(([key, own]) => [key, unpack(own)]))
 }
-const states = () => [...cells.values()].filter((own) => "reduce" in own).map((own) => [own, own.state])
+const remember = () => { saved = [...cells].map(([key, own]) => [key, own, { ...own }]) }
+const undo = () => {
+  cells.clear()
+  for (const [key, own, before] of saved) cells.set(key, Object.assign(own, before))
+}
 let saved = []
 const unwrap = (value) => events.has(value) ? value.target.checked ?? value.target.value : value
 const useReducer = (reduce, initial, init) => {
@@ -127,13 +131,13 @@ globalThis.reply = (text) => {
 return {
   restore: (json) => { restored = unpack(JSON.parse(json)) },
   snapshot: () => JSON.stringify(Object.fromEntries([...cells].filter(([, own]) => "reduce" in own).map(([key, own]) => [key, pack(own.state)]))),
-  load: (next) => { previous = program; program = next },
-  unload: () => { program = previous },
-  rollback: () => { for (const [own, state] of saved) own.state = state },
+  load: (next) => { remember(); previous = program; program = next },
+  unload: () => { undo(); program = previous },
+  rollback: undo,
   dispatch: (id, name, payload) => {
     const handler = handlers.get(id + " " + name)
     if (handler === undefined) return
-    saved = states()
+    remember()
     const target = JSON.parse(payload)
     const event = { type: name.slice(2).toLowerCase(), target, currentTarget: target, preventDefault: () => {}, stopPropagation: () => {} }
     events.add(event)
