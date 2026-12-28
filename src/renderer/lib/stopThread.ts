@@ -1,0 +1,34 @@
+import { isThreadBusy } from "../../shared/domain.ts"
+import { needsChoice } from "../../shared/outbox.ts"
+import { useDrafts } from "../stores/drafts.ts"
+import { outbox, useOutbox } from "../stores/outbox.ts"
+import { useProjectPanels } from "../stores/projectPanels.ts"
+import { useSending } from "../stores/sending.ts"
+import { useThreads } from "../stores/threads.ts"
+import { useThreadWindows } from "../stores/threadWindows.ts"
+import { useUi } from "../stores/ui.ts"
+import { useWorkspaceTabs } from "../stores/workspaceTabs.ts"
+import { callPromise } from "./rpc.ts"
+
+export const stopThread = (threadId: string) =>
+  Promise.all([outbox.hold(threadId), callPromise("threads.interrupt", { threadId })])
+
+const canStop = (threadId: string) => {
+  if (useThreadWindows.getState().threadIds.has(threadId)) return false
+  if (useDrafts.getState().placing[threadId] !== undefined) return false
+  const thread = useThreads.getState().byId[threadId]
+  return (
+    (thread !== undefined && isThreadBusy(thread.status)) ||
+    useSending.getState().threadIds.has(threadId) ||
+    useOutbox.getState().messages.some((message) => message.threadId === threadId && !needsChoice(message))
+  )
+}
+
+export const threadsToStop = (routeThreadId: string | null): ReadonlyArray<string> => {
+  const { focusedThreadId, hostId } = useProjectPanels.getState()
+  if (focusedThreadId !== null) return [focusedThreadId].filter(canStop)
+  if (routeThreadId === null) return []
+  const { splitThreadId } = useWorkspaceTabs.getState()
+  const split = hostId === null && !useUi.getState().sidePanelExpanded ? splitThreadId : null
+  return [...new Set([routeThreadId, ...(split === null ? [] : [split])])].filter(canStop)
+}

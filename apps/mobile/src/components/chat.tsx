@@ -29,7 +29,7 @@ import {
   Text,
   View,
 } from "react-native"
-import Animated, { useReducedMotion } from "react-native-reanimated"
+import Animated, { type SharedValue, useAnimatedStyle, useReducedMotion, useSharedValue } from "react-native-reanimated"
 import { ArtifactCard } from "@/components/artifact-card"
 import { AttachmentView, formatBytes } from "@/components/attachment-view"
 import { Flash } from "@/components/flash"
@@ -52,6 +52,7 @@ import { useMentionNames } from "@/hooks/use-mention-names"
 import { useRevealedText } from "@/hooks/use-revealed-text"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
+import { dimOnPress } from "@/lib/dim-on-press"
 import { type MentionPart, mentionParts } from "@/lib/mentions"
 import { messagePreview } from "@/lib/message-preview"
 import { reportRuns } from "@/lib/report-runs"
@@ -83,6 +84,7 @@ const JUMP_RETRY_MS = 50
 const JUMP_ATTEMPTS = 60
 const FLASH_MS = 2100
 const SCROLL_TO_LATEST_THRESHOLD = 160
+const TRANSCRIPT_GAP = 12
 
 const flippedCellEnter = {
   from: { opacity: 0, transform: [{ translateY: -4 }] },
@@ -169,7 +171,7 @@ export function Chat({
     }, duration.base + 50)
     return () => clearTimeout(timer)
   }, [fresh])
-  const [dockHeight, setDockHeight] = useState(0)
+  const dockHeight = useSharedValue(0)
   const [chatHeight, setChatHeight] = useState(0)
   const [handledFocus, setHandledFocus] = useState<string>()
   const [flashingId, setFlashingId] = useState<string>()
@@ -387,7 +389,11 @@ export function Chat({
           accessibilityLabel={copy("mobile_chat_transcript")}
           style={styles.flex}
           inverted
-          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+          // FIXME: The list adds 1 for its header, and only an anchor on the header keeps a list at the latest message there when a message arrives or the dock grows.
+          maintainVisibleContentPosition={{ minIndexForVisible: -1 }}
+          ListHeaderComponent={
+            <LatestAnchor dockHeight={dockHeight} />
+          }
           data={cellIds}
           keyExtractor={idKey}
           renderItem={renderMessage}
@@ -395,7 +401,7 @@ export function Chat({
           maxToRenderPerBatch={4}
           updateCellsBatchingPeriod={16}
           windowSize={9}
-          contentContainerStyle={[styles.transcript, liquidGlass && { paddingTop: dockHeight + 16 }]}
+          contentContainerStyle={styles.transcript}
           scrollEventThrottle={16}
           onScroll={(event) => {
             const y = event.nativeEvent.contentOffset.y
@@ -438,16 +444,13 @@ export function Chat({
       {scrolledUp && status === "ready" && (
         <ScrollToLatestPill
           streaming={busy && !awaitingInput}
-          bottom={dockHeight + 12}
+          dockHeight={dockHeight}
           onPress={jumpToLatest}
         />
       )}
       <View
         style={liquidGlass ? styles.dockStack : styles.dock}
-        onLayout={(event) => {
-          const measured = Math.round(event.nativeEvent.layout.height)
-          if (measured !== dockHeight) setDockHeight(measured)
-        }}
+        onLayout={(event) => dockHeight.set(Math.round(event.nativeEvent.layout.height))}
       >
         {hasRequests && (
           <ScrollView
@@ -587,16 +590,24 @@ function TranscriptCell({
   )
 }
 
+function LatestAnchor({ dockHeight }: { dockHeight: SharedValue<number> }) {
+  const underDock = useAnimatedStyle(() => ({
+    marginBottom: styles.latestAnchor.marginBottom + (liquidGlass ? dockHeight.get() : 0),
+  }))
+  return <Animated.View style={[styles.latestAnchor, underDock]} />
+}
+
 function ScrollToLatestPill({
   streaming,
-  bottom,
+  dockHeight,
   onPress,
 }: {
   streaming: boolean
-  bottom: number
+  dockHeight: SharedValue<number>
   onPress: () => void
 }) {
   const theme = useTheme()
+  const aboveDock = useAnimatedStyle(() => ({ bottom: dockHeight.get() + 12 }))
   return (
     <motion.View
       pointerEvents="box-none"
@@ -604,7 +615,7 @@ function ScrollToLatestPill({
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: 6, transition: { duration: duration.fast } }}
       transition={{ duration: duration.fast, ease: ease.out }}
-      style={[styles.jumpWrap, { bottom }]}
+      style={[styles.jumpWrap, aboveDock]}
     >
       <PressableScale
         testID="scroll-to-latest"
@@ -822,7 +833,7 @@ function WorkedFor({
         aria-expanded={open}
         hitSlop={WORKED_FOR_SLOP}
         onPress={() => startTransition(() => onOpenChange(!open))}
-        style={styles.workedFor}
+        style={dimOnPress(styles.workedFor)}
       >
         <Text numberOfLines={1} style={[styles.workedForText, { color: theme.textMuted }]}>
           {label}
@@ -1109,7 +1120,11 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   focusFlash: { margin: -6, borderRadius: radius.lg },
   centered: { flex: 1, justifyContent: "center", alignItems: "center", padding: 20, gap: 12 },
-  transcript: { padding: TRANSCRIPT_PADDING, gap: 12 },
+  transcript: { padding: TRANSCRIPT_PADDING, paddingTop: 0, gap: TRANSCRIPT_GAP },
+  latestAnchor: {
+    height: SCROLL_TO_LATEST_THRESHOLD,
+    marginBottom: TRANSCRIPT_PADDING - TRANSCRIPT_GAP - SCROLL_TO_LATEST_THRESHOLD,
+  },
   dock: { flexShrink: 1 },
   dockStack: { position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "100%" },
   requests: { flexGrow: 0, flexShrink: 1 },

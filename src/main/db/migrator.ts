@@ -78,7 +78,8 @@ import threadLastStop from "./migrations/0075_thread_last_stop.ts"
 import deliveredMessage from "./migrations/0078_delivered_message.ts"
 import workerReport from "./migrations/0079_worker_report.ts"
 import sandboxGithubLogin from "./migrations/0080_sandbox_github_login.ts"
-import remoteService from "./migrations/0081_remote_service.ts"
+import projectUnpause from "./migrations/0081_project_unpause.ts"
+import remoteService from "./migrations/0082_remote_service.ts"
 
 const run = Migrator.make({})
 
@@ -162,7 +163,8 @@ export const runMigrations = run({
     "78_delivered_message": deliveredMessage,
     "79_worker_report": workerReport,
     "80_sandbox_github_login": sandboxGithubLogin,
-    "81_remote_service": remoteService,
+    "81_project_unpause": projectUnpause,
+    "82_remote_service": remoteService,
   }),
 }).pipe(
   Effect.tap((ran) =>

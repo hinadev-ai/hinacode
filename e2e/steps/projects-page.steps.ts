@@ -13,7 +13,9 @@ const pinned = (page: Page) => sidebar(page).getByRole("region", { name: "Pinned
 const searchMatch = (page: Page, name: string) => sidebar(page).getByRole("region", { name, exact: true })
 
 const ownNames = async (page: Page, names: Names, region: "page" | "pinned") => {
-  const texts = await (region === "page" ? list(page) : pinned(page)).locator("[data-paused]").allTextContents()
+  const texts = await (region === "page" ? list(page) : pinned(page))
+    .locator("[data-slot=project-name]")
+    .allTextContents()
   return texts.filter((text) => text.endsWith(names.of(""))).toSorted()
 }
 

@@ -189,7 +189,9 @@ function WholeNumberField({
           aria-invalid={isInvalid || undefined}
           aria-describedby={`${id}-unit ${id}-error`}
           onChange={() => setIsInvalid(false)}
-          onKeyDown={({ key, currentTarget }) => key === "Enter" && currentTarget.blur()}
+          onKeyDown={({ key, nativeEvent, currentTarget }) =>
+            key === "Enter" && !nativeEvent.isComposing && currentTarget.blur()
+          }
           onBlur={({ currentTarget }) => {
             const isValid = currentTarget.validity.valid
             setIsInvalid(!isValid)

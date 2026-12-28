@@ -18,8 +18,7 @@ Feature: Worktrees
     And I change "README.md" and add "new.txt" in the worktree
     And I refresh the changes
     Then the changes list "README.md" as modified and "new.txt" as added
-    When I open the diff of "README.md"
-    Then the diff of "README.md" shows "change"
+    And the diff of "README.md" shows "change"
 
   Scenario: A failing setup script marks the worktree as failed and keeps the log
     Given a project "wt-fail" for my repository with the setup script "echo about to fail; exit 3"

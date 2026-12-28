@@ -300,7 +300,7 @@ function TextDraft({
       value={draft.text}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={(event) => {
-        if (event.key === "Enter" && !event.shiftKey) {
+        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
           event.preventDefault()
           returnFocusToEditor(event.currentTarget)
         }

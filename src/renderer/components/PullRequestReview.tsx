@@ -1,9 +1,9 @@
-import type { AnnotationSide, SelectedLineRange } from "@pierre/diffs"
+import type { AnnotationSide } from "@pierre/diffs"
 import { createContext, useState, useTransition } from "react"
 import { toast } from "sonner"
-import type { DiffSide, LineComment, PullRequestFile, ReviewThread } from "../../shared/domain.ts"
+import type { LineComment, PullRequestFile, ReviewThread } from "../../shared/domain.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
-import { patchLines } from "../lib/patchLines.ts"
+import { annotationSide, commentLines, type LineSelection, preferCurrentSide } from "../lib/patchLines.ts"
 import { callPromise, type EnvironmentId } from "../lib/rpc.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
@@ -24,21 +24,6 @@ export interface PullRequestReview {
 }
 
 export const PullRequestReviewContext = createContext<PullRequestReview | null>(null)
-
-export interface LineSelection {
-  readonly side: DiffSide
-  readonly startLine: number
-  readonly endLine: number
-}
-
-const diffSide = (side: AnnotationSide | undefined): DiffSide => (side === "deletions" ? "LEFT" : "RIGHT")
-
-export const annotationSide = (side: DiffSide): AnnotationSide => (side === "LEFT" ? "deletions" : "additions")
-
-export const lineSelection = ({ start, end, side, endSide = side }: SelectedLineRange): LineSelection =>
-  diffSide(side) === diffSide(endSide)
-    ? { side: diffSide(endSide), startLine: Math.min(start, end), endLine: Math.max(start, end) }
-    : { side: diffSide(endSide), startLine: end, endLine: end }
 
 export const threadsOnLines = (threads: ReadonlyArray<ReviewThread>, path: string) => {
   const byLine = new Map<string, { side: AnnotationSide; lineNumber: number; threads: Array<ReviewThread> }>()
@@ -72,6 +57,7 @@ export function ReviewCommentForm({
 }) {
   const { environment, url, threadId } = review
   const { side, startLine, endLine } = selection
+  const lines = commentLines(file.patch, preferCurrentSide(file.patch, selection))
 
   const toReview = async (body: string) => {
     await callPromise(
@@ -89,9 +75,7 @@ export function ReviewCommentForm({
           await addToThread(threadId, {
             id: crypto.randomUUID(),
             path: file.path,
-            startLine,
-            endLine,
-            code: patchLines(file.patch, side, startLine, endLine),
+            ...lines,
             body,
           })
           onDone()
@@ -99,9 +83,7 @@ export function ReviewCommentForm({
 
   return (
     <LineCommentForm
-      path={file.path}
-      startLine={startLine}
-      endLine={endLine}
+      place={{ path: file.path, ...lines }}
       placeholder={m.pr_review_comment_placeholder()}
       submitLabel={toThread ? m.pr_review_comment_thread() : m.pr_review_add_to_review()}
       onSubmit={toThread ?? toReview}
@@ -199,9 +181,8 @@ function ReviewThreadCard({ review, thread }: { review: PullRequestReview; threa
           </ul>
           {replying ? (
             <LineCommentForm
-              path={thread.path}
-              startLine={thread.line ?? 0}
-              endLine={thread.line ?? 0}
+              place={{ path: thread.path, startLine: thread.line ?? 0, endLine: thread.line ?? 0 }}
+              showsPlace={false}
               placeholder={m.pr_thread_reply_placeholder()}
               submitLabel={m.pr_thread_reply()}
               onSubmit={reply}

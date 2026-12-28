@@ -194,6 +194,7 @@ test("cancelling the new tab palette does not change how the next click opens", 
 
   await page.getByRole("button", { name: "New tab" }).click()
   await expect.poll(() => usePalette.getState().open).toBe(true)
+  expect(usePalette.getState().query).toBe(NEW_THREAD_PREFIX)
   usePalette.getState().hide()
   await router.navigate({ to: "/thread/$threadId", params: { threadId: "t3" } })
   await expect.element(tabByName("Clean up logs")).toHaveAttribute("aria-selected", "true")
@@ -331,15 +332,6 @@ test("context menu pins tabs, preserves pinned tabs on close others, and reopens
   await page.getByRole("menuitem", { name: "Reopen closed tab" }).click()
   await expect.element(tabByName("Add workspace tabs")).toBeVisible()
   await expect.element(page.getByTestId("route")).toHaveTextContent("thread:t2")
-})
-
-test("clicking the new tab button opens the new-thread palette", async () => {
-  const router = makeRouter("/thread/t1")
-  await render(<RouterProvider router={router} />)
-
-  await page.getByRole("button", { name: "New tab" }).click()
-  await expect.poll(() => usePalette.getState().open).toBe(true)
-  expect(usePalette.getState().query).toBe(NEW_THREAD_PREFIX)
 })
 
 test("removing a thread closes its tab and navigates to the neighbor", async () => {

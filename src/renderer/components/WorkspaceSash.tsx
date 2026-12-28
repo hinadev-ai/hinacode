@@ -5,7 +5,7 @@ import { dragSash, type SplitLayout, type SplitPane } from "../lib/splitView.ts"
 import { type UiState, useUi } from "../stores/ui.ts"
 
 const KEYBOARD_STEP = 16
-const PANE_IDS = ["sidebar", "content", "side-panel"] as const
+const PANE_IDS = ["sidebar", "content", "side-panel", "thread-panel"] as const
 
 export type WorkspacePaneId = (typeof PANE_IDS)[number]
 type Edge = "left" | "right"
@@ -45,10 +45,11 @@ function layoutState(panes: ReadonlyArray<WorkspacePane>, { sizes, visible }: Sp
     const width = Math.round(sizes[index] ?? pane.size)
     const open = visible[index] ?? true
     if (pane.id === "sidebar") Object.assign(state, { sidebarWidth: width, sidebarOpen: open })
-    if (pane.id !== "side-panel") return
+    if (pane.id !== "side-panel" && pane.id !== "thread-panel") return
     state.sidePanelOpen = open
-    const keepsDefaultWidth = useUi.getState().sidePanelWidth === null && width === Math.round(pane.size)
-    if (!keepsDefaultWidth) state.sidePanelWidth = width
+    const field = pane.id === "side-panel" ? "sidePanelWidth" : "threadPanelWidth"
+    const keepsDefaultWidth = useUi.getState()[field] === null && width === Math.round(pane.size)
+    if (!keepsDefaultWidth) state[field] = width
   })
   return state
 }
@@ -56,9 +57,10 @@ function layoutState(panes: ReadonlyArray<WorkspacePane>, { sizes, visible }: Sp
 function commitLayout(panes: ReadonlyArray<WorkspacePane>, layout: SplitLayout) {
   const state = layoutState(panes, layout)
   useUi.setState(state)
-  const { setSidebarWidth, setSidePanelWidth } = useUi.getState()
+  const { setSidebarWidth, setSidePanelWidth, setThreadPanelWidth } = useUi.getState()
   if (state.sidebarWidth !== undefined) setSidebarWidth(state.sidebarWidth)
   if (state.sidePanelWidth != null) setSidePanelWidth(state.sidePanelWidth)
+  if (state.threadPanelWidth != null) setThreadPanelWidth(state.threadPanelWidth)
 }
 
 const findSash = (panes: ReadonlyArray<WorkspacePane>, pane: WorkspacePaneId, edge: Edge) => {
@@ -85,7 +87,7 @@ function dragWorkspace(event: ReactPointerEvent<HTMLElement>, pane: WorkspacePan
   let layout: SplitLayout | undefined
   let frame = 0
   let ended = false
-  const { sidebarOpen, sidebarWidth, sidePanelOpen, sidePanelWidth } = useUi.getState()
+  const { sidebarOpen, sidebarWidth, sidePanelOpen, sidePanelWidth, threadPanelWidth } = useUi.getState()
 
   const follow = (pointer: PointerEvent) => {
     if (!shield && pointer.clientX === startX) return
@@ -125,7 +127,7 @@ function dragWorkspace(event: ReactPointerEvent<HTMLElement>, pane: WorkspacePan
   }
 
   const abort = () => {
-    if (stop()) useUi.setState({ sidebarOpen, sidebarWidth, sidePanelOpen, sidePanelWidth })
+    if (stop()) useUi.setState({ sidebarOpen, sidebarWidth, sidePanelOpen, sidePanelWidth, threadPanelWidth })
   }
 
   const onUp = (pointer: PointerEvent) => {

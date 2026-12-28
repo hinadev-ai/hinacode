@@ -15,42 +15,32 @@ const workRow = (page: Page) => responseArticle(page).locator('[data-slot="worke
 const activityRow = (page: Page) => responseArticle(page).locator('[data-slot="activity-group"]').first()
 
 Given(
-  "the thread {string} has a {word} response that took {int} seconds",
-  async ({ app, seed, threadIds }, title: string, state: string, seconds: number) => {
-    if (state !== "finished" && state !== "running" && state !== "text-only") {
-      throw new Error(`Unknown response state ${state}`)
-    }
+  "the thread {string} has a running response that took {int} seconds",
+  async ({ app, seed, threadIds }, title: string, _seconds: number) => {
     const threadId = threadIds.get(title)
     if (!threadId) throw new Error(`Thread ${title} was not seeded`)
     const createdAt = "2026-10-12T00:00:00.000Z"
-    const completedAt = new Date(Date.parse(createdAt) + seconds * 1000).toISOString()
     const command: Extract<MessagePart, { type: "tool_call" }> = {
       type: "tool_call",
       callId: "timed-command",
       name: "Bash",
       input: { command: "pwd" },
-      output: state === "running" ? undefined : "/tmp/worked",
-      status: state === "running" ? "running" : "done",
+      output: undefined,
+      status: "running",
       startedAt: createdAt,
     }
-    const work: ReadonlyArray<MessagePart> = [
+    const parts: ReadonlyArray<MessagePart> = [
       { type: "text", text: progress },
       { type: "reasoning", text: "Inspect the working directory first." },
       command,
     ]
-    const parts: ReadonlyArray<MessagePart> =
-      state === "text-only"
-        ? [{ type: "text", text: finishedAnswer }]
-        : state === "running"
-          ? work
-          : [...work, { type: "text", text: finishedAnswer }]
     const response: Message = {
       id: randomUUID(),
       threadId,
       role: "assistant",
       parts,
       createdAt,
-      completedAt: state === "running" ? null : completedAt,
+      completedAt: null,
       usage: null,
       forkPoint: null,
     }
@@ -111,11 +101,6 @@ When("I toggle the activity group with {string}", async ({ app }, key: string) =
 
 Then("the progress reply stays visible", async ({ app }) => {
   await expect(responseArticle(app.page).getByText(progress, { exact: true })).toBeVisible()
-})
-
-Then("the progress reply and finished answer stay visible", async ({ app }) => {
-  await expect(responseArticle(app.page).getByText(progress, { exact: true })).toBeVisible()
-  await expect(responseArticle(app.page).getByText(finishedAnswer, { exact: true })).toBeVisible()
 })
 
 Then("the timed command row is visible", async ({ app }) => {

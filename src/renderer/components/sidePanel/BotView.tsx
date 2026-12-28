@@ -1,5 +1,4 @@
 import { CheckCircleIcon, ChevronDownIcon, SearchIcon } from "@hinacode/icons"
-import { Link } from "@tanstack/react-router"
 import { type ReactNode, useId, useState } from "react"
 import { toast } from "sonner"
 import type { PullRequest, PullRequestLink, Thread } from "../../../shared/domain.ts"
@@ -21,6 +20,7 @@ import { CloudMark } from "../CloudMark.tsx"
 import { checksIndicator, reviewLabel, StatusIcon } from "../pullRequest/indicators.tsx"
 import { SidebarPullRequests } from "../SidebarPullRequests.tsx"
 import { ActivityTime, StatusIndicator } from "../SidebarThreadList.tsx"
+import { ThreadLink } from "../ThreadLink.tsx"
 import { currentStep, StepDial, useThreadSteps } from "../ThreadSteps.tsx"
 import { Button } from "../ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx"
@@ -40,6 +40,8 @@ const causes: ReadonlyArray<RowState> = [
   "interrupted",
   "limited",
 ]
+
+export const threadRowId = (threadId: string) => `project-thread-${threadId}`
 
 type Row = ReturnType<ReturnType<typeof useProjectThreads>>[number]
 
@@ -223,9 +225,9 @@ function ThreadRow({ row, settled }: { row: Row; settled: boolean }) {
       </span>
       <div className="-me-2 flex min-w-0 flex-1 flex-col rounded-md py-1.5 pe-2 transition-colors duration-150 ease-out group-hover/row:bg-muted/50 motion-reduce:transition-none">
         <div className="flex min-w-0 items-center gap-2">
-          <Link
-            to="/thread/$threadId"
-            params={{ threadId: thread.id }}
+          <ThreadLink
+            thread={thread}
+            id={threadRowId(thread.id)}
             title={thread.title}
             onClick={() => useUi.getState().setSidePanelOverlayOpen(false)}
             className="min-w-0 flex-1 text-sm outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring"
@@ -233,7 +235,7 @@ function ThreadRow({ row, settled }: { row: Row; settled: boolean }) {
             <span dir="auto" className={cn("block truncate", settled && "text-muted-foreground")}>
               {thread.title}
             </span>
-          </Link>
+          </ThreadLink>
           <div className="flex h-5 shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
             {links.length > 0 && <SidebarPullRequests threadId={thread.id} links={links} environment={environment} />}
             {cloud && <CloudMark cloud={cloud} className="size-3" />}
