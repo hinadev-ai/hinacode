@@ -31,10 +31,12 @@ export const callingThreadId = (credentials: typeof McpCredentials.Service) =>
     Option.flatMap(request, (current) => credentials.authenticate(current.headers["authorization"])),
   )
 
-const keepImagesForAgent = ({ content }: McpSchema.CallToolResult) =>
-  Effect.map(Effect.serviceOption(McpSchema.McpServerClient), (client) => {
-    if (Option.isSome(client)) keepResultImages(client.value.requestMetadata, content)
-  })
+const keepImagesForAgent =
+  (tool: string, input: unknown) =>
+  ({ content }: McpSchema.CallToolResult) =>
+    Effect.map(Effect.serviceOption(McpSchema.McpServerClient), (client) => {
+      if (Option.isSome(client)) keepResultImages(client.value.requestMetadata, { tool, input }, content)
+    })
 
 // FIXME: `McpServer.toolkit` JSON-encodes every result, which quotes text and cannot return images
 export const toolsFor = <Caller, R, RunR = never>(
@@ -91,7 +93,7 @@ export const toolsFor = <Caller, R, RunR = never>(
             )
             return yield* run === undefined ? call : run(callerId.value, tool.name, call)
           }).pipe(
-            Effect.tap(keepImagesForAgent),
+            Effect.tap(keepImagesForAgent(tool.name, payload ?? {})),
             Effect.catchDefect((defect) =>
               Effect.logError("mcp tool defect", tool.name, defect).pipe(
                 Effect.as(text(`${tool.name} failed unexpectedly. See the HinaCode logs.`, true)),

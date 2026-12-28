@@ -3,11 +3,13 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Fiber, PubSub, Queue, Stream } from "effect"
+import { Context, Effect, Fiber, Layer, PubSub, Queue, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import type { AgentEvent, RunTurnInput } from "../../../shared/agent.ts"
 import { agentPidsOf } from "../../services/Ports.ts"
-import { toolFields as antigravityToolFields } from "../antigravity/toolCalls.ts"
+import { AntigravityProvider } from "../antigravity/index.ts"
+import { keepResultImages } from "../antigravity/toolCalls.ts"
+import { AgentBinaries } from "../binary.ts"
 import { grokDialect } from "../grok/dialect.ts"
 import type { AcpDialect } from "./dialect.ts"
 import { instructionsUpdate } from "../instructions.ts"
@@ -31,7 +33,6 @@ const setup = (
   forgetSession?: (sessionId: string) => Effect.Effect<void>,
   dialect?: AcpDialect,
   asksWithForms = false,
-  toolFields?: AcpDialect["toolFields"],
 ) => {
   const logPath = join(mkdtempSync(join(tmpdir(), "kk-fake-acp-")), "log.jsonl")
   writeFileSync(logPath, "")
@@ -45,7 +46,6 @@ const setup = (
     ...(forgetSession && { forgetSession }),
     ...(dialect && { dialect }),
     asksWithForms,
-    ...(toolFields && { toolFields }),
   })
   const received = (): Array<Logged> =>
     readFileSync(logPath, "utf8")
@@ -1024,10 +1024,59 @@ describe("an ACP agent with its own dialect", () => {
   )
 })
 
-describe("Antigravity tool approvals", () => {
+describe("AntigravityProvider", () => {
+  const onAntigravity = Effect.gen(function* () {
+    const binary = join(mkdtempSync(join(tmpdir(), "kk-fake-agy-")), "agy")
+    writeFileSync(binary, `#!/bin/sh\nexec "${process.execPath}" "${FAKE_AGENT}"\n`, { mode: 0o755 })
+    const binaries = { configured: Effect.succeed({ antigravity: binary }), simulated: new Set<never>() }
+    const context = yield* Layer.build(AntigravityProvider.layer).pipe(Effect.provideService(AgentBinaries, binaries))
+    const provider = Context.get(context, AntigravityProvider)
+    return {
+      ...provider,
+      runTurn: (turn: RunTurnInput) => provider.runTurn(turn).pipe(Stream.provideService(AgentBinaries, binaries)),
+    }
+  })
+
+  const approvalIn = (event: AgentEvent) => {
+    if (event.type !== "approval_requested") throw new Error("not an approval")
+    return event.request
+  }
+
+  it.live("shows the image HinaCode returned for a screenshot call", () =>
+    Effect.gen(function* () {
+      const provider = yield* onAntigravity
+      const turn = yield* startTurn(provider, input({ prompt: "take a screenshot" }))
+      const { id } = approvalIn(yield* turn.until((event) => event.type === "approval_requested"))
+      const conversation = "ses_1"
+      keepResultImages(
+        {
+          "antigravity.google/artifacts_dir": `/home/dev/brain/${conversation}`,
+          "antigravity.google/conversation_id": conversation,
+          progressToken: "client:7",
+        },
+        { tool: "vm_screenshot", input: {} },
+        [{ type: "image", data: Buffer.from("screen"), mimeType: "image/png" }],
+      )
+      yield* provider.respondApproval(id, "allow")
+      yield* Fiber.join(turn.fiber)
+      expect(turn.events).toContainEqual({
+        type: "tool_call_started",
+        callId: "call_mcp",
+        name: "mcp__hinacode__vm_screenshot",
+        input: {},
+      })
+      expect(turn.events).toContainEqual({
+        type: "tool_call_finished",
+        callId: "call_mcp",
+        output: [{ type: "image", data: Buffer.from("screen").toString("base64"), mimeType: "image/png" }],
+        isError: false,
+      })
+    }),
+  )
+
   it.live("asks for every HinaCode tool in auto mode, and never remembers an answer", () =>
     Effect.gen(function* () {
-      const provider = yield* setup({}, undefined, undefined, true, antigravityToolFields).provider
+      const provider = yield* onAntigravity
       let resumeSessionId: string | null = null
       for (const [tool, remembers] of [
         ["vm_exec", undefined],
@@ -1038,12 +1087,11 @@ describe("Antigravity tool approvals", () => {
           provider,
           input({ prompt: `ask to call ${tool}`, accessMode: "auto", resumeSessionId }),
         )
-        const asked = yield* turn.until((event) => event.type === "approval_requested")
-        if (asked.type !== "approval_requested") throw new Error("not an approval")
-        expect(asked.request).toMatchObject({ kind: "tool", input: { command: "ls" } })
-        expect(asked.request.allowForSession).toBe(remembers)
-        expect(asked.request.sessionScope).toBeUndefined()
-        yield* provider.respondApproval(asked.request.id, "allow_for_session")
+        const request = approvalIn(yield* turn.until((event) => event.type === "approval_requested"))
+        expect(request).toMatchObject({ kind: "tool", input: { command: "ls" } })
+        expect(request.allowForSession).toBe(remembers)
+        expect(request.sessionScope).toBeUndefined()
+        yield* provider.respondApproval(request.id, "allow_for_session")
         yield* Fiber.join(turn.fiber)
         resumeSessionId = "ses_1"
       }
