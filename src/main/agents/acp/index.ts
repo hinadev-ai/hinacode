@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { Cache, Deferred, Duration, Effect, Exit, Queue, Ref, Schema, Scope, Stream } from "effect"
+import { Cache, Deferred, Duration, Effect, Exit, identity, Queue, Ref, Schema, Scope, Stream } from "effect"
 import type {
   AgentAccount,
   AgentCommand,
@@ -62,6 +62,7 @@ interface AcpAgentConfig {
   readonly forgetSession?: (sessionId: string) => Effect.Effect<void>
   readonly dialect?: AcpDialect
   readonly asksWithForms?: boolean
+  readonly toolFields?: AcpDialect["toolFields"]
 }
 
 const CLIENT_VERSION = "0.1.0"
@@ -157,6 +158,7 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
     const providerScope = yield* Effect.scope
     const { name } = providerInfo[config.id]
     const { dialect } = config
+    const toolFields = dialect?.toolFields ?? config.toolFields ?? identity
     const agentError = (message: string) => new AgentError({ provider: config.id, message })
 
     const signedOut = new AgentError({
@@ -373,7 +375,7 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
         const decoded = decodePermission(raw)
         if (run.cancelling || decoded._tag === "None") return yield* client.respond(requestId, cancelled)
         const sent = decoded.value
-        const params = dialect === undefined ? sent : { ...sent, toolCall: dialect.toolFields(sent.toolCall) }
+        const params = { ...sent, toolCall: toolFields(sent.toolCall) }
         const tool = mergePermissionTool(run.mapper?.tool(params.toolCall.toolCallId), params)
         const mode = accessModes.get(threadId) ?? "supervised"
         const grantable = dialect !== undefined && grantsForSession(toolName(tool))
@@ -547,7 +549,7 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
 
           const inbox = yield* Queue.unbounded<TurnMessage>()
           yield* client.subscribe((message) => Queue.offerUnsafe(inbox, message))
-          const mapper = makeUpdateMapper(randomUUID(), dialect)
+          const mapper = makeUpdateMapper(randomUUID(), { toolFields, planTool: dialect?.planTool })
           Object.assign(run, { client, sessionId, mapper })
 
           const images = capabilities.promptCapabilities?.image === true

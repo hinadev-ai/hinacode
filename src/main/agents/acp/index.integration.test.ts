@@ -7,6 +7,7 @@ import { Effect, Fiber, PubSub, Queue, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import type { AgentEvent, RunTurnInput } from "../../../shared/agent.ts"
 import { agentPidsOf } from "../../services/Ports.ts"
+import { toolFields as antigravityToolFields } from "../antigravity/toolCalls.ts"
 import { grokDialect } from "../grok/dialect.ts"
 import type { AcpDialect } from "./dialect.ts"
 import { instructionsUpdate } from "../instructions.ts"
@@ -30,6 +31,7 @@ const setup = (
   forgetSession?: (sessionId: string) => Effect.Effect<void>,
   dialect?: AcpDialect,
   asksWithForms = false,
+  toolFields?: AcpDialect["toolFields"],
 ) => {
   const logPath = join(mkdtempSync(join(tmpdir(), "kk-fake-acp-")), "log.jsonl")
   writeFileSync(logPath, "")
@@ -43,6 +45,7 @@ const setup = (
     ...(forgetSession && { forgetSession }),
     ...(dialect && { dialect }),
     asksWithForms,
+    ...(toolFields && { toolFields }),
   })
   const received = (): Array<Logged> =>
     readFileSync(logPath, "utf8")
@@ -1017,6 +1020,33 @@ describe("an ACP agent with its own dialect", () => {
       const signIn = received().find(({ method }) => method === "authenticate")
       expect(signIn?.params).toStrictEqual({ methodId: "xai.api_key" })
       expect(grokDialect.authMethod(["cached_token", "grok.com"])).toBeNull()
+    }),
+  )
+})
+
+describe("Antigravity tool approvals", () => {
+  it.live("asks for every HinaCode tool in auto mode, and never remembers an answer", () =>
+    Effect.gen(function* () {
+      const provider = yield* setup({}, undefined, undefined, true, antigravityToolFields).provider
+      let resumeSessionId: string | null = null
+      for (const [tool, remembers] of [
+        ["vm_exec", undefined],
+        ["vm_exec", undefined],
+        ["run_script", false],
+      ] as const) {
+        const turn = yield* startTurn(
+          provider,
+          input({ prompt: `ask to call ${tool}`, accessMode: "auto", resumeSessionId }),
+        )
+        const asked = yield* turn.until((event) => event.type === "approval_requested")
+        if (asked.type !== "approval_requested") throw new Error("not an approval")
+        expect(asked.request).toMatchObject({ kind: "tool", input: { command: "ls" } })
+        expect(asked.request.allowForSession).toBe(remembers)
+        expect(asked.request.sessionScope).toBeUndefined()
+        yield* provider.respondApproval(asked.request.id, "allow_for_session")
+        yield* Fiber.join(turn.fiber)
+        resumeSessionId = "ses_1"
+      }
     }),
   )
 })

@@ -288,6 +288,18 @@ const prompt = async (message: Message) => {
     })
     return send({ id: message.id, result: { stopReason: "end_turn" } })
   }
+  if (text.startsWith("ask to call ")) {
+    const rawInput = { ServerName: "hinacode", ToolName: text.slice(12), Arguments: { command: "ls" } }
+    await ask("session/request_permission", {
+      sessionId,
+      toolCall: { toolCallId: "call_mcp", name: "call_mcp_tool", kind: "execute", title: "MCP Tool", rawInput },
+      options: [
+        { optionId: "allow", kind: "allow_once", name: "Allow" },
+        { optionId: "deny", kind: "reject_once", name: "Deny" },
+      ],
+    })
+    return send({ id: message.id, result: { stopReason: "end_turn" } })
+  }
   if (text === "ask after cancel") {
     update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "working" } })
     await new Promise<void>((resolve) => cancels.set(sessionId, resolve))

@@ -7,6 +7,7 @@ import { makeAcpProvider } from "../acp/index.ts"
 import { installedBinary } from "../binary.ts"
 import type { AgentProvider } from "../provider.ts"
 import { readAntigravityPlanLimits } from "./limits.ts"
+import { toolFields } from "./toolCalls.ts"
 
 const execFileAsync = promisify(execFile)
 
@@ -38,6 +39,7 @@ export class AntigravityProvider extends Context.Service<AntigravityProvider, Ag
       planLimits: readAntigravityPlanLimits(binary),
       forgetSession: deleteConversation,
       asksWithForms: true,
+      toolFields,
     }),
   )
 }
