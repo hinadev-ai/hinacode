@@ -32,6 +32,7 @@ import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { sessionToolFields } from "../agents/antigravity/toolCalls.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
 import { GrokProvider } from "../agents/grok/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
@@ -3927,6 +3928,35 @@ layer(testLayer)("tiny vm tools", (it) => {
       expect(fake.created() - before).toBe(1)
       expect(yield* vm.get(a)).toMatchObject({ status: "running", control: "agent" })
       expect(pushes).toContainEqual({ type: "vm.updated", threadId: a, vm: { status: "starting" } })
+    }),
+  )
+
+  it.effect("gives Antigravity's tool row the screenshot that agy replaces with a file path", () =>
+    Effect.gen(function* () {
+      const { a } = yield* Seeded
+      yield* setTinyVm(true)
+      const conversation = randomUUID()
+      const artifacts = `/home/dev/.gemini/antigravity-cli/brain/${conversation}`
+      const _meta = {
+        "antigravity.google/artifacts_dir": artifacts,
+        "antigravity.google/conversation_id": conversation,
+        progressToken: "client:7",
+      }
+      const toolFields = yield* sessionToolFields(conversation)
+      yield* withClient(yield* (yield* McpCredentials).connectionFor(a), (client) =>
+        client.callTool({ name: "vm_screenshot", arguments: { save: false }, _meta }),
+      )
+      const text = `Screen.\n[Resource offloaded to file://${artifacts}/.system_generated/steps/7/media_0.png]`
+      const fields = toolFields({
+        toolCallId: "c1",
+        name: "call_mcp_tool",
+        rawInput: { ServerName: "hinacode", ToolName: "vm_screenshot", Arguments: { save: false } },
+        content: [{ type: "content", content: { type: "text", text } }],
+      })
+      expect(fields.content).toStrictEqual([
+        { type: "content", content: { type: "text", text: "Screen." } },
+        { type: "content", content: { type: "image", data: FAKE_PNG.toString("base64"), mimeType: "image/png" } },
+      ])
     }),
   )
 

@@ -1,4 +1,4 @@
-import { Option, Predicate, Schema } from "effect"
+import { identity, Option, Predicate, Schema } from "effect"
 import type { AgentEvent, ContextWindow } from "../../../shared/agent.ts"
 import type { AcpDialect } from "./dialect.ts"
 import { ToolCallFields } from "./protocol.ts"
@@ -128,14 +128,17 @@ export interface UpdateMapper {
 
 export const makeUpdateMapper = (
   planIdPrefix: string,
-  dialect?: Pick<AcpDialect, "toolFields" | "planTool">,
+  {
+    toolFields = identity,
+    planTool,
+  }: { readonly toolFields?: AcpDialect["toolFields"]; readonly planTool?: string | undefined } = {},
 ): UpdateMapper => {
   const tools = new Map<string, ToolState>()
   let context: ContextWindow | undefined
   let planRevision = 0
 
   const applyTool = (sent: typeof ToolCallUpdate.Type): ReadonlyArray<AgentEvent> => {
-    const fields = dialect === undefined ? sent : { ...sent, ...dialect.toolFields(sent) }
+    const fields = { ...sent, ...toolFields(sent) }
     const tool: ToolState = tools.get(fields.toolCallId) ?? {
       id: fields.toolCallId,
       kind: null,
@@ -159,7 +162,7 @@ export const makeUpdateMapper = (
     if (fields.rawInput !== undefined && Object.keys(record(fields.rawInput)).length > 0)
       tool.rawInput = fields.rawInput
     if (fields.rawOutput !== undefined) tool.rawOutput = fields.rawOutput
-    if (dialect !== undefined && tool.name === dialect.planTool) return []
+    if (planTool !== undefined && tool.name === planTool) return []
 
     const events: Array<AgentEvent> = []
     if (!tool.started && tool.status !== "pending") {
