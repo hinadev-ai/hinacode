@@ -30,7 +30,8 @@ export function MessageUi({
   const { view, error, acked, reply, finished } = useMessageUi(key)
   useEffect(() => updateMessageUi(key, source, complete), [key, source, complete])
 
-  if (view.elements.length === 0 && error === null) {
+  const empty = view.elements.length === 0
+  if (empty && error === null && reply === null) {
     if (complete && finished)
       return acked === 0 ? <FindPatternContext value={null}>{fallback}</FindPatternContext> : null
     return (
@@ -39,7 +40,7 @@ export function MessageUi({
       </output>
     )
   }
-  const broken = error !== null && view.elements.length === 0
+  const broken = error !== null && empty && reply === null
   return (
     <>
       {!broken && (
@@ -47,13 +48,15 @@ export function MessageUi({
           <p className="border-b border-border px-4 py-1.5 text-xs text-muted-foreground">
             {m.message_ui_made_by_agent()}
           </p>
-          <div className="isolate flex min-w-0 flex-col gap-3 p-4">
-            <UiActionsContext
-              value={{ acked, send: (id, event, payload) => dispatchMessageUi(key, id, event, payload) }}
-            >
-              <UiElements elements={withoutInnerCard(view.elements)} />
-            </UiActionsContext>
-          </div>
+          {!empty && (
+            <div className="isolate flex min-w-0 flex-col gap-3 p-4">
+              <UiActionsContext
+                value={{ acked, send: (id, event, payload) => dispatchMessageUi(key, id, event, payload) }}
+              >
+                <UiElements elements={withoutInnerCard(view.elements)} />
+              </UiActionsContext>
+            </div>
+          )}
           {reply !== null && <ReplyConfirmation key={reply.id} uiKey={key} threadId={scope.threadId} reply={reply} />}
         </section>
       )}

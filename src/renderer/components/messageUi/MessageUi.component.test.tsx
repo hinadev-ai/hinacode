@@ -467,3 +467,61 @@ test("find leaves the source of a failed block unmarked, because it does not cou
   await vi.waitFor(() => expect(document.querySelectorAll("mark")).toHaveLength(1))
   expect(sourceCode("<text>seat</box>").element().querySelector("mark")).toBeNull()
 })
+
+test("a reply being sent stays that way when the block is shown again", async () => {
+  const gate = Promise.withResolvers<void>()
+  answerSend = () => gate.promise
+  const view = await render(reply(PROPOSE))
+  await userEvent.click(page.getByRole("button", { name: "Propose" }))
+  await userEvent.click(send())
+  await vi.waitFor(() => expect(sent).toHaveLength(1))
+  await view.rerender(<main />)
+  await view.rerender(reply(PROPOSE))
+  await expect.element(send()).toBeVisible()
+  await expect(expect.element(send(), { timeout: 1_500 }).toBeEnabled()).rejects.toThrow()
+  gate.resolve()
+  await expect.element(send()).not.toBeInTheDocument()
+  expect(sent).toHaveLength(1)
+})
+
+test("a block that hides itself while proposing a reply keeps Send and Cancel", async () => {
+  await render(
+    reply(
+      "```ui\nconst [done, setDone] = useState(false)\n{!done && <button onClick={() => { setDone(true); reply('All set') }}>Finish</button>}\n```",
+    ),
+  )
+  await userEvent.click(page.getByRole("button", { name: "Finish" }))
+  await expect.element(page.getByText("All set")).toBeVisible()
+  await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible()
+  await userEvent.click(send())
+  await vi.waitFor(() => expect(sent).toEqual([{ threadId: "thread-1", text: "All set" }]))
+  await expect.element(page.getByText("All set")).not.toBeInTheDocument()
+})
+
+test("text after an indented closing fence stays outside the block", async () => {
+  await render(reply("```ui\n<text>Inside</text>\n  ```\n\nOutside."))
+  await expect.element(page.getByText("Inside", { exact: true })).toBeVisible()
+  await expect.element(page.getByText("Outside.")).toBeVisible()
+  expect(page.getByRole("region", { name: "Interactive reply" }).elements()).toHaveLength(1)
+})
+
+test("a sandbox that never gets ready shows the source", { timeout: 30_000 }, async () => {
+  const counter = "```ui\nconst [n, setN] = useState(0)\n<button onClick={() => setN(n + 1)}>Waiting {n}</button>\n```"
+  await render(both(counter, "```ui\n<button onClick={() => {}}>Crash</button>\n```"))
+  await expect.element(page.getByRole("button", { name: "Waiting 0" })).toBeVisible()
+  const crash = vi.spyOn(Worker.prototype, "postMessage").mockImplementationOnce(function (this: Worker) {
+    this.dispatchEvent(new ErrorEvent("error", { message: "out of memory" }))
+  })
+  await userEvent.click(page.getByRole("button", { name: "Crash" }))
+  await expect.element(page.getByText("run, so here is its source. out of memory", { exact: false })).toBeVisible()
+  crash.mockRestore()
+  vi.stubGlobal(
+    "Worker",
+    class extends EventTarget {
+      terminate() {}
+    },
+  )
+  await userEvent.click(page.getByRole("button", { name: "Waiting 0" }))
+  await expect.element(page.getByText("could not start", { exact: false }), { timeout: 15_000 }).toBeVisible()
+  vi.unstubAllGlobals()
+})

@@ -1,18 +1,7 @@
 import { cn } from "cn"
-import {
-  type KeyboardEvent,
-  type MouseEvent,
-  startTransition,
-  use,
-  useActionState,
-  useEffect,
-  useRef,
-  useState,
-} from "react"
-import { errorMessage } from "../../lib/errorMessage.ts"
+import { type KeyboardEvent, type MouseEvent, use, useEffect, useRef, useState } from "react"
 import { HoldTranscript } from "../../lib/followLatest.ts"
-import { dismissReply, type ProposedReply, takeUnseenReply } from "../../lib/messageUi.ts"
-import { callPromise } from "../../lib/rpc.ts"
+import { dismissReply, type ProposedReply, sendReply, takeUnseenReply } from "../../lib/messageUi.ts"
 import { m } from "../../paraglide/messages.js"
 import { Button } from "../ui/button.tsx"
 
@@ -93,15 +82,6 @@ export function ReplyConfirmation({
   const { button, message, ready, read, accepts } = useSendGuard()
   const hold = use(HoldTranscript)
   useEffect(() => hold(), [hold])
-  const [error, submit, isPending] = useActionState(async () => {
-    try {
-      await callPromise("threads.steer", { threadId, text: reply.text })
-      dismissReply(uiKey, reply.id)
-      return null
-    } catch (cause) {
-      return errorMessage(cause)
-    }
-  }, null)
   return (
     <section
       ref={(element) => {
@@ -120,27 +100,27 @@ export function ReplyConfirmation({
       >
         {reply.text}
       </p>
-      {error !== null && (
+      {reply.error !== null && (
         <p role="alert" className="line-clamp-3 text-xs wrap-anywhere text-destructive">
-          {error}
+          {reply.error}
         </p>
       )}
       <div className="flex flex-wrap items-center justify-end gap-2">
         <p className={cn("min-w-0 flex-1 text-xs text-muted-foreground", read && "invisible")}>
           {m.message_ui_reply_read()}
         </p>
-        <Button variant="ghost" size="sm" disabled={isPending} onClick={() => dismissReply(uiKey, reply.id)}>
+        <Button variant="ghost" size="sm" disabled={reply.sending} onClick={() => dismissReply(uiKey, reply.id)}>
           {m.common_cancel()}
         </Button>
         <Button
           ref={button}
           size="sm"
-          disabled={!ready || isPending}
+          disabled={!ready || reply.sending}
           focusableWhenDisabled
           className="data-disabled:opacity-50"
           onKeyDown={ignoreHeldKey}
           onClick={(event) => {
-            if (accepts(event)) startTransition(submit)
+            if (accepts(event)) void sendReply(uiKey, threadId)
           }}
         >
           {m.message_ui_reply_send()}
