@@ -1,11 +1,12 @@
-import { execFileSync } from "node:child_process"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, test } from "vitest"
 import { VM_AUDIO_CHANNELS, VM_AUDIO_FRAME_MS, VM_AUDIO_PORT, VM_AUDIO_RATE, vmAudioBootstrapScript } from "./audio.ts"
 
-const SERVER_PAYLOAD = /printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d > "\$tmp_srv"/
+const SERVER_PAYLOAD = /SCRIPT_B64 = "([A-Za-z0-9+/=]+)"/
 
 const extractServerSource = (script: string) => {
   const encoded = SERVER_PAYLOAD.exec(script)?.[1]
@@ -15,7 +16,7 @@ const extractServerSource = (script: string) => {
 
 test("guest audio bootstrap embeds a syntactically valid Python server on the configured port and format", () => {
   const script = vmAudioBootstrapScript()
-  expect(script).toContain("chmod 600 /tmp/.hinacode-audio.token")
+  expect(script).toContain("chmod 600 '/tmp/.hinacode-audio.token'")
   expect(script).toContain(`rate=${VM_AUDIO_RATE} channels=${VM_AUDIO_CHANNELS}`)
 
   const source = extractServerSource(script)
@@ -103,6 +104,8 @@ def exchange(raw_req):
 
 results = [
     exchange(b"GET /wrong HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\n\\r\\n"),
+    exchange(b"GET /health HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\n\\r\\n"),
+    exchange(b"GET /health HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nAuthorization: Bearer " + token.encode() + b"\\r\\n\\r\\n"),
     exchange(b"GET /audio HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nAuthorization: Bearer bad\\r\\n\\r\\n"),
     exchange(b"GET /audio HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nAuthorization: Bearer " + token.encode() + b"\\r\\n\\r\\n"),
     exchange(b"GET http://[/audio HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\n\\r\\n"),
@@ -115,11 +118,236 @@ print(json.dumps(results))`,
     expect(JSON.parse(out)).toEqual([
       "HTTP/1.1 404 Not Found",
       "HTTP/1.1 401 Unauthorized",
+      "HTTP/1.1 200 OK",
+      "HTTP/1.1 401 Unauthorized",
       "HTTP/1.1 400 Bad Request",
       "HTTP/1.1 400 Bad Request",
       "HTTP/1.1 400 Bad Request",
     ])
   } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+const writeExecutable = (dir: string, name: string, body: string) => {
+  const path = join(dir, name)
+  writeFileSync(path, body, "utf8")
+  chmodSync(path, 0o755)
+  return path
+}
+
+const makeFakeBin = (dir: string, options: { readonly pactlAlwaysOk: boolean }) => {
+  const binDir = join(dir, "bin")
+  mkdirSync(binDir, { recursive: true })
+  const pulseStarted = join(dir, "pulse-started")
+  writeExecutable(
+    binDir,
+    "pactl",
+    options.pactlAlwaysOk
+      ? `#!/bin/sh
+if [ "$1" = "get-default-sink" ]; then echo "hinacode_out"; exit 0; fi
+exit 0
+`
+      : `#!/bin/sh
+if [ -f "${pulseStarted}" ]; then
+  if [ "$1" = "get-default-sink" ]; then echo "hinacode_out"; exit 0; fi
+  exit 0
+fi
+exit 1
+`,
+  )
+  writeExecutable(
+    binDir,
+    "pulseaudio",
+    `#!/bin/sh
+touch "${pulseStarted}"
+exit 0
+`,
+  )
+  writeExecutable(binDir, "parec", "#!/bin/sh\nexit 0\n")
+  writeExecutable(binDir, "ffmpeg", "#!/bin/sh\nexit 0\n")
+  return binDir
+}
+
+const reserveFreePort = async (): Promise<number> => {
+  const srv = createServer()
+  await new Promise<void>((resolve, reject) => {
+    srv.once("error", reject)
+    srv.listen(0, "127.0.0.1", () => resolve())
+  })
+  const address = srv.address()
+  const port = typeof address === "object" && address !== null ? address.port : 0
+  await new Promise<void>((resolve) => srv.close(() => resolve()))
+  return port
+}
+
+const stopManagedServer = (stateDir: string) => {
+  try {
+    const meta = JSON.parse(readFileSync(join(stateDir, ".hinacode-audio.meta"), "utf8")) as {
+      readonly pid?: number
+    }
+    if (typeof meta.pid === "number" && meta.pid > 1) {
+      const cmdline = readFileSync(`/proc/${meta.pid}/cmdline`, "utf8")
+      if (cmdline.includes(".hinacode-audio-server.py")) process.kill(meta.pid, "SIGTERM")
+    }
+  } catch {}
+}
+
+const procStartTime = (pid: number) => {
+  const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+  return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]
+}
+
+const procState = (pid: number) => {
+  const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+  return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0]
+}
+
+test("bootstrap refuses to succeed when an unrelated service occupies the audio port", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hinacode-audio-port-"))
+  const binDir = makeFakeBin(dir, { pactlAlwaysOk: true })
+  const homeDir = join(dir, "home")
+  mkdirSync(homeDir, { recursive: true })
+  const squatter = createServer((socket) => {
+    socket.end("unrelated service\n")
+  })
+  await new Promise<void>((resolve, reject) => {
+    squatter.once("error", reject)
+    squatter.listen(0, "127.0.0.1", () => resolve())
+  })
+  const address = squatter.address()
+  const port = typeof address === "object" && address !== null ? address.port : 0
+  try {
+    writeFileSync(join(dir, ".hinacode-audio.token"), `${"a".repeat(64)}\n`, { mode: 0o600 })
+    const script = vmAudioBootstrapScript({
+      port,
+      stateDir: dir,
+      pulseSocketPath: join(dir, "pulse.sock"),
+      pulseRuntimeDir: join(dir, "pulse-runtime"),
+    })
+    const result = spawnSync("bash", ["-c", script], {
+      env: { ...process.env, HOME: homeDir, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+      encoding: "utf8",
+    })
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain(`Port ${port} is already in use`)
+  } finally {
+    await new Promise<void>((resolve) => squatter.close(() => resolve()))
+    stopManagedServer(dir)
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("bootstrap does not overwrite an existing user PulseAudio client.conf", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hinacode-audio-pulse-"))
+  const binDir = makeFakeBin(dir, { pactlAlwaysOk: false })
+  const homeDir = join(dir, "home")
+  const pulseDir = join(homeDir, ".config", "pulse")
+  mkdirSync(pulseDir, { recursive: true })
+  const clientConf = join(pulseDir, "client.conf")
+  const original = "# user custom PulseAudio config\ndefault-server = unix:/tmp/user-custom-pulse.sock\n"
+  writeFileSync(clientConf, original, "utf8")
+  const port = await reserveFreePort()
+  try {
+    writeFileSync(join(dir, ".hinacode-audio.token"), `${"b".repeat(64)}\n`, { mode: 0o600 })
+    const script = vmAudioBootstrapScript({
+      port,
+      stateDir: dir,
+      pulseSocketPath: join(dir, "pulse.sock"),
+      pulseRuntimeDir: join(dir, "pulse-runtime"),
+    })
+    const result = spawnSync("bash", ["-c", script], {
+      env: { ...process.env, HOME: homeDir, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+      encoding: "utf8",
+    })
+    expect(result.status).toBe(0)
+    expect(readFileSync(clientConf, "utf8")).toBe(original)
+    const managedConf = readFileSync(join(dir, ".hinacode-pulse-client.conf"), "utf8")
+    expect(managedConf).toContain(`default-server = unix:${join(dir, "pulse.sock")}`)
+  } finally {
+    stopManagedServer(dir)
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("bootstrap does not kill an unrelated live process referenced by a stale PID or metadata file", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hinacode-audio-pid-"))
+  const binDir = makeFakeBin(dir, { pactlAlwaysOk: true })
+  const homeDir = join(dir, "home")
+  mkdirSync(homeDir, { recursive: true })
+  const bystander = spawn("sleep", ["60"], { stdio: "ignore" })
+  const port = await reserveFreePort()
+  try {
+    expect(bystander.pid).toBeDefined()
+    const pid = bystander.pid!
+    writeFileSync(join(dir, ".hinacode-audio.token"), `${"c".repeat(64)}\n`, { mode: 0o600 })
+    writeFileSync(join(dir, ".hinacode-audio.pid"), `${pid}\n`, "utf8")
+    writeFileSync(
+      join(dir, ".hinacode-audio.meta"),
+      JSON.stringify({ pid, start: procStartTime(pid), scriptHash: "stale" }),
+      "utf8",
+    )
+    const script = vmAudioBootstrapScript({
+      port,
+      stateDir: dir,
+      pulseSocketPath: join(dir, "pulse.sock"),
+      pulseRuntimeDir: join(dir, "pulse-runtime"),
+    })
+    const result = spawnSync("bash", ["-c", script], {
+      env: { ...process.env, HOME: homeDir, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+      encoding: "utf8",
+    })
+    expect(result.status).toBe(0)
+    expect(procState(pid)).not.toBe("Z")
+    expect(bystander.exitCode).toBeNull()
+    expect(bystander.signalCode).toBeNull()
+  } finally {
+    try {
+      if (bystander.pid !== undefined) process.kill(bystander.pid, "SIGKILL")
+    } catch {}
+    stopManagedServer(dir)
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("bootstrap reuses an already-healthy managed audio server without restarting it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hinacode-audio-reuse-"))
+  const binDir = makeFakeBin(dir, { pactlAlwaysOk: true })
+  const homeDir = join(dir, "home")
+  mkdirSync(homeDir, { recursive: true })
+  const port = await reserveFreePort()
+  const opts = {
+    port,
+    stateDir: dir,
+    pulseSocketPath: join(dir, "pulse.sock"),
+    pulseRuntimeDir: join(dir, "pulse-runtime"),
+  }
+  try {
+    writeFileSync(join(dir, ".hinacode-audio.token"), `${"d".repeat(64)}\n`, { mode: 0o600 })
+    const first = spawnSync("bash", ["-c", vmAudioBootstrapScript(opts)], {
+      env: { ...process.env, HOME: homeDir, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+      encoding: "utf8",
+    })
+    expect(first.status).toBe(0)
+    const firstMeta = JSON.parse(readFileSync(join(dir, ".hinacode-audio.meta"), "utf8")) as {
+      readonly pid: number
+      readonly start: string
+    }
+
+    writeFileSync(join(dir, ".hinacode-audio.token"), `${"e".repeat(64)}\n`, { mode: 0o600 })
+    const second = spawnSync("bash", ["-c", vmAudioBootstrapScript(opts)], {
+      env: { ...process.env, HOME: homeDir, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+      encoding: "utf8",
+    })
+    expect(second.status).toBe(0)
+    const secondMeta = JSON.parse(readFileSync(join(dir, ".hinacode-audio.meta"), "utf8")) as {
+      readonly pid: number
+      readonly start: string
+    }
+    expect(secondMeta.pid).toBe(firstMeta.pid)
+    expect(secondMeta.start).toBe(firstMeta.start)
+  } finally {
+    stopManagedServer(dir)
     rmSync(dir, { recursive: true, force: true })
   }
 })

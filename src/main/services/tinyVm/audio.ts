@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
 import { Effect, Schema } from "effect"
 import { type RawData, WebSocket } from "ws"
 import { VmAudioEncoding } from "../../../shared/domain.ts"
@@ -18,13 +18,19 @@ const BOAT_CONNECT_BACKOFF_MS = [300, 700, 1500] as const
 const SETUP_OUTPUT_TAIL = 1000
 
 const TOKEN_FILE = ".hinacode-audio.token"
-const TOKEN_PATH = `/tmp/${TOKEN_FILE}`
-const SERVER_PATH = "/tmp/.hinacode-audio-server.py"
-const PID_PATH = "/tmp/.hinacode-audio.pid"
-const LOG_PATH = "/tmp/.hinacode-audio.log"
+const DEFAULT_STATE_DIR = "/tmp"
 const PULSE_SOCKET_PATH = "/tmp/hinacode-pulse.sock"
 const PULSE_RUNTIME_DIR = "/tmp/hinacode-pulse-runtime"
 const SINK_NAME = "hinacode_out"
+
+export interface VmAudioBootstrapOptions {
+  readonly port?: number
+  readonly stateDir?: string
+  readonly pulseSocketPath?: string
+  readonly pulseRuntimeDir?: string
+}
+
+const shellQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`
 
 const AudioFormatFrame = Schema.fromJsonString(
   Schema.Struct({
@@ -54,7 +60,7 @@ export interface BoatAudioEndpoint {
 
 const encodingQuery = (encoding: VmAudioEncoding): "opus" | "pcm" => (encoding === "opus" ? "opus" : "pcm")
 
-const GUEST_AUDIO_SERVER_PY = String.raw`import base64
+const buildGuestAudioServerPy = (port: number, tokenPath: string) => String.raw`import base64
 import hashlib
 import hmac
 import json
@@ -70,13 +76,13 @@ import time
 import urllib.parse
 
 HOST = "127.0.0.1"
-PORT = ${VM_AUDIO_PORT}
+PORT = ${port}
 RATE = ${VM_AUDIO_RATE}
 CHANNELS = ${VM_AUDIO_CHANNELS}
 FRAME_MS = ${VM_AUDIO_FRAME_MS}
 FRAME_BYTES = ${VM_AUDIO_FRAME_BYTES}
 SILENCE_TAIL_FRAMES = 10
-TOKEN_PATH = "${TOKEN_PATH}"
+TOKEN_PATH = ${JSON.stringify(tokenPath)}
 SINK_NAME = "${SINK_NAME}"
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 KEEPALIVE_SECONDS = 10.0
@@ -90,6 +96,19 @@ connection_slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
 def read_token():
     with open(TOKEN_PATH, "r", encoding="utf-8") as f:
         return f.read().strip()
+
+
+def proc_start_time(pid):
+    try:
+        with open(f"/proc/{pid}/stat", "r", encoding="utf-8", errors="replace") as f:
+            data = f.read()
+        rparen = data.rfind(")")
+        if rparen < 0:
+            return None
+        fields = data[rparen + 2 :].split()
+        return fields[19] if len(fields) > 19 and fields[0] != "Z" else None
+    except OSError:
+        return None
 
 
 def resolve_monitor():
@@ -419,7 +438,7 @@ def send_http_error(conn, status_line):
         pass
 
 
-def handle_client(conn, expected_token):
+def handle_client(conn, expected_token=None):
     stop_event = threading.Event()
     parec = None
     ffmpeg = None
@@ -433,14 +452,32 @@ def handle_client(conn, expected_token):
         except ValueError:
             send_http_error(conn, "400 Bad Request")
             return
-        if parsed.path != "/audio":
+        if parsed.path not in ("/audio", "/health"):
             send_http_error(conn, "404 Not Found")
             return
+        if expected_token is None:
+            try:
+                expected_token = read_token()
+            except OSError:
+                send_http_error(conn, "503 Service Unavailable")
+                return
         auth = headers.get("authorization", "")
         prefix = "Bearer "
         provided = auth[len(prefix):] if auth.startswith(prefix) else ""
         if not provided or not hmac.compare_digest(provided, expected_token):
             send_http_error(conn, "401 Unauthorized")
+            return
+        if parsed.path == "/health":
+            body = json.dumps({"pid": os.getpid(), "start": proc_start_time(os.getpid())}).encode("utf-8")
+            conn.sendall(
+                (
+                    "HTTP/1.1 200 OK\r\n"
+                    "Content-Type: application/json\r\n"
+                    f"Content-Length: {len(body)}\r\n"
+                    "Connection: close\r\n\r\n"
+                ).encode("ascii")
+                + body
+            )
             return
         ws_key = headers.get("sec-websocket-key", "")
         if not ws_key:
@@ -509,7 +546,7 @@ def handle_client(conn, expected_token):
 
 
 def main():
-    expected_token = read_token()
+    read_token()
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((HOST, PORT))
@@ -537,7 +574,7 @@ def main():
                 except OSError:
                     pass
                 continue
-            threading.Thread(target=handle_client, args=(conn, expected_token), daemon=True).start()
+            threading.Thread(target=handle_client, args=(conn,), daemon=True).start()
     finally:
         shutdown_event.set()
         try:
@@ -550,69 +587,353 @@ if __name__ == "__main__":
     main()
 `
 
-const serverScriptBase64 = Buffer.from(GUEST_AUDIO_SERVER_PY, "utf8").toString("base64")
+export const vmAudioBootstrapScript = (options: VmAudioBootstrapOptions = {}) => {
+  const port = options.port ?? VM_AUDIO_PORT
+  const stateDir = options.stateDir ?? DEFAULT_STATE_DIR
+  const pulseSocketPath = options.pulseSocketPath ?? PULSE_SOCKET_PATH
+  const pulseRuntimeDir = options.pulseRuntimeDir ?? PULSE_RUNTIME_DIR
+  const tokenPath = `${stateDir}/${TOKEN_FILE}`
+  const serverPath = `${stateDir}/.hinacode-audio-server.py`
+  const metaPath = `${stateDir}/.hinacode-audio.meta`
+  const legacyPidPath = `${stateDir}/.hinacode-audio.pid`
+  const logPath = `${stateDir}/.hinacode-audio.log`
+  const pulseConfigPath = `${stateDir}/.hinacode-pulse-client.conf`
+  const serverSource = buildGuestAudioServerPy(port, tokenPath)
+  const serverScriptBase64 = Buffer.from(serverSource, "utf8").toString("base64")
+  const serverScriptHash = createHash("sha256").update(serverSource, "utf8").digest("hex")
 
-export const vmAudioBootstrapScript = () =>
-  [
+  const supervisorPy = String.raw`import base64
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+PORT = ${port}
+STATE_DIR = ${JSON.stringify(stateDir)}
+TOKEN_PATH = ${JSON.stringify(tokenPath)}
+SERVER_PATH = ${JSON.stringify(serverPath)}
+META_PATH = ${JSON.stringify(metaPath)}
+LEGACY_PID_PATH = ${JSON.stringify(legacyPidPath)}
+LOG_PATH = ${JSON.stringify(logPath)}
+SCRIPT_B64 = ${JSON.stringify(serverScriptBase64)}
+SCRIPT_HASH = ${JSON.stringify(serverScriptHash)}
+PULSE_SERVER = os.environ.get("HINACODE_PULSE_SERVER", "")
+PULSE_CLIENTCONFIG = os.environ.get("HINACODE_PULSE_CLIENTCONFIG", "")
+
+
+def proc_start_time(pid):
+    try:
+        with open(f"/proc/{pid}/stat", "r", encoding="utf-8", errors="replace") as f:
+            data = f.read()
+        rparen = data.rfind(")")
+        if rparen < 0:
+            return None
+        fields = data[rparen + 2 :].split()
+        return fields[19] if len(fields) > 19 and fields[0] != "Z" else None
+    except OSError:
+        return None
+
+
+def proc_cmdline(pid):
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            raw = f.read()
+        if not raw:
+            return None
+        return [part.decode("utf-8", errors="replace") for part in raw.rstrip(b"\x00").split(b"\x00")]
+    except OSError:
+        return None
+
+
+def is_our_audio_server(pid, expected_start):
+    if not isinstance(pid, int) or pid <= 1 or pid == os.getpid():
+        return False
+    if not isinstance(expected_start, str) or not expected_start:
+        return False
+    if proc_start_time(pid) != expected_start:
+        return False
+    argv = proc_cmdline(pid)
+    if not argv or not os.path.basename(argv[0]).startswith("python"):
+        return False
+    return SERVER_PATH in argv[1:]
+
+
+def port_listen_inodes(port):
+    want_port = f"{port:04X}"
+    inodes = []
+    for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                lines = f.read().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            parts = line.split()
+            if len(parts) < 10 or parts[3].upper() != "0A":
+                continue
+            local_addr = parts[1]
+            if ":" not in local_addr:
+                continue
+            _, hex_port = local_addr.rsplit(":", 1)
+            if hex_port.upper() == want_port:
+                inodes.append(parts[9])
+    return inodes
+
+
+def pid_socket_inodes(pid):
+    inodes = set()
+    fd_dir = f"/proc/{pid}/fd"
+    try:
+        names = os.listdir(fd_dir)
+    except OSError:
+        return inodes
+    for name in names:
+        try:
+            target = os.readlink(os.path.join(fd_dir, name))
+        except OSError:
+            continue
+        if target.startswith("socket:[") and target.endswith("]"):
+            inodes.add(target[8:-1])
+    return inodes
+
+
+def pid_owns_port(pid, port):
+    listeners = port_listen_inodes(port)
+    if not listeners:
+        return False
+    owned = pid_socket_inodes(pid)
+    return all(inode in owned for inode in listeners)
+
+
+def probe_health(port, token, expected_pid, expected_start):
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5) as conn:
+            conn.settimeout(0.5)
+            req = (
+                "GET /health HTTP/1.1\r\n"
+                "Host: 127.0.0.1\r\n"
+                f"Authorization: Bearer {token}\r\n"
+                "Connection: close\r\n\r\n"
+            ).encode("ascii")
+            conn.sendall(req)
+            chunks = []
+            while True:
+                data = conn.recv(4096)
+                if not data:
+                    break
+                chunks.append(data)
+    except OSError:
+        return False
+    raw = b"".join(chunks)
+    if b"\r\n\r\n" not in raw:
+        return False
+    head, body = raw.split(b"\r\n\r\n", 1)
+    status_line = head.split(b"\r\n", 1)[0].decode("latin1", errors="replace")
+    if not status_line.startswith("HTTP/1.1 200"):
+        return False
+    try:
+        info = json.loads(body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return False
+    return info.get("pid") == expected_pid and str(info.get("start")) == str(expected_start)
+
+
+def stop_verified_server(pid, expected_start):
+    if not is_our_audio_server(pid, expected_start):
+        return
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        return
+    for _ in range(40):
+        if not is_our_audio_server(pid, expected_start):
+            return
+        time.sleep(0.05)
+    if is_our_audio_server(pid, expected_start):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            return
+        for _ in range(10):
+            if not is_our_audio_server(pid, expected_start):
+                return
+            time.sleep(0.05)
+
+
+def write_private_file(path, data):
+    fd, tmp_path = tempfile.mkstemp(prefix=".hinacode-audio.", dir=STATE_DIR)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def remove_quiet(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def dump_log_tail():
+    try:
+        with open(LOG_PATH, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()[-20:]
+        if lines:
+            sys.stderr.write("\n".join(lines) + "\n")
+    except OSError:
+        pass
+
+
+def main():
+    remove_quiet(LEGACY_PID_PATH)
+    with open(TOKEN_PATH, "r", encoding="utf-8") as f:
+        token = f.read().strip()
+    if not token:
+        sys.stderr.write("audio token empty\n")
+        sys.exit(1)
+
+    meta = None
+    try:
+        with open(META_PATH, "r", encoding="utf-8") as f:
+            parsed = json.load(f)
+        if isinstance(parsed, dict):
+            meta = parsed
+    except (OSError, ValueError):
+        meta = None
+
+    if meta is not None:
+        old_pid = meta.get("pid")
+        old_start = meta.get("start")
+        if is_our_audio_server(old_pid, old_start):
+            if (
+                meta.get("scriptHash") == SCRIPT_HASH
+                and meta.get("pulseServer", "") == PULSE_SERVER
+                and pid_owns_port(old_pid, PORT)
+                and probe_health(PORT, token, old_pid, old_start)
+            ):
+                sys.exit(0)
+            stop_verified_server(old_pid, old_start)
+        remove_quiet(META_PATH)
+
+    if port_listen_inodes(PORT):
+        sys.stderr.write(f"Port {PORT} is already in use by another process.\n")
+        sys.exit(1)
+
+    write_private_file(SERVER_PATH, base64.b64decode(SCRIPT_B64))
+    env = dict(os.environ)
+    if PULSE_SERVER:
+        env["PULSE_SERVER"] = PULSE_SERVER
+        if PULSE_CLIENTCONFIG:
+            env["PULSE_CLIENTCONFIG"] = PULSE_CLIENTCONFIG
+
+    with open(LOG_PATH, "wb") as log_file:
+        proc = subprocess.Popen(
+            ["python3", SERVER_PATH],
+            stdin=subprocess.DEVNULL,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            env=env,
+        )
+
+    new_pid = proc.pid
+    new_start = proc_start_time(new_pid)
+    if new_start is None:
+        dump_log_tail()
+        sys.stderr.write("VM audio server exited before starting.\n")
+        sys.exit(1)
+
+    meta_bytes = json.dumps(
+        {"pid": new_pid, "start": new_start, "scriptHash": SCRIPT_HASH, "pulseServer": PULSE_SERVER}
+    ).encode("utf-8")
+    write_private_file(META_PATH, meta_bytes)
+
+    for _ in range(40):
+        if proc.poll() is not None:
+            break
+        if (
+            is_our_audio_server(new_pid, new_start)
+            and pid_owns_port(new_pid, PORT)
+            and probe_health(PORT, token, new_pid, new_start)
+        ):
+            sys.exit(0)
+        time.sleep(0.1)
+
+    stop_verified_server(new_pid, new_start)
+    remove_quiet(META_PATH)
+    dump_log_tail()
+    sys.stderr.write(f"VM audio server failed to own and verify port {PORT}.\n")
+    sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
+`
+
+  return [
     "set -e",
     "command -v python3 >/dev/null || { echo 'python3 is not installed in the VM' >&2; exit 1; }",
-    `[ -f ${TOKEN_PATH} ] || { echo 'audio token missing' >&2; exit 1; }`,
-    `chmod 600 ${TOKEN_PATH}`,
+    `[ -f ${shellQuote(tokenPath)} ] || { echo 'audio token missing' >&2; exit 1; }`,
+    `chmod 600 ${shellQuote(tokenPath)}`,
     "missing=''",
     'command -v pactl >/dev/null && command -v parec >/dev/null || missing="$missing pulseaudio pulseaudio-utils"',
     'command -v ffmpeg >/dev/null || missing="$missing ffmpeg"',
     'if [ -n "$missing" ]; then',
     "  sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends $missing >/dev/null",
     "fi",
-    "if ! pactl info >/dev/null 2>&1; then",
-    "  command -v pulseaudio >/dev/null || sudo apt-get install -y -qq --no-install-recommends pulseaudio >/dev/null",
-    `  mkdir -p ~/.config/pulse ${PULSE_RUNTIME_DIR}`,
-    `  chmod 700 ${PULSE_RUNTIME_DIR}`,
-    `  printf 'default-server = unix:${PULSE_SOCKET_PATH}\\nautospawn = no\\n' > ~/.config/pulse/client.conf`,
-    `  XDG_RUNTIME_DIR=${PULSE_RUNTIME_DIR} pulseaudio --daemonize=yes --exit-idle-time=-1 --disallow-exit=yes \\`,
-    `    --load="module-native-protocol-unix socket=${PULSE_SOCKET_PATH}" \\`,
-    `    --load="module-null-sink sink_name=${SINK_NAME} rate=${VM_AUDIO_RATE} channels=${VM_AUDIO_CHANNELS} sink_properties=device.description=HinaCode" \\`,
-    `    --load="module-always-sink" -n`,
-    "  for _ in $(seq 20); do pactl info >/dev/null 2>&1 && break; sleep 0.1; done",
-    `  pactl set-default-sink ${SINK_NAME} >/dev/null 2>&1 || true`,
-    "else",
+    "HINACODE_PULSE_SERVER=''",
+    "HINACODE_PULSE_CLIENTCONFIG=''",
+    "if pactl info >/dev/null 2>&1; then",
     `  default_sink=$(pactl get-default-sink 2>/dev/null || pactl info | awk -F': ' '/^Default Sink:/{print $2}')`,
     '  if [ -z "$default_sink" ] || [ "$default_sink" = "n/a" ]; then',
     `    pactl load-module module-null-sink sink_name=${SINK_NAME} rate=${VM_AUDIO_RATE} channels=${VM_AUDIO_CHANNELS} sink_properties=device.description=HinaCode >/dev/null 2>&1 || true`,
     `    pactl set-default-sink ${SINK_NAME} >/dev/null 2>&1 || true`,
     "  fi",
-    "fi",
-    "pactl info >/dev/null",
-    "umask 077",
-    `tmp_srv=$(mktemp /tmp/.hinacode-audio-server.XXXXXX)`,
-    `printf '%s' '${serverScriptBase64}' | base64 -d > "$tmp_srv" && mv "$tmp_srv" ${SERVER_PATH}`,
-    `if [ -f ${PID_PATH} ]; then`,
-    `  old=$(cat ${PID_PATH} 2>/dev/null || true)`,
-    '  if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then',
-    '    kill "$old" 2>/dev/null || true',
-    '    for _ in $(seq 20); do kill -0 "$old" 2>/dev/null || break; sleep 0.1; done',
-    '    kill -9 "$old" 2>/dev/null || true',
+    `elif [ -S ${shellQuote(pulseSocketPath)} ] && PULSE_SERVER=${shellQuote(`unix:${pulseSocketPath}`)} pactl info >/dev/null 2>&1; then`,
+    `  HINACODE_PULSE_SERVER=${shellQuote(`unix:${pulseSocketPath}`)}`,
+    `  default_sink=$(PULSE_SERVER="$HINACODE_PULSE_SERVER" pactl get-default-sink 2>/dev/null || PULSE_SERVER="$HINACODE_PULSE_SERVER" pactl info | awk -F': ' '/^Default Sink:/{print $2}')`,
+    '  if [ -z "$default_sink" ] || [ "$default_sink" = "n/a" ]; then',
+    `    PULSE_SERVER="$HINACODE_PULSE_SERVER" pactl load-module module-null-sink sink_name=${SINK_NAME} rate=${VM_AUDIO_RATE} channels=${VM_AUDIO_CHANNELS} sink_properties=device.description=HinaCode >/dev/null 2>&1 || true`,
+    `    PULSE_SERVER="$HINACODE_PULSE_SERVER" pactl set-default-sink ${SINK_NAME} >/dev/null 2>&1 || true`,
     "  fi",
+    "else",
+    "  command -v pulseaudio >/dev/null || sudo apt-get install -y -qq --no-install-recommends pulseaudio >/dev/null",
+    `  mkdir -p ${shellQuote(pulseRuntimeDir)}`,
+    `  chmod 700 ${shellQuote(pulseRuntimeDir)}`,
+    `  XDG_RUNTIME_DIR=${shellQuote(pulseRuntimeDir)} pulseaudio --daemonize=yes --exit-idle-time=-1 --disallow-exit=yes \\`,
+    `    --load=${shellQuote(`module-native-protocol-unix socket=${pulseSocketPath}`)} \\`,
+    `    --load="module-null-sink sink_name=${SINK_NAME} rate=${VM_AUDIO_RATE} channels=${VM_AUDIO_CHANNELS} sink_properties=device.description=HinaCode" \\`,
+    `    --load="module-always-sink" -n`,
+    `  HINACODE_PULSE_SERVER=${shellQuote(`unix:${pulseSocketPath}`)}`,
+    `  for _ in $(seq 20); do PULSE_SERVER="$HINACODE_PULSE_SERVER" pactl info >/dev/null 2>&1 && break; sleep 0.1; done`,
+    `  PULSE_SERVER="$HINACODE_PULSE_SERVER" pactl info >/dev/null`,
+    `  PULSE_SERVER="$HINACODE_PULSE_SERVER" pactl set-default-sink ${SINK_NAME} >/dev/null 2>&1 || true`,
     "fi",
-    `nohup python3 ${SERVER_PATH} >${LOG_PATH} 2>&1 </dev/null &`,
-    "new_pid=$!",
-    `echo "$new_pid" > ${PID_PATH}`,
-    `python3 -c 'import os, socket, time, sys
-pid = int(sys.argv[1])
-for _ in range(30):
-  try:
-    os.kill(pid, 0)
-  except OSError:
-    sys.exit(1)
-  try:
-    with socket.create_connection(("127.0.0.1", ${VM_AUDIO_PORT}), timeout=0.2):
-      os.kill(pid, 0)
-      sys.exit(0)
-  except OSError:
-    time.sleep(0.1)
-sys.exit(1)
-' "$new_pid" || { tail -n 20 ${LOG_PATH} >&2; exit 1; }`,
+    'if [ -n "$HINACODE_PULSE_SERVER" ]; then',
+    "  umask 077",
+    `  printf 'default-server = %s\\nautospawn = no\\n' "$HINACODE_PULSE_SERVER" > ${shellQuote(pulseConfigPath)}`,
+    `  HINACODE_PULSE_CLIENTCONFIG=${shellQuote(pulseConfigPath)}`,
+    "else",
+    `  rm -f ${shellQuote(pulseConfigPath)}`,
+    "fi",
+    "export HINACODE_PULSE_SERVER HINACODE_PULSE_CLIENTCONFIG",
+    "python3 - <<'HINACODE_AUDIO_SUPERVISOR'",
+    supervisorPy,
+    "HINACODE_AUDIO_SUPERVISOR",
   ].join("\n")
+}
 
 const normalizeRawData = (data: RawData): Buffer => {
   if (Buffer.isBuffer(data)) return data
@@ -778,7 +1099,7 @@ const SBX_AUDIO_UNSUPPORTED = "This VM template does not stream audio. Update th
 
 const mapSbxTunnelAudioError = (error: SbxError | SandboxGoneError) => {
   if (error._tag === "SandboxGoneError") return error
-  if (error.message.startsWith("sbx: ") && /refused|502|bad gateway/i.test(error.message)) {
+  if (error.message.startsWith("sbx: ") && /refused|nothing is listening|502|bad gateway/i.test(error.message)) {
     return { _tag: "VmAudioConnectError" as const, message: SBX_AUDIO_UNSUPPORTED, retryable: false }
   }
   return error
@@ -818,8 +1139,8 @@ export const openBoatAudio = (
   Effect.gen(function* () {
     const wsUrl = audioWsUrl(endpoint.hostUrl, encoding)
     if (wsUrl === undefined) {
-      return yield* Effect.fail({
-        _tag: "VmAudioConnectError" as const,
+      return yield* Effect.fail<ConnectError>({
+        _tag: "VmAudioConnectError",
         message: "boat returned an invalid audio host URL.",
         retryable: false,
       })

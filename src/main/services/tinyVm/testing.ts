@@ -361,7 +361,7 @@ export const startFakeSbx = Effect.acquireRelease(
       if (id === undefined || !sandboxes.has(id)) return refuse("404 Not Found", `sandbox ${id} not found`)
       const port = url.searchParams.get("port")
       if (port === String(VM_AUDIO_PORT)) {
-        if (!audioEnabled) return refuse("502 Bad Gateway", "connection refused")
+        if (!audioEnabled) return refuse("502 Bad Gateway", "nothing is listening on port 5901 inside the sandbox")
         const passive = url.searchParams.get("passive") === "1"
         socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
         let sender: ((payload: Uint8Array) => void) | undefined
