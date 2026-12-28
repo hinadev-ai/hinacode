@@ -164,6 +164,17 @@ export const SessionScope = Schema.Struct({
 })
 export type SessionScope = typeof SessionScope.Type
 
+export const ServiceToolCall = Schema.Struct({
+  service: Schema.String,
+  host: Schema.String,
+  tool: Schema.String,
+  readOnly: Schema.Boolean,
+  nowReadOnly: Schema.Boolean,
+})
+export type ServiceToolCall = typeof ServiceToolCall.Type
+
+export const APPROVAL_SHOWN_CHARS = 20_000
+
 export const ApprovalRequest = Schema.Struct({
   id: Schema.String,
   threadId: Schema.String,
@@ -176,11 +187,15 @@ export const ApprovalRequest = Schema.Struct({
   sessionScope: Schema.optional(SessionScope),
   allowForSession: Schema.optional(Schema.Boolean),
   userOnly: Schema.optional(Schema.Boolean),
+  serviceTool: Schema.optional(ServiceToolCall),
 })
 export type ApprovalRequest = typeof ApprovalRequest.Type
 
 export const ApprovalDecision = Schema.Literals(["allow", "allow_for_session", "deny"])
 export type ApprovalDecision = typeof ApprovalDecision.Type
+
+export const UserApprovalDecision = Schema.Literals([...ApprovalDecision.literals, "allow_always"])
+export type UserApprovalDecision = typeof UserApprovalDecision.Type
 
 const QuestionOption = Schema.Struct({ label: Schema.String, description: Schema.String })
 type QuestionOption = typeof QuestionOption.Type
@@ -377,6 +392,7 @@ export interface RunTurnInput {
   readonly forkAt: string | null
   readonly home: AccountHome | null
   readonly mcpServer: McpConnection
+  readonly services: ReadonlyArray<ServiceConnection>
   readonly instructions: string
   readonly coordinator?: boolean | undefined
   readonly unreadablePaths: ReadonlyArray<string>
@@ -389,6 +405,12 @@ export interface McpConnection {
   readonly headers: { readonly authorization: string }
 }
 
+export interface ServiceConnection {
+  readonly name: string
+  readonly version: string
+  readonly connection: McpConnection
+}
+
 export const RUN_AGENT_TOOL = "run_agent"
 
 export const WAIT_AGENT_TOOL = "wait_agent"
@@ -397,6 +419,9 @@ export const WAIT_CALL_TOOL = "wait_call"
 
 export const stillRunning = (tool: string, callId: string) =>
   `${tool} is still running. Call ${WAIT_CALL_TOOL} with callId "${callId}" to keep waiting for its result. Do not call ${tool} again, and do not end your turn before it answers, because the call stops when the turn ends.`
+
+export const stillWaiting = (tool: string, callId: string) =>
+  `${tool} is waiting for the user's approval and has not run. Call ${WAIT_CALL_TOOL} with callId "${callId}" to keep waiting for the answer. Do not call ${tool} again, and do not end your turn before it answers, because the question goes away when the turn ends.`
 
 export const isStillRunning = (result: string) => /^\w+ is still running\. Call wait_call with callId "/.test(result)
 

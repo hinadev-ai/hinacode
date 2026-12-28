@@ -45,6 +45,7 @@ import { agentPidsOf } from "./Ports.ts"
 import * as Projects from "./Projects.ts"
 import * as PullRequests from "./PullRequests.ts"
 import { PullRequestWatcher, layer as watcherLayer } from "./PullRequestWatcher.ts"
+import { RemoteServices } from "./remoteServices/RemoteServices.ts"
 import { Secrets, layer as secretsLayer, noKeyring } from "./Secrets.ts"
 import * as ThreadSecrets from "./ThreadSecrets.ts"
 import * as Settings from "./Settings.ts"
@@ -543,6 +544,7 @@ const withPreparingThread = async (
             Layer.succeed(SakanaProvider, provider("sakana")),
             Layer.succeed(GrokProvider, provider("grok")),
             ThreadSecrets.layer.pipe(Layer.provideMerge(Layer.succeed(Secrets, Context.get(context, Secrets)))),
+            Layer.mock(RemoteServices, { forAgents: Effect.succeed([]) }),
             Layer.succeed(McpCredentials, {
               connectionFor: () =>
                 Effect.succeed({ url: "http://127.0.0.1:1", headers: { authorization: "Bearer test" } }),

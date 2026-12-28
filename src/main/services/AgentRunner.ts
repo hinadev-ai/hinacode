@@ -30,7 +30,6 @@ import type {
   AccountLimits,
   AgentCommand,
   AgentEvent,
-  ApprovalDecision,
   ApprovalRequest,
   ModelInfo,
   ProviderId,
@@ -40,7 +39,9 @@ import type {
   BackgroundTask,
   ContextBreakdown,
   SecretRequest,
+  ServiceToolCall,
   ThreadUsage,
+  UserApprovalDecision,
 } from "../../shared/agent.ts"
 import { WAIT_AGENT_TOOL } from "../../shared/agent.ts"
 import type {
@@ -90,6 +91,7 @@ import { GrokProvider } from "../agents/grok/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { connectionOf } from "../mcp/callLimit.ts"
 import { McpCredentials } from "../mcp/credentials.ts"
+import { servicePath } from "../mcp/servicePath.ts"
 import {
   AgentError,
   type AgentProvider,
@@ -141,6 +143,7 @@ import { ThreadNaming } from "./ThreadNaming.ts"
 import { asksUserAboutFolders } from "./folderReach.ts"
 import { Projects } from "./Projects.ts"
 import { Threads, type UpdateThread } from "./Threads.ts"
+import { RemoteServices } from "./remoteServices/RemoteServices.ts"
 import { SourceControl } from "./SourceControl.ts"
 import { Worktrees } from "./Worktrees.ts"
 import { AgentAccounts } from "./AgentAccounts.ts"
@@ -251,8 +254,15 @@ interface ScheduleInput {
   readonly messageId?: string | undefined
 }
 
+export interface UserQuestion {
+  readonly title: string
+  readonly detail: string
+  readonly serviceTool?: ServiceToolCall
+}
+
 export interface UserAnswer {
   readonly allowed: boolean
+  readonly always: boolean
   readonly note: string | undefined
 }
 
@@ -348,13 +358,13 @@ export class AgentRunner extends Context.Service<
     readonly setAccessMode: (threadId: string, accessMode: AccessMode) => Effect.Effect<void, AgentError>
     readonly respondApproval: (
       requestId: string,
-      decision: ApprovalDecision,
+      decision: UserApprovalDecision,
       note?: string,
       byUser?: boolean,
     ) => Effect.Effect<void, PersistenceError | NotFoundError | UserOnlyApprovalError>
     readonly askUser: (
       threadId: string,
-      ask: { readonly title: string; readonly detail: string },
+      ask: UserQuestion,
     ) => Effect.Effect<UserAnswer, AgentError | PersistenceError | NotFoundError>
     readonly askedIn: (requestId: string) => Effect.Effect<string | null>
     readonly respondQuestion: (requestId: string, answers: QuestionAnswers) => Effect.Effect<boolean>
@@ -510,6 +520,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const push = yield* Events
   const mcp = yield* McpCredentials
+  const remoteServices = yield* RemoteServices
   const settings = yield* Settings
   const environments = yield* Effect.serviceOption(Environments)
   const naming = yield* ThreadNaming
@@ -774,7 +785,7 @@ const make = Effect.gen(function* () {
       return Semaphore.withPermit(lock, effect)
     }
 
-  const respondApproval = (requestId: string, decision: ApprovalDecision, note?: string, byUser = false) =>
+  const respondApproval = (requestId: string, decision: UserApprovalDecision, note?: string, byUser = false) =>
     Effect.suspend((): Effect.Effect<void, PersistenceError | NotFoundError | UserOnlyApprovalError> => {
       const request = approvals.get(requestId)
       if (request === undefined) return Effect.void
@@ -782,11 +793,13 @@ const make = Effect.gen(function* () {
       const asked = userApprovals.get(requestId)
       if (asked !== undefined) {
         if (decision !== "deny" && !byUser) return Effect.fail(new UserOnlyApprovalError({ requestId }))
-        return Effect.asVoid(Deferred.succeed(asked.answer, { allowed: decision !== "deny", note: text }))
+        const always = decision === "allow_always" && request.serviceTool !== undefined
+        return Effect.asVoid(Deferred.succeed(asked.answer, { allowed: decision !== "deny", always, note: text }))
       }
       return Effect.gen(function* () {
         if (decision === "deny" && request.callId !== undefined) deniedCalls.add(request.callId)
-        const delivered = yield* providers[request.provider].respondApproval(requestId, decision, text)
+        const providerDecision = decision === "allow_always" ? "allow" : decision
+        const delivered = yield* providers[request.provider].respondApproval(requestId, providerDecision, text)
         if (text === undefined || delivered) return
         const steers = activeTurns.get(request.threadId)?.provider.steer !== undefined
         const { queue } = yield* threads.get(request.threadId)
@@ -903,6 +916,22 @@ const make = Effect.gen(function* () {
       })),
     )
 
+  const serviceConnections = (threadId: string, provider: ProviderId) =>
+    Effect.gen(function* () {
+      const services = yield* remoteServices.forAgents.pipe(
+        Effect.catch((error) => Effect.as(Effect.logWarning("could not read the remote services", error), [])),
+      )
+      const connection = yield* mcp.connectionFor(threadId)
+      return services.map(({ name, version }) => ({
+        name,
+        version,
+        connection: connectionOf(provider, {
+          ...connection,
+          url: new URL(servicePath(name), connection.url).href,
+        }),
+      }))
+    })
+
   const sessionInput = (
     thread: Thread,
     provider: AgentProvider,
@@ -916,6 +945,7 @@ const make = Effect.gen(function* () {
         settings.get,
       ])
       const project = yield* projectRole(thread)
+      const services = yield* serviceConnections(thread.id, provider.id)
       const input: SessionInput = {
         threadId: thread.id,
         cwd,
@@ -929,6 +959,7 @@ const make = Effect.gen(function* () {
         forkAt: thread.providerSessionId === null ? (thread.forkedFrom?.checkpoint ?? null) : null,
         home,
         mcpServer,
+        services,
         coordinator: project?.role === "coordinator",
         instructions: yield* subagentInstructions(experimental, environment, project),
         unreadablePaths: environment.unreadablePaths,
@@ -1391,13 +1422,15 @@ const make = Effect.gen(function* () {
         (yield* provider.listModels.pipe(Effect.orElseSucceed(() => []))).find((listed) => listed.id === model)
           ?.defaultEffort
       const workspace = yield* activeWorkspace(threadId)
-      const [home, environment, mcpServer, { experimental, autoCompactTokens }, startedAt] = yield* Effect.all([
-        accounts.home(sameProvider ? thread.accountId : null),
-        readEnvironment(thread, workspace),
-        Effect.map(mcp.connectionFor(threadId), (connection) => connectionOf(request.provider, connection)),
-        settings.get,
-        nowIso,
-      ])
+      const [home, environment, mcpServer, services, { experimental, autoCompactTokens }, startedAt] =
+        yield* Effect.all([
+          accounts.home(sameProvider ? thread.accountId : null),
+          readEnvironment(thread, workspace),
+          Effect.map(mcp.connectionFor(threadId), (connection) => connectionOf(request.provider, connection)),
+          serviceConnections(threadId, request.provider),
+          settings.get,
+          nowIso,
+        ])
       const instructions = yield* subagentInstructions(experimental, environment)
 
       const id = randomUUID()
@@ -1491,6 +1524,7 @@ const make = Effect.gen(function* () {
           forkAt: null,
           home,
           mcpServer,
+          services,
           instructions,
           unreadablePaths: environment.unreadablePaths,
         })
@@ -2635,7 +2669,7 @@ const make = Effect.gen(function* () {
       yield* release(threadId, Effect.void)
     })
 
-  const askUser = (threadId: string, ask: { readonly title: string; readonly detail: string }) =>
+  const askUser = (threadId: string, ask: UserQuestion) =>
     Effect.gen(function* () {
       const turn = activeTurns.get(threadId)
       const { provider } = yield* threads.get(threadId)

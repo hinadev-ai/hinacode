@@ -1,10 +1,11 @@
-import type {
-  ApprovalDecision,
-  ApprovalRequest,
-  Question,
-  QuestionAnswers,
-  QuestionRequest,
-  SecretRequest,
+import {
+  APPROVAL_SHOWN_CHARS,
+  type ApprovalDecision,
+  type ApprovalRequest,
+  type Question,
+  type QuestionAnswers,
+  type QuestionRequest,
+  type SecretRequest,
 } from "@shared/agent.ts"
 import type { Thread, Worktree } from "@shared/domain.ts"
 import { resetHasPassed, type UsageLimit } from "@shared/limits.ts"
@@ -160,6 +161,8 @@ export function ApprovalCard({
   const command = request.kind === "command"
   const shown = command ? approvalCommand(request) : { command: request.detail, note: "" }
   const block = shown.command
+  const [wholeShown, setWholeShown] = useState(false)
+  const isCut = !wholeShown && block.length > APPROVAL_SHOWN_CHARS
   return (
     <Ticket
       testID="approval-card"
@@ -176,7 +179,7 @@ export function ApprovalCard({
         <View style={[styles.command, { backgroundColor: theme.surface }]}>
           {command && <Text style={[styles.commandText, { color: theme.textMuted }]}>$</Text>}
           <Text selectable style={[styles.commandText, styles.commandBody, { color: theme.text }]}>
-            {block}
+            {isCut ? block.slice(0, APPROVAL_SHOWN_CHARS) : block}
           </Text>
           <CopyButton
             compact
@@ -186,6 +189,19 @@ export function ApprovalCard({
             testID="approval-copy-command"
           />
         </View>
+      )}
+      {isCut && (
+        <Pressable
+          testID="approval-show-all"
+          accessibilityRole="button"
+          onPress={() => setWholeShown(true)}
+          hitSlop={8}
+          style={dimOnPress(styles.more)}
+        >
+          <Text style={[styles.moreLabel, { color: theme.textMuted }]}>
+            {copy("mobile_chat_approval_show_all", { total: block.length.toLocaleString(locale) })}
+          </Text>
+        </Pressable>
       )}
       <View style={styles.decision}>
         <PressableScale
@@ -209,43 +225,47 @@ export function ApprovalCard({
           style={styles.approve}
         />
       </View>
-      <Pressable
-        testID="approval-more"
-        accessibilityRole="button"
-        aria-expanded={moreShown}
-        onPress={() => setMoreShown(!moreShown)}
-        hitSlop={8}
-        style={dimOnPress(styles.more)}
-      >
-        <Text style={[styles.moreLabel, { color: theme.textMuted }]}>
-          {copy(moreShown ? "mobile_chat_fewer_options" : "mobile_chat_more_options")}
-        </Text>
-        <Rotate turned={moreShown}>
-          <Icon name="ChevronRight" size={14} color={theme.textMuted} />
-        </Rotate>
-      </Pressable>
-      {(moreShown || note.trim() !== "") && (
-        <Disclosure style={styles.moreOptions}>
-          <TextInput
-            accessibilityLabel={copy("mobile_chat_approval_note_label")}
-            value={note}
-            onChangeText={setNote}
-            onFocus={() => setMoreShown(true)}
-            editable={!busy}
-            placeholder={copy("mobile_chat_approval_note_placeholder")}
-            placeholderTextColor={theme.textMuted}
-            style={[styles.answer, { color: theme.text, backgroundColor: theme.surface, borderColor: theme.border }]}
-          />
-          {moreShown && request.allowForSession !== false && (
-            <Button
-              testID="approval-allow-session"
-              label={copy("mobile_chat_allow_session")}
-              disabled={busy}
-              {...answerPress(respond("allow_for_session"))}
-              style={styles.pillButton}
-            />
+      {request.serviceTool === undefined && (
+        <>
+          <Pressable
+            testID="approval-more"
+            accessibilityRole="button"
+            aria-expanded={moreShown}
+            onPress={() => setMoreShown(!moreShown)}
+            hitSlop={8}
+            style={dimOnPress(styles.more)}
+          >
+            <Text style={[styles.moreLabel, { color: theme.textMuted }]}>
+              {copy(moreShown ? "mobile_chat_fewer_options" : "mobile_chat_more_options")}
+            </Text>
+            <Rotate turned={moreShown}>
+              <Icon name="ChevronRight" size={14} color={theme.textMuted} />
+            </Rotate>
+          </Pressable>
+          {(moreShown || note.trim() !== "") && (
+            <Disclosure style={styles.moreOptions}>
+              <TextInput
+                accessibilityLabel={copy("mobile_chat_approval_note_label")}
+                value={note}
+                onChangeText={setNote}
+                onFocus={() => setMoreShown(true)}
+                editable={!busy}
+                placeholder={copy("mobile_chat_approval_note_placeholder")}
+                placeholderTextColor={theme.textMuted}
+                style={[styles.answer, { color: theme.text, backgroundColor: theme.surface, borderColor: theme.border }]}
+              />
+              {moreShown && request.allowForSession !== false && (
+                <Button
+                  testID="approval-allow-session"
+                  label={copy("mobile_chat_allow_session")}
+                  disabled={busy}
+                  {...answerPress(respond("allow_for_session"))}
+                  style={styles.pillButton}
+                />
+              )}
+            </Disclosure>
           )}
-        </Disclosure>
+        </>
       )}
       {error !== null && (
         <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: theme.danger }}>

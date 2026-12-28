@@ -36,6 +36,7 @@ import * as PullRequests from "../PullRequests.ts"
 import { type Job, Scheduler } from "../Scheduler.ts"
 import * as SourceControl from "../SourceControl.ts"
 import * as Scratch from "../Scratch.ts"
+import * as RemoteServices from "../remoteServices/RemoteServices.ts"
 import * as Secrets from "../Secrets.ts"
 import * as ThreadSecrets from "../ThreadSecrets.ts"
 import * as Settings from "../Settings.ts"
@@ -118,6 +119,7 @@ const makeLayer = ({ pushes, jobs }: Harness, port: number) => {
     Attachments.layer(join(dataDir, "attachments")),
     Linear.layer.pipe(Layer.provide(secrets)),
     credentialsLayer,
+    RemoteServices.layer.pipe(Layer.provide(secrets)),
   )
   const agents = AgentRunner.layer.pipe(
     Layer.provideMerge(ThreadNaming.layer.pipe(Layer.provide(domain))),

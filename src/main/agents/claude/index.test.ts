@@ -60,13 +60,18 @@ const sdk = vi.hoisted(() => {
       }
     }
 
-    askTool(toolName: string, input: Record<string, unknown>): Promise<PermissionResult | null> {
+    askTool(
+      toolName: string,
+      input: Record<string, unknown>,
+      mcpServer?: { readonly name: string; readonly source: string },
+    ): Promise<PermissionResult | null> {
       const canUseTool = this.options.canUseTool
       if (canUseTool === undefined) throw new Error("canUseTool is not set")
       return canUseTool(toolName, input, {
         signal: new AbortController().signal,
         toolUseID: `tool-${this.prompts.length}`,
         requestId: `request-${this.prompts.length}`,
+        ...(mcpServer && { mcpServer }),
       })
     }
 
@@ -211,6 +216,7 @@ const turnInput = (overrides: Partial<RunTurnInput> = {}): RunTurnInput => ({
   forkAt: null,
   home: null,
   mcpServer: { url: "http://127.0.0.1:1/mcp", headers: { authorization: "Bearer test" } },
+  services: [],
   instructions: "Work in hinacode",
   unreadablePaths: [],
   ...overrides,
@@ -319,6 +325,73 @@ describe("Claude idle sessions", () => {
         yield* runTurn(turnInput({ autoCompactTokens: 300_000 }))
         expect(first.close).toHaveBeenCalled()
         expect(existsSync(file)).toBe(false)
+      }),
+    ),
+  )
+
+  const serviceNamed = (name: string, version = "1") => ({
+    name,
+    version,
+    connection: { url: `http://127.0.0.1:1/services/${name}/mcp`, headers: { authorization: "Bearer test" } },
+  })
+
+  it.effect("leaves approving a service's tools to the gateway, and asks about every other tool", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        sdk.respond = () => undefined
+        const { events, fiber } = yield* startTurn(turnInput({ services: [serviceNamed("studio")] }))
+        yield* until(() => sdk.clis.length > 0 && latestCli().prompts.length > 0)
+        const cli = latestCli()
+        expect(Object.keys(cli.options.mcpServers ?? {}).toSorted()).toEqual(["hinacode", "studio"])
+        const own = { name: "studio", source: "sdk" }
+        for (const tool of ["mcp__studio__generate_video", "mcp__studio__video__create"]) {
+          expect(yield* Effect.promise(() => cli.askTool(tool, { prompt: "a" }, own))).toEqual({
+            behavior: "allow",
+            updatedInput: { prompt: "a" },
+          })
+        }
+        const asked = () => events.filter(({ type }) => type === "approval_requested").length
+        expect(asked()).toBe(0)
+        const foreign = [
+          ["mcp__studio___write", { name: "studio.", source: "project" }],
+          ["mcp__studio__write", { name: "studio", source: "project" }],
+          ["mcp__studio__write", { name: "other", source: "sdk" }],
+          ["mcp__studio__write", undefined],
+        ] as const
+        for (const [index, [tool, server]] of foreign.entries()) {
+          void cli.askTool(tool, {}, server)
+          yield* until(() => asked() === index + 1)
+        }
+        yield* Fiber.interrupt(fiber)
+      }),
+    ),
+  )
+
+  it.effect("resumes in a new CLI when the services change", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        yield* runTurn()
+        const first = latestCli()
+        yield* runTurn(turnInput({ services: [serviceNamed("studio")] }))
+        expect(first.close).toHaveBeenCalled()
+        expect(sdk.clis).toHaveLength(2)
+        expect(latestCli().options.resume).toBe("session-1")
+        yield* runTurn(turnInput({ services: [serviceNamed("studio")] }))
+        expect(sdk.clis).toHaveLength(2)
+        yield* runTurn(turnInput({ services: [serviceNamed("studio", "2")] }))
+        expect(sdk.clis).toHaveLength(3)
+      }),
+    ),
+  )
+
+  it.effect("keeps the CLI and its background shell when the services change", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        sdk.respond = (cli) => cli.push(init("session-1"), backgroundTasks({ task_id: "shell-1" }), succeeded)
+        yield* runTurn()
+        yield* runTurn(turnInput({ services: [serviceNamed("studio")] }))
+        expect(sdk.clis).toHaveLength(1)
+        expect(latestCli().close).not.toHaveBeenCalled()
       }),
     ),
   )

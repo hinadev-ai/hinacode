@@ -63,6 +63,7 @@ const input = (fields: Partial<RunTurnInput> = {}): RunTurnInput => ({
   forkAt: null,
   home: null,
   mcpServer: { url: "http://127.0.0.1:9/mcp", headers: { authorization: "Bearer test" } },
+  services: [],
   instructions: "You run inside HinaCode.",
   unreadablePaths: [],
   ...fields,

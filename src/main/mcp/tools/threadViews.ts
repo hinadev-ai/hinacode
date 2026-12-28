@@ -1,5 +1,10 @@
 import { Duration, Effect, Option, Schema } from "effect"
-import type { ApprovalRequest, QuestionRequest, SecretRequest } from "../../../shared/agent.ts"
+import {
+  APPROVAL_SHOWN_CHARS,
+  type ApprovalRequest,
+  type QuestionRequest,
+  type SecretRequest,
+} from "../../../shared/agent.ts"
 import type { RpcResponse } from "../../../shared/contract.ts"
 import {
   type Machine,
@@ -225,9 +230,14 @@ export const listedThread = (thread: Thread, branch: string | null | undefined, 
   ...(thread.scheduled.length > 0 ? { scheduled: thread.scheduled.length } : {}),
 })
 
+const cutDetail = (detail: string) =>
+  detail.length > APPROVAL_SHOWN_CHARS
+    ? `${detail.slice(0, APPROVAL_SHOWN_CHARS)} [${detail.length - APPROVAL_SHOWN_CHARS} more characters]`
+    : detail
+
 const renderApproval = (request: ApprovalRequest): ReadonlyArray<string> => [
   `- approval: ${request.title} (request_id: ${request.id})`,
-  ...(request.detail.trim() === "" ? [] : [`  detail: ${request.detail}`]),
+  ...(request.detail.trim() === "" ? [] : [`  detail: ${cutDetail(request.detail)}`]),
   ...(request.userOnly ? ["  user_only: true (only the user can answer this, in the thread)"] : []),
   ...(request.sessionScope === undefined
     ? []
