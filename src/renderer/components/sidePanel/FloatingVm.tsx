@@ -59,7 +59,7 @@ function FloatingScreen({ threadId, vm }: { threadId: string; vm: RunningVm }) {
           waiting && "border-attention",
         )}
       >
-        <div className="flex h-8 shrink-0 items-center gap-1 border-b border-border pr-1 pl-2.5">
+        <div className="@container/vm-controls flex h-8 shrink-0 items-center gap-1 border-b border-border pr-1 pl-2.5">
           <ControlStatus vm={vm} />
           {control}
           <SoundButton threadId={threadId} sandboxId={vm.sandboxId} />
