@@ -690,6 +690,90 @@ describe("ProjectWorkers across restarts", () => {
     await app(quiet)
   })
 
+  const pausedBefore = (put: (conversation: string) => Effect.Effect<unknown, unknown, App>) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const seeded = yield* setUp(1)
+      const { projectId, threadId } = seeded.owner
+      yield* Projects.use((projects) => projects.update({ id: projectId, archived: true }))
+      yield* runWorker(seeded.workers[0]!)
+      yield* put(threadId)
+      yield* sql`UPDATE project SET archived_at = NULL, paused = 1 WHERE id = ${projectId}`
+      yield* sql`DELETE FROM effect_sql_migrations WHERE name = 'project_unpause'`
+      return { projectId, conversation: threadId, worker: seeded.workers[0]! }
+    })
+  const writesThenHears = (conversation: string, worker: string) =>
+    Effect.gen(function* () {
+      yield* AgentRunner.use((runner) => runner.send(conversation, "Go on", []))
+      expect(yield* Queue.take(delivered)).toEqual({ threadId: conversation, text: "Go on" })
+      const report = yield* Queue.take(delivered)
+      expect(report).toEqual({ threadId: conversation, text: expect.stringContaining(`@thread:${worker}`) })
+      yield* quiet
+    })
+  const conversationsOf = (projectId: string) =>
+    Effect.map(
+      Threads.use((threads) => threads.list),
+      (all) => all.filter((thread) => thread.projectId === projectId),
+    )
+
+  test("a paused project with only archived conversations reopens the newest one and waits there", async () => {
+    const app = starts()
+    const { projectId, conversation, worker } = await app(
+      pausedBefore((id) =>
+        Effect.gen(function* () {
+          const threads = yield* Threads
+          const older = yield* threads.create({
+            projectId: (yield* threads.get(id)).projectId,
+            title: "Earlier",
+            provider: "claude",
+            model: "claude-model",
+          })
+          yield* (yield* SqlClient.SqlClient)`
+            UPDATE thread SET status = 'archived', created_at = '2026-01-01T00:00:00.000Z' WHERE id = ${older.id}
+          `
+          yield* threads.archive(id)
+        }),
+      ),
+    )
+    await app(
+      Effect.gen(function* () {
+        yield* quiet
+        const conversations = yield* conversationsOf(projectId)
+        expect(conversations.map(({ id, status }) => [id === conversation, status]).toSorted()).toEqual([
+          [false, "archived"],
+          [true, "idle"],
+        ])
+        yield* writesThenHears(conversation, worker)
+      }),
+    )
+    await app(quiet)
+  })
+
+  test("a paused project whose current conversation is an unused draft waits in that draft", async () => {
+    const app = starts()
+    const { projectId, conversation, worker } = await app(
+      pausedBefore((id) =>
+        Effect.gen(function* () {
+          const threads = yield* Threads
+          const { projectId: owner } = yield* threads.get(id)
+          yield* threads.archive(id)
+          yield* threads.draft({ projectId: owner, title: "Billing", provider: "claude", model: "claude-model" })
+        }),
+      ),
+    )
+    await app(
+      Effect.gen(function* () {
+        yield* quiet
+        const conversations = yield* conversationsOf(projectId)
+        expect(conversations.find(({ id }) => id === conversation)?.status).toBe("archived")
+        const current = conversations.find(({ id }) => id !== conversation)!
+        expect(current.status).toBe("idle")
+        yield* writesThenHears(current.id, worker)
+      }),
+    )
+    await app(quiet)
+  })
+
   test("a crash after the claim sends it, and one after the message does not repeat it", async () => {
     const app = starts()
     const forgetSent = Effect.gen(function* () {
