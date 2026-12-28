@@ -29,7 +29,7 @@ import {
   Text,
   View,
 } from "react-native"
-import Animated, { useReducedMotion } from "react-native-reanimated"
+import Animated, { type SharedValue, useAnimatedStyle, useReducedMotion, useSharedValue } from "react-native-reanimated"
 import { ArtifactCard } from "@/components/artifact-card"
 import { AttachmentView, formatBytes } from "@/components/attachment-view"
 import { Flash } from "@/components/flash"
@@ -171,7 +171,7 @@ export function Chat({
     }, duration.base + 50)
     return () => clearTimeout(timer)
   }, [fresh])
-  const [dockHeight, setDockHeight] = useState(0)
+  const dockHeight = useSharedValue(0)
   const [chatHeight, setChatHeight] = useState(0)
   const [handledFocus, setHandledFocus] = useState<string>()
   const [flashingId, setFlashingId] = useState<string>()
@@ -392,12 +392,7 @@ export function Chat({
           // FIXME: The list adds 1 for its header, and only an anchor on the header keeps a list at the latest message there when a message arrives or the dock grows.
           maintainVisibleContentPosition={{ minIndexForVisible: -1 }}
           ListHeaderComponent={
-            <View
-              style={[
-                styles.latestAnchor,
-                liquidGlass && { marginBottom: dockHeight + styles.latestAnchor.marginBottom },
-              ]}
-            />
+            <LatestAnchor dockHeight={dockHeight} />
           }
           data={cellIds}
           keyExtractor={idKey}
@@ -449,16 +444,13 @@ export function Chat({
       {scrolledUp && status === "ready" && (
         <ScrollToLatestPill
           streaming={busy && !awaitingInput}
-          bottom={dockHeight + 12}
+          dockHeight={dockHeight}
           onPress={jumpToLatest}
         />
       )}
       <View
         style={liquidGlass ? styles.dockStack : styles.dock}
-        onLayout={(event) => {
-          const measured = Math.round(event.nativeEvent.layout.height)
-          if (measured !== dockHeight) setDockHeight(measured)
-        }}
+        onLayout={(event) => dockHeight.set(Math.round(event.nativeEvent.layout.height))}
       >
         {hasRequests && (
           <ScrollView
@@ -598,16 +590,24 @@ function TranscriptCell({
   )
 }
 
+function LatestAnchor({ dockHeight }: { dockHeight: SharedValue<number> }) {
+  const underDock = useAnimatedStyle(() => ({
+    marginBottom: styles.latestAnchor.marginBottom + (liquidGlass ? dockHeight.get() : 0),
+  }))
+  return <Animated.View style={[styles.latestAnchor, underDock]} />
+}
+
 function ScrollToLatestPill({
   streaming,
-  bottom,
+  dockHeight,
   onPress,
 }: {
   streaming: boolean
-  bottom: number
+  dockHeight: SharedValue<number>
   onPress: () => void
 }) {
   const theme = useTheme()
+  const aboveDock = useAnimatedStyle(() => ({ bottom: dockHeight.get() + 12 }))
   return (
     <motion.View
       pointerEvents="box-none"
@@ -615,7 +615,7 @@ function ScrollToLatestPill({
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: 6, transition: { duration: duration.fast } }}
       transition={{ duration: duration.fast, ease: ease.out }}
-      style={[styles.jumpWrap, { bottom }]}
+      style={[styles.jumpWrap, aboveDock]}
     >
       <PressableScale
         testID="scroll-to-latest"
