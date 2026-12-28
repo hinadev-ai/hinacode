@@ -643,6 +643,12 @@ describe("ProjectWorkers across restarts", () => {
     )
   })
 
+  const beforeProjectUnpause = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`DROP TABLE remote_service`
+    yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 81`
+  })
+
   test("a project paused before the update stays quiet until the user writes, then hears once", async () => {
     const app = starts()
     const { owner, workers } = await app(
@@ -669,7 +675,7 @@ describe("ProjectWorkers across restarts", () => {
           updatedAt: at,
         })}`
         yield* sql`UPDATE project SET archived_at = NULL, paused = 1 WHERE id = ${id}`
-        yield* sql`DELETE FROM effect_sql_migrations WHERE name = 'project_unpause'`
+        yield* beforeProjectUnpause
         return seeded
       }),
     )
@@ -699,7 +705,7 @@ describe("ProjectWorkers across restarts", () => {
       yield* runWorker(seeded.workers[0]!)
       yield* put(threadId)
       yield* sql`UPDATE project SET archived_at = NULL, paused = 1 WHERE id = ${projectId}`
-      yield* sql`DELETE FROM effect_sql_migrations WHERE name = 'project_unpause'`
+      yield* beforeProjectUnpause
       return { projectId, conversation: threadId, worker: seeded.workers[0]! }
     })
   const writesThenHears = (conversation: string, worker: string) =>

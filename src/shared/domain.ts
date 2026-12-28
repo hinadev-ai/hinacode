@@ -1798,6 +1798,45 @@ export type RemoteDevices = typeof RemoteDevices.Type
 export const RemoteDevicesChange = Schema.Literals(["enrolled", "approved", "waiting", "removed", "reset"])
 export type RemoteDevicesChange = typeof RemoteDevicesChange.Type
 
+export const RemoteServiceProblem = Schema.Literals([
+  "invalidUrl",
+  "insecureUrl",
+  "blockedAddress",
+  "notMcp",
+  "unreachable",
+  "needsSignIn",
+  "rejected",
+  "denied",
+  "timedOut",
+  "untrusted",
+  "unsupported",
+  "signInFailed",
+  "tooLarge",
+  "secretInUrl",
+])
+export type RemoteServiceProblem = typeof RemoteServiceProblem.Type
+
+export const RemoteServiceTool = Schema.Struct({
+  name: Schema.String,
+  description: Schema.String,
+  digest: Schema.String,
+  readOnly: Schema.Boolean,
+  nowReadOnly: Schema.Boolean,
+  alwaysAllowed: Schema.Boolean,
+})
+export type RemoteServiceTool = typeof RemoteServiceTool.Type
+
+export const RemoteService = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  url: Schema.String,
+  auth: Schema.Literals(["oauth", "none"]),
+  status: Schema.Literals(["signedOut", "signingIn", "ready", "expired"]),
+  problem: Schema.NullOr(RemoteServiceProblem),
+  tools: Schema.Array(RemoteServiceTool),
+})
+export type RemoteService = typeof RemoteService.Type
+
 export const AppConnection = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
