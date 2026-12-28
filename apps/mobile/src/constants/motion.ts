@@ -1,3 +1,4 @@
+import { Platform } from "react-native"
 import { cubicBezier, Easing, FadeIn, LinearTransition, SlideInDown } from "react-native-reanimated"
 
 export const ease = {
@@ -21,6 +22,7 @@ export const duration = {
   base: 200,
   sheet: 300,
   revealDelay: 150,
+  keyboard: Platform.OS === "ios" ? 420 : 220,
 } as const
 
 export const PRESSED_SCALE = 0.97
