@@ -8,9 +8,9 @@ import {
   type BotConnectRequest,
   BotPendingRequest,
   BotSender,
+  isProjectArchived,
   type Message,
   Timestamp,
-  projectOnHold,
 } from "../../shared/domain.ts"
 import { fenceFor } from "../../shared/fence.ts"
 import { AgentRunner, type SendError } from "./AgentRunner.ts"
@@ -385,7 +385,7 @@ const make = (options: BotConnectorsOptions) =>
         )
         if (outcome === undefined) return
         const bot = yield* projects.get(outcome.row.projectId)
-        if (projectOnHold(bot) !== null) return
+        if (isProjectArchived(bot)) return
         if (outcome.allowed) {
           yield* deliver(outcome.row, transport, inbound).pipe(
             Effect.catch((error) =>

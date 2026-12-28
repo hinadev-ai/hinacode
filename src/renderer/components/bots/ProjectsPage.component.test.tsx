@@ -127,7 +127,7 @@ const rows = () => page.getByRole("list", { name: "Projects", exact: true }).get
 const names = () =>
   rows()
     .elements()
-    .map((row) => row.querySelector("[data-paused]")?.textContent)
+    .map((row) => row.querySelector("[data-slot=project-name]")?.textContent)
 
 const chat = thread("chat", "billing", { updatedAt: "2026-12-02T00:00:00.000Z" })
 

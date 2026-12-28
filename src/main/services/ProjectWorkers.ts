@@ -3,10 +3,10 @@ import { type Cause, Effect, FiberSet, Layer, Option, Schema, Semaphore, Stream 
 import { SqlClient } from "effect/sql"
 import {
   authorThreadIdOf,
+  isProjectArchived,
   isSwitchedOff,
   isThreadBusy,
   type Project,
-  projectOnHold,
   type StopReason,
   Thread,
 } from "../../shared/domain.ts"
@@ -112,7 +112,7 @@ const make = Effect.gen(function* () {
 
   const openProject = (id: string) =>
     Effect.map(orNull(projects.get(id)), (project) =>
-      project !== null && project.kind === "bot" && projectOnHold(project) === null ? project : null,
+      project !== null && project.kind === "bot" && !isProjectArchived(project) ? project : null,
     )
 
   const authorIn = (project: Project, worker: Thread, told: ReadonlyMap<string, number>) =>
