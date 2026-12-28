@@ -11,6 +11,7 @@ import {
 
 const attach = vi.hoisted(() => vi.fn<(method: string, payload: { name: string }) => Promise<void>>())
 vi.mock("@/lib/connection", () => ({ call: attach }))
+vi.mock("@/lib/draft-file-store", () => ({ keepsDraftFiles: true, deleteDraftFiles: () => {} }))
 vi.mock("@/lib/storage", () => ({ documentStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } }))
 
 const openai = `sk-proj-${"a1B2c3D4e5F6g7H8".repeat(3)}`

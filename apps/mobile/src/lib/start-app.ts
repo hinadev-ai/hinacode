@@ -15,7 +15,9 @@ import {
   storedServers,
   useConnection,
 } from "@/lib/connection"
+import { recoverPickedPhotos } from "@/lib/attach-files"
 import { deviceName, provideRandomValues } from "@/lib/device"
+import { keepOnlyDraftFiles } from "@/lib/draft-file-store"
 import { clearFiles } from "@/lib/file-store"
 import {
   clearAnswers,
@@ -31,6 +33,7 @@ import {
   saveServers,
 } from "@/lib/storage"
 import { addPairing, newServerId, type StoredServer } from "@/lib/stored-target"
+import { useDrafts } from "@/stores/drafts"
 import { isTranscriptPush, useMessages } from "@/stores/messages"
 import { startOutbox } from "@/stores/outbox"
 import { usePreferences } from "@/stores/preferences"
@@ -96,6 +99,8 @@ function finishStart(servers: readonly StoredServer[], deviceKey: Awaited<Return
   routePushes()
   followConnection()
   startOutbox()
+  keepOnlyDraftFiles(new Set(Object.values(useDrafts.getState().files).flatMap((files) => files.map(({ id }) => id))))
+  recoverPickedPhotos().catch((cause: unknown) => console.error("Could not recover the picked photos", cause))
   useMessages.subscribe((state, previous) => {
     if (state.watched !== previous.watched) setWatching([...state.watched])
   })

@@ -11,7 +11,7 @@ import { completionAt, type Suggestion, suggestionsFor } from "@shared/composerS
 import { isThreadBusy, type Settings, type Thread, toCheckoutTarget } from "@shared/domain.ts"
 import { accessToSend } from "@shared/accessChanges.ts"
 import { pressedStop } from "@shared/threadLifecycle.ts"
-import { type NewOutboxMessage, OUTBOX_MAX_FILE_BYTES, OutboxFilesTooLargeError, seenOf } from "@shared/outbox.ts"
+import { type NewOutboxMessage, OutboxFilesTooLargeError, seenOf } from "@shared/outbox.ts"
 import { type AccountOption, accountOptions, formatResetIn } from "@shared/planLimits.ts"
 import { providerInfo } from "@shared/providers.ts"
 import { mentionableThreads, threadMention } from "@shared/mentions.ts"
@@ -29,8 +29,10 @@ import {
 } from "react-native"
 import Animated, { useReducedMotion } from "react-native-reanimated"
 import { AccessModeSection, accessModes } from "@/components/access-mode"
+import { AttachSheet, type AttachSource } from "@/components/attach-sheet"
 import { ComposerInput } from "@/components/composer-input"
 import type { ComposerInputHandle } from "@/components/composer-input.types"
+import { DraftFiles } from "@/components/draft-files"
 import { GlassFill, liquidGlass } from "@/components/glass"
 import { LocationChip } from "@/components/draft-location"
 import { Icon, type IconName } from "@/components/icon"
@@ -47,8 +49,8 @@ import { useNow } from "@/hooks/use-now"
 import { serverName, useThreadServer } from "@/hooks/use-server"
 import { useScheme, useTheme } from "@/hooks/use-theme"
 import { call, request, type RpcError } from "@/lib/connection"
+import { attachFiles, messageFiles, pickFiles, pickPhotos } from "@/lib/attach-files"
 import { artifactSkillCommands } from "@/lib/artifact-skills"
-import { dimOnPress } from "@/lib/dim-on-press"
 import { resetThread } from "@/lib/reset-thread"
 import { isResetCommand, resetCommand, withResetCommand } from "@shared/resetCommand.ts"
 import { composerDecorations, draftPreview, editedRange, keepMentionsWhole, keepSkillWhole } from "@/lib/composer-text"
@@ -57,8 +59,8 @@ import { errorText } from "@/lib/error-text"
 import { impactLight } from "@/lib/haptics"
 import { familyOf, beforeFirstHandshake, reportFailure } from "@/lib/remote"
 import { flushDocumentStorage } from "@/lib/storage"
-import { holdImage, pickImages, stageImage } from "@/lib/stage-images"
-import { type DraftImage, useDrafts } from "@/stores/drafts"
+import type { StageableImage } from "@/lib/stage-images"
+import { type DraftFile, useDrafts } from "@/stores/drafts"
 import { useMessages } from "@/stores/messages"
 import { modelsLoadAtom, modelsOn, modelsSheetAtom, useModels } from "@/stores/models"
 import {
@@ -90,7 +92,6 @@ const SEND_SIZE = 40
 const CLOSED_TEXT_SHIFT = CHIP_HEIGHT + CHIP_GAP - INPUT_INSET
 const TARGET = Platform.OS === "android" ? 48 : HIT
 const COMPOSER_RADIUS = 28
-const IMAGE_SIZE = 56
 const SUGGESTION_HEIGHT = 48
 const VISIBLE_SUGGESTIONS = 4.5
 const CHIP_REVEAL_DELAY = 80
@@ -126,7 +127,7 @@ const filesAtom = familyOf((source: FilesSource) =>
 const noFilesAtom: Atom.Atom<AsyncResult.AsyncResult<readonly string[], RpcError>> = Atom.make(AsyncResult.initial())
 const noCommands: readonly AgentCommand[] = []
 const noFiles: readonly string[] = []
-const noImages: readonly DraftImage[] = []
+const noDraftFiles: readonly DraftFile[] = []
 const noThreads = { sameMachine: [] as readonly Thread[], otherMachines: [] as readonly Thread[] }
 const emptySet = new Set<string>()
 const combinedCommandsCache = new WeakMap<readonly AgentCommand[], readonly AgentCommand[]>()
@@ -202,17 +203,18 @@ const DOUBLE_TAP_MS = 500
 export function Composer({ thread }: { thread: Thread }) {
   const theme = useTheme()
   const hasText = useDrafts((state) => (state.byThreadId[thread.id] ?? "").trim() !== "")
-  const images = useDrafts((state) => state.images[thread.id]) ?? noImages
+  const files = useDrafts((state) => state.files[thread.id]) ?? noDraftFiles
   const [staging, setStaging] = useState(false)
   const sentAt = useRef(0)
   const saving = useRef(new Set<string>())
   const [error, setError] = useState<string | null>(null)
+  const [choosing, setChoosing] = useState(false)
   const unstarted = useUnstarted(thread)
   const machine = useThreadServer(thread.id)
   const server = machine?.id
   const busy = isThreadBusy(thread.status)
   const steers = providerInfo[thread.provider].steersRunningTurn
-  const hasDraft = hasText || images.length > 0
+  const hasDraft = (hasText || files.length > 0) && !files.some(({ upload }) => upload === "uploading")
   const inputRef = useRef<ComposerInputHandle>(null)
   const focus = useComposerFocus(inputRef)
 
@@ -244,18 +246,22 @@ export function Composer({ thread }: { thread: Thread }) {
     if (isSavingSecrets(thread.id) || saving.current.has(thread.id)) return
     if (isResetCommand(useDrafts.getState().byThreadId[thread.id] ?? "")) return reset()
     const drafts = useDrafts.getState()
-    const sent = { text: drafts.byThreadId[thread.id] ?? "", images: drafts.images[thread.id] ?? noImages }
+    const sent = { text: drafts.byThreadId[thread.id] ?? "", files: drafts.files[thread.id] ?? noDraftFiles }
     const text = sent.text.trim()
-    if (text === "" && sent.images.length === 0) return
+    if (text === "" && sent.files.length === 0) return
+    if (sent.files.some(({ upload }) => upload === "uploading")) return
+    if (sent.files.some(({ upload }) => upload === "failed")) return setError(copy("mobile_composer_files_not_uploaded"))
     if (machine === undefined) return setError(copy("mobile_connection_no_server"))
     sentAt.current = Date.now()
     const workspace = unstarted ? drafts.workspaces[thread.id] : undefined
+    saving.current.add(thread.id)
+    const content = await messageFiles(sent.files).catch((cause: unknown) => setError(notSavedText(cause)))
+    if (!content) return void saving.current.delete(thread.id)
     const message: NewOutboxMessage = {
       machine: machineOf(machine),
       threadId: thread.id,
       text,
-      attachments: sent.images.flatMap(({ attachment, file }) => (file === undefined ? [attachment] : [])),
-      files: sent.images.flatMap(({ file }) => file ?? []),
+      ...content,
       workspace: workspace ? { mode: workspace.mode, target: toCheckoutTarget(workspace.ref) } : null,
       steer: steers,
       seen: seenOf(thread),
@@ -264,7 +270,6 @@ export function Composer({ thread }: { thread: Thread }) {
       stop: pressedStop(thread),
     }
     setError(null)
-    saving.current.add(thread.id)
     try {
       await outbox.enqueue(message)
       drafts.clearSent(thread.id, sent)
@@ -275,38 +280,36 @@ export function Composer({ thread }: { thread: Thread }) {
     saving.current.delete(thread.id)
   }
 
-  const stageImages = async (assets: readonly Parameters<typeof stageImage>[1][]) => {
-    if (assets.length === 0) return
+  const attach = async (picked: Parameters<typeof attachFiles>[1]) => {
+    if (picked.length === 0) return
     setError(null)
     setStaging(true)
     const held = machine !== undefined && machine.status !== "connected"
-    const results = await Promise.allSettled(
-      assets.map((asset) => (held ? holdImage(asset) : stageImage(thread.id, asset))),
-    )
-    setStaging(false)
-    const staged = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []))
-    const heldBytes = [...(useDrafts.getState().images[thread.id] ?? noImages), ...staged]
-      .filter(({ file }) => file !== undefined)
-      .reduce((sum, { attachment }) => sum + attachment.bytes, 0)
-    if (heldBytes > OUTBOX_MAX_FILE_BYTES) return setError(copy("outbox_files_too_large"))
-    useDrafts.getState().addImages(thread.id, staged)
-    const failed = results.find((result) => result.status === "rejected")
-    if (failed) setError(errorText(failed.reason))
+    setError(await attachFiles(thread.id, picked, held).finally(() => setStaging(false)))
   }
 
-  const attachImages = async () => {
+  const choose = async (source: AttachSource) => {
+    setChoosing(false)
+    const pick = source === "photos" ? () => pickPhotos(thread.id) : pickFiles
+    try {
+      await attach(await pick().finally(focus.uncover))
+    } catch (cause) {
+      setError(errorText(cause))
+    }
+  }
+
+  const openAttach = () => {
     focus.cover()
-    await stageImages(await pickImages().finally(focus.uncover))
+    if (Platform.OS === "web") return void choose("photos")
+    setChoosing(true)
   }
 
-  const leading = images.length > 0 && (
-    <DraftImages images={images} onRemove={(id) => useDrafts.getState().removeImage(thread.id, id)} />
-  )
+  const leading = files.length > 0 && <DraftFiles threadId={thread.id} files={files} />
 
   const toolbar = (open: boolean) => (
     <>
       <View style={[styles.chips, styles.passTouches]}>
-        <AttachButton staging={staging} onPress={() => void attachImages()} />
+        <AttachButton staging={staging} onPress={openAttach} />
         <SettingsChip
           thread={thread}
           hidden={!open}
@@ -333,14 +336,22 @@ export function Composer({ thread }: { thread: Thread }) {
           <WorkspaceChip thread={thread} onError={setError} />
         </View>
       )}
+      <AttachSheet
+        open={choosing}
+        onClose={() => {
+          setChoosing(false)
+          focus.uncover()
+        }}
+        onChoose={(source) => void choose(source)}
+      />
       <ComposerDraftShell
         thread={thread}
         busy={busy}
         steers={steers}
         inputRef={inputRef}
         focus={focus}
-        needsRows={unstarted || images.length > 0}
-        onPasteImages={(pasted) => void stageImages(pasted)}
+        needsRows={unstarted || files.length > 0}
+        onPasteImages={(pasted) => void attach(pasted)}
         onError={setError}
         leading={leading}
         toolbar={toolbar}
@@ -377,7 +388,7 @@ function ComposerDraftShell({
   inputRef: RefObject<ComposerInputHandle | null>
   focus: ReturnType<typeof useComposerFocus>
   needsRows: boolean
-  onPasteImages: (images: readonly Parameters<typeof stageImage>[1][]) => void
+  onPasteImages: (images: readonly StageableImage[]) => void
   onError: OnError
   leading: ReactNode
   toolbar: (open: boolean) => ReactNode
@@ -550,7 +561,7 @@ function AttachButton({ staging, onPress }: { staging: boolean; onPress: () => v
     <PressableScale
       testID="composer-attach"
       accessibilityRole="button"
-      accessibilityLabel={copy("mobile_composer_attach_images")}
+      accessibilityLabel={copy("mobile_composer_attach")}
       accessibilityState={{ busy: staging, disabled: staging }}
       disabled={staging}
       onPress={onPress}
@@ -559,37 +570,6 @@ function AttachButton({ staging, onPress }: { staging: boolean; onPress: () => v
     >
       {staging ? <Spinner size={18} color={theme.textMuted} /> : <Icon name="Plus" size={20} color={theme.textMuted} />}
     </PressableScale>
-  )
-}
-
-function DraftImages({ images, onRemove }: { images: readonly DraftImage[]; onRemove: (id: string) => void }) {
-  const theme = useTheme()
-  const scheme = useScheme()
-  const imageOutline = scheme === "dark" ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.1)"
-  return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.images}>
-      {images.map(({ attachment, preview }) => (
-        <View key={attachment.id} testID="composer-image">
-          <View style={styles.imageFrame}>
-            <Image
-              source={{ uri: preview }}
-              accessibilityLabel={attachment.name}
-              style={[styles.image, { backgroundColor: theme.surfaceStrong }]}
-            />
-            <View pointerEvents="none" style={[styles.imageOutline, { borderColor: imageOutline }]} />
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={copy("mobile_composer_remove_image", { name: attachment.name })}
-            onPress={() => onRemove(attachment.id)}
-            hitSlop={12}
-            style={dimOnPress(styles.removeImage)}
-          >
-            <Icon name="XCircleFill" size={20} color={theme.text} />
-          </Pressable>
-        </View>
-      ))}
-    </ScrollView>
   )
 }
 
@@ -1178,11 +1158,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     borderRadius: radius.full,
   },
-  images: { gap: 8, paddingHorizontal: 6, paddingTop: 6 },
-  imageFrame: { width: IMAGE_SIZE, height: IMAGE_SIZE, borderRadius: radius.md, overflow: "hidden" },
-  image: { width: "100%", height: "100%" },
-  imageOutline: { ...StyleSheet.absoluteFill, borderRadius: radius.md, borderWidth: 1 },
-  removeImage: { position: "absolute", top: -6, right: -6 },
   chipLabel: { flexShrink: 1, fontFamily: mono, fontSize: 13 },
   send: {
     width: SEND_SIZE,

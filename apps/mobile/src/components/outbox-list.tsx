@@ -1,4 +1,4 @@
-import { localFile, mayHaveArrived, needsChoice, type OutboxMessage } from "@shared/outbox.ts"
+import { mayHaveArrived, needsChoice, type OutboxMessage } from "@shared/outbox.ts"
 import { checkoutRef, type Thread } from "@shared/domain.ts"
 import { ScrollView, StyleSheet, Text, View } from "react-native"
 import { Icon, type IconName } from "@/components/icon"
@@ -9,9 +9,11 @@ import { serverName } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { useConnection } from "@/lib/connection"
 import { useMentionNames } from "@/hooks/use-mention-names"
+import { draftOf } from "@/lib/attach-files"
 import { copy } from "@/lib/copy"
+import { deleteDraftFiles, keepsDraftFiles } from "@/lib/draft-file-store"
 import { plainMentions } from "@/lib/mentions"
-import { newServerId } from "@/lib/stored-target"
+import { flushDocumentStorage } from "@/lib/storage"
 import { useBanner } from "@/stores/banner"
 import { useDrafts } from "@/stores/drafts"
 import { outbox, serverOf, useOutbox } from "@/stores/outbox"
@@ -38,27 +40,24 @@ async function take(id: string, editing = false) {
   if (message === null) return null
   const notices = [
     ...(mayHaveArrived(message) ? [copy("outbox_may_have_arrived")] : []),
-    ...(editing && message.files.length > 0 ? [copy("outbox_files_unsaved")] : []),
+    ...(editing && !keepsDraftFiles && message.files.length > 0 ? [copy("outbox_files_unsaved")] : []),
   ]
   const [title, body = summaryOf(message)] = notices
   if (title !== undefined) useBanner.getState().show({ kind: "failed", title, body })
   return message
 }
 
-async function edit({ id, threadId }: OutboxMessage) {
+async function edit(shown: OutboxMessage) {
+  const { id, threadId } = shown
   const drafts = useDrafts.getState()
-  if ((drafts.byThreadId[threadId] ?? "").trim() !== "" || drafts.images[threadId] !== undefined)
+  if ((drafts.byThreadId[threadId] ?? "").trim() !== "" || drafts.files[threadId] !== undefined)
     throw new Error(copy("outbox_edit_blocked"))
+  const files = await draftOf(shown)
   const message = await take(id, true)
-  if (message === null) return
-  const { text, attachments, files, workspace } = message
-  drafts.restore(threadId, {
-    text,
-    images: [
-      ...attachments.map((attachment) => ({ attachment, preview: "" })),
-      ...files.map((file) => ({ attachment: localFile(newServerId(), file), preview: file.dataUrl, file })),
-    ],
-  })
+  if (message === null) return deleteDraftFiles(files)
+  const { text, workspace } = message
+  drafts.restore(threadId, { text, files })
+  flushDocumentStorage()
   if (workspace !== null)
     drafts.setWorkspace(threadId, { mode: workspace.mode, ref: checkoutRef(workspace.target) })
 }
