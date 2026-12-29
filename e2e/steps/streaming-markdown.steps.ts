@@ -1,5 +1,7 @@
 import { expect, type Page } from "@playwright/test"
 import { randomUUID } from "node:crypto"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { dirname } from "node:path"
 import { Schema } from "effect"
 import type { AgentEvent } from "../../src/shared/agent.ts"
 import type { TranscriptPush } from "../../src/shared/contract.ts"
@@ -102,6 +104,26 @@ When("the agent appends Markdown", async ({ app }, text: string) => {
   const stream = streamOf(app)
   stream.text += text
   await app.pushEvents([eventPush(stream, { type: "text_delta", text })])
+})
+
+When("the agent links the image {string} saved outside the project", async ({ app, $testInfo }, name: string) => {
+  const path = $testInfo.outputPath("card.svg")
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(
+    path,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#2f6f4f"/><text x="160" y="98" fill="#fff" font-family="sans-serif" font-size="24" text-anchor="middle">${name}</text></svg>`,
+  )
+  const stream = streamOf(app)
+  const text = `Here is the card:\n\n![${name}](${encodeURI(path)})\n`
+  stream.text += text
+  await app.pushEvents([eventPush(stream, { type: "text_delta", text })])
+})
+
+Then("the reply shows the image {string}", async ({ app }, name: string) => {
+  const image = article(app.page).getByRole("img", { name, exact: true })
+  await image.scrollIntoViewIfNeeded()
+  await expect(image).toHaveJSProperty("complete", true)
+  await expect(image).toHaveJSProperty("naturalWidth", 320)
 })
 
 When("the agent writes {int} lines", async ({ app }, count: number) => {
