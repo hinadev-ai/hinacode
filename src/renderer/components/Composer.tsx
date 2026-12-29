@@ -18,7 +18,6 @@ import {
   useEffectEvent,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react"
 import { useShallow } from "zustand/react/shallow"
 import { cn } from "../lib/utils.ts"
@@ -416,7 +415,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     const previous = useDrafts.getState().byThreadId[thread.id]?.text ?? ""
     if (previous === "" && next !== "" && canWarm)
       callPromise("threads.warm", { threadId: thread.id }).catch(() => undefined)
-    useDrafts.getState().setText(thread.id, next)
+    useDrafts.getState().setText(thread.id, next, { fromEditor: true })
   }
 
   const stop = () => {
@@ -723,30 +722,6 @@ function SendButton({ mode, canSend, onStop }: { mode: SendGlyphMode; canSend: b
 
 const readDraftText = (threadId: string, _version: number) => useDrafts.getState().byThreadId[threadId]?.text ?? ""
 
-function createDraftSync() {
-  let version = 0
-  let echoing = false
-  return {
-    subscribe: (threadId: string, onChange: () => void) =>
-      useDrafts.subscribe((state, previous) => {
-        if (echoing) return
-        const next = state.byThreadId[threadId]?.text ?? ""
-        if (next === (previous.byThreadId[threadId]?.text ?? "")) return
-        version++
-        onChange()
-      }),
-    getVersion: () => version,
-    runEcho: (work: () => void) => {
-      echoing = true
-      try {
-        work()
-      } finally {
-        echoing = false
-      }
-    },
-  }
-}
-
 function DraftComposerInput({
   threadId,
   inputRef,
@@ -780,10 +755,8 @@ function DraftComposerInput({
   readonly onPaste: (event: ClipboardEvent) => void
   readonly focusOnMount: boolean
 }) {
-  const [sync] = useState(createDraftSync)
-  const version = useSyncExternalStore((onChange) => sync.subscribe(threadId, onChange), sync.getVersion)
+  const version = useDrafts((state) => state.revisionByThreadId[threadId] ?? 0)
   const text = readDraftText(threadId, version)
-  const handleValueChange = (next: string) => sync.runEcho(() => onValueChange(next))
   return (
     <Suspense fallback={<DraftPreview text={text} placeholder={placeholder} />}>
       <ComposerInput
@@ -793,7 +766,7 @@ function DraftComposerInput({
         placeholder={placeholder}
         value={text}
         valueVersion={version}
-        onValueChange={handleValueChange}
+        onValueChange={onValueChange}
         commands={commands}
         files={files}
         onMentionStart={onMentionStart}

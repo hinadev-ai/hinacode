@@ -353,3 +353,23 @@ test("event-type subscriptions receive only matching events and ignore unrelated
   stopEnv()
   expect(bridgeListeners).toHaveLength(0)
 })
+
+test("unsubscribing one registration of a shared callback leaves the other registration active", () => {
+  let calls = 0
+  const shared = () => {
+    calls++
+  }
+  const stopFirst = onPushEvent("environments.changed", shared)
+  const stopSecond = onPushEvent("environments.changed", shared)
+
+  push({ type: "environments.changed" })
+  expect(calls).toBe(2)
+
+  stopFirst()
+  expect(bridgeListeners).toHaveLength(1)
+  push({ type: "environments.changed" })
+  expect(calls).toBe(3)
+
+  stopSecond()
+  expect(bridgeListeners).toHaveLength(0)
+})

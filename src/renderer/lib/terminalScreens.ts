@@ -13,7 +13,6 @@ interface Screen {
   wantsFocus: boolean
   paused: boolean
   replaying: boolean
-  needsReset: boolean
 }
 
 const SCROLLBACK_BYTES = 4 * 1024 * 1024
@@ -24,25 +23,8 @@ const screens = new Map<string, Screen>()
 const disposed = new Set<string>()
 
 const write = (screen: Screen, data: string) => {
-  if (screen.term && !screen.paused) screen.term.write(data)
+  if (screen.term) screen.term.write(data)
   else screen.backlog.append(data)
-}
-
-const flushBacklog = (screen: Screen) => {
-  const { term } = screen
-  if (!term) return
-  const hadReset = screen.needsReset
-  screen.needsReset = false
-  const replay = screen.backlog.drain()
-  if (!hadReset && replay.chunks.length === 0 && !replay.truncated) return
-  screen.replaying = true
-  try {
-    if (hadReset) term.write("\x1bc")
-    for (const data of replay.chunks) term.write(data)
-    if (replay.truncated) term.write(`\r\n\x1b[0m\x1b[2m${m.terminal_output_truncated()}\x1b[22m\r\n`)
-  } finally {
-    screen.replaying = false
-  }
 }
 
 const screenFor = (id: string) => {
@@ -58,12 +40,7 @@ const screenFor = (id: string) => {
       {
         write: (data) => write(screen, data),
         // FIXME: libghostty clears its scrollback only on RIS
-        reset: () => {
-          screen.backlog.drain()
-          if (!screen.term) return
-          if (screen.paused) screen.needsReset = true
-          else screen.term.write("\x1bc")
-        },
+        reset: () => (screen.term ? screen.term.write("\x1bc") : void screen.backlog.drain()),
         exited: (exitCode) => {
           const message = exitCode === null ? m.terminal_ended() : m.terminal_exited({ code: exitCode })
           write(screen, `\r\n\x1b[2m${message}\x1b[22m\r\n`)
@@ -74,7 +51,6 @@ const screenFor = (id: string) => {
     wantsFocus: false,
     paused: false,
     replaying: false,
-    needsReset: false,
   }
   screens.set(id, screen)
   return screen
@@ -118,8 +94,10 @@ const start = async (id: string, screen: Screen) => {
   void callPromise("terminal.resize", { id, cols: term.cols, rows: term.rows }).catch(ignore)
   if (!screens.has(id)) return term.destroy()
   screen.term = term
+  const replay = screen.backlog.drain()
+  for (const data of replay.chunks) term.write(data)
+  if (replay.truncated) term.write(`\r\n\x1b[0m\x1b[2m${m.terminal_output_truncated()}\x1b[22m\r\n`)
   screen.replaying = false
-  if (!screen.paused) flushBacklog(screen)
   if (screen.wantsFocus && !screen.paused) term.focus()
 }
 
@@ -143,7 +121,6 @@ export function showTerminal(id: string, visible: boolean) {
   const screen = screens.get(id)
   if (!screen) return
   screen.paused = !visible
-  if (visible) flushBacklog(screen)
   screen.term?.setRenderingPaused(!visible)
 }
 

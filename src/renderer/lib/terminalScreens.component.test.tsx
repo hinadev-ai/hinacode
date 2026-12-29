@@ -56,7 +56,7 @@ test("a program on a remote pty copies to this machine's clipboard with OSC 52, 
   await expect.poll(() => copied).toEqual(["copied in vim over ssh"])
 })
 
-test("buffers terminal output while hidden and flushes when shown", async () => {
+test("keeps protocol effects like OSC 52 active while hidden with rendering paused", async () => {
   const pausedSession: TerminalSession = { ...session, id: "terminal-paused" }
   const container = document.createElement("div")
   container.style.cssText = "width: 640px; height: 320px; display: flex"
@@ -66,11 +66,12 @@ test("buffers terminal output while hidden and flushes when shown", async () => 
   await expect.poll(() => container.textContent).toContain("visible-before")
 
   showTerminal(pausedSession.id, false)
-  writeTerminal(pausedSession.id, "buffered-while-hidden\r\n")
-  expect(container.textContent).not.toContain("buffered-while-hidden")
+  copied.length = 0
+  writeTerminal(pausedSession.id, `${osc52("copied while hidden")}hidden-output\r\n`)
+  await expect.poll(() => copied).toEqual(["copied while hidden"])
 
   showTerminal(pausedSession.id, true)
-  await expect.poll(() => container.textContent).toContain("buffered-while-hidden")
+  await expect.poll(() => container.textContent).toContain("hidden-output")
   detach()
   container.remove()
 })

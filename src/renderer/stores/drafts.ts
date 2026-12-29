@@ -68,7 +68,8 @@ export const hasContent = (draft: Draft) =>
 interface DraftsState {
   readonly byThreadId: Readonly<Record<string, Draft>>
   readonly placing: Readonly<Record<string, Draft>>
-  readonly setText: (threadId: string, text: string) => void
+  readonly revisionByThreadId: Readonly<Record<string, number>>
+  readonly setText: (threadId: string, text: string, options?: { readonly fromEditor?: boolean }) => void
   readonly appendText: (threadId: string, text: string) => void
   readonly appendBlock: (threadId: string, block: string) => void
   readonly appendMention: (threadId: string, path: string) => void
@@ -136,28 +137,62 @@ const restoredDrafts = (persisted: unknown): Record<string, Draft> => {
   )
 }
 
+const bumpRevision = (
+  revisions: Readonly<Record<string, number>>,
+  threadId: string,
+): Readonly<Record<string, number>> => ({
+  ...revisions,
+  [threadId]: (revisions[threadId] ?? 0) + 1,
+})
+
+const bumpRevisions = (
+  revisions: Readonly<Record<string, number>>,
+  threadIds: ReadonlyArray<string>,
+): Readonly<Record<string, number>> => {
+  if (threadIds.length === 0) return revisions
+  const next: Record<string, number> = { ...revisions }
+  for (const threadId of threadIds) next[threadId] = (next[threadId] ?? 0) + 1
+  return next
+}
+
 export const useDrafts = create<DraftsState>()(
   persist(
     (set, get) => {
-      const update = (threadId: string, change: (draft: Draft) => Draft) =>
-        set((state) => ({
-          byThreadId: withDraft(state.byThreadId, threadId, change(state.byThreadId[threadId] ?? emptyDraft)),
-        }))
+      const update = (threadId: string, change: (draft: Draft) => Draft, externalText = false) =>
+        set((state) => {
+          const current = state.byThreadId[threadId] ?? emptyDraft
+          const next = change(current)
+          return {
+            byThreadId: withDraft(state.byThreadId, threadId, next),
+            ...(externalText && next.text !== current.text
+              ? { revisionByThreadId: bumpRevision(state.revisionByThreadId, threadId) }
+              : {}),
+          }
+        })
 
       return {
         byThreadId: {},
         placing: {},
-        setText: (threadId, text) => update(threadId, (draft) => ({ ...draft, text })),
+        revisionByThreadId: {},
+        setText: (threadId, text, options) => update(threadId, (draft) => ({ ...draft, text }), !options?.fromEditor),
         appendText: (threadId, text) =>
-          update(threadId, (draft) => ({
-            ...draft,
-            text: `${draft.text}${draft.text === "" || /\s$/.test(draft.text) ? "" : " "}${text} `,
-          })),
+          update(
+            threadId,
+            (draft) => ({
+              ...draft,
+              text: `${draft.text}${draft.text === "" || /\s$/.test(draft.text) ? "" : " "}${text} `,
+            }),
+            true,
+          ),
         appendBlock: (threadId, block) =>
-          update(threadId, (draft) => {
-            const before = draft.text.trimEnd()
-            return { ...draft, text: `${before}${before === "" ? "" : "\n"}${block}\n` }
-          }),
+          update(
+            threadId,
+            (draft) => {
+              const before = draft.text.trimEnd()
+              return { ...draft, text: `${before}${before === "" ? "" : "\n"}${block}\n` }
+            },
+            true,
+          ),
         appendMention: (threadId, path) => get().appendText(threadId, `@${path}`),
         addAttachments: (threadId, attachments) =>
           update(threadId, (draft) => ({ ...draft, attachments: [...draft.attachments, ...attachments] })),
@@ -210,7 +245,7 @@ export const useDrafts = create<DraftsState>()(
           })),
         take: (threadId) => {
           const draft = get().byThreadId[threadId] ?? emptyDraft
-          update(threadId, () => emptyDraft)
+          update(threadId, () => emptyDraft, true)
           return draft
         },
         place: async (threadId, sent, work) => {
@@ -221,8 +256,8 @@ export const useDrafts = create<DraftsState>()(
             set(({ placing: { [threadId]: _placed, ...placing } }) => ({ placing }))
           }
         },
-        restore: (threadId, sent) => update(threadId, (draft) => joined(sent, draft)),
-        discard: (threadId) => update(threadId, () => emptyDraft),
+        restore: (threadId, sent) => update(threadId, (draft) => joined(sent, draft), true),
+        discard: (threadId) => update(threadId, () => emptyDraft, true),
       }
     },
     {
@@ -238,12 +273,24 @@ export const reloadThreadDraft = (threadId: string) => {
   const stored = restoredDrafts({
     byThreadId: { [threadId]: storedThreadEntry(localStorage, STORAGE_KEY, "byThreadId", threadId) },
   })
-  useDrafts.setState((state) => ({ byThreadId: withDraft(state.byThreadId, threadId, stored[threadId] ?? emptyDraft) }))
+  useDrafts.setState((state) => ({
+    byThreadId: withDraft(state.byThreadId, threadId, stored[threadId] ?? emptyDraft),
+    revisionByThreadId: bumpRevision(state.revisionByThreadId, threadId),
+  }))
 }
 
 if (storage !== null)
   window.addEventListener("storage", ({ key, newValue }) => {
     if (key !== STORAGE_KEY) return
     const stored = restoredDrafts({ byThreadId: storedEntries(newValue, "byThreadId") })
-    useDrafts.setState((state) => ({ byThreadId: withForeignEntries(state.byThreadId, stored, ownsThread) }))
+    useDrafts.setState((state) => {
+      const nextByThreadId = withForeignEntries(state.byThreadId, stored, ownsThread)
+      const changedIds = [...new Set([...Object.keys(state.byThreadId), ...Object.keys(nextByThreadId)])].filter(
+        (id) => (state.byThreadId[id]?.text ?? "") !== (nextByThreadId[id]?.text ?? ""),
+      )
+      return {
+        byThreadId: nextByThreadId,
+        revisionByThreadId: bumpRevisions(state.revisionByThreadId, changedIds),
+      }
+    })
   })

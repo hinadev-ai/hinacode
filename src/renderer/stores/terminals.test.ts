@@ -54,7 +54,7 @@ describe("useTerminals", () => {
     expect(useTerminals.getState().byThreadId["t1"]).toBe(t1AfterExit)
   })
 
-  test("disposeThread removes only the disposed thread's sessions", () => {
+  test("disposeThread removes only the disposed thread's sessions and ignores stale in-flight RPCs", async () => {
     const t1 = { sessions: [session("s1", "t1")], activeId: "s1", open: true }
     const t2 = { sessions: [session("s2", "t2")], activeId: "s2", open: true }
     useTerminals.setState({ byThreadId: { t1, t2 } })
@@ -64,5 +64,37 @@ describe("useTerminals", () => {
     const after = useTerminals.getState().byThreadId
     expect(after["t1"]).toBeUndefined()
     expect(after["t2"]).toBe(t2)
+
+    const listDeferred = Promise.withResolvers<unknown>()
+    const openDeferred = Promise.withResolvers<unknown>()
+    const closed: Array<string> = []
+    vi.stubGlobal("window", {
+      hinacode: {
+        rpc: (method: string, payload: unknown) => {
+          if (method === "terminal.list") return listDeferred.promise
+          if (method === "terminal.open") return openDeferred.promise
+          if (method === "terminal.close") {
+            closed.push((payload as { id: string }).id)
+            return Promise.resolve({ result: undefined })
+          }
+          return Promise.resolve({ error: { tag: "NotStubbed", message: method } })
+        },
+        onEvent: () => () => {},
+      },
+    })
+
+    const loading = useTerminals.getState().load("t3")
+    const opening = useTerminals.getState().openSession("t4")
+    useTerminals.getState().disposeThread("t3")
+    useTerminals.getState().disposeThread("t4")
+
+    listDeferred.resolve({ result: [session("s3", "t3")] })
+    openDeferred.resolve({ result: session("s4", "t4") })
+    await Promise.all([loading, opening])
+
+    expect(useTerminals.getState().byThreadId["t3"]).toBeUndefined()
+    expect(useTerminals.getState().byThreadId["t4"]).toBeUndefined()
+    expect(closed).toStrictEqual(["s4"])
+    vi.unstubAllGlobals()
   })
 })

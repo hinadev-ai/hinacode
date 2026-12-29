@@ -67,8 +67,12 @@ export type RendererPushEventOf<T extends RendererPushEventType> = Extract<Rende
 
 type AnyPushListener = (event: RendererPushEvent) => void
 
-let wildcardListeners: ReadonlyArray<AnyPushListener> = []
-const typedListeners = new Map<RendererPushEventType, ReadonlyArray<AnyPushListener>>()
+interface PushRegistration {
+  readonly fn: AnyPushListener
+}
+
+let wildcardListeners: ReadonlyArray<PushRegistration> = []
+const typedListeners = new Map<RendererPushEventType, ReadonlyArray<PushRegistration>>()
 let totalListenerCount = 0
 let stopBridgeEvents: (() => void) | undefined
 
@@ -82,11 +86,11 @@ const decodeOrReportLoss = (raw: unknown): RendererPushEvent | undefined => {
   }
 }
 
-const notifyListeners = (listeners: ReadonlyArray<AnyPushListener> | undefined, event: RendererPushEvent) => {
+const notifyListeners = (listeners: ReadonlyArray<PushRegistration> | undefined, event: RendererPushEvent) => {
   if (listeners === undefined) return
-  for (const listener of listeners) {
+  for (const registration of listeners) {
     try {
-      listener(event)
+      registration.fn(event)
     } catch (error) {
       reportError(error)
     }
@@ -110,15 +114,15 @@ export function onPushEvent(
   maybeListener?: AnyPushListener,
 ): () => void {
   if (typeof typesOrListener === "function") {
-    const listener = typesOrListener
-    wildcardListeners = [...wildcardListeners, listener]
+    const registration: PushRegistration = { fn: typesOrListener }
+    wildcardListeners = [...wildcardListeners, registration]
     totalListenerCount++
     stopBridgeEvents ??= window.hinacode.onEvent(broadcastPushEvent)
     let active = true
     return () => {
       if (!active) return
       active = false
-      wildcardListeners = wildcardListeners.filter((other) => other !== listener)
+      wildcardListeners = wildcardListeners.filter((other) => other !== registration)
       totalListenerCount--
       if (totalListenerCount > 0) return
       stopBridgeEvents?.()
@@ -126,10 +130,10 @@ export function onPushEvent(
     }
   }
   const types = Array.isArray(typesOrListener) ? [...new Set(typesOrListener)] : [typesOrListener]
-  const listener = maybeListener!
+  const registration: PushRegistration = { fn: maybeListener! }
   for (const type of types) {
     const current = typedListeners.get(type) ?? []
-    typedListeners.set(type, [...current, listener])
+    typedListeners.set(type, [...current, registration])
   }
   totalListenerCount++
   stopBridgeEvents ??= window.hinacode.onEvent(broadcastPushEvent)
@@ -138,7 +142,7 @@ export function onPushEvent(
     if (!active) return
     active = false
     for (const type of types) {
-      const next = (typedListeners.get(type) ?? []).filter((other) => other !== listener)
+      const next = (typedListeners.get(type) ?? []).filter((other) => other !== registration)
       if (next.length === 0) typedListeners.delete(type)
       else typedListeners.set(type, next)
     }

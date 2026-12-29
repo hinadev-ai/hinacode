@@ -10,8 +10,24 @@ export interface TraySummary {
 
 export function createTraySync(send: (payload: TraySummary) => void, delayMs = TRAY_SYNC_THROTTLE_MS) {
   let lastSentKey: string | null = null
+  let lastSentRunningCount: number | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
   let pending: { readonly payload: TraySummary; readonly key: string } | null = null
+
+  const clearTimer = () => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+  }
+
+  const deliver = (payload: TraySummary, key: string) => {
+    clearTimer()
+    pending = null
+    lastSentKey = key
+    lastSentRunningCount = payload.runningCount
+    send(payload)
+  }
 
   const flush = () => {
     timer = null
@@ -20,30 +36,30 @@ export function createTraySync(send: (payload: TraySummary) => void, delayMs = T
       return
     }
     const next = pending
-    pending = null
-    lastSentKey = next.key
-    send(next.payload)
+    deliver(next.payload, next.key)
   }
 
   return {
     schedule: (payload: TraySummary) => {
       const key = JSON.stringify(payload)
       if (key === lastSentKey) {
-        if (timer !== null) {
-          clearTimeout(timer)
-          timer = null
-        }
+        clearTimer()
         pending = null
+        return
+      }
+      if (lastSentRunningCount !== null && payload.runningCount !== lastSentRunningCount) {
+        deliver(payload, key)
+        return
+      }
+      if (lastSentRunningCount === null && payload.runningCount > 0) {
+        deliver(payload, key)
         return
       }
       pending = { payload, key }
       if (timer === null) timer = setTimeout(flush, delayMs)
     },
     cancel: () => {
-      if (timer !== null) {
-        clearTimeout(timer)
-        timer = null
-      }
+      clearTimer()
       pending = null
     },
   }

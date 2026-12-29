@@ -72,12 +72,17 @@ function useVisibleTurns(
     if (!node || turnCount === 0) return
     const readDockHeight = () => Number.parseFloat(getComputedStyle(node).getPropertyValue("--dock-height")) || 0
     let dockHeight = readDockHeight()
+    let dockHeightDirty = false
     let lastMessages: ReadonlyArray<Message> | null = null
     let indexById = new Map<string, number>()
 
     const update = () => {
       const { messages: currentMessages, turns: currentTurns } = latest()
       if (currentTurns.length === 0) return
+      if (dockHeightDirty) {
+        dockHeight = readDockHeight()
+        dockHeightDirty = false
+      }
       if (currentMessages !== lastMessages) {
         lastMessages = currentMessages
         indexById = new Map(currentMessages.map((message, index) => [message.id, index]))
@@ -106,20 +111,35 @@ function useVisibleTurns(
       setVisible((current) => (current.first === first && current.last === last ? current : { first, last }))
     }
     let frame = requestAnimationFrame(update)
+    let contentResizeTimer: ReturnType<typeof setTimeout> | null = null
     const schedule = () => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(update)
     }
+    const scheduleContentResize = () => {
+      if (contentResizeTimer !== null) return
+      contentResizeTimer = setTimeout(() => {
+        contentResizeTimer = null
+        schedule()
+      }, 250)
+    }
     const workspacePane = node.closest("[data-workspace-pane]")
     const dock =
       workspacePane?.querySelector("[data-composer-dock]") ?? workspacePane?.querySelector("[data-composer-form]")
+    const content = node.firstElementChild
     const resize = new ResizeObserver((entries) => {
-      if (entries.some((entry) => entry.target === dock || entry.target === node)) {
-        dockHeight = readDockHeight()
+      let needsImmediate = false
+      for (const entry of entries) {
+        if (entry.target === dock || entry.target === node) {
+          dockHeightDirty = true
+          needsImmediate = true
+        }
       }
-      schedule()
+      if (needsImmediate) schedule()
+      else scheduleContentResize()
     })
     resize.observe(node)
+    if (content) resize.observe(content)
     if (dock) resize.observe(dock)
     const rows = new MutationObserver((records) => {
       for (const record of records) {
@@ -134,6 +154,7 @@ function useVisibleTurns(
     node.addEventListener("scroll", schedule, { passive: true })
     return () => {
       cancelAnimationFrame(frame)
+      if (contentResizeTimer !== null) clearTimeout(contentResizeTimer)
       resize.disconnect()
       rows.disconnect()
       node.removeEventListener("scroll", schedule)

@@ -211,7 +211,7 @@ const MAX_UNKNOWN_LANGUAGES = 16
 
 const highlighters = new Map<string, Loaded>()
 const unknownLanguages = new Set<string>()
-const loadingLanguages = new Set<string>()
+const waitingViews = new Map<string, Set<EditorView>>()
 const destroyedViews = new WeakSet<EditorView>()
 
 const markUnknownLanguage = (key: string) => {
@@ -274,18 +274,27 @@ function build(view: EditorView, cachedFenceRanges: ReadonlyArray<Range<Decorati
       const key = `${config.codeTheme ?? config.scheme}\0${mark.language}`
       const highlighter = highlighters.get(key)
       if (highlighter === undefined) {
-        if (!unknownLanguages.has(key) && !loadingLanguages.has(key)) {
-          loadingLanguages.add(key)
-          void highlighterFor(config.codeTheme, config.scheme, mark.language).then((loaded) => {
-            loadingLanguages.delete(key)
-            if (loaded === null) {
-              markUnknownLanguage(key)
-              return
-            }
-            unknownLanguages.delete(key)
-            highlighters.set(key, loaded)
-            if (!destroyedViews.has(view)) view.dispatch({ effects: redraw.of(null) })
-          })
+        if (!unknownLanguages.has(key)) {
+          const waiting = waitingViews.get(key)
+          if (waiting !== undefined) {
+            waiting.add(view)
+          } else {
+            const views = new Set<EditorView>([view])
+            waitingViews.set(key, views)
+            void highlighterFor(config.codeTheme, config.scheme, mark.language).then((loaded) => {
+              const subscribers = waitingViews.get(key)
+              waitingViews.delete(key)
+              if (loaded === null) {
+                markUnknownLanguage(key)
+                return
+              }
+              unknownLanguages.delete(key)
+              highlighters.set(key, loaded)
+              for (const waitingView of subscribers ?? []) {
+                if (!destroyedViews.has(waitingView)) waitingView.dispatch({ effects: redraw.of(null) })
+              }
+            })
+          }
         }
         continue
       }
@@ -364,6 +373,7 @@ const marksPlugin = ViewPlugin.fromClass(
 
     destroy() {
       destroyedViews.add(this.view)
+      for (const views of waitingViews.values()) views.delete(this.view)
     }
   },
   {

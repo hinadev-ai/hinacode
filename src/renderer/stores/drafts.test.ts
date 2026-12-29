@@ -134,4 +134,19 @@ describe("useDrafts", () => {
     removeComment("a", "z")
     expect(useDrafts.getState().byThreadId).toStrictEqual({})
   })
+
+  test("bumps revisionByThreadId only for external text mutations, not editor echoes", () => {
+    useDrafts.setState({ byThreadId: {}, revisionByThreadId: {} })
+    const { setText, appendText, take } = useDrafts.getState()
+
+    setText("a", "h", { fromEditor: true })
+    setText("a", "he", { fromEditor: true })
+    expect(useDrafts.getState().revisionByThreadId["a"]).toBeUndefined()
+
+    appendText("a", "world")
+    expect(useDrafts.getState().revisionByThreadId["a"]).toBe(1)
+
+    take("a")
+    expect(useDrafts.getState().revisionByThreadId["a"]).toBe(2)
+  })
 })

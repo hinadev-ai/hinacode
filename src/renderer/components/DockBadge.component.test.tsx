@@ -71,7 +71,7 @@ test("useInboxCount does not re-render when useActivity updates on tool_call_sta
     return <span data-inbox-count={useInboxCount()} />
   }
 
-  await render(
+  const screen = await render(
     <RegistryContext.Provider value={registry}>
       <Probe />
     </RegistryContext.Provider>,
@@ -94,5 +94,6 @@ test("useInboxCount does not re-render when useActivity updates on tool_call_sta
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   expect(renders).toBe(before)
 
+  await screen.unmount()
   registry.dispose()
 })

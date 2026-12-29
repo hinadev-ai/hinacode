@@ -23,13 +23,21 @@ const advance = ({ text: previous, arrivals }: Seen, text: string, now: number):
     : NO_ARRIVALS,
 })
 
+const deriveSeen = (committed: Seen, text: string, streamed: boolean): Seen => {
+  if (!streamed) {
+    return committed.text === text && committed.arrivals === NO_ARRIVALS ? committed : { text, arrivals: NO_ARRIVALS }
+  }
+  if (committed.text === text) return committed
+  return advance(committed, text, performance.now())
+}
+
 class ArrivalStore {
-  #seen: Seen
+  #committed: Seen
   #listeners = new Set<() => void>()
   #timer: ReturnType<typeof setTimeout> | null = null
 
   constructor(text: string, streamed: boolean) {
-    this.#seen = {
+    this.#committed = {
       text,
       arrivals:
         streamed && text.length <= FIRST_ARRIVAL_MAX_LENGTH ? [{ offset: 0, at: performance.now() }] : NO_ARRIVALS,
@@ -44,26 +52,16 @@ class ArrivalStore {
     }
   }
 
-  snapshot(text: string, streamed: boolean): ReadonlyArray<Arrival> {
-    if (!streamed) {
-      if (this.#seen.text !== text || this.#seen.arrivals !== NO_ARRIVALS) {
-        this.#seen = { text, arrivals: NO_ARRIVALS }
-      }
-      return NO_ARRIVALS
-    }
-    if (this.#seen.text !== text) {
-      this.#seen = advance(this.#seen, text, performance.now())
-    }
-    return this.#seen.arrivals
-  }
+  getCommitted = () => this.#committed
 
-  scheduleClear() {
+  commit(next: Seen) {
+    this.#committed = next
     this.cancel()
-    if (this.#seen.arrivals.length === 0) return
+    if (next.arrivals.length === 0) return
     this.#timer = setTimeout(() => {
       this.#timer = null
-      if (this.#seen.arrivals === NO_ARRIVALS) return
-      this.#seen = { text: this.#seen.text, arrivals: NO_ARRIVALS }
+      if (this.#committed.arrivals === NO_ARRIVALS) return
+      this.#committed = { text: this.#committed.text, arrivals: NO_ARRIVALS }
       for (const listener of this.#listeners) listener()
     }, FADE_MS)
   }
@@ -78,15 +76,15 @@ class ArrivalStore {
 
 export function useArrivals(text: string, streamed: boolean): ReadonlyArray<Arrival> {
   const [store] = useState(() => new ArrivalStore(text, streamed))
-  const arrivals = useSyncExternalStore(store.subscribe, () => store.snapshot(text, streamed))
+  const committed = useSyncExternalStore(store.subscribe, store.getCommitted)
+  const next = deriveSeen(committed, text, streamed)
 
   useEffect(() => {
-    if (arrivals.length === 0) return
-    store.scheduleClear()
+    store.commit(next)
     return () => store.cancel()
-  }, [store, arrivals])
+  }, [store, next])
 
-  return arrivals
+  return streamed ? next.arrivals : NO_ARRIVALS
 }
 
 type FadeCallback = (node: HTMLElement | null) => (() => void) | undefined

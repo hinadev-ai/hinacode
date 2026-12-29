@@ -99,7 +99,9 @@ test("does not run overview RPCs while hidden below 67rem and mounts when widene
       </RegistryContext.Provider>
     ),
   })
-  await render(<RouterProvider router={createRouter({ routeTree: rootRoute, history: createMemoryHistory() })} />)
+  const screen = await render(
+    <RouterProvider router={createRouter({ routeTree: rootRoute, history: createMemoryHistory() })} />,
+  )
 
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   expect(rpcCalls).toStrictEqual([])
@@ -113,5 +115,6 @@ test("does not run overview RPCs while hidden below 67rem and mounts when widene
   shell.style.width = "700px"
   await expect.poll(() => document.querySelector("aside section")).toBeNull()
 
+  await screen.unmount()
   registry.dispose()
 })
