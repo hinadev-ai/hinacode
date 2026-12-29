@@ -409,3 +409,16 @@ test("tabs that overflow keep their scrollbar hidden after a spreadsheet has loa
   await import("./sheet/SheetView.tsx")
   expect(getComputedStyle(list).scrollbarWidth).toBe("none")
 })
+
+test("a vertical wheel scrolls tabs that overflow sideways, and the selected tab comes back into view", async () => {
+  const list = await openManyTabs()
+  await userEvent.wheel(list, { delta: { y: 400 } })
+  await expect.poll(() => list.scrollLeft).toBe(400)
+
+  tabByName("Long running task 5").element().focus()
+  await userEvent.keyboard("{End}")
+  await expect.element(tabByName("Long running task 24")).toHaveFocus()
+  await expect.element(tabByName("Long running task 24")).toBeInViewport({ ratio: 1 })
+  await userEvent.keyboard("{Home}")
+  await expect.poll(() => list.scrollLeft).toBe(0)
+})
