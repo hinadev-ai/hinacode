@@ -66,6 +66,9 @@ export interface SocketChannelOptions {
   readonly maxBufferedBytes?: number
 }
 
+const byteLengthOf = (payload: string | Uint8Array): number =>
+  typeof payload === "string" ? Buffer.byteLength(payload) : payload.byteLength
+
 export const socketChannel = (
   socket: WebSocket,
   seal: (json: string) => string | Uint8Array = (json) => json,
@@ -73,6 +76,24 @@ export const socketChannel = (
 ): SessionChannel => {
   const dropHighWater = options?.dropHighWaterBytes ?? WS_DROP_STREAM_HIGH_WATER_BYTES
   const maxBuffered = options?.maxBufferedBytes ?? WS_MAX_BUFFERED_BYTES
+  const droppedTerminalOffsets = new Map<string, number>()
+
+  const transmit = (frame: typeof ServerFrame.Encoded): boolean => {
+    if (socket.readyState !== WebSocket.OPEN) return false
+    const buffered = socket.bufferedAmount
+    if (buffered >= maxBuffered) {
+      socket.terminate()
+      return false
+    }
+    const payload = seal(JSON.stringify(frame))
+    if (buffered > 0 && buffered + byteLengthOf(payload) > maxBuffered) {
+      socket.terminate()
+      return false
+    }
+    socket.send(payload)
+    return true
+  }
+
   return {
     send: (frame) => {
       if (socket.readyState !== WebSocket.OPEN) return
@@ -81,8 +102,31 @@ export const socketChannel = (
         socket.terminate()
         return
       }
-      if (buffered >= dropHighWater && isDroppableStreamFrame(frame)) return
-      socket.send(seal(JSON.stringify(frame)))
+      if (buffered >= dropHighWater && isDroppableStreamFrame(frame)) {
+        if (frame.type === "event" && frame.event.type === "terminal.data" && frame.event.offset !== undefined) {
+          droppedTerminalOffsets.set(frame.event.id, frame.event.offset + frame.event.data.length)
+        }
+        return
+      }
+      if (frame.type === "event" && frame.event.type === "terminal.data") {
+        if (transmit(frame)) droppedTerminalOffsets.delete(frame.event.id)
+        return
+      }
+      if (frame.type === "event" && frame.event.type === "terminal.exited") {
+        const missedEndOffset = droppedTerminalOffsets.get(frame.event.id)
+        if (missedEndOffset !== undefined) {
+          droppedTerminalOffsets.delete(frame.event.id)
+          if (
+            !transmit({
+              type: "event",
+              event: { type: "terminal.data", id: frame.event.id, offset: missedEndOffset, data: "" },
+            })
+          ) {
+            return
+          }
+        }
+      }
+      transmit(frame)
     },
     close: (code, reason) => socket.close(code, reason),
     ping: () => socket.ping(),
@@ -116,11 +160,19 @@ interface Peer {
   watching: ReadonlySet<string> | null
   readonly openingUntil: Map<string, number>
   readonly attachedTerminals: Set<string>
+  readonly subagentThreads: Set<string>
 }
 
 const asksForHistory = Schema.is(
   Schema.Struct({
     method: Schema.Literal("threads.transcript"),
+    payload: Schema.Struct({ threadId: Schema.String }),
+  }),
+)
+
+const asksForSubagentWork = Schema.is(
+  Schema.Struct({
+    method: Schema.Literal("subagents.transcript"),
     payload: Schema.Struct({ threadId: Schema.String }),
   }),
 )
@@ -248,9 +300,11 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
         watching: null,
         openingUntil: new Map(),
         attachedTerminals: new Set(),
+        subagentThreads: new Set(),
       }
       const isThreadWatched = (threadId: string) =>
         peer.watching === null || peer.watching.has(threadId) || now() < (peer.openingUntil.get(threadId) ?? 0)
+      const isSubagentWatched = (threadId: string) => isThreadWatched(threadId) || peer.subagentThreads.has(threadId)
       const isWorktreeWatched = (worktreeId: string) => {
         if (peer.watching === null) return true
         const threads = worktreeThreads.get(worktreeId)
@@ -258,13 +312,8 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
         for (const threadId of threads) if (isThreadWatched(threadId)) return true
         return false
       }
-      const isTerminalWatched = (terminalId: string) => {
-        if (!peer.attachedTerminals.has(terminalId)) return false
-        if (peer.watching === null) return true
-        const threadId = terminalThreads.get(terminalId)
-        return threadId === undefined || isThreadWatched(threadId)
-      }
-      const watch = { isThreadWatched, isWorktreeWatched, isTerminalWatched }
+      const isTerminalWatched = (terminalId: string) => peer.attachedTerminals.has(terminalId)
+      const watch = { isThreadWatched, isSubagentWatched, isWorktreeWatched, isTerminalWatched }
       peers.set(channel, peer)
       channel.onPong(() => {
         peer.awaitingPong = false
@@ -341,11 +390,13 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
       if (frame.type === "watch") {
         if (peer === undefined) return
         peer.watching = new Set(frame.threadIds)
+        if (frame.threadIds.length > 0) peer.subagentThreads.clear()
         for (const threadId of frame.threadIds) peer.openingUntil.delete(threadId)
         return
       }
       if (asksForHistory(frame) && !peer?.watching?.has(frame.payload.threadId))
         peer?.openingUntil.set(frame.payload.threadId, now() + OPENING_MS)
+      if (asksForSubagentWork(frame)) peer?.subagentThreads.add(frame.payload.threadId)
       const { id, method, payload, key } = frame
       if (peer !== undefined && isTerminalIdPayload(payload)) {
         if (method === "terminal.attach") peer.attachedTerminals.add(payload.id)

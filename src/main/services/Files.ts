@@ -117,19 +117,10 @@ export class Files extends Context.Service<
 
 const WATCH_DEBOUNCE_MS = 100
 const GIT_CACHE_TTL_MS = 1_000
+const MAX_GIT_CACHE_ROOTS = 32
 
 const IGNORED_WATCH_NAMES: ReadonlySet<string> = new Set([".DS_Store", "Thumbs.db", "4913"])
-const IGNORED_WATCH_SEGMENTS: ReadonlySet<string> = new Set([".git", "node_modules"])
-const IGNORED_WATCH_SUFFIXES: ReadonlyArray<string> = [
-  ".swp",
-  ".swo",
-  ".swx",
-  ".swn",
-  "~",
-  ".tmp",
-  ".part",
-  ".crdownload",
-]
+const IGNORED_WATCH_SUFFIXES: ReadonlyArray<string> = [".swp", ".swo", ".swx", ".swn", "~", ".part", ".crdownload"]
 
 const watchSegments = (filename: string | Buffer | null | undefined): ReadonlyArray<string> => {
   if (filename == null) return []
@@ -140,10 +131,13 @@ const watchSegments = (filename: string | Buffer | null | undefined): ReadonlyAr
 export const isGitWatchFilename = (filename: string | Buffer | null | undefined): boolean =>
   watchSegments(filename).includes(".git")
 
-export const isIgnoredWatchFilename = (filename: string | Buffer | null | undefined): boolean => {
+export const isIgnoredWatchFilename = (filename: string | Buffer | null | undefined, eventType?: string): boolean => {
   const segments = watchSegments(filename)
   if (segments.length === 0) return false
-  if (segments.some((segment) => IGNORED_WATCH_SEGMENTS.has(segment))) return true
+  if (segments.includes(".git")) return true
+  if (segments.includes("node_modules")) {
+    return segments.length > 1 || eventType !== "rename"
+  }
   const name = segments.at(-1) ?? ""
   if (IGNORED_WATCH_NAMES.has(name)) return true
   if (name.startsWith(".#") || name.startsWith(".~lock.") || name.startsWith("~$")) return true
@@ -350,21 +344,63 @@ const make = Effect.gen(function* () {
       return rows.find((row) => row.baseRef !== null)?.baseRef ?? null
     })
 
+  interface CachedGit {
+    readonly baseRef: string | null
+    readonly index: GitIndex
+    readonly cachedAt: number
+    readonly expiresAt: number
+  }
+
+  interface ActiveGitScan {
+    readonly baseRef: string | null
+    readonly generation: number
+    readonly deferred: Deferred.Deferred<GitIndex>
+  }
+
+  interface QueuedGitScan {
+    baseRef: string | null
+    readonly deferred: Deferred.Deferred<GitIndex>
+  }
+
+  interface GitRootState {
+    generation: number
+    cached: CachedGit | null
+    running: ActiveGitScan | null
+    next: QueuedGitScan | null
+  }
+
   const prefixes = new Map<string, string>()
-  const gitCache = new Map<
-    string,
-    { readonly baseRef: string | null; readonly index: GitIndex; readonly cachedAt: number; readonly expiresAt: number }
-  >()
-  const gitInFlight = new Map<
-    string,
-    { readonly baseRef: string | null; readonly deferred: Deferred.Deferred<GitIndex> }
-  >()
-  const gitGenerations = new Map<string, number>()
+  const gitStates = new Map<string, GitRootState>()
+
+  const getGitRootState = (root: string): GitRootState => {
+    let state = gitStates.get(root)
+    if (state === undefined) {
+      state = { generation: 0, cached: null, running: null, next: null }
+      gitStates.set(root, state)
+    }
+    return state
+  }
+
+  const pruneGitStates = (now: number) => {
+    for (const [root, state] of gitStates) {
+      if (state.running !== null || state.next !== null) continue
+      if (state.cached === null || now < state.cached.cachedAt || now >= state.cached.expiresAt) {
+        gitStates.delete(root)
+      }
+    }
+    if (gitStates.size <= MAX_GIT_CACHE_ROOTS) return
+    for (const [root, state] of gitStates) {
+      if (gitStates.size <= MAX_GIT_CACHE_ROOTS) break
+      if (state.running === null && state.next === null) gitStates.delete(root)
+    }
+  }
 
   const invalidateGit = (root: string) => {
-    gitGenerations.set(root, (gitGenerations.get(root) ?? 0) + 1)
-    gitCache.delete(root)
-    gitInFlight.delete(root)
+    const state = gitStates.get(root)
+    if (state === undefined) return
+    state.generation += 1
+    state.cached = null
+    if (state.running === null && state.next === null) gitStates.delete(root)
   }
 
   const prefixOf = (root: string) =>
@@ -419,41 +455,62 @@ const make = Effect.gen(function* () {
       return buildGitIndex(changed, ignored)
     }).pipe(Effect.orElseSucceed(() => EMPTY_GIT_INDEX))
 
-  const gitState = (root: string, baseRef: string | null) =>
+  const launchGitScan = (
+    root: string,
+    state: GitRootState,
+    baseRef: string | null,
+    deferred: Deferred.Deferred<GitIndex>,
+  ): Effect.Effect<void> =>
     Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis
-      const cached = gitCache.get(root)
-      if (cached !== undefined && cached.baseRef === baseRef && now >= cached.cachedAt && now < cached.expiresAt) {
-        return cached.index
-      }
-      const running = gitInFlight.get(root)
-      if (running !== undefined && running.baseRef === baseRef) return yield* Deferred.await(running.deferred)
-      const deferred = yield* Deferred.make<GitIndex>()
-      const generation = gitGenerations.get(root) ?? 0
-      const entry = { baseRef, deferred }
-      gitInFlight.set(root, entry)
+      const generation = state.generation
+      const active: ActiveGitScan = { baseRef, generation, deferred }
+      state.running = active
       yield* computeGitState(root, baseRef).pipe(
         Effect.onExit((exit) =>
           Effect.gen(function* () {
-            if (gitInFlight.get(root) === entry) gitInFlight.delete(root)
-            if (exit._tag === "Success") {
-              if ((gitGenerations.get(root) ?? 0) === generation) {
-                const finishedAt = yield* Clock.currentTimeMillis
-                gitCache.set(root, {
-                  baseRef,
-                  index: exit.value,
-                  cachedAt: finishedAt,
-                  expiresAt: finishedAt + GIT_CACHE_TTL_MS,
-                })
-              }
-              yield* Deferred.succeed(deferred, exit.value)
+            const index = exit._tag === "Success" ? exit.value : EMPTY_GIT_INDEX
+            const now = yield* Clock.currentTimeMillis
+            if (state.running === active) state.running = null
+            if (exit._tag === "Success" && state.generation === generation) {
+              state.cached = { baseRef, index, cachedAt: now, expiresAt: now + GIT_CACHE_TTL_MS }
+            }
+            yield* Deferred.succeed(deferred, index)
+            const queued = state.next
+            if (queued !== null) {
+              state.next = null
+              yield* launchGitScan(root, state, queued.baseRef, queued.deferred)
+            } else if (state.cached === null) {
+              if (gitStates.get(root) === state) gitStates.delete(root)
             } else {
-              yield* Deferred.succeed(deferred, EMPTY_GIT_INDEX)
+              pruneGitStates(now)
             }
           }),
         ),
         Effect.forkIn(scope),
       )
+    })
+
+  const gitState = (root: string, baseRef: string | null) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis
+      const state = getGitRootState(root)
+      const cached = state.cached
+      if (cached !== null && cached.baseRef === baseRef && now >= cached.cachedAt && now < cached.expiresAt) {
+        return cached.index
+      }
+      if (state.running !== null) {
+        if (state.running.generation === state.generation && state.running.baseRef === baseRef) {
+          return yield* Deferred.await(state.running.deferred)
+        }
+        if (state.next === null) {
+          state.next = { baseRef, deferred: yield* Deferred.make<GitIndex>() }
+        } else {
+          state.next.baseRef = baseRef
+        }
+        return yield* Deferred.await(state.next.deferred)
+      }
+      const deferred = yield* Deferred.make<GitIndex>()
+      yield* launchGitScan(root, state, baseRef, deferred)
       return yield* Deferred.await(deferred)
     })
 
@@ -573,6 +630,7 @@ const make = Effect.gen(function* () {
 
   const watchers = new Map<string, Map<string, () => void>>()
   const watchEpoch = new Map<string, number>()
+  let nextWatchEpoch = 0
   let disposed = false
 
   const watchDir = (root: string, path: string, dir: string) =>
@@ -583,9 +641,9 @@ const make = Effect.gen(function* () {
         clearTimeout(timer)
         timer = setTimeout(() => Effect.runFork(events.publish({ type: "fs.changed", root, path })), WATCH_DEBOUNCE_MS)
       }
-      const watcher = watchFs(dir, (_eventType, filename) => {
+      const watcher = watchFs(dir, (eventType, filename) => {
         if (isGitWatchFilename(filename)) return invalidateGit(root)
-        if (isIgnoredWatchFilename(filename)) return
+        if (isIgnoredWatchFilename(filename, eventType)) return
         schedule()
       })
       watcher.on("error", schedule)
@@ -598,15 +656,23 @@ const make = Effect.gen(function* () {
   const closeAll = (root: string) => {
     for (const close of watchers.get(root)?.values() ?? []) close()
     watchers.delete(root)
+    watchEpoch.delete(root)
+    invalidateGit(root)
   }
 
   const watch = (root: string, paths: ReadonlyArray<string>) =>
     Effect.gen(function* () {
-      const epoch = (watchEpoch.get(root) ?? 0) + 1
+      if (paths.length === 0) return closeAll(root)
+      const epoch = ++nextWatchEpoch
       watchEpoch.set(root, epoch)
       const isStale = () => disposed || watchEpoch.get(root) !== epoch
-      if (paths.length === 0) return closeAll(root)
-      yield* knownRoot(root)
+      yield* knownRoot(root).pipe(
+        Effect.tapError(() =>
+          Effect.sync(() => {
+            if (watchEpoch.get(root) === epoch && !watchers.has(root)) watchEpoch.delete(root)
+          }),
+        ),
+      )
       if (isStale()) return
       const wanted = new Set(paths)
       const existing = watchers.get(root)
@@ -650,6 +716,8 @@ const make = Effect.gen(function* () {
     Effect.sync(() => {
       disposed = true
       ;[...watchers.keys()].forEach(closeAll)
+      watchEpoch.clear()
+      gitStates.clear()
     }),
   )
 

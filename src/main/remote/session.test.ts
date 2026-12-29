@@ -234,31 +234,41 @@ describe("high-volume remote event filtering", () => {
 
         phone.clear()
         desktop.clear()
+        phone.watch()
         phone.call(2, "terminal.open", { threadId: "t1", cols: 80, rows: 24 })
         desktop.call(3, "terminal.attach", { id: "term-phone", since: 0 })
         yield* flushMicrotasks
 
-        publish({ type: "terminal.data", id: "term-phone", data: "hello" })
-        expect(phone.events()).toStrictEqual([{ type: "terminal.data", id: "term-phone", data: "hello" }])
-        expect(desktop.events()).toStrictEqual([{ type: "terminal.data", id: "term-phone", data: "hello" }])
+        publish({ type: "terminal.data", id: "term-phone", offset: 0, data: "hello" })
+        expect(phone.events()).toStrictEqual([{ type: "terminal.data", id: "term-phone", offset: 0, data: "hello" }])
+        expect(desktop.events()).toStrictEqual([{ type: "terminal.data", id: "term-phone", offset: 0, data: "hello" }])
+
+        phone.clear()
+        phone.call(4, "subagents.transcript", { threadId: "t1", callId: "c1", compact: true })
+        yield* flushMicrotasks
+        publish({ type: "thread.subagents", threadId: "t1", subagents: [] })
+        publish({ type: "thread.subagents", threadId: "t2", subagents: [] })
+        expect(phone.events().map(eventKey)).toStrictEqual(["thread.subagents:t1"])
+
+        phone.clear()
+        phone.watch("t2")
+        phone.watch()
+        publish({ type: "thread.subagents", threadId: "t1", subagents: [] })
+        expect(phone.events()).toStrictEqual([])
 
         phone.clear()
         desktop.clear()
-        phone.watch("t2")
-        publish({ type: "terminal.data", id: "term-phone", data: "away" })
+        phone.call(5, "terminal.close", { id: "term-phone" })
+        desktop.call(6, "terminal.close", { id: "term-phone" })
+        publish({ type: "terminal.data", id: "term-phone", offset: 5, data: "closed" })
         expect(phone.events()).toStrictEqual([])
-        expect(desktop.events()).toStrictEqual([{ type: "terminal.data", id: "term-phone", data: "away" }])
-
-        desktop.clear()
-        desktop.call(4, "terminal.close", { id: "term-phone" })
-        publish({ type: "terminal.data", id: "term-phone", data: "closed" })
         expect(desktop.events()).toStrictEqual([])
       }),
   )
 })
 
 describe("socketChannel backpressure", () => {
-  it("drops non-critical streaming bursts above soft water mark without sealing, and terminates stalled links at hard cap", () => {
+  it("drops offset-tracked terminal bursts above soft water mark without sealing, emits a gap sentinel on exit, and enforces the hard cap including payload size", () => {
     const fake = makeFakeSocket(0)
     let sealCalls = 0
     const channel = socketChannel(
@@ -270,25 +280,34 @@ describe("socketChannel backpressure", () => {
       { dropHighWaterBytes: 100, maxBufferedBytes: 500 },
     )
 
-    channel.send({ type: "event", event: { type: "terminal.data", id: "t1", data: "ok" } })
+    channel.send({ type: "event", event: { type: "terminal.data", id: "t1", offset: 0, data: "ok" } })
     expect(fake.sent).toHaveLength(1)
     expect(sealCalls).toBe(1)
 
     fake.setBuffered(200)
-    channel.send({ type: "event", event: { type: "terminal.data", id: "t1", data: "drop" } })
+    channel.send({ type: "event", event: { type: "terminal.data", id: "t1", offset: 2, data: "final-tail" } })
     channel.send({ type: "event", event: { type: "worktree.setupLog", id: "w1", chunk: "drop" } })
     expect(fake.sent).toHaveLength(1)
     expect(sealCalls).toBe(1)
 
+    channel.send({ type: "event", event: { type: "terminal.exited", id: "t1", exitCode: 0 } })
+    expect(fake.sent).toHaveLength(3)
+    expect(JSON.parse(String(fake.sent[1]))).toStrictEqual({
+      type: "event",
+      event: { type: "terminal.data", id: "t1", offset: 12, data: "" },
+    })
+    expect(JSON.parse(String(fake.sent[2]))).toStrictEqual({
+      type: "event",
+      event: { type: "terminal.exited", id: "t1", exitCode: 0 },
+    })
+
     channel.send({ type: "result", id: 1, envelope: { result: "must-deliver" } })
-    expect(fake.sent).toHaveLength(2)
-    expect(sealCalls).toBe(2)
+    expect(fake.sent).toHaveLength(4)
     expect(fake.terminated()).toBe(false)
 
-    fake.setBuffered(500)
-    channel.send({ type: "result", id: 2, envelope: { result: "stalled" } })
-    expect(fake.sent).toHaveLength(2)
-    expect(sealCalls).toBe(2)
+    fake.setBuffered(480)
+    channel.send({ type: "result", id: 2, envelope: { result: "overshoot-past-500-bytes" } })
+    expect(fake.sent).toHaveLength(4)
     expect(fake.terminated()).toBe(true)
   })
 })

@@ -4,37 +4,44 @@ import { buildGitIndex, isGitWatchFilename, isIgnoredWatchFilename, isPathIgnore
 
 describe("watch filename filtering", () => {
   it.each([
-    ".git",
-    ".git/index.lock",
-    ".git/HEAD",
-    "node_modules",
-    "node_modules/pkg/index.js",
-    "src/node_modules/x",
-    ".DS_Store",
-    "Thumbs.db",
-    "4913",
-    ".file.ts.swp",
-    "file.ts.swo",
-    "file.ts.swx",
-    "file.ts.swn",
-    "file.ts~",
-    "draft.tmp",
-    "download.part",
-    "download.crdownload",
-    ".#file.ts",
-    "#file.ts#",
-    ".~lock.report.docx#",
-    "~$report.docx",
-  ])("ignores transient or excluded filename %s", (name) => {
-    expect(isIgnoredWatchFilename(name)).toBe(true)
+    [".git", "rename"],
+    [".git/index.lock", "change"],
+    [".git/HEAD", "change"],
+    ["node_modules", "change"],
+    ["node_modules/pkg/index.js", "rename"],
+    ["src/node_modules/x", "rename"],
+    [".DS_Store", "rename"],
+    ["Thumbs.db", "change"],
+    ["4913", "rename"],
+    [".file.ts.swp", "change"],
+    ["file.ts.swo", "change"],
+    ["file.ts.swx", "change"],
+    ["file.ts.swn", "change"],
+    ["file.ts~", "rename"],
+    ["download.part", "change"],
+    ["download.crdownload", "change"],
+    [".#file.ts", "rename"],
+    ["#file.ts#", "change"],
+    [".~lock.report.docx#", "rename"],
+    ["~$report.docx", "rename"],
+  ] as const)("ignores transient or excluded filename %s (%s)", (name, eventType) => {
+    expect(isIgnoredWatchFilename(name, eventType)).toBe(true)
   })
 
-  it.each(["src/app.ts", "README.md", "Cargo.lock", "pnpm-lock.yaml", "uv.lock", ".gitignore", null, undefined])(
-    "keeps real project filename %s",
-    (name) => {
-      expect(isIgnoredWatchFilename(name)).toBe(false)
-    },
-  )
+  it.each([
+    ["src/app.ts", "change"],
+    ["README.md", "rename"],
+    ["Cargo.lock", "change"],
+    ["pnpm-lock.yaml", "change"],
+    ["uv.lock", "change"],
+    ["data.tmp", "rename"],
+    ["node_modules", "rename"],
+    [".gitignore", "change"],
+    [null, "change"],
+    [undefined, "rename"],
+  ] as const)("keeps real project filename %s (%s)", (name, eventType) => {
+    expect(isIgnoredWatchFilename(name, eventType)).toBe(false)
+  })
 
   it("identifies .git paths separately so git cache invalidates without emitting fs.changed", () => {
     expect(isGitWatchFilename(".git")).toBe(true)

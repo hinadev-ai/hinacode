@@ -198,16 +198,19 @@ describe("reachesPeer and backpressure classification", () => {
   })
 
   it("marks only recoverable high-volume stream bursts as droppable under backpressure", () => {
-    expect(isDroppableStreamFrame({ type: "event", event: { type: "terminal.data", id: "t1", data: "x" } })).toBe(true)
+    expect(
+      isDroppableStreamFrame({ type: "event", event: { type: "terminal.data", id: "t1", offset: 0, data: "x" } }),
+    ).toBe(true)
+    expect(isDroppableStreamFrame({ type: "event", event: { type: "terminal.data", id: "t1", data: "x" } })).toBe(false)
     expect(isDroppableStreamFrame({ type: "event", event: { type: "worktree.setupLog", id: "w1", chunk: "x" } })).toBe(
       true,
     )
     expect(
       isDroppableStreamFrame({ type: "event", event: { type: "thread.subagents", threadId: "t1", subagents: [] } }),
-    ).toBe(true)
+    ).toBe(false)
     expect(
       isDroppableStreamFrame({ type: "event", event: { type: "thread.backgroundTasks", threadId: "t1", tasks: [] } }),
-    ).toBe(true)
+    ).toBe(false)
     expect(
       isDroppableStreamFrame({
         type: "event",

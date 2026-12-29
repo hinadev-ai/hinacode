@@ -15,7 +15,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest"
 import { NodeServices } from "@effect/platform-node"
-import { Effect, Layer, Option, Queue } from "effect"
+import { Deferred, Effect, Fiber, Layer, Option, Queue } from "effect"
 import { TestClock } from "effect/testing"
 import { SqlClient } from "effect/sql"
 import type { PushEvent } from "../../shared/contract.ts"
@@ -584,7 +584,7 @@ describe("fs.watch", () => {
     }),
   )
 
-  it.live("ignores .git, node_modules, and editor swap files while emitting real changes", () =>
+  it.live("ignores editor swap and metadata churn while emitting real changes", () =>
     Effect.gen(function* () {
       const pushes = yield* Queue.unbounded<PushEvent>()
       const changed = yield* run(
@@ -596,15 +596,14 @@ describe("fs.watch", () => {
           }
           yield* Effect.sleep("250 millis")
           yield* Queue.clear(pushes)
-          write(join(repo, ".git/hinacode-watch-test"), "churn")
           write(join(repo, "src/.swap-test.ts.swp"), "swap")
-          write(join(repo, "src/temp-test.tmp"), "tmp")
+          write(join(repo, "src/.DS_Store"), "meta")
+          write(join(repo, "src/.#lock-test.ts"), "lock")
           yield* Effect.sleep("250 millis")
           const noisy = yield* Queue.clear(pushes)
           write(join(repo, "src/real-change.ts"), "real")
           const real = yield* Effect.timeoutOption(Queue.take(pushes), "1 second")
           yield* Files.use((files) => files.watch(repo, []))
-          rmSync(join(repo, ".git/hinacode-watch-test"), { force: true })
           return { noisy, real }
         }),
         undefined,
@@ -675,6 +674,71 @@ describe("fs.list git dedup and caching", () => {
         yield* TestClock.adjust("1100 millis")
         yield* list(worktree, "src")
         expect(counts).toStrictEqual({ status: 2, diff: 2 })
+      }).pipe(Effect.provide(layer))
+    }),
+  )
+
+  it.effect("coalesces mid-flight invalidations into one sequential follow-up scan with no overlapping git runs", () =>
+    Effect.gen(function* () {
+      const firstStarted = yield* Deferred.make<void>()
+      const releaseFirst = yield* Deferred.make<void>()
+      let activeStatus = 0
+      let maxActiveStatus = 0
+      let totalStatus = 0
+      const gatedGit = Layer.effect(
+        Git.Git,
+        Effect.map(Git.Git, (real) =>
+          Git.Git.of({
+            ...real,
+            run: (cwd, args, options) => {
+              if (args[0] !== "status") return real.run(cwd, args, options)
+              return Effect.gen(function* () {
+                const scanNum = ++totalStatus
+                activeStatus += 1
+                maxActiveStatus = Math.max(maxActiveStatus, activeStatus)
+                if (scanNum === 1) {
+                  yield* Deferred.succeed(firstStarted, undefined)
+                  yield* Deferred.await(releaseFirst)
+                }
+                return yield* real.run(cwd, args, options).pipe(
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      activeStatus -= 1
+                    }),
+                  ),
+                )
+              })
+            },
+          }),
+        ),
+      ).pipe(Layer.provide(Git.layer))
+
+      const layer = Layer.fresh(FilesLayer.layer).pipe(
+        Layer.provide(Layer.mergeAll(gatedGit, Layer.succeed(Events, Events.of({ publish: () => Effect.void })))),
+        Layer.provideMerge(Db.layer(":memory:")),
+        Layer.provide(NodeServices.layer),
+      )
+
+      yield* Effect.gen(function* () {
+        yield* seedThread({ rootPath: repo })
+        const firstFiber = yield* Effect.forkDetach(list(repo, ""))
+        yield* Deferred.await(firstStarted)
+
+        const file = "untracked/edits/coalesce-test.txt"
+        write(join(repo, file), "v1\n")
+        yield* Files.use((files) => files.write(repo, file, "v2\n", null))
+
+        const queuedA = yield* Effect.forkDetach(list(repo, "src"))
+        const queuedB = yield* Effect.forkDetach(list(repo, ""))
+        yield* Effect.yieldNow
+        expect(totalStatus).toBe(1)
+
+        yield* Deferred.succeed(releaseFirst, undefined)
+        yield* Fiber.join(firstFiber)
+        yield* Fiber.join(queuedA)
+        yield* Fiber.join(queuedB)
+        expect(maxActiveStatus).toBe(1)
+        expect(totalStatus).toBe(2)
       }).pipe(Effect.provide(layer))
     }),
   )

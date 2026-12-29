@@ -142,18 +142,19 @@ export const noticeEvents: ReadonlySet<string> = new Set([
 ])
 
 const droppableStreamEvents: ReadonlySet<(typeof PushEvent.Encoded)["type"]> = new Set([
-  "terminal.data",
   "worktree.setupLog",
-  "thread.subagents",
-  "thread.backgroundTasks",
   "project.cloneProgress",
 ])
 
-export const isDroppableStreamFrame = (frame: typeof ServerFrame.Encoded): boolean =>
-  frame.type === "event" && droppableStreamEvents.has(frame.event.type)
+export const isDroppableStreamFrame = (frame: typeof ServerFrame.Encoded): boolean => {
+  if (frame.type !== "event") return false
+  if (frame.event.type === "terminal.data") return frame.event.offset !== undefined
+  return droppableStreamEvents.has(frame.event.type)
+}
 
 export interface PeerWatch {
   readonly isThreadWatched: (threadId: string) => boolean
+  readonly isSubagentWatched?: (threadId: string) => boolean
   readonly isWorktreeWatched: (worktreeId: string) => boolean
   readonly isTerminalWatched: (terminalId: string) => boolean
 }
@@ -162,7 +163,6 @@ const watchedThreadId = (event: typeof PushEvent.Encoded) => {
   switch (event.type) {
     case "thread.event":
     case "transcript.truncated":
-    case "thread.subagents":
     case "thread.backgroundTasks":
       return event.threadId
     case "message.created":
@@ -177,6 +177,9 @@ export const reachesPeer = (event: typeof PushEvent.Encoded, watch: PeerWatch) =
   if (event.type === "thread.event" && noticeEvents.has(event.event.type)) return true
   if (event.type === "terminal.data") return watch.isTerminalWatched(event.id)
   if (event.type === "worktree.setupLog") return watch.isWorktreeWatched(event.id)
+  if (event.type === "thread.subagents") {
+    return (watch.isSubagentWatched ?? watch.isThreadWatched)(event.threadId)
+  }
   const threadId = watchedThreadId(event)
   return threadId === undefined || watch.isThreadWatched(threadId)
 }

@@ -368,6 +368,8 @@ export const makeCachedScanner = <E>({ scan, ttlMs, fingerprint }: CachedScanner
       }
     | undefined
   let generation = 0
+  let scanSeq = 0
+  let latestPublishedSeq = 0
 
   const invalidate = () => {
     generation += 1
@@ -399,6 +401,7 @@ export const makeCachedScanner = <E>({ scan, ttlMs, fingerprint }: CachedScanner
       }
       const deferred = yield* Deferred.make<ReadonlyArray<ListeningProcess>, E>()
       const gen = generation
+      const seq = ++scanSeq
       const entry = { fresh, fingerprint: currentFingerprint ?? null, deferred }
       inFlight = entry
       const work = Effect.gen(function* () {
@@ -412,7 +415,8 @@ export const makeCachedScanner = <E>({ scan, ttlMs, fingerprint }: CachedScanner
           Effect.gen(function* () {
             if (inFlight === entry) inFlight = undefined
             if (exit._tag === "Success") {
-              if (generation === gen) {
+              if (generation === gen && seq > latestPublishedSeq) {
+                latestPublishedSeq = seq
                 const finishedAt = yield* Clock.currentTimeMillis
                 cached = {
                   entries: exit.value.entries,

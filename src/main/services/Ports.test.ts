@@ -262,4 +262,37 @@ describe("makeCachedScanner", () => {
       expect(scans).toBe(3)
     }),
   )
+
+  it.effect("does not let an older slow scan overwrite a newer fresh snapshot", () =>
+    Effect.gen(function* () {
+      const releaseSlow = yield* Deferred.make<void>()
+      const slowStarted = yield* Deferred.make<void>()
+      let scans = 0
+      const scanner = makeCachedScanner({
+        ttlMs: PORTS_SNAPSHOT_TTL_MS,
+        scan: (fresh) =>
+          Effect.gen(function* () {
+            scans += 1
+            if (!fresh) {
+              yield* Deferred.succeed(slowStarted, undefined)
+              yield* Deferred.await(releaseSlow)
+              return [sampleListener(5001)]
+            }
+            return [sampleListener(5002)]
+          }),
+      })
+
+      const slowFiber = yield* Effect.forkDetach(scanner.snapshot(false))
+      yield* Deferred.await(slowStarted)
+
+      const freshResult = yield* scanner.snapshot(true)
+      expect(freshResult).toStrictEqual([sampleListener(5002)])
+
+      yield* Deferred.succeed(releaseSlow, undefined)
+      expect(yield* Fiber.join(slowFiber)).toStrictEqual([sampleListener(5001)])
+
+      expect(yield* scanner.snapshot(false)).toStrictEqual([sampleListener(5002)])
+      expect(scans).toBe(2)
+    }),
+  )
 })

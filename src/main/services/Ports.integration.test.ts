@@ -114,7 +114,7 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
         const worktree = yield* Effect.promise(() => mkdtemp(join(base, "worktree-")))
         yield* listenIn(root)
         const listener = yield* listenIn(worktree)
-        yield* TestClock.adjust("2 seconds")
+        if (process.platform !== "linux") yield* TestClock.adjust("2 seconds")
         const { threadId } = yield* seedThread({
           rootPath: root,
           worktree: { path: worktree, baseRef: "main", status: "ready" },
@@ -127,11 +127,11 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
       Effect.gen(function* () {
         const root = yield* Effect.promise(() => mkdtemp(join(base, "repo-")))
         const first = yield* listenIn(root)
-        yield* TestClock.adjust("2 seconds")
+        if (process.platform !== "linux") yield* TestClock.adjust("2 seconds")
         const { threadId } = yield* seedThread({ rootPath: root })
         expect(yield* portsOf(threadId)).toStrictEqual([first])
         const second = yield* listenIn(root)
-        yield* TestClock.adjust("2 seconds")
+        if (process.platform !== "linux") yield* TestClock.adjust("2 seconds")
         expect(yield* portsOf(threadId)).toStrictEqual([first, second].toSorted((a, b) => a.port - b.port))
       }),
     )

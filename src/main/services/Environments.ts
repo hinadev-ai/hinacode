@@ -218,7 +218,9 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
     ...credentials,
     send: (data) => {
       if (socket.readyState !== WebSocket.OPEN) return
-      if (socket.bufferedAmount >= WS_MAX_BUFFERED_BYTES) {
+      const buffered = socket.bufferedAmount
+      const payloadBytes = typeof data === "string" ? Buffer.byteLength(data) : data.byteLength
+      if (buffered >= WS_MAX_BUFFERED_BYTES || (buffered > 0 && buffered + payloadBytes > WS_MAX_BUFFERED_BYTES)) {
         socket.terminate()
         return
       }
@@ -260,7 +262,12 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
     socket,
     localAddress: () => localAddress,
     send: (frame) => {
-      if (socket.readyState === WebSocket.OPEN && session.handshaken()) session.send(frame)
+      if (socket.readyState !== WebSocket.OPEN || !session.handshaken()) return
+      if (socket.bufferedAmount >= WS_MAX_BUFFERED_BYTES) {
+        socket.terminate()
+        return
+      }
+      session.send(frame)
     },
   }
 }
