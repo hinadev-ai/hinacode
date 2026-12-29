@@ -54,6 +54,7 @@ test("nothing from a surrounding HinaCode reaches the app", () => {
     HINACODE_MCP_URL: "http://127.0.0.1:1",
     HINACODE_MOCK_CLAUDE: "everything",
     ELECTRON_RUN_AS_NODE: "1",
+    ELECTRON_OVERRIDE_DIST_PATH: "/opt/electron",
     TMPDIR: "/tmp/hc-0a1b2c/12345678",
     TMP: "/var/tmp",
   }

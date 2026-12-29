@@ -106,6 +106,7 @@ export const refuseFork = (pullRequest: PullRequest) => {
 
 const LAUNCH_VARIABLES = new Set([
   "ELECTRON_EXEC_PATH",
+  "ELECTRON_OVERRIDE_DIST_PATH",
   "ELECTRON_RENDERER_URL",
   "ELECTRON_RUN_AS_NODE",
   "INIT_CWD",
