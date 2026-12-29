@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from "vitest"
 import { type Locator, page } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import type { HinacodeBridge } from "../../shared/contract.ts"
-import { defaultSettings, type Message } from "../../shared/domain.ts"
+import { defaultClientSettings, defaultSettings, type Message } from "../../shared/domain.ts"
 import "../index.css"
 import { MessageList } from "./MessageList.tsx"
 
@@ -14,7 +14,11 @@ vi.mock("../lib/settings.ts", async (original) => ({
 
 const bridge = {
   rpc: async (method: string) =>
-    method === "threads.steer" ? { result: undefined } : { error: { tag: "NotStubbed", message: method } },
+    method === "threads.steer"
+      ? { result: undefined }
+      : method === "clientSettings.get"
+        ? { result: defaultClientSettings }
+        : { error: { tag: "NotStubbed", message: method } },
   onEvent: () => () => {},
   pathForFile: () => "",
   liquidGlass: false,
@@ -23,31 +27,35 @@ const bridge = {
 Object.defineProperty(window, "hinacode", { value: bridge })
 
 const LINE = "Another line of the reply.\n\n"
+const CODE = `\`\`\`ts\n${"const value = compute(1, 2, 3)\n".repeat(30)}\`\`\`\n\n`
 const BLOCK = "```ui\n<button onClick={() => reply('Use the first plan')}>Use this plan</button>\n```\n\n"
 
 let thread = 0
 beforeEach(() => {
   thread += 1
+  earlier = []
 })
 
-const messageOf = (role: Message["role"], text: string) =>
+const messageOf = (role: Message["role"], text: string, turn = "last") =>
   ({
-    id: `follow-${thread}-${role}`,
+    id: `follow-${thread}-${turn}-${role}`,
     threadId: `follow-${thread}`,
     role,
     parts: [{ type: "text", text }],
     createdAt: "2026-12-01T00:00:00.000Z",
-    completedAt: role === "user" ? "2026-12-01T00:00:01.000Z" : null,
+    completedAt: role === "user" || turn !== "last" ? "2026-12-01T00:00:01.000Z" : null,
     usage: null,
     forkPoint: null,
   }) as unknown as Message
 
+let earlier: ReadonlyArray<Message> = []
+
 const transcript = (text: string | null) => (
   <Suspense>
-    <div style={{ height: 500, width: 640, display: "flex", flexDirection: "column" }}>
+    <div className="flex h-[640px] w-[640px] flex-col [--dock-height:140px]">
       {text !== null && (
         <MessageList
-          messages={[messageOf("user", "Which plan?"), messageOf("assistant", text)]}
+          messages={[...earlier, messageOf("user", "Which plan?"), messageOf("assistant", text)]}
           providerLabel="Claude"
         />
       )}
@@ -133,15 +141,37 @@ test("a confirmation does not bring back following after the reader scrolled up"
   expect(belowView()).toBeGreaterThan(100)
 })
 
-test("a thread with a waiting confirmation opens at the latest text", async () => {
-  await openStream()
+test.each([
+  ["nothing", LINE.repeat(40) + BLOCK],
+  ["text", LINE.repeat(40) + BLOCK + LINE.repeat(4)],
+  ["code", LINE.repeat(10) + BLOCK + CODE.repeat(2) + LINE.repeat(3)],
+])("a longer thread with a waiting confirmation and %s after it opens at the end", async (_name, reply) => {
+  earlier = [
+    messageOf("user", "First", "first"),
+    messageOf("assistant", CODE + LINE.repeat(30), "first"),
+    messageOf("user", "Second", "second"),
+    messageOf("assistant", LINE.repeat(50) + CODE, "second"),
+  ]
+  text = reply
+  view = await render(transcript(text))
+  await frames(40)
+  for (let turn = 0; turn < 40 && plan.elements().length === 0; turn += 1) {
+    scroller().dispatchEvent(new WheelEvent("wheel", { deltaY: -150, bubbles: true, cancelable: true }))
+    scroller().scrollTop -= 150
+    await frames(6)
+  }
   press(plan)
   await expect.element(send).toBeInTheDocument()
-  await writeLines(4)
-  text += LINE.repeat(40)
+  await frames(20)
   await view.rerender(transcript(null))
-  await expect.element(plan).not.toBeInTheDocument()
+  await expect.element(send).not.toBeInTheDocument()
+  await frames(20)
   await view.rerender(transcript(text))
-  await expect.element(page.getByRole("article").last()).toBeVisible()
-  await expect.poll(belowView).toBeLessThan(5)
+  await frames(90)
+  await expect.element(send).toBeInTheDocument()
+  expect(belowView()).toBeLessThan(5)
+
+  const top = scroller().scrollTop
+  await writeLines(12)
+  expect(scroller().scrollTop).toBeCloseTo(top, 0)
 })

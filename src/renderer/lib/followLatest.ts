@@ -13,6 +13,7 @@ export function useFollowLatest(listRef: RefObject<LegendListRef | null>, messag
   const [following, setFollowing] = useState(true)
   const [holds, setHolds] = useState(0)
   const held = holds > 0
+  const [loaded, setLoaded] = useState(false)
   const [atEnd, setAtEnd] = useState(true)
   const [followedAnchor, setFollowedAnchor] = useState(anchorId)
   if (anchorId !== followedAnchor) {
@@ -81,7 +82,8 @@ export function useFollowLatest(listRef: RefObject<LegendListRef | null>, messag
   const lastMessage = messages.at(-1)
   const streaming = lastMessage?.role === "assistant" && lastMessage.completedAt === null
   const listProps = {
-    initialScrollAtEnd: !held,
+    initialScrollAtEnd: !loaded || !held,
+    onLoad: () => setLoaded(true),
     maintainScrollAtEnd: following && !held ? { animated: !streaming } : false,
     anchoredEndSpace:
       anchorIndex < 0 ? undefined : { anchorIndex, anchorOffset: ANCHOR_OFFSET, onReady: onAnchorReady },
