@@ -81,7 +81,7 @@ const IGNORED_COMMANDS = new Set([
 ])
 
 const OWNS_FOCUS =
-  "input, textarea, select, [contenteditable], [role='dialog'], [role='alertdialog'], [role='menu'], iframe, webview"
+  "input, textarea, select, [contenteditable], [role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox'], [role='tree'], iframe, webview, canvas"
 
 const isFocusOwnedOutside = (host: HTMLElement) => {
   const focused = document.activeElement

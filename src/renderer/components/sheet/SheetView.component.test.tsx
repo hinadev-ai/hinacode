@@ -10,6 +10,7 @@ import "../../index.css"
 import { savePending } from "../../lib/pendingSaves.ts"
 import { useArtifacts } from "../../stores/artifacts.ts"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogTitle } from "../ui/alert-dialog.tsx"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx"
 import { ArtifactsHeader, ArtifactsView } from "../sidePanel/ArtifactsView.tsx"
 import { workbookFromXlsx, workbookToCsv, workbookToXlsx } from "../../../../packages/artifacts/src/sheetXlsx.ts"
 import { liveSheet, liveSheetKey, registerLiveSheet } from "./liveSheets.ts"
@@ -625,6 +626,50 @@ test.each(["iframe", "webview"])("a grid that finishes loading late leaves the f
   expect(document.activeElement).toBe(frame)
   await typeInFirstCell()
 })
+
+const clickOnceAndType = async () => {
+  await userEvent.click(grid(), { position: { x: 90, y: 56 } })
+  await userEvent.keyboard("typed{Enter}")
+  await savePending()
+  expect(lastCell("A2")?.input).toBe("typed")
+  expect(lastCell("A1")?.input).toBe("Team")
+}
+
+test("a grid that finishes loading late leaves the focus in an open select", async () => {
+  await openUnfinishedSheet()
+  await render(
+    <Select defaultOpen defaultValue="squash">
+      <SelectTrigger aria-label="Merge method">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="squash">Squash</SelectItem>
+        <SelectItem value="rebase">Rebase</SelectItem>
+      </SelectContent>
+    </Select>,
+  )
+  const list = page.getByRole("listbox")
+  await expect.poll(() => list.element().contains(document.activeElement)).toBe(true)
+  finishLoading()
+  expect(list.element().contains(document.activeElement)).toBe(true)
+  await userEvent.keyboard("{Escape}")
+  await expect.element(list).not.toBeInTheDocument()
+  await clickOnceAndType()
+})
+
+test.each(['<canvas tabindex="-1"></canvas>', '<div role="tree" tabindex="-1"></div>'])(
+  "a grid that finishes loading late leaves the focus in %s",
+  async (html) => {
+    await openUnfinishedSheet()
+    document.body.insertAdjacentHTML("beforeend", html)
+    const outside = document.body.lastElementChild as HTMLElement
+    onTestFinished(() => outside.remove())
+    outside.focus()
+    finishLoading()
+    expect(document.activeElement).toBe(outside)
+    await clickOnceAndType()
+  },
+)
 
 test("a grid that finishes loading late takes typing when it was clicked last", async () => {
   await openUnfinishedSheet()
