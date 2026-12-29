@@ -65,6 +65,7 @@ export interface SocketChannelOptions {
   readonly dropHighWaterBytes?: number
   readonly maxBufferedBytes?: number
   readonly recoveryIntervalMs?: number
+  readonly sealOverheadBytes?: number
 }
 
 const TERMINAL_RECOVERY_INTERVAL_MS = 100
@@ -80,6 +81,7 @@ export const socketChannel = (
   const dropHighWater = options?.dropHighWaterBytes ?? WS_DROP_STREAM_HIGH_WATER_BYTES
   const maxBuffered = options?.maxBufferedBytes ?? WS_MAX_BUFFERED_BYTES
   const recoveryIntervalMs = options?.recoveryIntervalMs ?? TERMINAL_RECOVERY_INTERVAL_MS
+  const sealOverhead = options?.sealOverheadBytes ?? 0
   const droppedTerminalOffsets = new Map<string, number>()
   let recoveryTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -100,14 +102,14 @@ export const socketChannel = (
       return false
     }
     const json = JSON.stringify(frame)
-    if (buffered + Buffer.byteLength(json) > maxBuffered) {
+    if (buffered > 0 && buffered + Buffer.byteLength(json) + sealOverhead > maxBuffered) {
       stopRecovery()
       droppedTerminalOffsets.clear()
       socket.terminate()
       return false
     }
     const payload = seal(json)
-    if (buffered + byteLengthOf(payload) > maxBuffered) {
+    if (buffered > 0 && buffered + byteLengthOf(payload) > maxBuffered) {
       stopRecovery()
       droppedTerminalOffsets.clear()
       socket.terminate()
@@ -229,6 +231,7 @@ interface KeyedCall {
 interface Peer {
   awaitingPong: boolean
   watching: ReadonlySet<string> | null
+  watchVersion: number
   readonly openingUntil: Map<string, number>
   readonly attachedTerminals: Set<string>
   readonly subagentThreads: Set<string>
@@ -242,6 +245,9 @@ const asksForHistory = Schema.is(
 )
 
 const isThreadIdPayload = Schema.is(Schema.Struct({ threadId: Schema.String }))
+const isSubagentTranscriptRef = Schema.is(Schema.Struct({ spawn: Schema.Unknown, calls: Schema.Array(Schema.Unknown) }))
+const hasSubagentTranscript = (value: unknown) =>
+  isSubagentTranscriptRef(value) && (value.spawn !== null || value.calls.length > 0)
 
 const isTerminalIdPayload = Schema.is(Schema.Struct({ id: Schema.String }))
 const isTerminalSessionRef = Schema.is(Schema.Struct({ id: Schema.String, threadId: Schema.String }))
@@ -308,6 +314,7 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
 
     const learnFromResult = (
       peer: Peer | undefined,
+      watchVersion: number | undefined,
       method: string,
       payload: unknown,
       envelope: RpcEnvelope<unknown>,
@@ -351,7 +358,14 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
           if (isThreadWorktreeRef(result)) linkWorktree(result.id, result.worktreeId)
           return
         case "subagents.transcript":
-          if (peer !== undefined && isThreadIdPayload(payload)) peer.subagentThreads.add(payload.threadId)
+          if (
+            peer !== undefined &&
+            peer.watchVersion === watchVersion &&
+            isThreadIdPayload(payload) &&
+            hasSubagentTranscript(result)
+          ) {
+            peer.subagentThreads.add(payload.threadId)
+          }
           return
       }
     }
@@ -367,6 +381,7 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
       const peer: Peer = {
         awaitingPong: false,
         watching: null,
+        watchVersion: 0,
         openingUntil: new Map(),
         attachedTerminals: new Set(),
         subagentThreads: new Set(),
@@ -459,20 +474,24 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
       if (frame.type === "watch") {
         if (peer === undefined) return
         peer.watching = new Set(frame.threadIds)
-        if (frame.threadIds.length > 0) peer.subagentThreads.clear()
+        if (frame.threadIds.length > 0) {
+          peer.watchVersion += 1
+          peer.subagentThreads.clear()
+        }
         for (const threadId of frame.threadIds) peer.openingUntil.delete(threadId)
         return
       }
       if (asksForHistory(frame) && !peer?.watching?.has(frame.payload.threadId))
         peer?.openingUntil.set(frame.payload.threadId, now() + OPENING_MS)
       const { id, method, payload, key } = frame
+      const watchVersion = peer?.watchVersion
       if (peer !== undefined && isTerminalIdPayload(payload)) {
         if (method === "terminal.attach") peer.attachedTerminals.add(payload.id)
         else if (method === "terminal.close") peer.attachedTerminals.delete(payload.id)
       }
       const result = key !== undefined && mutations.has(method) ? runOnce(key, method, payload) : run(method, payload)
       void result.then((envelope) => {
-        if (peers.get(channel) === peer) learnFromResult(peer, method, payload, envelope)
+        if (peers.get(channel) === peer) learnFromResult(peer, watchVersion, method, payload, envelope)
         channel.send({ type: "result", id, envelope })
       })
     }

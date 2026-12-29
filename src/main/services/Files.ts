@@ -634,21 +634,40 @@ const make = Effect.gen(function* () {
   let nextWatchEpoch = 0
   let disposed = false
 
-  const watchGitDir = (root: string, gitDir: string) =>
-    Effect.try(() => {
+  const watchGitDirs = (root: string, dirs: ReadonlyArray<string>) =>
+    Effect.sync(() => {
       const invalidate = () => invalidateGit(root)
-      const watcher = watchFs(gitDir, invalidate)
-      watcher.on("error", invalidate)
-      return () => watcher.close()
-    }).pipe(Effect.option)
+      const closers: Array<() => void> = []
+      for (const dir of dirs) {
+        try {
+          const watcher = watchFs(dir, invalidate)
+          watcher.on("error", invalidate)
+          closers.push(() => watcher.close())
+        } catch {}
+      }
+      return closers.length === 0
+        ? null
+        : () => {
+            for (const close of closers) close()
+          }
+    })
 
-  const resolveGitDir = (root: string) =>
-    git.run(root, ["rev-parse", "--git-dir"]).pipe(
+  const resolveGitDirs = (root: string) =>
+    git.run(root, ["rev-parse", "--git-dir", "--git-common-dir"]).pipe(
       Effect.map((raw) => {
-        const trimmed = raw.trim()
-        return trimmed === "" ? null : resolvePath(root, trimmed)
+        const lines = raw
+          .split("\n")
+          .map((line) => line.trim())
+          .filter(Boolean)
+        const dirs = new Set<string>()
+        for (const line of lines) {
+          const resolved = resolvePath(root, line)
+          dirs.add(resolved)
+          dirs.add(join(resolved, "refs", "heads"))
+        }
+        return [...dirs]
       }),
-      Effect.orElseSucceed(() => null),
+      Effect.orElseSucceed(() => [] as Array<string>),
     )
 
   const watchDir = (root: string, path: string, dir: string) =>
@@ -731,12 +750,12 @@ const make = Effect.gen(function* () {
         current.set(path, close.value)
       }
       if (!isStale() && !gitDirWatchers.has(root)) {
-        const gitDir = yield* resolveGitDir(root)
-        if (!isStale() && gitDir !== null && !gitDirWatchers.has(root)) {
-          const close = yield* watchGitDir(root, gitDir)
-          if (close._tag === "Some") {
-            if (isStale()) close.value()
-            else gitDirWatchers.set(root, close.value)
+        const gitDirs = yield* resolveGitDirs(root)
+        if (!isStale() && gitDirs.length > 0 && !gitDirWatchers.has(root)) {
+          const close = yield* watchGitDirs(root, gitDirs)
+          if (close !== null) {
+            if (isStale()) close()
+            else gitDirWatchers.set(root, close)
           }
         }
       }

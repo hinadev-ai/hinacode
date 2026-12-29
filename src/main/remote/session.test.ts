@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Deferred, Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { WebSocket } from "ws"
 import type { PushEvent, RpcEnvelope } from "../../shared/contract.ts"
@@ -101,11 +101,17 @@ describe("which replies a phone hears", () => {
   )
 })
 
-const connectPeers = (handler?: (raw: { method: string; payload: unknown }) => RpcEnvelope<unknown>) =>
+const connectPeers = (
+  handler?: (raw: { method: string; payload: unknown }) => Effect.Effect<RpcEnvelope<unknown>> | RpcEnvelope<unknown>,
+) =>
   Effect.gen(function* () {
     const subscribers = new Set<(event: typeof PushEvent.Encoded) => void>()
     const sessions = yield* makeSessions({
-      call: (raw) => Effect.succeed(handler ? handler(raw) : { result: null }),
+      call: (raw) => {
+        if (!handler) return Effect.succeed({ result: null })
+        const answer = handler(raw)
+        return Effect.isEffect(answer) ? answer : Effect.succeed(answer)
+      },
       subscribe: (sink) =>
         Effect.acquireRelease(
           Effect.sync(() => void subscribers.add(sink)),
@@ -182,6 +188,7 @@ describe("high-volume remote event filtering", () => {
     "filters subagents, backgroundTasks, worktree.setupLog, and terminal.data per peer watch and attachment",
     () =>
       Effect.gen(function* () {
+        const staleTranscriptGate = yield* Deferred.make<void>()
         const { attachPeer, publish } = yield* connectPeers(({ method, payload }) => {
           if (method === "terminal.open") {
             const { threadId } = payload as { threadId: string }
@@ -201,7 +208,13 @@ describe("high-volume remote event filtering", () => {
           }
           if (method === "subagents.transcript") {
             const { callId } = payload as { callId: string }
-            return callId === "missing" ? { error: { tag: "NotFoundError", message: "missing" } } : { result: null }
+            if (callId === "missing") return { result: { spawn: null, calls: [], startedAt: null } }
+            if (callId === "stale") {
+              return Deferred.await(staleTranscriptGate).pipe(
+                Effect.as({ result: { spawn: { type: "text" }, calls: [], startedAt: "2026-01-01T00:00:00Z" } }),
+              )
+            }
+            return { result: { spawn: { type: "text" }, calls: [], startedAt: "2026-01-01T00:00:00Z" } }
           }
           return { result: null }
         })
@@ -256,15 +269,18 @@ describe("high-volume remote event filtering", () => {
         expect(phone.events().map(eventKey)).toStrictEqual(["thread.subagents:t1"])
 
         phone.clear()
+        phone.call(6, "subagents.transcript", { threadId: "t1", callId: "stale", compact: true })
         phone.watch("t2")
         phone.watch()
+        yield* Deferred.succeed(staleTranscriptGate, undefined)
+        yield* flushMicrotasks
         publish({ type: "thread.subagents", threadId: "t1", subagents: [] })
         expect(phone.events()).toStrictEqual([])
 
         phone.clear()
         desktop.clear()
-        phone.call(6, "terminal.close", { id: "term-phone" })
-        desktop.call(7, "terminal.close", { id: "term-phone" })
+        phone.call(7, "terminal.close", { id: "term-phone" })
+        desktop.call(8, "terminal.close", { id: "term-phone" })
         publish({ type: "terminal.data", id: "term-phone", offset: 5, data: "closed" })
         expect(phone.events()).toStrictEqual([])
         expect(desktop.events()).toStrictEqual([])
@@ -273,64 +289,43 @@ describe("high-volume remote event filtering", () => {
 })
 
 describe("socketChannel backpressure", () => {
-  it("drops offset-tracked terminal bursts above soft water mark without sealing, emits a gap sentinel on exit, and enforces the hard cap including empty-queue overshoot", () => {
+  it("drops offset-tracked terminal bursts above soft water mark without sealing, emits a gap sentinel on exit, allows single large frames on an empty queue, and accounts for seal overhead before sealing on non-empty queues", () => {
     const fake = makeFakeSocket(0)
     let sealCalls = 0
     const channel = socketChannel(
       fake.socket,
       (json) => {
         sealCalls += 1
-        return json
+        return new Uint8Array(Buffer.byteLength(json) + 16)
       },
-      { dropHighWaterBytes: 100, maxBufferedBytes: 500, recoveryIntervalMs: 5_000 },
+      { dropHighWaterBytes: 100, maxBufferedBytes: 500, recoveryIntervalMs: 5_000, sealOverheadBytes: 16 },
     )
 
-    channel.send({ type: "event", event: { type: "terminal.data", id: "t1", offset: 0, data: "ok" } })
+    channel.send({ type: "result", id: 0, envelope: { result: "a".repeat(600) } })
     expect(fake.sent).toHaveLength(1)
     expect(sealCalls).toBe(1)
+
+    channel.send({ type: "event", event: { type: "terminal.data", id: "t1", offset: 0, data: "ok" } })
+    expect(fake.sent).toHaveLength(2)
+    expect(sealCalls).toBe(2)
 
     fake.setBuffered(200)
     channel.send({ type: "event", event: { type: "terminal.data", id: "t1", offset: 2, data: "final-tail" } })
     channel.send({ type: "event", event: { type: "worktree.setupLog", id: "w1", chunk: "drop" } })
-    expect(fake.sent).toHaveLength(1)
-    expect(sealCalls).toBe(1)
+    expect(fake.sent).toHaveLength(2)
+    expect(sealCalls).toBe(2)
 
     channel.send({ type: "event", event: { type: "terminal.exited", id: "t1", exitCode: 0 } })
-    expect(fake.sent).toHaveLength(3)
-    expect(JSON.parse(String(fake.sent[1]))).toStrictEqual({
-      type: "event",
-      event: { type: "terminal.data", id: "t1", offset: 12, data: "" },
-    })
-    expect(JSON.parse(String(fake.sent[2]))).toStrictEqual({
-      type: "event",
-      event: { type: "terminal.exited", id: "t1", exitCode: 0 },
-    })
-
-    channel.send({ type: "result", id: 1, envelope: { result: "must-deliver" } })
     expect(fake.sent).toHaveLength(4)
-    expect(fake.terminated()).toBe(false)
 
-    fake.setBuffered(480)
-    const beforeOvershootSeals = sealCalls
-    channel.send({ type: "result", id: 2, envelope: { result: "overshoot-past-500-bytes" } })
+    const tightFrame: typeof ServerFrame.Encoded = { type: "result", id: 2, envelope: { result: "12345" } }
+    const plaintextBytes = Buffer.byteLength(JSON.stringify(tightFrame))
+    fake.setBuffered(500 - plaintextBytes - 8)
+    const beforeTagOvershootSeals = sealCalls
+    channel.send(tightFrame)
     expect(fake.sent).toHaveLength(4)
-    expect(sealCalls).toBe(beforeOvershootSeals)
+    expect(sealCalls).toBe(beforeTagOvershootSeals)
     expect(fake.terminated()).toBe(true)
-
-    const empty = makeFakeSocket(0)
-    let emptySeals = 0
-    const emptyChannel = socketChannel(
-      empty.socket,
-      (json) => {
-        emptySeals += 1
-        return json
-      },
-      { dropHighWaterBytes: 50, maxBufferedBytes: 60 },
-    )
-    emptyChannel.send({ type: "result", id: 3, envelope: { result: "x".repeat(80) } })
-    expect(empty.sent).toHaveLength(0)
-    expect(emptySeals).toBe(0)
-    expect(empty.terminated()).toBe(true)
   })
 
   it.live("emits a coalesced gap sentinel once the socket drains even when an interactive shell stays open", () =>

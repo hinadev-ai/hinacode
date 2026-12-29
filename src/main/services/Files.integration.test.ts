@@ -636,34 +636,51 @@ describe("fs.watch", () => {
     }),
   )
 
-  it.live("invalidates a warm git cache on git add in a linked worktree without emitting fs.changed", () =>
-    Effect.gen(function* () {
-      const pushes = yield* Queue.unbounded<PushEvent>()
-      const result = yield* run(
-        Effect.gen(function* () {
-          write(join(worktree, "stage-check.txt"), "hello\n")
-          yield* Files.use((files) => files.watch(worktree, [""]))
-          yield* Effect.sleep("150 millis")
-          yield* Queue.clear(pushes)
+  it.live(
+    "invalidates a warm git cache on git add and base-ref updates in a linked worktree without emitting fs.changed",
+    () =>
+      Effect.gen(function* () {
+        const pushes = yield* Queue.unbounded<PushEvent>()
+        const result = yield* run(
+          Effect.gen(function* () {
+            write(join(worktree, "stage-check.txt"), "hello\n")
+            yield* Files.use((files) => files.watch(worktree, ["", "src"]))
+            yield* Effect.sleep("150 millis")
+            yield* Queue.clear(pushes)
 
-          const before = byName(yield* list(worktree, ""))["stage-check.txt"]?.gitStatus
-          git(worktree, "add", "stage-check.txt")
-          yield* Effect.sleep("150 millis")
-          const emitted = yield* Queue.clear(pushes)
-          const after = byName(yield* list(worktree, ""))["stage-check.txt"]?.gitStatus
+            const beforeStage = byName(yield* list(worktree, ""))["stage-check.txt"]?.gitStatus
+            git(worktree, "add", "stage-check.txt")
+            yield* Effect.sleep("150 millis")
+            const emittedAfterStage = yield* Queue.clear(pushes)
+            const afterStage = byName(yield* list(worktree, ""))["stage-check.txt"]?.gitStatus
 
-          git(worktree, "reset", "-q", "HEAD", "--", "stage-check.txt")
-          rmSync(join(worktree, "stage-check.txt"), { force: true })
-          yield* Files.use((files) => files.watch(worktree, []))
-          return { before, after, emitted }
-        }),
-        undefined,
-        pushes,
-      )
-      expect(result.before).toBe("untracked")
-      expect(result.after).toBe("added")
-      expect(result.emitted).toStrictEqual([])
-    }),
+            git(worktree, "reset", "-q", "HEAD", "--", "stage-check.txt")
+            rmSync(join(worktree, "stage-check.txt"), { force: true })
+
+            const originalMain = git(repo, "rev-parse", "refs/heads/main").trim()
+            const featureTip = git(worktree, "rev-parse", "HEAD").trim()
+            yield* Effect.sleep("150 millis")
+            yield* Queue.clear(pushes)
+            const beforeRefMove = byName(yield* list(worktree, "src"))["b.ts"]?.gitStatus
+            git(repo, "update-ref", "refs/heads/main", featureTip)
+            yield* Effect.sleep("150 millis")
+            const emittedAfterRefMove = yield* Queue.clear(pushes)
+            const afterRefMove = byName(yield* list(worktree, "src"))["b.ts"]?.gitStatus
+            git(repo, "update-ref", "refs/heads/main", originalMain)
+
+            yield* Files.use((files) => files.watch(worktree, []))
+            return { beforeStage, afterStage, emittedAfterStage, beforeRefMove, afterRefMove, emittedAfterRefMove }
+          }),
+          undefined,
+          pushes,
+        )
+        expect(result.beforeStage).toBe("untracked")
+        expect(result.afterStage).toBe("added")
+        expect(result.emittedAfterStage).toStrictEqual([])
+        expect(result.beforeRefMove).toBe("modified")
+        expect(result.afterRefMove).toBeNull()
+        expect(result.emittedAfterRefMove).toStrictEqual([])
+      }),
   )
 })
 
