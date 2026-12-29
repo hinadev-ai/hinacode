@@ -29,3 +29,19 @@ it.effect("appends one line per stall and starts a new file once the old one is 
     expect(readFileSync(`${file}.1`, "utf8")).toBe(full)
   }),
 )
+
+it.effect("serializes concurrent appends across the rotation boundary without losing entries", () =>
+  Effect.gen(function* () {
+    const file = join(dir, "concurrent-stalls.ndjson")
+    const save = appendStall(file)
+    writeFileSync(file, "x".repeat(1024 * 1024))
+
+    yield* Effect.all(
+      [101, 102, 103, 104, 105].map((ms) => save(stall(ms))),
+      { concurrency: "unbounded", discard: true },
+    )
+
+    const lines = readFileSync(file, "utf8").trim().split("\n")
+    expect(lines.map((line) => (JSON.parse(line) as { ms: number }).ms)).toStrictEqual([101, 102, 103, 104, 105])
+  }),
+)

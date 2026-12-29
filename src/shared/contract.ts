@@ -1804,6 +1804,8 @@ export const RendererStall = Schema.Struct({
   duration: Schema.Number,
   blockingDuration: Schema.Number,
   styleAndLayoutDuration: Schema.Number,
+  route: Schema.String,
+  lastInteraction: Schema.String,
   scripts: Schema.Array(RendererStallScript),
 })
 export type RendererStall = typeof RendererStall.Type

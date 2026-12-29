@@ -24,96 +24,36 @@ const collectSourceFiles = (dir: string): Array<string> => {
   return files
 }
 
-const ALLOWED_BAILOUTS: Readonly<Record<string, { readonly count: number; readonly reason: string }>> = {
-  "components/ActionDialog.tsx": { count: 1, reason: "value block inside try/catch (React Compiler HIR limitation)" },
-  "components/BotDialog.tsx": { count: 1, reason: "value block inside try/catch (React Compiler HIR limitation)" },
-  "components/Composer.tsx": {
-    count: 3,
-    reason: "try/finally in async submit handlers (React Compiler HIR limitation)",
-  },
-  "components/DeleteProjectDialog.tsx": {
-    count: 1,
-    reason: "value block inside try/catch (React Compiler HIR limitation)",
-  },
-  "components/FileExplorer.tsx": { count: 1, reason: "value block inside try/catch (React Compiler HIR limitation)" },
-  "components/MessageActions.tsx": { count: 1, reason: "value block inside try/catch (React Compiler HIR limitation)" },
-  "components/PlanUsage.tsx": { count: 1, reason: "try/finally (React Compiler HIR limitation)" },
-  "components/ProjectDialog.tsx": { count: 1, reason: "try without catch (React Compiler HIR limitation)" },
-  "components/RaceBar.tsx": { count: 1, reason: "value block inside try/catch (React Compiler HIR limitation)" },
-  "components/TerminalDrawer.tsx": {
-    count: 1,
-    reason: "non-reorderable CallExpression (React Compiler HIR limitation)",
-  },
-  "components/bots/BotMenu.tsx": { count: 1, reason: "value block inside try/catch (React Compiler HIR limitation)" },
-  "components/bots/ProjectSettingsDialog.tsx": {
-    count: 2,
-    reason: "value block inside try/catch (React Compiler HIR limitation)",
-  },
-  "components/pullRequest/PullRequestHeader.tsx": {
-    count: 1,
-    reason: "value block inside try/catch (React Compiler HIR limitation)",
-  },
-  "components/settings/AccountSettings.tsx": {
-    count: 1,
-    reason: "value block inside try/catch (React Compiler HIR limitation)",
-  },
-  "components/settings/KeybindingSettings.tsx": {
-    count: 2,
-    reason: "computed property in ObjectPattern (React Compiler HIR limitation)",
-  },
-  "components/settings/MagpieConnectionField.tsx": {
-    count: 1,
-    reason: "value block inside try/catch (React Compiler HIR limitation)",
-  },
-  "components/settings/ModelSettings.tsx": {
-    count: 2,
-    reason: "value block inside try/catch (React Compiler HIR limitation)",
-  },
-  "components/settings/SakanaConnectionField.tsx": {
-    count: 1,
-    reason: "value block inside try/catch (React Compiler HIR limitation)",
-  },
-  "components/settings/WorktreeRootField.tsx": {
-    count: 1,
-    reason: "value block inside try/catch (React Compiler HIR limitation)",
-  },
-  "components/sidePanel/BoatVmScreen.tsx": {
-    count: 1,
-    reason: "value block inside try/catch (React Compiler HIR limitation)",
-  },
-  "components/sidePanel/BotConnections.tsx": {
-    count: 2,
-    reason: "value block inside try/catch (React Compiler HIR limitation)",
-  },
-  "components/sidePanel/BotFileSection.tsx": {
-    count: 1,
-    reason: "value block inside try/catch (React Compiler HIR limitation)",
-  },
-  "components/sidePanel/TinyVmView.tsx": { count: 1, reason: "try without catch (React Compiler HIR limitation)" },
-  "components/sidePanel/ViewStatus.tsx": {
-    count: 2,
-    reason: "dynamic hook helper parameter",
-  },
-  "components/sidePanel/devices/DeviceAccessibilityOverlay.tsx": {
-    count: 1,
-    reason: "try/finally (React Compiler HIR limitation)",
-  },
-  "components/sidePanel/devices/DeviceAnnotator.tsx": {
-    count: 1,
-    reason: "try/finally (React Compiler HIR limitation)",
-  },
-  "components/sidePanel/devices/DeviceLogsDrawer.tsx": {
-    count: 2,
-    reason: "try/finally (React Compiler HIR limitation)",
-  },
-  "components/sidePanel/devices/DeviceReady.tsx": {
-    count: 2,
-    reason: "try/finally without catch (React Compiler HIR limitation)",
-  },
-  "components/sidePanel/devices/DeviceToolsDrawer.tsx": {
-    count: 1,
-    reason: "try/finally (React Compiler HIR limitation)",
-  },
+const ALLOWED_BAILOUTS: Readonly<Record<string, { readonly count: number; readonly match: string }>> = {
+  "components/ActionDialog.tsx": { count: 1, match: "within a try/catch statement" },
+  "components/BotDialog.tsx": { count: 1, match: "within a try/catch statement" },
+  "components/Composer.tsx": { count: 3, match: "Handle TryStatement" },
+  "components/DeleteProjectDialog.tsx": { count: 1, match: "within a try/catch statement" },
+  "components/FileExplorer.tsx": { count: 1, match: "within a try/catch statement" },
+  "components/MessageActions.tsx": { count: 1, match: "within a try/catch statement" },
+  "components/PlanUsage.tsx": { count: 1, match: "Handle TryStatement" },
+  "components/ProjectDialog.tsx": { count: 1, match: "Handle TryStatement" },
+  "components/RaceBar.tsx": { count: 1, match: "within a try/catch statement" },
+  "components/TerminalDrawer.tsx": { count: 1, match: "cannot be safely reordered" },
+  "components/bots/BotMenu.tsx": { count: 1, match: "within a try/catch statement" },
+  "components/bots/ProjectSettingsDialog.tsx": { count: 2, match: "within a try/catch statement" },
+  "components/pullRequest/PullRequestHeader.tsx": { count: 1, match: "within a try/catch statement" },
+  "components/settings/AccountSettings.tsx": { count: 1, match: "within a try/catch statement" },
+  "components/settings/KeybindingSettings.tsx": { count: 2, match: "computed properties in ObjectPattern" },
+  "components/settings/MagpieConnectionField.tsx": { count: 1, match: "within a try/catch statement" },
+  "components/settings/ModelSettings.tsx": { count: 2, match: "within a try/catch statement" },
+  "components/settings/SakanaConnectionField.tsx": { count: 1, match: "within a try/catch statement" },
+  "components/settings/WorktreeRootField.tsx": { count: 1, match: "within a try/catch statement" },
+  "components/sidePanel/BoatVmScreen.tsx": { count: 1, match: "within a try/catch statement" },
+  "components/sidePanel/BotConnections.tsx": { count: 2, match: "within a try/catch statement" },
+  "components/sidePanel/BotFileSection.tsx": { count: 1, match: "within a try/catch statement" },
+  "components/sidePanel/TinyVmView.tsx": { count: 1, match: "Handle TryStatement" },
+  "components/sidePanel/ViewStatus.tsx": { count: 2, match: "Hooks must be the same function on every render" },
+  "components/sidePanel/devices/DeviceAccessibilityOverlay.tsx": { count: 1, match: "Handle TryStatement" },
+  "components/sidePanel/devices/DeviceAnnotator.tsx": { count: 1, match: "Handle TryStatement" },
+  "components/sidePanel/devices/DeviceLogsDrawer.tsx": { count: 2, match: "Handle TryStatement" },
+  "components/sidePanel/devices/DeviceReady.tsx": { count: 2, match: "Handle TryStatement" },
+  "components/sidePanel/devices/DeviceToolsDrawer.tsx": { count: 1, match: "Handle TryStatement" },
 }
 
 type CompilerEvent = {
@@ -163,7 +103,11 @@ describe("React Compiler coverage", () => {
 
       const allowed = ALLOWED_BAILOUTS[rel]
       if (fileErrors.length > 0) {
-        if (allowed !== undefined && fileErrors.length <= allowed.count) {
+        if (
+          allowed !== undefined &&
+          fileErrors.length === allowed.count &&
+          fileErrors.every((error) => error.includes(allowed.match))
+        ) {
           seenAllowed.add(rel)
         } else {
           failures.push(...fileErrors)

@@ -3,6 +3,7 @@ import { type ArtifactTheme, THEME_TOKENS } from "../../shared/artifactTheme.ts"
 import { callPromise } from "./rpc.ts"
 
 const currentTheme = (): ArtifactTheme => {
+  // oxlint-disable-next-line hinacode/no-layout-read-in-snapshot -- cached after first read and refreshed only on root attribute mutation
   const style = getComputedStyle(document.documentElement)
   return {
     scheme: document.documentElement.classList.contains("dark") ? "dark" : "light",

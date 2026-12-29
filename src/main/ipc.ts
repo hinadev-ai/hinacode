@@ -142,7 +142,7 @@ export const registerIpc = (
       ? runtime.runPromise(route(raw, desktopCalls(BrowserWindow.fromWebContents(event.sender), windows, hooks)))
       : Promise.resolve(untrustedSender),
   )
-  if (hooks?.onRendererStall && typeof ipcMain.on === "function") {
+  if (hooks?.onRendererStall) {
     const onRendererStall = hooks.onRendererStall
     ipcMain.on(RENDERER_STALL_CHANNEL, (event, raw: unknown) => {
       if (!isTrustedSender(event.senderFrame, appUrl)) return

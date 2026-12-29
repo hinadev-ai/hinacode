@@ -1,6 +1,8 @@
 import { onSharedClock } from "./sharedClock.ts"
 
 const observed = new Map<Element, boolean>()
+const sharedElements = new WeakSet<Element>()
+const runningState = new WeakMap<Element, boolean>()
 
 let observer: IntersectionObserver | null = null
 let reducedMotionQuery: MediaQueryList | null = null
@@ -11,8 +13,13 @@ const isDocumentHidden = () => typeof document !== "undefined" && document.hidde
 
 const applyState = (element: Element, visible: boolean) => {
   const running = visible && !isDocumentHidden() && !isReducedMotion()
+  const wasRunning = runningState.get(element)
+  runningState.set(element, running)
   if (element instanceof HTMLElement || element instanceof SVGElement) {
     element.style.setProperty("--visible-animation-state", running ? "running" : "paused")
+  }
+  if (running && wasRunning === false && sharedElements.has(element)) {
+    onSharedClock(element)
   }
 }
 
@@ -67,12 +74,19 @@ export const observeVisibleAnimation = (element: Element | null): (() => void) |
   observer?.observe(element)
   return () => {
     observed.delete(element)
+    runningState.delete(element)
     observer?.unobserve(element)
     cleanupIfEmpty()
   }
 }
 
 export const observeSharedVisibleAnimation = (element: Element | null): (() => void) | void => {
+  if (element === null) return
+  sharedElements.add(element)
   onSharedClock(element)
-  return observeVisibleAnimation(element)
+  const stop = observeVisibleAnimation(element)
+  return () => {
+    sharedElements.delete(element)
+    stop?.()
+  }
 }

@@ -52,20 +52,29 @@ jobs:
           RUNS: "1"
           WINDOW_SECONDS: "10"
         run: |
-          xvfb-run -a sh -c '
+          xvfb-run -a bash -c '
+            set -euo pipefail
             openbox 2>/dev/null &
             FANOUT_DIR=$(mktemp -d "$RUNNER_TEMP/kk-nightly-seed-XXXXXX")
-            REPO="$FANOUT_DIR/repo"
-            git init -q -b main "$REPO"
-            git -C "$REPO" -c user.name=perf -c user.email=perf@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m init
             cp "$PROFILE_DIR/hinacode.sqlite" "$FANOUT_DIR/hinacode.sqlite"
             node -e "
+              const { execFileSync } = require(\"node:child_process\");
+              const { mkdirSync } = require(\"node:fs\");
+              const { join } = require(\"node:path\");
               const { DatabaseSync } = require(\"node:sqlite\");
               const db = new DatabaseSync(process.argv[1]);
-              db.prepare(\"UPDATE project SET root_path = ?\").run(process.argv[2]);
+              const rows = db.prepare(\"SELECT id FROM project\").all();
+              const update = db.prepare(\"UPDATE project SET root_path = ? WHERE id = ?\");
+              for (const row of rows) {
+                const repo = join(process.argv[2], \"repo-\" + row.id);
+                mkdirSync(repo, { recursive: true });
+                execFileSync(\"git\", [\"init\", \"-q\", \"-b\", \"main\", repo]);
+                execFileSync(\"git\", [\"-C\", repo, \"-c\", \"user.name=perf\", \"-c\", \"user.email=perf@example.invalid\", \"-c\", \"commit.gpgsign=false\", \"commit\", \"-q\", \"--allow-empty\", \"-m\", \"init\"]);
+                update.run(repo, row.id);
+              }
               db.exec(\"UPDATE thread SET provider_session_id = id WHERE provider_session_id IS NULL\");
               db.close();
-            " "$FANOUT_DIR/hinacode.sqlite" "$REPO"
+            " "$FANOUT_DIR/hinacode.sqlite" "$FANOUT_DIR"
             node scripts/perf/fanout.ts nightly "$FANOUT_DIR/hinacode.sqlite"
           '
       - name: Run startup and memory budget snapshot

@@ -466,6 +466,10 @@ app.whenReady().then(async () => {
       updates: Updater.layer,
       toWindows: (event) => (event.type === "thread.reveal" ? sendToMainWindow(runtime, event) : sendToWindows(event)),
       artifactInspector: electronArtifactInspector,
+      onResume: (listener) => {
+        powerMonitor.on("resume", listener)
+        return () => powerMonitor.off("resume", listener)
+      },
     }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(() => shellPath.ready)))),
   )
   const threads = openThreadWindow(runtime)

@@ -38,11 +38,21 @@ describe("stalls-report", () => {
           },
         ],
       }),
+      JSON.stringify({
+        kind: "loaf",
+        at: "2026-12-29T10:04:00.000Z",
+        duration: 150,
+        blockingDuration: 100,
+        styleAndLayoutDuration: 25,
+        route: "/thread/t-1",
+        lastInteraction: "keydown [role=combobox]",
+        scripts: [],
+      }),
       "not-valid-json",
     ].join("\n")
 
     const records = parseNdjson(sample)
-    assert.equal(records.length, 4)
+    assert.equal(records.length, 5)
 
     const report = aggregateStalls(records, { files: ["stalls.ndjson", "renderer-stalls.ndjson"] })
     assert.equal(report.mainCount, 2)
@@ -54,9 +64,10 @@ describe("stalls-report", () => {
     assert.equal(report.storms.length, 1)
     assert.equal(report.storms[0]?.metric, "execGit")
     assert.equal(report.storms[0]?.maxRate, 145)
-    assert.equal(report.rendererCount, 1)
+    assert.equal(report.rendererCount, 2)
     assert.equal(report.rendererMaxMs, 210)
     assert.equal(report.rendererLoafs[0]?.key, "index.js:onKeyDown")
+    assert.equal(report.rendererLoafs[1]?.key, "/thread/t-1 (keydown [role=combobox])")
 
     const md = formatMarkdown(report)
     assert.match(md, /Main-process stalls/)

@@ -101,6 +101,7 @@ export interface AppOptions {
   readonly serve?: ServeConfig
   readonly downloadsFolder?: string
   readonly artifactInspector?: Layer.Layer<ArtifactInspector.ArtifactInspector>
+  readonly onResume?: (listener: () => void) => () => void
 }
 
 const simulatedClaude = (variable: "HINACODE_MOCK_AGENTS" | "HINACODE_MOCK_CLAUDE", env: NodeJS.ProcessEnv) => {
@@ -224,6 +225,7 @@ export const makeAppLayer = ({
   serve,
   downloadsFolder,
   artifactInspector = ArtifactInspector.unavailable,
+  onResume,
 }: AppOptions) => {
   const providers = agentProviders(process.env)
   const settings = Settings.layer(userData, Settings.defaultsFor(process.env))
@@ -356,7 +358,7 @@ export const makeAppLayer = ({
     Layer.provideMerge(makeEventsLayer(toWindows)),
     Layer.provide(Layer.mergeAll(Db.layer(join(userData, "hinacode.sqlite")), keyring)),
     Layer.provide(Layer.provideMerge(oneStartPerTurnLayer, NodeServices.layer)),
-    Layer.provideMerge(watchdogLayer(spans, appendStall(join(userData, "stalls.ndjson")))),
+    Layer.provideMerge(watchdogLayer(spans, appendStall(join(userData, "stalls.ndjson")), undefined, { onResume })),
     Layer.provideMerge(traceLayer(process.env["HINACODE_TRACE"], spans)),
   )
 }

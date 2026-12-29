@@ -77,7 +77,10 @@ const electron = vi.hoisted(() => ({
 vi.mock("electron", () => ({
   Notification: EventTarget,
   app: { getPath: () => electron.userData, focus: () => {} },
-  ipcMain: { handle: (channel: string, handler: IpcHandler) => electron.handlers.set(channel, handler) },
+  ipcMain: {
+    handle: (channel: string, handler: IpcHandler) => electron.handlers.set(channel, handler),
+    on: (channel: string, handler: IpcHandler) => electron.handlers.set(channel, handler),
+  },
   BrowserWindow: {
     getAllWindows: () => [
       {

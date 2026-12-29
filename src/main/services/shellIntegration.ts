@@ -49,6 +49,7 @@ export const makeShellIntegration = () => {
   writeFileSync(join(dir, "hinacode.fish"), fishHooks)
   return {
     launch: (shell: Shell, env: NodeJS.ProcessEnv) => integratedLaunch(dir, shell, env),
+    // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- one-time cleanup of temporary shell hook folder on shutdown
     dispose: () => rmSync(dir, { recursive: true, force: true }),
   }
 }

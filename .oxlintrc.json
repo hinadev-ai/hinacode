@@ -177,7 +177,7 @@
       }
     },
     {
-      "files": ["src/renderer/stores/**"],
+      "files": ["src/renderer/stores/**", "src/renderer/palette/**"],
       "rules": {
         "hinacode/no-sync-zustand-persist": "error"
       }

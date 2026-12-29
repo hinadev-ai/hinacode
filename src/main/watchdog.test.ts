@@ -123,22 +123,60 @@ describe("watchdogLayer", () => {
     }),
   )
 
-  it.effect("filters OS-sleep wakeups with negligible active event-loop time and resets the histogram", () =>
+  it.effect("keeps recording real stalls when ELU returns zeros (Electron) and filters Node OS sleep wakeups", () =>
     Effect.gen(function* () {
-      let active = 4
-      const { logs, saved } = yield* watched(
+      const electronRun = yield* watched(
+        (delays) =>
+          Effect.gen(function* () {
+            delays.stall(400)
+            yield* TestClock.adjust("1 second")
+          }),
+        { eluDelta: () => ({ active: 0, idle: 0 }) },
+      )
+      expect(electronRun.saved).toEqual([{ at: "1970-01-01T00:00:01.000Z", ms: 400, spans: [] }])
+
+      let delta = { active: 4, idle: 15_000 }
+      const nodeRun = yield* watched(
         (delays) =>
           Effect.gen(function* () {
             delays.stall(15_000)
             yield* TestClock.adjust("1 second")
-            active = 220
+            delta = { active: 240, idle: 10 }
             delays.stall(250)
             yield* TestClock.adjust("1 second")
           }),
-        { activeMs: () => active },
+        { eluDelta: () => delta },
       )
-      expect(logs).toEqual(["main event loop stalled for 250ms"])
-      expect(saved).toEqual([{ at: "1970-01-01T00:00:02.000Z", ms: 250, spans: [] }])
+      expect(nodeRun.logs).toEqual(["main event loop stalled for 250ms"])
+      expect(nodeRun.saved).toEqual([{ at: "1970-01-01T00:00:03.000Z", ms: 250, spans: [] }])
+    }),
+  )
+
+  it.effect("suppresses the wakeup stall right after OS powerMonitor resume and resumes reporting afterward", () =>
+    Effect.gen(function* () {
+      let fireResume: (() => void) | undefined
+      const { saved } = yield* watched(
+        (delays) =>
+          Effect.gen(function* () {
+            delays.stall(12_000)
+            fireResume?.()
+            yield* TestClock.adjust("1 second")
+            delays.stall(5_000)
+            yield* TestClock.adjust("1 second")
+            yield* TestClock.adjust("2 seconds")
+            delays.stall(260)
+            yield* TestClock.adjust("1 second")
+          }),
+        {
+          onResume: (listener) => {
+            fireResume = listener
+            return () => {
+              fireResume = undefined
+            }
+          },
+        },
+      )
+      expect(saved).toEqual([{ at: "1970-01-01T00:00:05.000Z", ms: 260, spans: [] }])
     }),
   )
 

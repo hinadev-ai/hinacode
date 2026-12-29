@@ -37,10 +37,12 @@ const readJson = (path: string) =>
 const writeJson = (path: string, value: unknown) =>
   Effect.try({
     try: () => {
+      // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- serialized atomic settings write behind semaphore
       mkdirSync(dirname(path), { recursive: true })
       const temp = `${path}.${randomUUID()}.tmp`
       // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- serialized atomic settings write behind semaphore
       writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`)
+      // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- serialized atomic settings write behind semaphore
       renameSync(temp, path)
     },
     catch: persistence(`write ${path}`),

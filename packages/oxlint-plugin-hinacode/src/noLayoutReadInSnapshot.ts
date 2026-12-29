@@ -1,5 +1,5 @@
 import { defineRule, type Context, type ESTree } from "@oxlint/plugins"
-import { enclosingRenderFunction, isCallee, isFunction, reactReferences } from "./react.ts"
+import { enclosingRenderFunction, type Identifier, isCallee, isFunction, reactReferences } from "./react.ts"
 
 const LAYOUT_PROPERTIES = new Set([
   "offsetWidth",
@@ -77,7 +77,30 @@ export const noLayoutReadInSnapshot = defineRule({
   },
   create(context) {
     const snapshotFunctions = new Set<ESTree.Node>()
+    const localCalls: Array<{ readonly caller: ESTree.Node; readonly callee: Identifier }> = []
     const layoutReads: Array<{ readonly node: ESTree.Node; readonly api: string }> = []
+
+    const enclosingAnyFunction = (node: ESTree.Node): ESTree.Node | null => {
+      for (let current: ESTree.Node | null | undefined = node.parent; current; current = current.parent) {
+        if (isFunction(current)) return current
+      }
+      return null
+    }
+
+    const expandSnapshotHelpers = () => {
+      let changed = true
+      while (changed) {
+        changed = false
+        for (const { caller, callee } of localCalls) {
+          if (!snapshotFunctions.has(caller)) continue
+          const target = resolveFunctionFromArg(context.sourceCode, callee)
+          if (target && !snapshotFunctions.has(target)) {
+            snapshotFunctions.add(target)
+            changed = true
+          }
+        }
+      }
+    }
 
     const isInsideSnapshot = (node: ESTree.Node): boolean => {
       for (let current: ESTree.Node | null | undefined = node.parent; current; current = current.parent) {
@@ -101,12 +124,17 @@ export const noLayoutReadInSnapshot = defineRule({
       CallExpression(node) {
         const api = isLayoutCall(node)
         if (api) layoutReads.push({ node, api })
+        if (node.callee.type === "Identifier") {
+          const caller = enclosingAnyFunction(node)
+          if (caller) localCalls.push({ caller, callee: node.callee })
+        }
       },
       MemberExpression(node) {
         const api = isLayoutPropertyRead(node)
         if (api) layoutReads.push({ node, api })
       },
       "Program:exit"() {
+        expandSnapshotHelpers()
         for (const { node, api } of layoutReads) {
           if (isInsideSnapshot(node)) {
             context.report({ node, messageId: "snapshot", data: { api } })

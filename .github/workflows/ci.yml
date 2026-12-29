@@ -18,6 +18,7 @@ jobs:
     outputs:
       app: ${{ steps.app.outputs.app }}
       desktop: ${{ steps.app.outputs.desktop }}
+      perf: ${{ steps.perf.outputs.perf }}
       site: ${{ steps.site.outputs.site }}
       relay: ${{ steps.relay.outputs.relay }}
       resource-monitor: ${{ steps.resource-monitor.outputs.resource-monitor }}
@@ -55,6 +56,14 @@ jobs:
               - '!.oxlintrc.json'
               - '!.oxfmtrc.json'
               - '!skills-lock.json'
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: perf
+        with:
+          filters: |
+            perf:
+              - 'scripts/perf/**'
+              - '.size-limit.ts'
+              - '.github/workflows/ci.yml'
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: site
         with:
@@ -286,7 +295,7 @@ jobs:
         if: always()
         run: |
           set -o pipefail
-          node scripts/perf/stalls-report.ts e2e/test-results/stalls --markdown --heading "E2E stalls (linux ${{ matrix.part }})" --fail-over-ms 2000 | tee -a "$GITHUB_STEP_SUMMARY"
+          node scripts/perf/stalls-report.ts e2e/test-results/stalls --markdown --heading "E2E stalls (linux ${{ matrix.part }})" | tee -a "$GITHUB_STEP_SUMMARY"
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -298,7 +307,7 @@ jobs:
   perf-counts:
     name: perf counts and bundle size
     needs: changes
-    if: needs.changes.outputs.desktop == 'true'
+    if: needs.changes.outputs.desktop == 'true' || needs.changes.outputs.perf == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

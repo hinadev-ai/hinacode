@@ -7,7 +7,7 @@ const CHECK_INTERVAL = "1 second"
 const BUDGET_WINDOW_MS = 60_000
 const BUDGET_BURST = 5
 const NAMED_SPANS = 3
-const MIN_ACTIVE_RATIO_MS = 50
+const RESUME_GRACE_MS = 2_000
 
 export const STORM_THRESHOLDS = {
   sqlQueries: 3000,
@@ -49,8 +49,14 @@ export interface Storm {
 
 export type StallEntry = Stall | Storm
 
+export interface EluDelta {
+  readonly active: number
+  readonly idle: number
+}
+
 export interface WatchdogOptions {
-  readonly activeMs?: () => number
+  readonly eluDelta?: () => EluDelta
+  readonly onResume?: (listener: () => void) => () => void
   readonly stormThresholds?: StormThresholds
 }
 
@@ -84,14 +90,20 @@ const stallMessage = ({ ms, spans }: Stall) => {
 const stormMessage = (tripped: ReadonlyArray<StormTrip>) =>
   `main-process 1m storm threshold exceeded: ${tripped.map(({ metric, count, threshold }) => `${metric}=${count} (limit ${threshold})`).join(", ")}`
 
-const createEluTracker = () => {
+const createEluTracker = (): (() => EluDelta) => {
   let previous = performance.eventLoopUtilization()
   return () => {
     const current = performance.eventLoopUtilization()
     const delta = performance.eventLoopUtilization(previous, current)
     previous = current
-    return delta.active
+    return { active: delta.active, idle: delta.idle }
   }
+}
+
+const isSleepByElu = (delta: EluDelta | undefined, stallMs: number): boolean => {
+  if (delta === undefined) return false
+  if (delta.active + delta.idle <= 0) return false
+  return delta.active < stallMs * 0.25 && delta.idle > stallMs * 0.5
 }
 
 const detectStorms = (counts: StormCounts, thresholds: StormThresholds): Array<StormTrip> => {
@@ -128,19 +140,31 @@ export const watchdogLayer = (
     Effect.gen(function* () {
       const usingRealHistogram = delays === undefined
       const histogram = delays ?? monitorEventLoopDelay()
-      const readActiveMs = options?.activeMs ?? (usingRealHistogram ? createEluTracker() : undefined)
+      const readEluDelta = options?.eluDelta ?? (usingRealHistogram ? createEluTracker() : undefined)
       const stormThresholds = options?.stormThresholds ?? STORM_THRESHOLDS
       const lastStormByMetric = new Map<string, number>()
+      let resumePending = false
+      let resumedAtMs = -RESUME_GRACE_MS
 
       yield* Effect.acquireRelease(
-        Effect.sync(() => histogram.enable()),
-        () => Effect.sync(() => histogram.disable()),
+        Effect.sync(() => {
+          histogram.enable()
+          return options?.onResume?.(() => {
+            resumePending = true
+            histogram.reset()
+          })
+        }),
+        (unsubscribe) =>
+          Effect.sync(() => {
+            unsubscribe?.()
+            histogram.disable()
+          }),
       )
       let budget: Budget = { windowStart: yield* Clock.currentTimeMillis, reported: 0, suppressed: 0 }
 
       const check = Effect.gen(function* () {
         const stallMs = histogram.max / 1e6
-        const activeMs = readActiveMs?.()
+        const elu = readEluDelta?.()
         const now = yield* Clock.currentTimeNanos
         const nowMs = Number(now / 1_000_000n)
         const slow = ledger.drainSlow(now)
@@ -148,6 +172,11 @@ export const watchdogLayer = (
         budget = rolled.budget
         if (rolled.suppressed > 0)
           yield* Effect.logWarning(`main event loop watchdog suppressed ${rolled.suppressed} stalls`)
+
+        if (resumePending) {
+          resumePending = false
+          resumedAtMs = nowMs
+        }
 
         const tripped = detectStorms(ledger.stormCounts(now), stormThresholds).filter(
           ({ metric }) => nowMs - (lastStormByMetric.get(metric) ?? -BUDGET_WINDOW_MS) >= BUDGET_WINDOW_MS,
@@ -167,7 +196,8 @@ export const watchdogLayer = (
 
         if (stallMs < STALL_MS) return
         histogram.reset()
-        if (activeMs !== undefined && activeMs < MIN_ACTIVE_RATIO_MS) return
+        if (nowMs - resumedAtMs < RESUME_GRACE_MS) return
+        if (isSleepByElu(elu, stallMs)) return
 
         const stall: Stall = {
           at: DateTime.formatIso(yield* DateTime.now),

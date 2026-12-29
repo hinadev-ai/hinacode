@@ -23,9 +23,11 @@ const someoneAnswers = (socketPath: string) =>
   })
 
 const makePrivate = (folder: string) => {
+  // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- one-time startup directory creation before binding CLI socket
   mkdirSync(folder, { recursive: true, mode: 0o700 })
   // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- one-time startup ownership check before binding CLI socket
   if (statSync(folder).uid !== process.getuid?.()) return false
+  // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- one-time startup permission tightening before binding CLI socket
   chmodSync(folder, 0o700)
   return true
 }
@@ -61,12 +63,14 @@ const make = (dataDir: string) =>
         return yield* Effect.logWarning("cli socket refused: another user owns its folder", dirname(socketPath))
       if (yield* someoneAnswers(socketPath))
         return yield* Effect.logWarning(`another HinaCode listens on ${socketPath}`)
+      // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- removes stale socket file once at CLI server startup
       rmSync(socketPath, { force: true })
       yield* listenWebSockets({
         listen: (server, listening) => server.listen(socketPath, listening),
         accept,
         maxPayload: REMOTE_MAX_FRAME_BYTES,
       })
+      // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- sets socket permissions once at CLI server startup
       chmodSync(socketPath, 0o600)
       yield* Effect.logInfo("cli socket listening", socketPath)
     }).pipe(Effect.catchCause((cause) => Effect.logWarning("cli socket failed", Cause.pretty(cause))))

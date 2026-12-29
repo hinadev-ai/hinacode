@@ -38,26 +38,56 @@ const returnsRawLocalStorage = (fn: ESTree.Node): boolean => {
   return false
 }
 
+const hasStorageProperty = (options: ESTree.ObjectExpression): boolean =>
+  options.properties.some(
+    (prop) =>
+      prop.type === "SpreadElement" ||
+      (prop.type === "Property" &&
+        !prop.computed &&
+        ((prop.key.type === "Identifier" && prop.key.name === "storage") ||
+          (prop.key.type === "Literal" && prop.key.value === "storage"))),
+  )
+
 export const noSyncZustandPersist = defineRule({
   meta: {
     type: "problem",
     docs: {
       description:
-        "Disallow passing raw localStorage directly to Zustand createJSONStorage without a debounced or deferred storage adapter.",
+        "Disallow synchronous localStorage in Zustand persist middleware without a debounced or deferred storage adapter.",
     },
     messages: {
       syncPersist:
-        "Do not pass raw `localStorage` directly to `createJSONStorage`. Wrap it in a debounced or deferred storage adapter so rapid store updates do not block the main thread.",
+        "Do not persist Zustand stores directly to synchronous `localStorage`. Pass a debounced or deferred storage adapter so rapid store updates do not block the main thread.",
     },
   },
   create(context) {
+    const persistNames = new Set<string>()
     return {
+      ImportDeclaration(declaration) {
+        if (declaration.source.value !== "zustand/middleware") return
+        for (const specifier of declaration.specifiers) {
+          if (
+            specifier.type === "ImportSpecifier" &&
+            specifier.imported.type === "Identifier" &&
+            specifier.imported.name === "persist"
+          ) {
+            persistNames.add(specifier.local.name)
+          }
+        }
+      },
       CallExpression(node) {
-        if (node.callee.type !== "Identifier" || node.callee.name !== "createJSONStorage") return
-        const factory = node.arguments[0]
-        if (!factory || factory.type === "SpreadElement") return
-        if (returnsRawLocalStorage(factory)) {
-          context.report({ node, messageId: "syncPersist" })
+        if (node.callee.type === "Identifier" && node.callee.name === "createJSONStorage") {
+          const factory = node.arguments[0]
+          if (factory && factory.type !== "SpreadElement" && returnsRawLocalStorage(factory)) {
+            context.report({ node, messageId: "syncPersist" })
+          }
+          return
+        }
+        if (node.callee.type === "Identifier" && persistNames.has(node.callee.name)) {
+          const options = node.arguments[1]
+          if (options?.type === "ObjectExpression" && !hasStorageProperty(options)) {
+            context.report({ node: options, messageId: "syncPersist" })
+          }
         }
       },
     }

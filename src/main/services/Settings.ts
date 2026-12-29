@@ -29,6 +29,7 @@ const stampLegacyValues = (path: string) => {
     const temp = `${path}.${randomUUID()}.tmp`
     // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- one-time startup migration of legacy settings file
     writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`)
+    // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- one-time startup migration of legacy settings file
     renameSync(temp, path)
   } catch {
     return

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest"
 import { render } from "vitest-browser-react"
 import "../index.css"
-import { observeVisibleAnimation } from "./visibleAnimation.ts"
+import { observeSharedVisibleAnimation, observeVisibleAnimation } from "./visibleAnimation.ts"
 
 const nextFrames = () =>
   new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
@@ -33,6 +33,30 @@ describe("observeVisibleAnimation", () => {
     Object.defineProperty(document, "hidden", { value: false, configurable: true })
     document.dispatchEvent(new Event("visibilitychange"))
     expect(target.style.getPropertyValue("--visible-animation-state")).toBe("running")
+
+    await screen.unmount()
+  })
+
+  test("re-syncs shared clock animations to startTime 0 when resuming from pause", async () => {
+    const screen = await render(
+      <p id="shimmer" ref={observeSharedVisibleAnimation} data-text="Working" className="text-shimmer">
+        Working
+      </p>,
+    )
+
+    const shimmer = document.getElementById("shimmer")!
+    await nextFrames()
+
+    Object.defineProperty(document, "hidden", { value: true, configurable: true })
+    document.dispatchEvent(new Event("visibilitychange"))
+    expect(shimmer.style.getPropertyValue("--visible-animation-state")).toBe("paused")
+
+    Object.defineProperty(document, "hidden", { value: false, configurable: true })
+    document.dispatchEvent(new Event("visibilitychange"))
+    expect(shimmer.style.getPropertyValue("--visible-animation-state")).toBe("running")
+    for (const animation of shimmer.getAnimations({ subtree: true })) {
+      expect(animation.startTime).toBe(0)
+    }
 
     await screen.unmount()
   })

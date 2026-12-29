@@ -29,6 +29,8 @@ export interface LoafRecord {
   readonly duration: number
   readonly blockingDuration: number
   readonly styleAndLayoutDuration: number
+  readonly route?: string
+  readonly lastInteraction?: string
   readonly scripts?: ReadonlyArray<{
     readonly invoker: string
     readonly invokerType: string
@@ -107,12 +109,19 @@ const mainGroupKey = (record: MainStallRecord): string => {
 
 const loafGroupKey = (record: LoafRecord): string => {
   const top = record.scripts?.[0]
-  if (!top) return "(no script attribution)"
-  if (top.sourceFunctionName && top.sourceURL) {
-    return `${basename(top.sourceURL)}:${top.sourceFunctionName}`
+  if (top) {
+    if (top.sourceFunctionName && top.sourceURL) {
+      return `${basename(top.sourceURL)}:${top.sourceFunctionName}`
+    }
+    if (top.sourceURL) return basename(top.sourceURL)
+    if (top.invoker || top.invokerType) return top.invoker || top.invokerType
   }
-  if (top.sourceURL) return basename(top.sourceURL)
-  return top.invoker || top.invokerType || "(anonymous)"
+  const route = record.route?.trim() || ""
+  const interaction = record.lastInteraction?.trim() || ""
+  if (route && interaction) return `${route} (${interaction})`
+  if (route) return route
+  if (interaction) return interaction
+  return "(no script attribution)"
 }
 
 export const parseNdjson = (text: string): Array<ParsedRecord> => {

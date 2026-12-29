@@ -1,6 +1,21 @@
 import { defineRule, type ESTree } from "@oxlint/plugins"
 
-const SYNC_FS_METHODS = new Set(["readFileSync", "writeFileSync", "existsSync", "readdirSync", "statSync"])
+const SYNC_FS_METHODS = new Set([
+  "readFileSync",
+  "writeFileSync",
+  "existsSync",
+  "readdirSync",
+  "statSync",
+  "lstatSync",
+  "mkdirSync",
+  "rmSync",
+  "rmdirSync",
+  "unlinkSync",
+  "renameSync",
+  "copyFileSync",
+  "appendFileSync",
+  "chmodSync",
+])
 
 const syncFsName = (node: ESTree.CallExpression): string | null => {
   const { callee } = node

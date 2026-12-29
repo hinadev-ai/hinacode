@@ -19,5 +19,10 @@ ruleTester.run("no-sync-zustand-persist", noSyncZustandPersist, {
              const storage = createJSONStorage(() => (isMain ? window.localStorage : notStored))`,
       errors: [{ messageId: "syncPersist" }],
     },
+    {
+      code: `import { persist } from "zustand/middleware"
+             persist((set) => ({}), { name: "hinacode.foo" })`,
+      errors: [{ messageId: "syncPersist" }],
+    },
   ],
 })

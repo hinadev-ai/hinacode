@@ -3,7 +3,7 @@ import type { RendererStall } from "../../shared/contract.ts"
 import { createLoafReporter, LOAF_STALL_MS, toRendererStall } from "./loafMonitor.ts"
 
 describe("loafMonitor", () => {
-  test("ignores frames below threshold and keeps top 3 scripts by duration", () => {
+  test("ignores frames below threshold, keeps top 3 scripts, and records route and interaction context", () => {
     expect(toRendererStall({ duration: LOAF_STALL_MS - 1 }, "2026-12-29T00:00:00.000Z")).toBeNull()
 
     const stall = toRendererStall(
@@ -27,6 +27,7 @@ describe("loafMonitor", () => {
         ],
       },
       "2026-12-29T00:00:00.000Z",
+      { route: "/thread/t-1", lastInteraction: "keydown [role=combobox]" },
     )
 
     expect(stall).toStrictEqual({
@@ -35,6 +36,8 @@ describe("loafMonitor", () => {
       duration: 145.7,
       blockingDuration: 95.4,
       styleAndLayoutDuration: 25.7,
+      route: "/thread/t-1",
+      lastInteraction: "keydown [role=combobox]",
       scripts: [
         {
           invoker: "b",
@@ -70,10 +73,13 @@ describe("loafMonitor", () => {
     const emit = createLoafReporter(
       (entry) => sent.push(entry),
       () => clock,
+      () => ({ route: "/thread/t-1", lastInteraction: "pointerdown button" }),
     )
 
     emit(Array.from({ length: 8 }, () => ({ duration: 150 })))
     expect(sent).toHaveLength(5)
+    expect(sent[0]?.route).toBe("/thread/t-1")
+    expect(sent[0]?.lastInteraction).toBe("pointerdown button")
 
     clock += 60_000
     emit([{ duration: 200 }])
