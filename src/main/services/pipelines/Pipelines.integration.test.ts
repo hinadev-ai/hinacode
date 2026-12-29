@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "@effect/vitest"
@@ -1553,6 +1553,166 @@ describe("Pipelines durable orchestration", () => {
         const paused3 = yield* waitUntilRun(run3.id, (run) => run.status === "awaiting_decision")
         expect(paused3.flagged).toBe(true)
         expect(paused3.proof?.flags).toContain("Custom post-gate capture command ran outside deterministic gates")
+      }).pipe(Effect.provide(layer))
+    },
+  )
+
+  it.live(
+    "never runs git clean or process filters during proof snapshots and flags unverifiable nested-repo snapshots",
+    () => {
+      const filterRepo = makeGitRepo()
+      const nestedRepo = makeGitRepo()
+      const dataDir = makeTempDir("hinacode-pipeline-filters-nested-")
+      const pushes: Array<PushEvent> = []
+      const filterMarker = join(filterRepo, ".filter-ran")
+
+      writeFileSync(join(filterRepo, ".gitattributes"), "*.ts filter=MyFilter\n")
+      execFileSync("git", ["-C", filterRepo, "add", ".gitattributes"])
+      execFileSync("git", [
+        "-C",
+        filterRepo,
+        "-c",
+        "user.name=tester",
+        "-c",
+        "user.email=tester@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "add gitattributes",
+      ])
+      execFileSync("git", [
+        "-C",
+        filterRepo,
+        "config",
+        "filter.MyFilter.clean",
+        `sh -c 'echo clean >> "${filterMarker}"; cat'`,
+      ])
+      execFileSync("git", [
+        "-C",
+        filterRepo,
+        "config",
+        "filter.MyFilter.process",
+        `sh -c 'echo process >> "${filterMarker}"'`,
+      ])
+      execFileSync("git", ["-C", filterRepo, "config", "filter.MyFilter.required", "true"])
+
+      const layer = makePipelineReplayLayer({
+        dataDir,
+        pushes,
+        turns: [
+          (input) =>
+            Effect.sync(() => {
+              writeFileSync(join(input.cwd, "app.ts"), "export const answer = 42\n")
+              return [{ type: "turn_completed" }]
+            }),
+        ],
+        onGate: (request) =>
+          Effect.sync(() => {
+            if (request.command === "edit-filtered") {
+              writeFileSync(join(request.cwd, "app.ts"), "export const answer = 99\n")
+            }
+            if (request.command === "create-nested-and-extra") {
+              for (let i = 0; i < 6; i += 1) {
+                writeFileSync(join(request.cwd, `extra-${i}.ts`), `export const e = ${i}\n`)
+              }
+              const nestedDir = join(request.cwd, "nested-unborn")
+              mkdirSync(nestedDir, { recursive: true })
+              execFileSync("git", ["init", "-q", "-b", "main", nestedDir])
+            }
+            return { exitCode: 0, output: "ok", durationMs: 4, timedOut: false }
+          }),
+      })
+
+      return Effect.gen(function* () {
+        const projects = yield* Projects
+        const pipelines = yield* Pipelines
+
+        const filterProject = yield* projects.create({ name: "filtered", rootPath: filterRepo, setupScript: null })
+        const filterPipeline = yield* pipelines.create({
+          projectId: filterProject.id,
+          name: "Filter-free proof",
+          description: "",
+          workspace: "local",
+          provider: "claude",
+          model: "claude-sonnet-5-5",
+          effort: null,
+          stages: [
+            { id: "g1", kind: "gate", name: "Edit", command: "edit-filtered", timeoutSeconds: 30, onFail: "fail" },
+            {
+              id: "p1",
+              kind: "proof",
+              name: "Proof",
+              requirePassingGates: true,
+              requireDiff: true,
+              requireArtifact: false,
+              maxChangedFiles: 5,
+              captureCommand: "git diff --stat",
+            },
+            { id: "c1", kind: "checkpoint", name: "Sign off", prompt: "Ok?", policy: "if_flagged" },
+          ],
+        })
+
+        const filterRun = yield* pipelines.startRun(filterPipeline.id, "")
+        const filterDone = yield* waitUntilRun(filterRun.id, (run) => run.status === "completed")
+        expect(filterDone.proof?.diff.fileCount).toBe(1)
+        expect(filterDone.proof?.captureOutput).toContain("app.ts")
+        expect(existsSync(filterMarker)).toBe(false)
+
+        const nestedProject = yield* projects.create({ name: "nested", rootPath: nestedRepo, setupScript: null })
+        const nestedPipeline = yield* pipelines.create({
+          projectId: nestedProject.id,
+          name: "Nested repo snapshot failure",
+          description: "",
+          workspace: "local",
+          provider: "claude",
+          model: "claude-sonnet-5-5",
+          effort: null,
+          stages: [
+            {
+              id: "a1",
+              kind: "agent",
+              name: "Edit one file",
+              objective: "Edit app.ts",
+              doNot: "",
+              verifyHint: "",
+              provider: null,
+              model: null,
+              effort: null,
+            },
+            {
+              id: "g2",
+              kind: "gate",
+              name: "Create nested repo",
+              command: "create-nested-and-extra",
+              timeoutSeconds: 30,
+              onFail: "fail",
+            },
+            {
+              id: "p2",
+              kind: "proof",
+              name: "Proof",
+              requirePassingGates: true,
+              requireDiff: true,
+              requireArtifact: false,
+              maxChangedFiles: 5,
+              captureCommand: "git diff --stat",
+            },
+            {
+              id: "c2",
+              kind: "checkpoint",
+              name: "Sign off",
+              prompt: "Inspect snapshot failure",
+              policy: "if_flagged",
+            },
+          ],
+        })
+
+        const nestedRun = yield* pipelines.startRun(nestedPipeline.id, "edit")
+        const nestedPaused = yield* waitUntilRun(nestedRun.id, (run) => run.status === "awaiting_decision")
+        expect(nestedPaused.flagged).toBe(true)
+        expect(nestedPaused.proof?.flags).toContain("Could not snapshot workspace to verify repository diff")
       }).pipe(Effect.provide(layer))
     },
   )

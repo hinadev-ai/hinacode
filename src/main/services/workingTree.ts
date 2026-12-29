@@ -1,7 +1,10 @@
+import { lstat, readlink } from "node:fs/promises"
 import { join } from "node:path"
 import { Effect, FileSystem, Option } from "effect"
 import type { Changes } from "../../shared/domain.ts"
 import { Git, parseRawWithPatch, RAW_WITH_PATCH_ARGS } from "./Git.ts"
+
+const HASH_CHUNK_SIZE = 200
 
 const indexPaths = new Map<string, string>()
 
@@ -41,6 +44,132 @@ export const snapshotWorkingTree = (cwd: string) =>
     const env = { GIT_INDEX_FILE: index }
     yield* git.run(cwd, ["-c", "core.fsmonitor=false", "add", "-A"], { env })
     return (yield* git.run(cwd, ["-c", "core.fsmonitor=false", "write-tree"], { env })).trim()
+  }).pipe(Effect.scoped)
+
+export const snapshotWorkingTreeNoFilters = (cwd: string) =>
+  Effect.gen(function* () {
+    const git = yield* Git
+    const fs = yield* FileSystem.FileSystem
+    const root = (yield* git.run(cwd, ["-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel"])).trim()
+    const raw = yield* git.run(root, [
+      "-c",
+      "core.fsmonitor=false",
+      "ls-files",
+      "-z",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+    ])
+    const uniquePaths = [...new Set(raw.split("\0").filter((entry) => entry !== ""))]
+    const tmpDir = yield* fs.makeTempDirectoryScoped({ prefix: "hinacode-proof-index-" })
+    const index = join(tmpDir, "index")
+    const env = { GIT_INDEX_FILE: index }
+
+    const fileEntries: Array<{ readonly path: string; readonly mode: "100644" | "100755" }> = []
+    const symlinkEntries: Array<{ readonly path: string; readonly tmpFile: string }> = []
+    const cacheEntries: Array<{ readonly mode: string; readonly oid: string; readonly path: string }> = []
+
+    for (const relPath of uniquePaths) {
+      if (relPath.endsWith("/")) {
+        return yield* Effect.fail(new Error(`Cannot snapshot nested Git repository at ${relPath}`))
+      }
+      const fullPath = join(root, relPath)
+      const stat = yield* Effect.tryPromise({
+        try: () => lstat(fullPath),
+        catch: (error) => error,
+      }).pipe(
+        Effect.catch((error) =>
+          typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
+            ? Effect.succeed(null)
+            : Effect.fail(error),
+        ),
+      )
+      if (stat === null) continue
+      if (stat.isSymbolicLink()) {
+        const target = yield* Effect.tryPromise(() => readlink(fullPath))
+        const tmpFile = join(tmpDir, `symlink-${symlinkEntries.length}`)
+        yield* fs.writeFileString(tmpFile, target)
+        symlinkEntries.push({ path: relPath, tmpFile })
+      } else if (stat.isFile()) {
+        fileEntries.push({ path: relPath, mode: (stat.mode & 0o111) !== 0 ? "100755" : "100644" })
+      } else if (stat.isDirectory()) {
+        const sha = (yield* git.run(fullPath, ["-c", "core.fsmonitor=false", "rev-parse", "--verify", "HEAD"])).trim()
+        cacheEntries.push({ mode: "160000", oid: sha, path: relPath })
+      } else {
+        return yield* Effect.fail(new Error(`Cannot snapshot unsupported file type at ${relPath}`))
+      }
+    }
+
+    for (let i = 0; i < fileEntries.length; i += HASH_CHUNK_SIZE) {
+      const chunk = fileEntries.slice(i, i + HASH_CHUNK_SIZE)
+      const out = yield* git.run(root, [
+        "-c",
+        "core.fsmonitor=false",
+        "hash-object",
+        "-w",
+        "--no-filters",
+        "--",
+        ...chunk.map((entry) => entry.path),
+      ])
+      const oids = out
+        .trim()
+        .split("\n")
+        .filter((line) => line !== "")
+      if (oids.length !== chunk.length) {
+        return yield* Effect.fail(new Error("Unexpected hash-object output count during workspace snapshot"))
+      }
+      for (let j = 0; j < chunk.length; j += 1) {
+        const entry = chunk[j]
+        const oid = oids[j]
+        if (entry !== undefined && oid !== undefined) {
+          cacheEntries.push({ mode: entry.mode, oid, path: entry.path })
+        }
+      }
+    }
+
+    for (let i = 0; i < symlinkEntries.length; i += HASH_CHUNK_SIZE) {
+      const chunk = symlinkEntries.slice(i, i + HASH_CHUNK_SIZE)
+      const out = yield* git.run(root, [
+        "-c",
+        "core.fsmonitor=false",
+        "hash-object",
+        "-w",
+        "--no-filters",
+        "--",
+        ...chunk.map((entry) => entry.tmpFile),
+      ])
+      const oids = out
+        .trim()
+        .split("\n")
+        .filter((line) => line !== "")
+      if (oids.length !== chunk.length) {
+        return yield* Effect.fail(new Error("Unexpected symlink hash-object output count during workspace snapshot"))
+      }
+      for (let j = 0; j < chunk.length; j += 1) {
+        const entry = chunk[j]
+        const oid = oids[j]
+        if (entry !== undefined && oid !== undefined) {
+          cacheEntries.push({ mode: "120000", oid, path: entry.path })
+        }
+      }
+    }
+
+    for (let i = 0; i < cacheEntries.length; i += HASH_CHUNK_SIZE) {
+      const chunk = cacheEntries.slice(i, i + HASH_CHUNK_SIZE)
+      yield* git.run(
+        root,
+        [
+          "-c",
+          "core.fsmonitor=false",
+          "update-index",
+          "--add",
+          ...chunk.flatMap((entry) => ["--cacheinfo", entry.mode, entry.oid, entry.path]),
+        ],
+        { env },
+      )
+    }
+
+    return (yield* git.run(root, ["-c", "core.fsmonitor=false", "write-tree"], { env })).trim()
   }).pipe(Effect.scoped)
 
 export const diffTrees = (cwd: string, from: string, to: string) =>

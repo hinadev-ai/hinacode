@@ -46,7 +46,7 @@ import { newThreadOptions } from "../newThread.ts"
 import { Projects } from "../Projects.ts"
 import { Settings } from "../Settings.ts"
 import { Threads } from "../Threads.ts"
-import { diffTrees, snapshotWorkingTree } from "../workingTree.ts"
+import { diffTrees, snapshotWorkingTreeNoFilters } from "../workingTree.ts"
 import { Worktrees } from "../Worktrees.ts"
 import { GateExecutor } from "./GateExecutor.ts"
 
@@ -489,7 +489,10 @@ const make = Effect.gen(function* () {
   const captureBaseTree = (run: PipelineRunRow, cwd: string) =>
     Effect.gen(function* () {
       if (run.baseTree !== null) return run
-      const snapped = yield* snapshotWorkingTree(cwd).pipe(Effect.provideContext(snapshotContext), Effect.option)
+      const snapped = yield* snapshotWorkingTreeNoFilters(cwd).pipe(
+        Effect.provideContext(snapshotContext),
+        Effect.option,
+      )
       if (Option.isNone(snapped)) return run
       const baseTree = snapped.value
       yield* sql`UPDATE pipeline_run SET base_tree = ${baseTree} WHERE id = ${run.id} AND base_tree IS NULL`.pipe(
@@ -958,24 +961,6 @@ const make = Effect.gen(function* () {
       return "stop" as const
     })
 
-  const collectChanges = (threadId: string | null) =>
-    threadId === null
-      ? Effect.succeed({
-          files: [] as ReadonlyArray<{
-            readonly path: string
-            readonly status: "added" | "modified" | "deleted" | "untracked" | "conflict"
-          }>,
-          patch: "",
-        })
-      : Effect.gen(function* () {
-          const worktreeChanges = yield* threads
-            .changes(threadId, "worktree")
-            .pipe(Effect.catch(() => Effect.succeed(null)))
-          if (worktreeChanges !== null) return worktreeChanges
-          const turnChanges = yield* threads.changes(threadId, "turn").pipe(Effect.catch(() => Effect.succeed(null)))
-          return turnChanges ?? { files: [], patch: "" }
-        })
-
   const collectArtifacts = (threadId: string | null) =>
     threadId === null
       ? Effect.succeed([])
@@ -993,7 +978,7 @@ const make = Effect.gen(function* () {
       const { row: stageRun } = yield* startOrAdoptStageRun(run.id, stage, stageIndex)
       const refreshed = yield* getRunRow(run.id)
       const cwd = yield* cwdForRun(refreshed)
-      const takeSnapshot = snapshotWorkingTree(cwd).pipe(Effect.provideContext(snapshotContext), Effect.option)
+      const takeSnapshot = snapshotWorkingTreeNoFilters(cwd).pipe(Effect.provideContext(snapshotContext), Effect.option)
       const stageHistory = yield* findStageRuns(run.id).pipe(Effect.mapError(persistence("pipelines.stageRuns")))
       const latestByIndex = latestStagePerIndex(stageHistory)
 
@@ -1033,9 +1018,11 @@ const make = Effect.gen(function* () {
         const safeGitArgs = SAFE_GIT_CAPTURE_ARGS.get(captureCommand.trim())
         if (safeGitArgs !== undefined) {
           finalTree = yield* takeSnapshot
-          const diffArgs =
-            refreshed.baseTree !== null && Option.isSome(finalTree)
-              ? [
+          if (refreshed.baseTree !== null && Option.isSome(finalTree)) {
+            const captured = yield* git
+              .run(
+                cwd,
+                [
                   "-c",
                   "core.fsmonitor=false",
                   "-c",
@@ -1048,30 +1035,24 @@ const make = Effect.gen(function* () {
                   ...safeGitArgs,
                   refreshed.baseTree,
                   finalTree.value,
-                ]
-              : [
-                  "-c",
-                  "core.fsmonitor=false",
-                  "-c",
-                  "core.quotePath=false",
-                  "diff",
-                  "--no-color",
-                  "--no-ext-diff",
-                  "--no-textconv",
-                  ...safeGitArgs,
-                ]
-          const captured = yield* git.run(cwd, diffArgs, { timeout: "120 seconds" }).pipe(
-            Effect.map((output) => ({ exitCode: 0, output: truncateOutput(output, MAX_OUTPUT_BYTES) })),
-            Effect.catchTag("CommandError", (err) =>
-              Effect.succeed({
-                exitCode: err.exitCode,
-                output: truncateOutput(err.stderr || err.message, MAX_OUTPUT_BYTES),
-              }),
-            ),
-          )
-          captureOutput = captured.output
-          if (captured.exitCode !== 0) {
-            captureFlags.push(`Proof capture command exited with code ${captured.exitCode}`)
+                ],
+                { timeout: "120 seconds" },
+              )
+              .pipe(
+                Effect.map((output) => ({ exitCode: 0, output: truncateOutput(output, MAX_OUTPUT_BYTES) })),
+                Effect.catchTag("CommandError", (err) =>
+                  Effect.succeed({
+                    exitCode: err.exitCode,
+                    output: truncateOutput(err.stderr || err.message, MAX_OUTPUT_BYTES),
+                  }),
+                ),
+              )
+            captureOutput = captured.output
+            if (captured.exitCode !== 0) {
+              captureFlags.push(`Proof capture command exited with code ${captured.exitCode}`)
+            }
+          } else {
+            captureFlags.push("Could not snapshot workspace to capture diff stats")
           }
         } else {
           const beforeTree = yield* takeSnapshot
@@ -1094,13 +1075,30 @@ const make = Effect.gen(function* () {
         finalTree = yield* takeSnapshot
       }
 
-      const afterChanges =
-        refreshed.baseTree !== null && Option.isSome(finalTree)
-          ? yield* diffTrees(cwd, refreshed.baseTree, finalTree.value).pipe(
-              Effect.provideContext(snapshotContext),
-              Effect.catch(() => collectChanges(refreshed.threadId)),
-            )
-          : yield* collectChanges(refreshed.threadId)
+      let afterChanges: {
+        readonly files: ReadonlyArray<{
+          readonly path: string
+          readonly status: "added" | "modified" | "deleted" | "untracked" | "conflict"
+        }>
+        readonly patch: string
+      } = { files: [], patch: "" }
+      let diffVerified = false
+      if (refreshed.baseTree !== null && Option.isSome(finalTree)) {
+        const treeDiff = yield* diffTrees(cwd, refreshed.baseTree, finalTree.value).pipe(
+          Effect.provideContext(snapshotContext),
+          Effect.option,
+        )
+        if (Option.isSome(treeDiff)) {
+          afterChanges = treeDiff.value
+          diffVerified = true
+        }
+      }
+      if (
+        !diffVerified &&
+        (stage.requireDiff || stage.maxChangedFiles !== null || stage.requirePassingGates || gates.length > 0)
+      ) {
+        captureFlags.push("Could not snapshot workspace to verify repository diff")
+      }
       const diff = summarizeDiff(afterChanges.files)
       const foundArtifacts = yield* collectArtifacts(refreshed.threadId)
 
