@@ -34,7 +34,7 @@ import {
 } from "../../../shared/pipeline.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { projectName } from "../../lib/projectName.ts"
-import { callPromise, pipelineRunsAtom, pipelinesAtom, projectsAtom } from "../../lib/rpc.ts"
+import { callPromise, pipelineAttentionRunsAtom, pipelineRunsAtom, pipelinesAtom, projectsAtom } from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
 import { ErrorNotice } from "../ErrorNotice.tsx"
 import {
@@ -147,16 +147,18 @@ const runStatusVariant = (status: PipelineRunStatus): "default" | "secondary" | 
 export function PipelinesPage() {
   const pipelinesResult = useAtomValue(pipelinesAtom)
   const runsResult = useAtomValue(pipelineRunsAtom)
+  const attentionResult = useAtomValue(pipelineAttentionRunsAtom)
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => noProjects)
   const folderProjects = projects.filter((project) => project.kind === "folder" && !isProjectArchived(project))
   const refreshPipelines = useAtomRefresh(pipelinesAtom)
   const refreshRuns = useAtomRefresh(pipelineRunsAtom)
+  const refreshAttention = useAtomRefresh(pipelineAttentionRunsAtom)
   const [dialog, setDialog] = useState<PipelineDialogState | null>(null)
   const [runTarget, setRunTarget] = useState<Pipeline | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Pipeline | null>(null)
 
   const runs = AsyncResult.getOrElse(runsResult, () => noRuns)
-  const awaitingRuns = runs.filter((run) => run.status === "awaiting_decision")
+  const awaitingRuns = AsyncResult.getOrElse(attentionResult, () => noRuns)
   const projectById = new Map(projects.map((project) => [project.id, project]))
   const nameOfProject = (projectId: string) => {
     const found = projectById.get(projectId)
@@ -166,6 +168,7 @@ export function PipelinesPage() {
   const refreshAll = () => {
     refreshPipelines()
     refreshRuns()
+    refreshAttention()
   }
 
   const openTemplate = (template: PipelineTemplate) => {

@@ -1176,13 +1176,16 @@ export const RpcMethods = {
   "pipelines.run": rpc(Schema.Struct({ id: Schema.String, input: Schema.String }), PipelineRunDetail),
   "pipelines.runs": rpc(
     Schema.Struct({
-      pipelineId: Schema.optionalKey(Schema.String),
       limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
     }),
     Schema.Array(PipelineRunDetail),
   ),
+  "pipelines.attention": rpc(Schema.Void, Schema.Array(PipelineRunDetail)),
   "pipelines.getRun": rpc(Schema.Struct({ id: Schema.String }), PipelineRunDetail),
-  "pipelines.decide": rpc(Schema.Struct({ id: Schema.String, decision: PipelineDecision }), PipelineRunDetail),
+  "pipelines.decide": rpc(
+    Schema.Struct({ id: Schema.String, stageRunId: Schema.String, decision: PipelineDecision }),
+    PipelineRunDetail,
+  ),
   "pipelines.cancelRun": rpc(Schema.Struct({ id: Schema.String }), PipelineRunDetail),
   "pipelines.resumeRun": rpc(Schema.Struct({ id: Schema.String }), PipelineRunDetail),
   "commands.forProject": rpc(
@@ -1518,6 +1521,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "pipelines.delete": "mutation",
   "pipelines.run": "mutation",
   "pipelines.runs": "read",
+  "pipelines.attention": "read",
   "pipelines.getRun": "read",
   "pipelines.decide": "mutation",
   "pipelines.cancelRun": "mutation",

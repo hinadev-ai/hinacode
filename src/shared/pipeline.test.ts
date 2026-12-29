@@ -123,6 +123,12 @@ describe("pipeline domain helpers", () => {
       artifacts: [{ id: "art-1", title: "Proof", kind: "document" }],
     })
     expect(oversized).toEqual(["Changed 2 files (limit 1)"])
+
+    const noGates = evaluateProofFlags(
+      { ...stage, requireDiff: false, requireArtifact: false, maxChangedFiles: null },
+      { diff: summarizeDiff([]), gates: [], artifacts: [] },
+    )
+    expect(noGates).toEqual(["No passing deterministic gate ran after the latest changes"])
   })
 
   it("compiles a narrow-scoped stage prompt with constraints and revision context", () => {

@@ -3,10 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Deferred, Effect, Exit } from "effect"
 import { SqlClient } from "effect/sql"
 import type { PushEvent } from "../../../shared/contract.ts"
-import type { PipelineRunDetail, PipelineStage } from "../../../shared/pipeline.ts"
+import { MAX_OUTPUT_BYTES, type PipelineRunDetail, type PipelineStage } from "../../../shared/pipeline.ts"
+import { AgentRunner } from "../AgentRunner.ts"
 import { Artifacts } from "../Artifacts.ts"
 import { Projects } from "../Projects.ts"
 import { Pipelines } from "./Pipelines.ts"
@@ -60,6 +61,12 @@ const waitUntilRun = (
     const finalRun = yield* pipelines.getRun(runId)
     return yield* Effect.fail(new Error(`Timed out waiting for pipeline run ${runId} (status: ${finalRun.status})`))
   })
+
+const waitingStageIdOf = (run: PipelineRunDetail) => {
+  const stage = run.stages.findLast((item) => item.status === "awaiting_decision")
+  if (stage === undefined) throw new Error(`No awaiting_decision stage in run ${run.id}`)
+  return stage.id
+}
 
 const standardStages: ReadonlyArray<PipelineStage> = [
   {
@@ -220,7 +227,10 @@ describe("Pipelines durable orchestration", () => {
       expect(paused.proof?.gates[0]?.passed).toBe(false)
       expect(paused.proof?.gates[0]?.outputTail).toContain("Expected 42, received 40")
 
-      yield* pipelines.decide(paused.id, { action: "revise", note: "Set answer to 42 instead of 40" })
+      yield* pipelines.decide(paused.id, waitingStageIdOf(paused), {
+        action: "revise",
+        note: "Set answer to 42 instead of 40",
+      })
       const completed = yield* waitUntilRun(paused.id, (run) => run.status === "completed")
 
       expect(completed.revisionCount).toBe(1)
@@ -233,6 +243,269 @@ describe("Pipelines durable orchestration", () => {
     }).pipe(Effect.provide(layer))
   })
 
+  it.live("rejects stale checkpoint approval when a run has moved to a later checkpoint", () => {
+    const repo = makeGitRepo()
+    const dataDir = makeTempDir("hinacode-pipeline-stale-")
+    const pushes: Array<PushEvent> = []
+
+    const layer = makePipelineReplayLayer({
+      dataDir,
+      pushes,
+    })
+
+    return Effect.gen(function* () {
+      const projects = yield* Projects
+      const pipelines = yield* Pipelines
+      const project = yield* projects.create({ name: "stale", rootPath: repo, setupScript: null })
+      const pipeline = yield* pipelines.create({
+        projectId: project.id,
+        name: "Two checkpoints",
+        description: "",
+        workspace: "local",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          { id: "cp-1", kind: "checkpoint", name: "First sign-off", prompt: "Approve first?", policy: "always" },
+          { id: "cp-2", kind: "checkpoint", name: "Second sign-off", prompt: "Approve second?", policy: "always" },
+        ],
+      })
+
+      const started = yield* pipelines.startRun(pipeline.id, "")
+      const first = yield* waitUntilRun(started.id, (run) => run.status === "awaiting_decision")
+      const firstStageRunId = waitingStageIdOf(first)
+
+      yield* pipelines.decide(first.id, firstStageRunId, { action: "approve" })
+      const second = yield* waitUntilRun(
+        first.id,
+        (run) => run.status === "awaiting_decision" && run.currentStageIndex === 1,
+      )
+
+      const staleAttempt = yield* Effect.exit(pipelines.decide(second.id, firstStageRunId, { action: "approve" }))
+      expect(Exit.isFailure(staleAttempt)).toBe(true)
+
+      const stillWaiting = yield* pipelines.getRun(second.id)
+      expect(stillWaiting.status).toBe("awaiting_decision")
+      expect(stillWaiting.currentStageIndex).toBe(1)
+
+      const done = yield* pipelines.decide(second.id, waitingStageIdOf(second), { action: "approve" })
+      expect(done.status).toBe("completed")
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live("snapshots pipeline definition so editing stages mid-run cannot skip checks", () => {
+    const repo = makeGitRepo()
+    const dataDir = makeTempDir("hinacode-pipeline-snapshot-")
+    const pushes: Array<PushEvent> = []
+    const executedCommands: Array<string> = []
+
+    const layer = makePipelineReplayLayer({
+      dataDir,
+      pushes,
+      onGate: (request) =>
+        Effect.sync(() => {
+          executedCommands.push(request.command)
+          return { exitCode: 0, output: "ok", durationMs: 4, timedOut: false }
+        }),
+    })
+
+    return Effect.gen(function* () {
+      const projects = yield* Projects
+      const pipelines = yield* Pipelines
+      const project = yield* projects.create({ name: "snap", rootPath: repo, setupScript: null })
+      const pipeline = yield* pipelines.create({
+        projectId: project.id,
+        name: "Immutable run",
+        description: "",
+        workspace: "local",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          { id: "cp-1", kind: "checkpoint", name: "Start gate", prompt: "Proceed?", policy: "always" },
+          {
+            id: "must-run",
+            kind: "gate",
+            name: "Mandatory gate",
+            command: "verify-all",
+            timeoutSeconds: 30,
+            onFail: "fail",
+          },
+        ],
+      })
+
+      const started = yield* pipelines.startRun(pipeline.id, "")
+      const waiting = yield* waitUntilRun(started.id, (run) => run.status === "awaiting_decision")
+
+      yield* pipelines.update({
+        id: pipeline.id,
+        stages: [
+          { id: "cp-only", kind: "checkpoint", name: "Only checkpoint", prompt: "Edited", policy: "if_flagged" },
+        ],
+      })
+
+      yield* pipelines.decide(waiting.id, waitingStageIdOf(waiting), { action: "approve" })
+      const completed = yield* waitUntilRun(waiting.id, (run) => run.status === "completed")
+      expect(executedCommands).toEqual(["verify-all"])
+      expect(completed.stages.map((stage) => stage.stageId)).toEqual(["cp-1", "must-run"])
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live("provisions isolated worktree before a leading gate stage and never falls back to primary checkout", () => {
+    const repo = makeGitRepo()
+    const dataDir = makeTempDir("hinacode-pipeline-worktree-first-")
+    const pushes: Array<PushEvent> = []
+    const observedCwds: Array<string> = []
+
+    const layer = makePipelineReplayLayer({
+      dataDir,
+      pushes,
+      onGate: (request) =>
+        Effect.sync(() => {
+          observedCwds.push(request.cwd)
+          return { exitCode: 0, output: "ok", durationMs: 3, timedOut: false }
+        }),
+    })
+
+    return Effect.gen(function* () {
+      const projects = yield* Projects
+      const pipelines = yield* Pipelines
+      const project = yield* projects.create({ name: "isolated", rootPath: repo, setupScript: null })
+      const pipeline = yield* pipelines.create({
+        projectId: project.id,
+        name: "Gate first",
+        description: "",
+        workspace: "worktree",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          { id: "g1", kind: "gate", name: "Pre-check", command: "check-wt", timeoutSeconds: 30, onFail: "fail" },
+        ],
+      })
+
+      const started = yield* pipelines.startRun(pipeline.id, "")
+      const completed = yield* waitUntilRun(started.id, (run) => run.status === "completed")
+      expect(completed.threadId).not.toBeNull()
+      expect(observedCwds).toHaveLength(1)
+      expect(observedCwds[0]).not.toBe(repo)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live("preserves unresolved flags before the revision target and invalidates gates after later agent edits", () => {
+    const repo = makeGitRepo()
+    const dataDir = makeTempDir("hinacode-pipeline-flags-")
+    const pushes: Array<PushEvent> = []
+
+    const layer = makePipelineReplayLayer({
+      dataDir,
+      pushes,
+      onTurn: (input) =>
+        Effect.sync(() => {
+          writeFileSync(join(input.cwd, "app.ts"), "export const answer = 43\n")
+          return [{ type: "turn_completed" }]
+        }),
+      onGate: (request) =>
+        Effect.succeed({
+          exitCode: request.command === "fail-me" ? 1 : 0,
+          output: request.command === "fail-me" ? "still failing" : "ok",
+          durationMs: 5,
+          timedOut: false,
+        }),
+    })
+
+    return Effect.gen(function* () {
+      const projects = yield* Projects
+      const pipelines = yield* Pipelines
+      const project = yield* projects.create({ name: "flags", rootPath: repo, setupScript: null })
+
+      const gateBeforeAgent = yield* pipelines.create({
+        projectId: project.id,
+        name: "Gate before agent",
+        description: "",
+        workspace: "worktree",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          { id: "g0", kind: "gate", name: "Early gate", command: "fail-me", timeoutSeconds: 30, onFail: "checkpoint" },
+          {
+            id: "a1",
+            kind: "agent",
+            name: "Patch",
+            objective: "Patch code",
+            doNot: "",
+            verifyHint: "",
+            provider: null,
+            model: null,
+            effort: null,
+          },
+          { id: "c2", kind: "checkpoint", name: "Review", prompt: "Check early gate", policy: "if_flagged" },
+        ],
+      })
+
+      const run1 = yield* pipelines.startRun(gateBeforeAgent.id, "")
+      const paused1 = yield* waitUntilRun(run1.id, (run) => run.status === "awaiting_decision")
+      yield* pipelines.decide(paused1.id, waitingStageIdOf(paused1), { action: "revise", note: "Try again" })
+      const pausedAfterRevise = yield* waitUntilRun(
+        paused1.id,
+        (run) => run.status === "awaiting_decision" && run.revisionCount === 1,
+      )
+      expect(pausedAfterRevise.flagged).toBe(true)
+
+      const staleGateAfterEdit = yield* pipelines.create({
+        projectId: project.id,
+        name: "Agent after gate",
+        description: "",
+        workspace: "worktree",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          {
+            id: "a0",
+            kind: "agent",
+            name: "First edit",
+            objective: "Edit",
+            doNot: "",
+            verifyHint: "",
+            provider: null,
+            model: null,
+            effort: null,
+          },
+          { id: "g1", kind: "gate", name: "Check", command: "pass-me", timeoutSeconds: 30, onFail: "fail" },
+          {
+            id: "a2",
+            kind: "agent",
+            name: "Second edit",
+            objective: "Edit again",
+            doNot: "",
+            verifyHint: "",
+            provider: null,
+            model: null,
+            effort: null,
+          },
+          {
+            id: "p3",
+            kind: "proof",
+            name: "Proof",
+            requirePassingGates: true,
+            requireDiff: true,
+            requireArtifact: false,
+            maxChangedFiles: null,
+            captureCommand: null,
+          },
+          { id: "c4", kind: "checkpoint", name: "Sign off", prompt: "Verify", policy: "if_flagged" },
+        ],
+      })
+
+      const run2 = yield* pipelines.startRun(staleGateAfterEdit.id, "")
+      const paused2 = yield* waitUntilRun(run2.id, (run) => run.status === "awaiting_decision")
+      expect(paused2.flagged).toBe(true)
+      expect(paused2.proof?.flags).toContain("No passing deterministic gate ran after the latest changes")
+    }).pipe(Effect.provide(layer))
+  })
+
   it.live("survives a full process restart and resumes from the persisted SQLite stage", () => {
     const repo = makeGitRepo()
     const dataDir = makeTempDir("hinacode-pipeline-restart-")
@@ -242,22 +515,8 @@ describe("Pipelines durable orchestration", () => {
     const executedCommands: Array<string> = []
 
     const stages: ReadonlyArray<PipelineStage> = [
-      {
-        id: "step-1",
-        kind: "gate",
-        name: "First gate",
-        command: "check-one",
-        timeoutSeconds: 30,
-        onFail: "fail",
-      },
-      {
-        id: "step-2",
-        kind: "gate",
-        name: "Second gate",
-        command: "check-two",
-        timeoutSeconds: 30,
-        onFail: "fail",
-      },
+      { id: "step-1", kind: "gate", name: "First gate", command: "check-one", timeoutSeconds: 30, onFail: "fail" },
+      { id: "step-2", kind: "gate", name: "Second gate", command: "check-two", timeoutSeconds: 30, onFail: "fail" },
     ]
 
     const firstLayer = makePipelineReplayLayer({
@@ -301,13 +560,25 @@ describe("Pipelines durable orchestration", () => {
           })
           const now = "2026-12-29T12:00:00.000Z"
           const id = "run-crashed-midway"
+          const definition = JSON.stringify({
+            name: pipeline.name,
+            workspace: pipeline.workspace,
+            provider: pipeline.provider,
+            model: pipeline.model,
+            effort: pipeline.effort,
+            stages,
+          })
           yield* sql`
-            INSERT INTO pipeline_run (id, pipeline_id, project_id, thread_id, status, input, current_stage_index, revision_count, flagged, flag_reasons, proof, error, started_at, updated_at, finished_at)
-            VALUES (${id}, ${pipeline.id}, ${project.id}, NULL, 'running', 'recover me', 1, 0, 0, '[]', NULL, NULL, ${now}, ${now}, NULL)
+            INSERT INTO pipeline_run (id, pipeline_id, project_id, thread_id, definition, status, input, current_stage_index, revision_count, flagged, flag_reasons, proof, error, started_at, updated_at, finished_at)
+            VALUES (${id}, ${pipeline.id}, ${project.id}, NULL, ${definition}, 'running', 'recover me', 1, 0, 0, '[]', NULL, NULL, ${now}, ${now}, NULL)
           `
           yield* sql`
             INSERT INTO pipeline_stage_run (id, run_id, stage_id, stage_index, stage_kind, stage_name, attempt, status, summary, output, exit_code, duration_ms, decision_note, started_at, finished_at)
             VALUES ('stage-1-done', ${id}, 'step-1', 0, 'gate', 'First gate', 1, 'passed', 'Passed in 4ms', 'ok', 0, 4, NULL, ${now}, ${now})
+          `
+          yield* sql`
+            INSERT INTO pipeline_stage_run (id, run_id, stage_id, stage_index, stage_kind, stage_name, attempt, status, summary, output, exit_code, duration_ms, decision_note, started_at, finished_at)
+            VALUES ('stage-2-interrupted', ${id}, 'step-2', 1, 'gate', 'Second gate', 1, 'running', NULL, NULL, NULL, NULL, NULL, ${now}, NULL)
           `
           return { runId: id }
         }).pipe(Effect.provide(firstLayer)),
@@ -319,9 +590,9 @@ describe("Pipelines durable orchestration", () => {
 
       expect(executedCommands).toEqual(["check-two"])
       expect(resumed.status).toBe("completed")
-      expect(resumed.stages.map((stage) => [stage.stageId, stage.status])).toEqual([
-        ["step-1", "passed"],
-        ["step-2", "passed"],
+      expect(resumed.stages.map((stage) => [stage.id, stage.status])).toEqual([
+        ["stage-1-done", "passed"],
+        ["stage-2-interrupted", "passed"],
       ])
     })
   })
@@ -395,13 +666,7 @@ describe("Pipelines durable orchestration", () => {
         effort: null,
         stages: [
           ...stages,
-          {
-            id: "approve",
-            kind: "checkpoint",
-            name: "Sign off",
-            prompt: "Verify artifact",
-            policy: "always",
-          },
+          { id: "approve", kind: "checkpoint", name: "Sign off", prompt: "Verify artifact", policy: "always" },
         ],
       })
 
@@ -409,7 +674,10 @@ describe("Pipelines durable orchestration", () => {
       const paused = yield* waitUntilRun(started.id, (run) => run.status === "awaiting_decision")
       expect(paused.threadId).not.toBeNull()
       yield* artifacts.createDocument({ threadId: paused.threadId!, title: "Before-after proof" })
-      yield* pipelines.decide(paused.id, { action: "revise", note: "Re-collect proof with the new document" })
+      yield* pipelines.decide(paused.id, waitingStageIdOf(paused), {
+        action: "revise",
+        note: "Re-collect proof with the new document",
+      })
       const pausedAgain = yield* waitUntilRun(
         paused.id,
         (run) => run.status === "awaiting_decision" && run.revisionCount === 1,
@@ -417,12 +685,15 @@ describe("Pipelines durable orchestration", () => {
       expect(pausedAgain.proof?.artifacts.some((artifact) => artifact.title === "Before-after proof")).toBe(true)
       expect(pausedAgain.flagged).toBe(false)
 
-      const approved = yield* pipelines.decide(pausedAgain.id, { action: "approve", note: "Looks verified" })
+      const approved = yield* pipelines.decide(pausedAgain.id, waitingStageIdOf(pausedAgain), {
+        action: "approve",
+        note: "Looks verified",
+      })
       expect(approved.status).toBe("completed")
     }).pipe(Effect.provide(layer))
   })
 
-  it.live("runs real shell gate commands through live GateExecutor without mocks", () => {
+  it.live("bounds large shell gate output in live GateExecutor and preserves tail", () => {
     const repo = makeGitRepo()
     const dataDir = makeTempDir("hinacode-pipeline-live-gate-")
     const pushes: Array<PushEvent> = []
@@ -438,7 +709,7 @@ describe("Pipelines durable orchestration", () => {
       const project = yield* projects.create({ name: "live-gate", rootPath: repo, setupScript: null })
       const pipeline = yield* pipelines.create({
         projectId: project.id,
-        name: "Real shell gate",
+        name: "Verbose live gate",
         description: "",
         workspace: "local",
         provider: "claude",
@@ -446,10 +717,10 @@ describe("Pipelines durable orchestration", () => {
         effort: null,
         stages: [
           {
-            id: "echo-gate",
+            id: "noisy-gate",
             kind: "gate",
-            name: "Verify git status",
-            command: "git rev-parse --is-inside-work-tree",
+            name: "Emit 256KB output",
+            command: `node -e 'process.stdout.write("A".repeat(262144) + "TAIL_MARKER")'`,
             timeoutSeconds: 30,
             onFail: "fail",
           },
@@ -458,12 +729,130 @@ describe("Pipelines durable orchestration", () => {
 
       const run = yield* pipelines.startRun(pipeline.id, "")
       const done = yield* waitUntilRun(run.id, (current) => current.status === "completed")
+      const output = done.stages[0]?.output ?? ""
       expect(done.stages[0]?.exitCode).toBe(0)
-      expect(done.stages[0]?.output?.trim()).toBe("true")
+      expect(output.length).toBeLessThanOrEqual(MAX_OUTPUT_BYTES)
+      expect(output.startsWith("... [truncated]\n")).toBe(true)
+      expect(output.endsWith("TAIL_MARKER")).toBe(true)
     }).pipe(Effect.provide(layer))
   })
 
-  it.live("pauses on usage limits and resumes cleanly after manual resume or reset", () => {
+  it.live("keeps unresolved checkpoints in attentionRuns even after more than 50 newer runs", () => {
+    const repo = makeGitRepo()
+    const dataDir = makeTempDir("hinacode-pipeline-attention-")
+    const pushes: Array<PushEvent> = []
+
+    const layer = makePipelineReplayLayer({
+      dataDir,
+      pushes,
+    })
+
+    return Effect.gen(function* () {
+      const projects = yield* Projects
+      const pipelines = yield* Pipelines
+      const sql = yield* SqlClient.SqlClient
+      const project = yield* projects.create({ name: "attention", rootPath: repo, setupScript: null })
+      const pipeline = yield* pipelines.create({
+        projectId: project.id,
+        name: "Checkpoint",
+        description: "",
+        workspace: "local",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [{ id: "cp", kind: "checkpoint", name: "Review", prompt: "Confirm", policy: "always" }],
+      })
+
+      const started = yield* pipelines.startRun(pipeline.id, "Old pending checkpoint")
+      const awaiting = yield* waitUntilRun(started.id, (run) => run.status === "awaiting_decision")
+
+      const definition = JSON.stringify({
+        name: pipeline.name,
+        workspace: pipeline.workspace,
+        provider: pipeline.provider,
+        model: pipeline.model,
+        effort: pipeline.effort,
+        stages: pipeline.stages,
+      })
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          for (let i = 0; i < 55; i += 1) {
+            const ts = `2027-01-01T00:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.000Z`
+            yield* sql`
+              INSERT INTO pipeline_run (id, pipeline_id, project_id, thread_id, definition, status, input, current_stage_index, revision_count, flagged, flag_reasons, proof, error, started_at, updated_at, finished_at)
+              VALUES (${`newer-${i}`}, ${pipeline.id}, ${project.id}, NULL, ${definition}, 'completed', 'done', 1, 0, 0, '[]', NULL, NULL, ${ts}, ${ts}, ${ts})
+            `
+          }
+        }),
+      )
+
+      const recent = yield* pipelines.listRuns({ limit: 50 })
+      expect(recent.some((run) => run.id === awaiting.id)).toBe(false)
+
+      const attention = yield* pipelines.attentionRuns
+      expect(attention.map((run) => run.id)).toContain(awaiting.id)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live("stops active agent turns before deleting a pipeline", () => {
+    const repo = makeGitRepo()
+    const dataDir = makeTempDir("hinacode-pipeline-delete-")
+    const pushes: Array<PushEvent> = []
+    const turnStarted = Deferred.makeUnsafe<void>()
+
+    const layer = makePipelineReplayLayer({
+      dataDir,
+      pushes,
+      turns: [
+        () =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(turnStarted, undefined)
+            yield* Effect.never
+            return []
+          }),
+      ],
+    })
+
+    return Effect.gen(function* () {
+      const projects = yield* Projects
+      const pipelines = yield* Pipelines
+      const runner = yield* AgentRunner
+      const project = yield* projects.create({ name: "del", rootPath: repo, setupScript: null })
+      const pipeline = yield* pipelines.create({
+        projectId: project.id,
+        name: "Running agent",
+        description: "",
+        workspace: "local",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          {
+            id: "a1",
+            kind: "agent",
+            name: "Long work",
+            objective: "Work",
+            doNot: "",
+            verifyHint: "",
+            provider: null,
+            model: null,
+            effort: null,
+          },
+        ],
+      })
+
+      const started = yield* pipelines.startRun(pipeline.id, "Start long work")
+      yield* Deferred.await(turnStarted)
+      const running = yield* pipelines.getRun(started.id)
+      expect(running.threadId).not.toBeNull()
+      expect(yield* runner.isBusy(running.threadId!)).toBe(true)
+
+      yield* pipelines.remove(pipeline.id)
+      expect(yield* runner.isBusy(running.threadId!)).toBe(false)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live("pauses on usage limits without spinning and resumes cleanly after manual resume", () => {
     const repo = makeGitRepo()
     const dataDir = makeTempDir("hinacode-pipeline-limit-")
     const pushes: Array<PushEvent> = []
@@ -479,7 +868,7 @@ describe("Pipelines durable orchestration", () => {
               limit: {
                 kind: "usage",
                 message: "Rate limit hit",
-                reset: null,
+                reset: { at: "2020-01-01T00:00:00.000Z", autoResume: true },
               },
             },
           ]),
@@ -515,13 +904,7 @@ describe("Pipelines durable orchestration", () => {
             model: null,
             effort: null,
           },
-          {
-            id: "signoff",
-            kind: "checkpoint",
-            name: "Confirm",
-            prompt: "Confirm abort path",
-            policy: "always",
-          },
+          { id: "signoff", kind: "checkpoint", name: "Confirm", prompt: "Confirm abort path", policy: "always" },
         ],
       })
 
@@ -531,7 +914,10 @@ describe("Pipelines durable orchestration", () => {
 
       yield* pipelines.resumeRun(limited.id)
       const awaiting = yield* waitUntilRun(limited.id, (run) => run.status === "awaiting_decision")
-      const aborted = yield* pipelines.decide(awaiting.id, { action: "abort", note: "Superseded" })
+      const aborted = yield* pipelines.decide(awaiting.id, waitingStageIdOf(awaiting), {
+        action: "abort",
+        note: "Superseded",
+      })
       expect(aborted.status).toBe("cancelled")
       expect(aborted.error).toBe("Superseded")
     }).pipe(Effect.provide(layer))

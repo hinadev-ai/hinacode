@@ -27,6 +27,7 @@ export default Effect.gen(function* () {
       pipeline_id TEXT NOT NULL REFERENCES pipeline(id) ON DELETE CASCADE,
       project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
       thread_id TEXT REFERENCES thread(id) ON DELETE SET NULL,
+      definition TEXT NOT NULL,
       status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'awaiting_decision', 'waiting_limit', 'completed', 'failed', 'cancelled')),
       input TEXT NOT NULL DEFAULT '',
       current_stage_index INTEGER NOT NULL DEFAULT 0,
@@ -42,6 +43,7 @@ export default Effect.gen(function* () {
   `
   yield* sql`CREATE INDEX IF NOT EXISTS pipeline_run_pipeline_started ON pipeline_run(pipeline_id, started_at DESC)`
   yield* sql`CREATE INDEX IF NOT EXISTS pipeline_run_status_updated ON pipeline_run(status, updated_at DESC)`
+  yield* sql`CREATE INDEX IF NOT EXISTS pipeline_run_updated ON pipeline_run(updated_at DESC)`
 
   yield* sql`
     CREATE TABLE IF NOT EXISTS pipeline_stage_run (

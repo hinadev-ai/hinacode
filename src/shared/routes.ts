@@ -212,6 +212,7 @@ export const routes: Record<RpcMethod, Route> = {
   "routines.list": all,
   "pipelines.list": all,
   "pipelines.runs": all,
+  "pipelines.attention": all,
   "projects.update": project,
   "projects.delete": project,
   "projects.currentBranch": project,

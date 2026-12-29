@@ -131,8 +131,8 @@ describe("SQLite PRAGMAs and hot query plans", () => {
           VALUES ('pipe-1', 'p-1', 'Verify', '', 'worktree', 'claude', 'claude-sonnet-5-5', NULL, '[]', ${now}, ${now})
         `
         yield* sql`
-          INSERT INTO pipeline_run (id, pipeline_id, project_id, thread_id, status, input, current_stage_index, revision_count, flagged, flag_reasons, proof, error, started_at, updated_at, finished_at)
-          VALUES ('prun-1', 'pipe-1', 'p-1', 't-1', 'awaiting_decision', 'Fix', 1, 0, 1, '[]', NULL, NULL, ${now}, ${now}, NULL)
+          INSERT INTO pipeline_run (id, pipeline_id, project_id, thread_id, definition, status, input, current_stage_index, revision_count, flagged, flag_reasons, proof, error, started_at, updated_at, finished_at)
+          VALUES ('prun-1', 'pipe-1', 'p-1', 't-1', '{"name":"Verify","workspace":"worktree","provider":"claude","model":"claude-sonnet-5-5","effort":null,"stages":[]}', 'awaiting_decision', 'Fix', 1, 0, 1, '[]', NULL, NULL, ${now}, ${now}, NULL)
         `
         yield* sql`
           INSERT INTO pipeline_stage_run (id, run_id, stage_id, stage_index, stage_kind, stage_name, attempt, status, summary, output, exit_code, duration_ms, decision_note, started_at, finished_at)
@@ -147,6 +147,16 @@ describe("SQLite PRAGMAs and hot query plans", () => {
         )
         assertNoTableScan(awaitingRuns, "pipeline_run")
         expect(awaitingRuns).toContain("pipeline_run_status_updated")
+        expect(awaitingRuns).not.toContain("TEMP B-TREE")
+
+        const recentRuns = planDetails(
+          yield* sql<{ readonly detail: string }>`
+            EXPLAIN QUERY PLAN SELECT * FROM pipeline_run ORDER BY updated_at DESC LIMIT 50
+          `,
+        )
+        assertNoTableScan(recentRuns, "pipeline_run")
+        expect(recentRuns).toContain("pipeline_run_updated")
+        expect(recentRuns).not.toContain("TEMP B-TREE")
 
         const runsByPipeline = planDetails(
           yield* sql<{ readonly detail: string }>`
@@ -155,6 +165,7 @@ describe("SQLite PRAGMAs and hot query plans", () => {
         )
         assertNoTableScan(runsByPipeline, "pipeline_run")
         expect(runsByPipeline).toContain("pipeline_run_pipeline_started")
+        expect(runsByPipeline).not.toContain("TEMP B-TREE")
 
         const stageRuns = planDetails(
           yield* sql<{ readonly detail: string }>`

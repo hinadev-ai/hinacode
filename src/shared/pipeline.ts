@@ -173,6 +173,16 @@ export const PipelineRunDetail = Schema.Struct({
 })
 export type PipelineRunDetail = typeof PipelineRunDetail.Type
 
+export const PipelineDefinitionSnapshot = Schema.Struct({
+  name: Schema.String,
+  workspace: RoutineWorkspace,
+  provider: ProviderId,
+  model: Schema.String,
+  effort: Schema.NullOr(Schema.String),
+  stages: Schema.Array(PipelineStage),
+})
+export type PipelineDefinitionSnapshot = typeof PipelineDefinitionSnapshot.Type
+
 export const Pipeline = Schema.Struct({
   id: Schema.String,
   projectId: Schema.String,
@@ -266,9 +276,13 @@ export const evaluateProofFlags = (
   bundle: Pick<ProofBundle, "diff" | "gates" | "artifacts">,
 ): ReadonlyArray<string> => {
   const flags: Array<string> = []
-  if (stage.requirePassingGates && bundle.gates.some((gate) => !gate.passed)) {
-    const failed = bundle.gates.filter((gate) => !gate.passed).map((gate) => gate.stageName)
-    flags.push(`Deterministic gate failed: ${failed.join(", ")}`)
+  if (stage.requirePassingGates) {
+    if (bundle.gates.length === 0) {
+      flags.push("No passing deterministic gate ran after the latest changes")
+    } else if (bundle.gates.some((gate) => !gate.passed)) {
+      const failed = bundle.gates.filter((gate) => !gate.passed).map((gate) => gate.stageName)
+      flags.push(`Deterministic gate failed: ${failed.join(", ")}`)
+    }
   }
   if (stage.requireDiff && bundle.diff.fileCount === 0) {
     flags.push("No repository changes detected")

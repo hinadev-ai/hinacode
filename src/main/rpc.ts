@@ -1006,9 +1006,11 @@ const handlers: Handlers = {
   "pipelines.update": (input) => Pipelines.use((pipelines) => pipelines.update(input)),
   "pipelines.delete": ({ id }) => Pipelines.use((pipelines) => pipelines.remove(id)),
   "pipelines.run": ({ id, input }) => Pipelines.use((pipelines) => pipelines.startRun(id, input)),
-  "pipelines.runs": ({ pipelineId, limit }) => Pipelines.use((pipelines) => pipelines.listRuns({ pipelineId, limit })),
+  "pipelines.runs": ({ limit }) => Pipelines.use((pipelines) => pipelines.listRuns({ limit })),
+  "pipelines.attention": () => Pipelines.use((pipelines) => pipelines.attentionRuns),
   "pipelines.getRun": ({ id }) => Pipelines.use((pipelines) => pipelines.getRun(id)),
-  "pipelines.decide": ({ id, decision }) => Pipelines.use((pipelines) => pipelines.decide(id, decision)),
+  "pipelines.decide": ({ id, stageRunId, decision }) =>
+    Pipelines.use((pipelines) => pipelines.decide(id, stageRunId, decision)),
   "pipelines.cancelRun": ({ id }) => Pipelines.use((pipelines) => pipelines.cancelRun(id)),
   "pipelines.resumeRun": ({ id }) => Pipelines.use((pipelines) => pipelines.resumeRun(id)),
   "commands.forProject": ({ projectId, provider }) =>

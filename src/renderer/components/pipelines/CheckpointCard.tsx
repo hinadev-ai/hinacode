@@ -1,13 +1,13 @@
 import { ArrowUpRightIcon, CheckIcon, CloseIcon, ShieldUserIcon } from "@hinacode/icons"
 import { Link } from "@tanstack/react-router"
-import { startTransition, useState } from "react"
+import { startTransition, useId, useState } from "react"
 import type { PipelineDecision, PipelineRunDetail } from "../../../shared/pipeline.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { callPromise } from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
 import { Badge } from "../ui/badge.tsx"
 import { Button } from "../ui/button.tsx"
-import { FieldError } from "../ui/field.tsx"
+import { Field, FieldError, FieldLabel } from "../ui/field.tsx"
 import { Textarea } from "../ui/textarea.tsx"
 import { ProofBundleView } from "./ProofBundleView.tsx"
 
@@ -18,14 +18,16 @@ interface CheckpointCardProps {
 }
 
 export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardProps) {
+  const revisionInputId = useId()
   const [revising, setRevising] = useState(false)
   const [note, setNote] = useState("")
   const [error, setError] = useState<string | null>(null)
   const waitingStage = run.stages.findLast((stage) => stage.status === "awaiting_decision")
 
   const sendDecision = (decision: PipelineDecision) => {
+    if (waitingStage === undefined) return
     setError(null)
-    return callPromise("pipelines.decide", { id: run.id, decision }).then(
+    return callPromise("pipelines.decide", { id: run.id, stageRunId: waitingStage.id, decision }).then(
       () => {
         startTransition(() => {
           setRevising(false)
@@ -96,14 +98,18 @@ export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardPr
 
       {revising ? (
         <div className="flex flex-col gap-2">
-          <Textarea
-            rows={3}
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            placeholder={m.pipelines_revision_placeholder()}
-          />
+          <Field>
+            <FieldLabel htmlFor={revisionInputId}>{m.pipelines_revise()}</FieldLabel>
+            <Textarea
+              id={revisionInputId}
+              rows={3}
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              placeholder={m.pipelines_revision_placeholder()}
+            />
+          </Field>
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" action={submitRevision}>
+            <Button size="sm" disabled={waitingStage === undefined} action={submitRevision}>
               {m.pipelines_revision_submit()}
             </Button>
             <Button
@@ -122,13 +128,14 @@ export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardPr
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" action={() => sendDecision({ action: "approve" })}>
+          <Button size="sm" disabled={waitingStage === undefined} action={() => sendDecision({ action: "approve" })}>
             <CheckIcon aria-hidden className="size-3.5" />
             {m.pipelines_approve()}
           </Button>
           <Button
             variant="outline"
             size="sm"
+            disabled={waitingStage === undefined}
             onClick={() =>
               startTransition(() => {
                 setRevising(true)
@@ -138,7 +145,12 @@ export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardPr
           >
             {m.pipelines_revise()}
           </Button>
-          <Button variant="destructive" size="sm" action={() => sendDecision({ action: "abort" })}>
+          <Button
+            variant="destructive"
+            size="sm"
+            disabled={waitingStage === undefined}
+            action={() => sendDecision({ action: "abort" })}
+          >
             <CloseIcon aria-hidden className="size-3.5" />
             {m.pipelines_abort()}
           </Button>

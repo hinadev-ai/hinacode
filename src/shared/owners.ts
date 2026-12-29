@@ -84,6 +84,7 @@ export const learnFromAnswer = (
       return each(result, learnId(teach, "pipeline"))
     case "pipelines.run":
     case "pipelines.runs":
+    case "pipelines.attention":
     case "pipelines.getRun":
     case "pipelines.decide":
     case "pipelines.cancelRun":

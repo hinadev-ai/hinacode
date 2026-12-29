@@ -5,6 +5,7 @@ import { scriptShell } from "../../scriptShell.ts"
 
 const TIMED_OUT_EXIT_CODE = 124
 const DID_NOT_RUN_EXIT_CODE = -1
+const TRUNCATION_MARKER = "... [truncated]\n"
 
 export interface GateCommandRequest {
   readonly command: string
@@ -25,6 +26,33 @@ export class GateExecutor extends Context.Service<
     readonly run: (request: GateCommandRequest) => Effect.Effect<GateCommandResult>
   }
 >()("hinacode/GateExecutor") {}
+
+interface TailBuffer {
+  readonly text: string
+  readonly truncated: boolean
+}
+
+const appendTail = (state: TailBuffer, chunk: string, maxBytes: number): TailBuffer => {
+  if (chunk.length === 0) return state
+  const budget = Math.max(0, maxBytes - TRUNCATION_MARKER.length)
+  if (!state.truncated && state.text.length + chunk.length <= maxBytes) {
+    return { text: state.text + chunk, truncated: false }
+  }
+  const combined = state.text + chunk
+  return {
+    text: combined.length <= budget ? combined : combined.slice(combined.length - budget),
+    truncated: true,
+  }
+}
+
+const drainTail = <E, R>(stream: Stream.Stream<Uint8Array, E, R>, maxBytes: number) =>
+  Stream.decodeText(stream).pipe(
+    Stream.runFold(
+      (): TailBuffer => ({ text: "", truncated: false }),
+      (state, chunk) => appendTail(state, chunk, maxBytes),
+    ),
+    Effect.map((state) => (state.truncated ? `${TRUNCATION_MARKER}${state.text}` : state.text)),
+  )
 
 const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -52,11 +80,7 @@ const make = Effect.gen(function* () {
           }),
         )
         const [stdout, stderr, exitCode] = yield* Effect.all(
-          [
-            Stream.mkString(Stream.decodeText(handle.stdout)),
-            Stream.mkString(Stream.decodeText(handle.stderr)),
-            handle.exitCode,
-          ],
+          [drainTail(handle.stdout, MAX_OUTPUT_BYTES), drainTail(handle.stderr, MAX_OUTPUT_BYTES), handle.exitCode],
           { concurrency: "unbounded" },
         )
         const combined = [stdout, stderr].filter((part) => part.length > 0).join("\n")

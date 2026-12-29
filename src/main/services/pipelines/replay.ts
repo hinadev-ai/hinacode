@@ -1,6 +1,6 @@
 import { join } from "node:path"
 import { NodeServices } from "@effect/platform-node"
-import { Effect, Layer, Stream } from "effect"
+import { Deferred, Effect, Layer, Stream } from "effect"
 import type { AgentEvent, RunTurnInput } from "../../../shared/agent.ts"
 import type { PushEvent } from "../../../shared/contract.ts"
 import { AntigravityProvider } from "../../agents/antigravity/index.ts"
@@ -59,20 +59,41 @@ export interface PipelineReplayOptions {
 const makeReplayProvider = (
   id: AgentProvider["id"],
   nextTurn: (input: RunTurnInput) => Effect.Effect<ReadonlyArray<AgentEvent>>,
-): AgentProvider => ({
-  id,
-  listModels: Effect.succeed([]),
-  account: () => Effect.succeed({ type: "signedOut" }),
-  planLimits: () => Effect.succeed(null),
-  usage: () => Effect.succeed(null),
-  listCommands: () => Effect.succeed([]),
-  runTurn: (input) => Stream.unwrap(Effect.map(nextTurn(input), (events) => Stream.fromIterable(events))),
-  steer: () => Effect.succeed(true),
-  interrupt: () => Effect.void,
-  respondApproval: () => Effect.succeed(false),
-  respondQuestion: () => Effect.succeed(true),
-  setAccessMode: () => Effect.void,
-})
+): AgentProvider => {
+  const stopSignals = new Map<string, Deferred.Deferred<void>>()
+  return {
+    id,
+    listModels: Effect.succeed([]),
+    account: () => Effect.succeed({ type: "signedOut" }),
+    planLimits: () => Effect.succeed(null),
+    usage: () => Effect.succeed(null),
+    listCommands: () => Effect.succeed([]),
+    runTurn: (input) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const stop = Deferred.makeUnsafe<void>()
+          stopSignals.set(input.threadId, stop)
+          const events = yield* Effect.raceFirst(
+            nextTurn(input),
+            Effect.as(Deferred.await(stop), [
+              { type: "turn_failed", message: "Turn interrupted", stopped: true },
+            ] as const),
+          )
+          stopSignals.delete(input.threadId)
+          return Stream.fromIterable(events)
+        }),
+      ),
+    steer: () => Effect.succeed(true),
+    interrupt: (threadId) =>
+      Effect.suspend(() => {
+        const signal = stopSignals.get(threadId)
+        return signal === undefined ? Effect.void : Effect.asVoid(Deferred.succeed(signal, undefined))
+      }),
+    respondApproval: () => Effect.succeed(false),
+    respondQuestion: () => Effect.succeed(true),
+    setAccessMode: () => Effect.void,
+  }
+}
 
 const defaultTurn: ScriptedTurn = () =>
   Effect.succeed([{ type: "text_delta", text: "Done." }, { type: "turn_completed" }])

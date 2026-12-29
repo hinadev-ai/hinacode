@@ -483,8 +483,9 @@ function StageEditorCard({
       {stage.kind === "agent" && (
         <div className="flex flex-col gap-2">
           <Field>
-            <FieldLabel>{m.pipelines_stage_objective()}</FieldLabel>
+            <FieldLabel htmlFor={`stage-${stage.id}-objective`}>{m.pipelines_stage_objective()}</FieldLabel>
             <Textarea
+              id={`stage-${stage.id}-objective`}
               rows={2}
               value={stage.objective}
               onChange={(event) => onChange({ ...stage, objective: event.target.value })}
@@ -493,16 +494,18 @@ function StageEditorCard({
           </Field>
           <div className="grid grid-cols-1 gap-2 @sm:grid-cols-2">
             <Field>
-              <FieldLabel>{m.pipelines_stage_do_not()}</FieldLabel>
+              <FieldLabel htmlFor={`stage-${stage.id}-donot`}>{m.pipelines_stage_do_not()}</FieldLabel>
               <Input
+                id={`stage-${stage.id}-donot`}
                 value={stage.doNot}
                 onChange={(event) => onChange({ ...stage, doNot: event.target.value })}
                 placeholder={m.pipelines_stage_do_not_placeholder()}
               />
             </Field>
             <Field>
-              <FieldLabel>{m.pipelines_stage_verify_hint()}</FieldLabel>
+              <FieldLabel htmlFor={`stage-${stage.id}-verify`}>{m.pipelines_stage_verify_hint()}</FieldLabel>
               <Input
+                id={`stage-${stage.id}-verify`}
                 value={stage.verifyHint}
                 onChange={(event) => onChange({ ...stage, verifyHint: event.target.value })}
                 placeholder={m.pipelines_stage_verify_hint_placeholder()}
@@ -515,8 +518,9 @@ function StageEditorCard({
       {stage.kind === "gate" && (
         <div className="flex flex-col gap-2">
           <Field>
-            <FieldLabel>{m.pipelines_stage_command()}</FieldLabel>
+            <FieldLabel htmlFor={`stage-${stage.id}-command`}>{m.pipelines_stage_command()}</FieldLabel>
             <Input
+              id={`stage-${stage.id}-command`}
               value={stage.command}
               onChange={(event) => onChange({ ...stage, command: event.target.value })}
               placeholder={m.pipelines_stage_command_placeholder()}
@@ -525,8 +529,9 @@ function StageEditorCard({
           </Field>
           <div className="grid grid-cols-1 gap-2 @sm:grid-cols-2">
             <Field>
-              <FieldLabel>{m.pipelines_stage_timeout()}</FieldLabel>
+              <FieldLabel htmlFor={`stage-${stage.id}-timeout`}>{m.pipelines_stage_timeout()}</FieldLabel>
               <Input
+                id={`stage-${stage.id}-timeout`}
                 type="number"
                 min={1}
                 max={3600}
@@ -541,14 +546,14 @@ function StageEditorCard({
               />
             </Field>
             <Field>
-              <FieldLabel>{m.pipelines_stage_on_fail()}</FieldLabel>
+              <FieldLabel htmlFor={`stage-${stage.id}-onfail`}>{m.pipelines_stage_on_fail()}</FieldLabel>
               <Select
                 value={stage.onFail}
                 onValueChange={(value) => {
                   if (isGateFailPolicy(value)) onChange({ ...stage, onFail: value })
                 }}
               >
-                <SelectTrigger>
+                <SelectTrigger id={`stage-${stage.id}-onfail`}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -588,8 +593,9 @@ function StageEditorCard({
           </div>
           <div className="grid grid-cols-1 gap-2 @sm:grid-cols-2">
             <Field>
-              <FieldLabel>{m.pipelines_stage_max_files()}</FieldLabel>
+              <FieldLabel htmlFor={`stage-${stage.id}-maxfiles`}>{m.pipelines_stage_max_files()}</FieldLabel>
               <Input
+                id={`stage-${stage.id}-maxfiles`}
                 type="number"
                 min={1}
                 value={stage.maxChangedFiles === null ? "" : String(stage.maxChangedFiles)}
@@ -604,8 +610,9 @@ function StageEditorCard({
               />
             </Field>
             <Field>
-              <FieldLabel>{m.pipelines_stage_capture_command()}</FieldLabel>
+              <FieldLabel htmlFor={`stage-${stage.id}-capture`}>{m.pipelines_stage_capture_command()}</FieldLabel>
               <Input
+                id={`stage-${stage.id}-capture`}
                 value={stage.captureCommand ?? ""}
                 onChange={(event) =>
                   onChange({
@@ -624,22 +631,23 @@ function StageEditorCard({
       {stage.kind === "checkpoint" && (
         <div className="flex flex-col gap-2">
           <Field>
-            <FieldLabel>{m.pipelines_stage_checkpoint_prompt()}</FieldLabel>
+            <FieldLabel htmlFor={`stage-${stage.id}-prompt`}>{m.pipelines_stage_checkpoint_prompt()}</FieldLabel>
             <Input
+              id={`stage-${stage.id}-prompt`}
               value={stage.prompt}
               onChange={(event) => onChange({ ...stage, prompt: event.target.value })}
               placeholder={m.pipelines_stage_checkpoint_prompt_placeholder()}
             />
           </Field>
           <Field>
-            <FieldLabel>{m.pipelines_stage_checkpoint_policy()}</FieldLabel>
+            <FieldLabel htmlFor={`stage-${stage.id}-policy`}>{m.pipelines_stage_checkpoint_policy()}</FieldLabel>
             <Select
               value={stage.policy}
               onValueChange={(value) => {
                 if (isCheckpointPolicy(value)) onChange({ ...stage, policy: value })
               }}
             >
-              <SelectTrigger>
+              <SelectTrigger id={`stage-${stage.id}-policy`}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

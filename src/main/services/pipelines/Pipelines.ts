@@ -3,6 +3,7 @@ import { Cause, Clock, Context, Duration, Effect, FiberMap, Layer, Option, Schem
 import { SqlClient, SqlSchema } from "effect/sql"
 import { ProviderId } from "../../../shared/agent.ts"
 import { RoutineWorkspace, Timestamp, type WorkspaceChoice } from "../../../shared/domain.ts"
+import { resetHasPassed, resumeGraceMs } from "../../../shared/limits.ts"
 import {
   type AgentStage,
   type CheckpointStage,
@@ -15,6 +16,7 @@ import {
   MAX_PIPELINE_REVISIONS,
   type Pipeline,
   type PipelineDecision,
+  PipelineDefinitionSnapshot,
   type PipelineInput,
   pipelineAuthor,
   type PipelineRunDetail,
@@ -48,8 +50,6 @@ import { GateExecutor } from "./GateExecutor.ts"
 
 export const MAX_PIPELINES = 100
 const DEFAULT_RUN_LIMIT = 50
-const MAX_LIMIT_SLEEP_MS = 6 * 60 * 60 * 1000
-const MIN_LIMIT_SLEEP_MS = 25
 
 export class PipelineError extends Schema.TaggedError<PipelineError>()("PipelineError", {
   reason: Schema.String,
@@ -75,11 +75,15 @@ export class Pipelines extends Context.Service<
     readonly remove: (id: string) => Effect.Effect<void, PersistenceError>
     readonly startRun: (pipelineId: string, input: string) => Effect.Effect<PipelineRunDetail, Failure>
     readonly listRuns: (options?: {
-      readonly pipelineId?: string | undefined
       readonly limit?: number | undefined
     }) => Effect.Effect<ReadonlyArray<PipelineRunDetail>, PersistenceError>
+    readonly attentionRuns: Effect.Effect<ReadonlyArray<PipelineRunDetail>, PersistenceError>
     readonly getRun: (runId: string) => Effect.Effect<PipelineRunDetail, PersistenceError | NotFoundError>
-    readonly decide: (runId: string, decision: PipelineDecision) => Effect.Effect<PipelineRunDetail, Failure>
+    readonly decide: (
+      runId: string,
+      stageRunId: string,
+      decision: PipelineDecision,
+    ) => Effect.Effect<PipelineRunDetail, Failure>
     readonly cancelRun: (runId: string) => Effect.Effect<PipelineRunDetail, Failure>
     readonly resumeRun: (runId: string) => Effect.Effect<PipelineRunDetail, Failure>
   }
@@ -105,6 +109,7 @@ const PipelineRunRow = Schema.Struct({
   pipelineId: Schema.String,
   projectId: Schema.String,
   threadId: Schema.NullOr(Schema.String),
+  definition: Schema.fromJsonString(PipelineDefinitionSnapshot),
   status: PipelineRunStatus,
   input: Schema.String,
   currentStageIndex: Schema.Int,
@@ -180,6 +185,35 @@ const latestStagePerIndex = (stageRuns: ReadonlyArray<PipelineStageRun>) => {
   return latest
 }
 
+const snapshotOf = (pipeline: PipelineRow): PipelineDefinitionSnapshot => ({
+  name: pipeline.name,
+  workspace: pipeline.workspace,
+  provider: pipeline.provider,
+  model: pipeline.model,
+  effort: pipeline.effort,
+  stages: pipeline.stages,
+})
+
+const preservedFlagsBefore = (
+  stageRuns: ReadonlyArray<PipelineStageRun>,
+  targetIndex: number,
+): ReadonlyArray<string> => {
+  const latest = latestStagePerIndex(stageRuns)
+  const preserved: Array<string> = []
+  for (const [index, entry] of latest) {
+    if (index >= targetIndex) continue
+    if (entry.status !== "flagged" && entry.status !== "failed") continue
+    const detail = entry.summary ?? `Stage "${entry.stageName}" ${entry.status}`
+    preserved.push(entry.stageKind === "gate" ? `Gate "${entry.stageName}": ${detail}` : detail)
+  }
+  return preserved
+}
+
+const mergeUniqueFlags = (existing: ReadonlyArray<string>, additions: ReadonlyArray<string>) => [
+  ...existing,
+  ...additions.filter((flag) => !existing.includes(flag)),
+]
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const projects = yield* Projects
@@ -194,6 +228,7 @@ const make = Effect.gen(function* () {
   const activeRuns = yield* FiberMap.make<string>()
 
   const encodePipeline = Schema.encodeEffect(PipelineRow)
+  const encodeDefinition = Schema.encodeSync(Schema.fromJsonString(PipelineDefinitionSnapshot))
   const encodeProof = Schema.encodeSync(Schema.fromJsonString(ProofBundle))
   const encodeStringArray = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)))
 
@@ -231,8 +266,18 @@ const make = Effect.gen(function* () {
     execute: ({ pipelineId, limit }) => sql`
       SELECT * FROM pipeline_run
       WHERE pipeline_id = ${pipelineId}
-      ORDER BY started_at DESC, rowid DESC
+      ORDER BY started_at DESC
       LIMIT ${limit}
+    `,
+  })
+
+  const findNonTerminalRunsForPipeline = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: Schema.Struct({ id: Schema.String, threadId: Schema.NullOr(Schema.String) }),
+    execute: (pipelineId) => sql`
+      SELECT id, thread_id FROM pipeline_run
+      WHERE pipeline_id = ${pipelineId}
+        AND status NOT IN ('completed', 'failed', 'cancelled')
     `,
   })
 
@@ -241,8 +286,18 @@ const make = Effect.gen(function* () {
     Result: PipelineRunRow,
     execute: (limit) => sql`
       SELECT * FROM pipeline_run
-      ORDER BY updated_at DESC, rowid DESC
+      ORDER BY updated_at DESC
       LIMIT ${limit}
+    `,
+  })
+
+  const findAttentionRuns = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: PipelineRunRow,
+    execute: () => sql`
+      SELECT * FROM pipeline_run
+      WHERE status = 'awaiting_decision'
+      ORDER BY updated_at DESC
     `,
   })
 
@@ -265,6 +320,19 @@ const make = Effect.gen(function* () {
       ORDER BY stage_index ASC, attempt ASC
     `,
   })
+
+  const findStageRunsBatch = (runIds: ReadonlyArray<string>) =>
+    runIds.length === 0
+      ? Effect.succeed([] as ReadonlyArray<PipelineStageRun>)
+      : SqlSchema.findAll({
+          Request: Schema.Array(Schema.String),
+          Result: PipelineStageRunRow,
+          execute: (ids) => sql`
+            SELECT * FROM pipeline_stage_run
+            WHERE ${sql.in("run_id", [...ids])}
+            ORDER BY stage_index ASC, attempt ASC
+          `,
+        })(runIds)
 
   const getPipelineRow = (id: string) =>
     findPipeline(id).pipe(
@@ -293,22 +361,30 @@ const make = Effect.gen(function* () {
     return { ...row, lastRun: match === undefined ? null : toRunSummary(match) }
   }
 
-  const buildRunDetail = (
-    row: PipelineRunRow,
-    pipeline?: PipelineRow,
-  ): Effect.Effect<PipelineRunDetail, PersistenceError> =>
+  const assembleRunDetail = (row: PipelineRunRow, stages: ReadonlyArray<PipelineStageRun>): PipelineRunDetail => ({
+    ...toRunSummary(row),
+    pipelineName: row.definition.name,
+    stageCount: row.definition.stages.length,
+    proof: row.proof,
+    stages,
+  })
+
+  const buildRunDetail = (row: PipelineRunRow): Effect.Effect<PipelineRunDetail, PersistenceError> =>
+    findStageRuns(row.id).pipe(
+      Effect.mapError(persistence("pipelines.stageRuns")),
+      Effect.map((stages) => assembleRunDetail(row, stages)),
+    )
+
+  const buildRunDetails = (
+    rows: ReadonlyArray<PipelineRunRow>,
+  ): Effect.Effect<ReadonlyArray<PipelineRunDetail>, PersistenceError> =>
     Effect.gen(function* () {
-      const stages = yield* findStageRuns(row.id).pipe(Effect.mapError(persistence("pipelines.stageRuns")))
-      const resolvedPipeline =
-        pipeline ??
-        Option.getOrUndefined(yield* findPipeline(row.pipelineId).pipe(Effect.mapError(persistence("pipelines.get"))))
-      return {
-        ...toRunSummary(row),
-        pipelineName: resolvedPipeline?.name ?? row.pipelineId,
-        stageCount: resolvedPipeline?.stages.length ?? 0,
-        proof: row.proof,
-        stages,
-      }
+      if (rows.length === 0) return []
+      const stageRows = yield* findStageRunsBatch(rows.map((row) => row.id)).pipe(
+        Effect.mapError(persistence("pipelines.stageRuns")),
+      )
+      const byRun = Map.groupBy(stageRows, (stage) => stage.runId)
+      return rows.map((row) => assembleRunDetail(row, byRun.get(row.id) ?? []))
     })
 
   const publishRun = (runId: string) =>
@@ -334,19 +410,16 @@ const make = Effect.gen(function* () {
       return toPipeline(row, latest)
     })
 
-  const listRuns = (options?: { readonly pipelineId?: string | undefined; readonly limit?: number | undefined }) =>
-    Effect.gen(function* () {
-      const limit = options?.limit ?? DEFAULT_RUN_LIMIT
-      const rows =
-        options?.pipelineId === undefined
-          ? yield* findRecentRuns(limit).pipe(Effect.mapError(persistence("pipelines.runs")))
-          : yield* findRunsByPipeline({ pipelineId: options.pipelineId, limit }).pipe(
-              Effect.mapError(persistence("pipelines.runs")),
-            )
-      const allPipelines = yield* findPipelines(undefined).pipe(Effect.mapError(persistence("pipelines.runs")))
-      const byId = new Map(allPipelines.map((item) => [item.id, item]))
-      return yield* Effect.forEach(rows, (row) => buildRunDetail(row, byId.get(row.pipelineId)))
-    })
+  const listRuns = (options?: { readonly limit?: number | undefined }) =>
+    findRecentRuns(options?.limit ?? DEFAULT_RUN_LIMIT).pipe(
+      Effect.mapError(persistence("pipelines.runs")),
+      Effect.flatMap(buildRunDetails),
+    )
+
+  const attentionRuns = findAttentionRuns(undefined).pipe(
+    Effect.mapError(persistence("pipelines.attention")),
+    Effect.flatMap(buildRunDetails),
+  )
 
   const getRun = (runId: string) =>
     Effect.gen(function* () {
@@ -363,20 +436,20 @@ const make = Effect.gen(function* () {
         )
       : Effect.succeed(model.trim())
 
-  const workspaceChoiceFor = (pipeline: PipelineRow) =>
+  const workspaceChoiceFor = (projectId: string, workspace: RoutineWorkspace) =>
     Effect.gen(function* () {
-      const project = yield* projects.get(pipeline.projectId)
+      const project = yield* projects.get(projectId)
       if (project.kind !== "folder") return undefined
-      const ref = yield* worktrees.currentBranch(pipeline.projectId)
-      return { mode: pipeline.workspace, target: { _tag: "branch", ref } } satisfies WorkspaceChoice
+      const ref = yield* worktrees.currentBranch(projectId)
+      return { mode: workspace, target: { _tag: "branch", ref } } satisfies WorkspaceChoice
     })
 
-  const ensureRunThread = (run: PipelineRunRow, pipeline: PipelineRow, stage: AgentStage) =>
+  const ensureRunThread = (run: PipelineRunRow, override?: Pick<AgentStage, "provider" | "model" | "effort">) =>
     Effect.gen(function* () {
-      const provider = stage.provider ?? pipeline.provider
-      const rawModel = stage.model ?? pipeline.model
+      const provider = override?.provider ?? run.definition.provider
+      const rawModel = override?.model ?? run.definition.model
       const model = yield* modelFor(provider, rawModel)
-      const effort = stage.effort ?? pipeline.effort
+      const effort = override?.effort ?? run.definition.effort
       if (run.threadId !== null) {
         const existing = yield* threads.get(run.threadId)
         if (existing.provider !== provider || existing.model !== model || existing.effort !== effort) {
@@ -387,12 +460,12 @@ const make = Effect.gen(function* () {
         return existing
       }
       const thread = yield* threads.create({
-        projectId: pipeline.projectId,
-        title: `${pipeline.name} ${run.id.slice(0, 5)}`,
+        projectId: run.projectId,
+        title: `${run.definition.name} ${run.id.slice(0, 5)}`,
         provider,
         model,
         effort,
-        createdBy: pipelineAuthor(pipeline.id),
+        createdBy: pipelineAuthor(run.pipelineId),
       })
       yield* events.publish({ type: "thread.updated", thread })
       const now = yield* nowIso
@@ -400,34 +473,53 @@ const make = Effect.gen(function* () {
       return thread
     })
 
-  const cwdForRun = (run: PipelineRunRow, pipeline: PipelineRow) =>
+  const ensureWorkspaceReady = (run: PipelineRunRow) =>
     Effect.gen(function* () {
-      if (run.threadId !== null) {
+      if (run.definition.workspace !== "worktree") return run
+      const project = yield* projects.get(run.projectId)
+      if (project.kind !== "folder") return run
+      const thread = yield* ensureRunThread(run)
+      if (thread.worktreeId !== null) {
+        const worktree = yield* worktrees
+          .get(thread.worktreeId)
+          .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+        if (worktree !== null && worktree.status !== "removed") {
+          return { ...run, threadId: thread.id }
+        }
+        return yield* new PipelineError({
+          reason: "The isolated worktree for this pipeline run is no longer available.",
+        })
+      }
+      const choice = yield* workspaceChoiceFor(run.projectId, "worktree")
+      if (choice !== undefined) {
+        const prepared = yield* threads.prepareWorkspace(thread.id, choice)
+        yield* events.publish({ type: "thread.updated", thread: prepared.thread })
+      }
+      return { ...run, threadId: thread.id }
+    })
+
+  const cwdForRun = (run: PipelineRunRow) =>
+    Effect.gen(function* () {
+      if (run.definition.workspace === "worktree") {
+        if (run.threadId === null) {
+          return yield* new PipelineError({ reason: "Isolated worktree was not provisioned for this run." })
+        }
         const thread = yield* threads
           .get(run.threadId)
           .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
-        if (thread !== null && thread.worktreeId !== null) {
-          const worktree = yield* worktrees
-            .get(thread.worktreeId)
-            .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
-          if (worktree !== null && worktree.status !== "removed") return worktree.path
+        if (thread === null || thread.worktreeId === null) {
+          return yield* new PipelineError({ reason: "Isolated worktree is missing for this pipeline run." })
         }
+        const worktree = yield* worktrees
+          .get(thread.worktreeId)
+          .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+        if (worktree === null || worktree.status === "removed") {
+          return yield* new PipelineError({ reason: "Isolated worktree was removed before this stage ran." })
+        }
+        return worktree.path
       }
-      const project = yield* projects.get(pipeline.projectId)
+      const project = yield* projects.get(run.projectId)
       return project.rootPath
-    })
-
-  const appendFlags = (run: PipelineRunRow, newFlags: ReadonlyArray<string>) =>
-    Effect.gen(function* () {
-      if (newFlags.length === 0) return run
-      const merged = [...run.flagReasons, ...newFlags.filter((flag) => !run.flagReasons.includes(flag))]
-      const now = yield* nowIso
-      yield* sql`
-        UPDATE pipeline_run
-        SET flagged = 1, flag_reasons = ${encodeStringArray(merged)}, updated_at = ${now}
-        WHERE id = ${run.id}
-      `
-      return { ...run, flagged: true, flagReasons: merged, updatedAt: now }
     })
 
   const failRun = (runId: string, error: string) =>
@@ -436,28 +528,6 @@ const make = Effect.gen(function* () {
       yield* sql`
         UPDATE pipeline_run
         SET status = 'failed', error = ${error}, updated_at = ${now}, finished_at = ${now}
-        WHERE id = ${runId} AND status NOT IN ('completed', 'failed', 'cancelled')
-      `
-      yield* publishRun(runId)
-    })
-
-  const pauseForDecision = (runId: string) =>
-    Effect.gen(function* () {
-      const now = yield* nowIso
-      yield* sql`
-        UPDATE pipeline_run
-        SET status = 'awaiting_decision', updated_at = ${now}
-        WHERE id = ${runId} AND status NOT IN ('completed', 'failed', 'cancelled')
-      `
-      yield* publishRun(runId)
-    })
-
-  const advanceStage = (runId: string, nextIndex: number) =>
-    Effect.gen(function* () {
-      const now = yield* nowIso
-      yield* sql`
-        UPDATE pipeline_run
-        SET current_stage_index = ${nextIndex}, status = 'running', updated_at = ${now}
         WHERE id = ${runId} AND status NOT IN ('completed', 'failed', 'cancelled')
       `
       yield* publishRun(runId)
@@ -511,30 +581,100 @@ const make = Effect.gen(function* () {
       return { row, adopted: false }
     })
 
-  const finishStageRun = (
-    stageRunId: string,
-    patch: {
-      readonly status: PipelineStageStatus
-      readonly summary?: string | null | undefined
-      readonly output?: string | null | undefined
-      readonly exitCode?: number | null | undefined
-      readonly durationMs?: number | null | undefined
-      readonly decisionNote?: string | null | undefined
-    },
-  ) =>
+  interface StageCommit {
+    readonly runId: string
+    readonly stageRunId: string
+    readonly stageStatus: PipelineStageStatus
+    readonly summary?: string | null | undefined
+    readonly output?: string | null | undefined
+    readonly exitCode?: number | null | undefined
+    readonly durationMs?: number | null | undefined
+    readonly decisionNote?: string | null | undefined
+    readonly outcome:
+      | { readonly kind: "advance"; readonly nextIndex: number; readonly stageCount: number }
+      | { readonly kind: "pause" }
+      | { readonly kind: "fail"; readonly error: string }
+    readonly addFlags?: ReadonlyArray<string> | undefined
+    readonly proof?: ProofBundle | undefined
+  }
+
+  const commitStageTransition = (commit: StageCommit) =>
     Effect.gen(function* () {
       const now = yield* nowIso
-      yield* sql`
-        UPDATE pipeline_stage_run
-        SET status = ${patch.status},
-            summary = ${patch.summary ?? null},
-            output = ${patch.output ?? null},
-            exit_code = ${patch.exitCode ?? null},
-            duration_ms = ${patch.durationMs ?? null},
-            decision_note = ${patch.decisionNote ?? null},
-            finished_at = ${now}
-        WHERE id = ${stageRunId}
-      `.pipe(Effect.mapError(persistence("pipelines.stageFinish")))
+      const committed = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const current = yield* getRunRow(commit.runId)
+          if (isRunTerminal(current.status)) return false
+          yield* sql`
+            UPDATE pipeline_stage_run
+            SET status = ${commit.stageStatus},
+                summary = ${commit.summary ?? null},
+                output = ${commit.output ?? null},
+                exit_code = ${commit.exitCode ?? null},
+                duration_ms = ${commit.durationMs ?? null},
+                decision_note = ${commit.decisionNote ?? null},
+                finished_at = ${now}
+            WHERE id = ${commit.stageRunId}
+          `
+          const nextFlags =
+            commit.addFlags !== undefined && commit.addFlags.length > 0
+              ? mergeUniqueFlags(current.flagReasons, commit.addFlags)
+              : current.flagReasons
+          const nextFlagged = current.flagged || nextFlags.length > 0 ? 1 : 0
+          const nextProof =
+            commit.proof === undefined
+              ? current.proof === null
+                ? null
+                : encodeProof(current.proof)
+              : encodeProof(commit.proof)
+
+          switch (commit.outcome.kind) {
+            case "advance": {
+              const completed = commit.outcome.nextIndex >= commit.outcome.stageCount
+              yield* sql`
+                UPDATE pipeline_run
+                SET current_stage_index = ${commit.outcome.nextIndex},
+                    status = ${completed ? "completed" : "running"},
+                    flagged = ${nextFlagged},
+                    flag_reasons = ${encodeStringArray(nextFlags)},
+                    proof = ${nextProof},
+                    updated_at = ${now},
+                    finished_at = ${completed ? now : null}
+                WHERE id = ${commit.runId} AND status NOT IN ('completed', 'failed', 'cancelled')
+              `
+              return true
+            }
+            case "pause": {
+              yield* sql`
+                UPDATE pipeline_run
+                SET status = 'awaiting_decision',
+                    flagged = ${nextFlagged},
+                    flag_reasons = ${encodeStringArray(nextFlags)},
+                    proof = ${nextProof},
+                    updated_at = ${now}
+                WHERE id = ${commit.runId} AND status NOT IN ('completed', 'failed', 'cancelled')
+              `
+              return true
+            }
+            case "fail": {
+              yield* sql`
+                UPDATE pipeline_run
+                SET status = 'failed',
+                    flagged = ${nextFlagged},
+                    flag_reasons = ${encodeStringArray(nextFlags)},
+                    proof = ${nextProof},
+                    error = ${commit.outcome.error},
+                    updated_at = ${now},
+                    finished_at = ${now}
+                WHERE id = ${commit.runId} AND status NOT IN ('completed', 'failed', 'cancelled')
+              `
+              return true
+            }
+          }
+        }),
+      )
+      if (committed) yield* publishRun(commit.runId)
+      return committed
     })
 
   const revisionContextFor = (runId: string) =>
@@ -565,7 +705,7 @@ const make = Effect.gen(function* () {
       )
     })
 
-  const waitForLimitReset = (runId: string, resetsAt: string | null) =>
+  const waitForLimitReset = (runId: string, resetsAt: string | null, alreadyAutoResumed: boolean) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
       const nowStr = new Date(now).toISOString()
@@ -574,35 +714,44 @@ const make = Effect.gen(function* () {
         WHERE id = ${runId} AND status NOT IN ('completed', 'failed', 'cancelled')
       `
       yield* publishRun(runId)
-      if (resetsAt === null) return false
+      if (alreadyAutoResumed || resetsAt === null) return false
+      if (resetHasPassed(resetsAt, now)) return false
       const target = Date.parse(resetsAt)
       if (!Number.isFinite(target)) return false
-      const waitMs = Math.min(MAX_LIMIT_SLEEP_MS, Math.max(MIN_LIMIT_SLEEP_MS, target - now))
+      const waitMs = Math.max(0, target + resumeGraceMs - now)
+      if (waitMs === 0) return false
       yield* Effect.sleep(Duration.millis(waitMs))
-      const refreshed = yield* getRunRow(runId)
-      if (refreshed.status !== "waiting_limit") return false
       const resumedAt = yield* nowIso
-      yield* sql`UPDATE pipeline_run SET status = 'running', updated_at = ${resumedAt} WHERE id = ${runId}`
+      const claimed = yield* sql<{ readonly id: string }>`
+        UPDATE pipeline_run SET status = 'running', updated_at = ${resumedAt}
+        WHERE id = ${runId} AND status = 'waiting_limit'
+        RETURNING id
+      `
+      if (claimed.length === 0) return false
       yield* publishRun(runId)
       return true
     })
 
-  const executeAgentStage = (run: PipelineRunRow, pipeline: PipelineRow, stage: AgentStage, stageIndex: number) =>
+  const executeAgentStage = (run: PipelineRunRow, stage: AgentStage, stageIndex: number) =>
     Effect.gen(function* () {
       const startedMs = yield* Clock.currentTimeMillis
       const { row: stageRun, adopted } = yield* startOrAdoptStageRun(run.id, stage, stageIndex)
-      const thread = yield* ensureRunThread(run, pipeline, stage)
+      const thread = yield* ensureRunThread(run, stage)
       const current = yield* threads.get(thread.id)
+      let autoResumedLimit = false
 
       const sendStagePrompt = Effect.gen(function* () {
         const started = yield* threads.started(thread.id)
-        const workspace = started ? undefined : yield* workspaceChoiceFor(pipeline)
+        const workspace =
+          started || thread.worktreeId !== null
+            ? undefined
+            : yield* workspaceChoiceFor(run.projectId, run.definition.workspace)
         const revision = yield* revisionContextFor(run.id)
         const prompt = compileAgentStagePrompt({
-          pipelineName: pipeline.name,
+          pipelineName: run.definition.name,
           stage,
           stageNumber: stageIndex + 1,
-          totalStages: pipeline.stages.length,
+          totalStages: run.definition.stages.length,
           runInput: run.input,
           revisionNote: revision.revisionNote,
           failedGateSummary: revision.failedGateSummary,
@@ -621,8 +770,13 @@ const make = Effect.gen(function* () {
             yield* runner.send(thread.id, "Continue from where you hit the usage limit.", [])
             yield* runner.turnEnded(thread.id)
           } else {
-            const canContinue = yield* waitForLimitReset(run.id, current.usageLimit?.reset?.at ?? null)
-            if (!canContinue) return "pause" as const
+            const canContinue = yield* waitForLimitReset(
+              run.id,
+              current.usageLimit?.reset?.at ?? null,
+              autoResumedLimit,
+            )
+            if (!canContinue) return "stop" as const
+            autoResumedLimit = true
             yield* runner.send(thread.id, "Continue from where you hit the usage limit.", [])
             yield* runner.turnEnded(thread.id)
           }
@@ -644,8 +798,9 @@ const make = Effect.gen(function* () {
           continue
         }
         if (after.status === "limited") {
-          const canContinue = yield* waitForLimitReset(run.id, after.usageLimit?.reset?.at ?? null)
-          if (!canContinue) return "pause" as const
+          const canContinue = yield* waitForLimitReset(run.id, after.usageLimit?.reset?.at ?? null, autoResumedLimit)
+          if (!canContinue) return "stop" as const
+          autoResumedLimit = true
           yield* runner.send(thread.id, "Continue from where you hit the usage limit.", [])
           yield* runner.turnEnded(thread.id)
           continue
@@ -653,12 +808,15 @@ const make = Effect.gen(function* () {
         const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedMs)
         const stopReason = after.lastStop?.reason ?? null
         if (after.status === "idle" && stopReason !== "failed" && stopReason !== "stopped") {
-          yield* finishStageRun(stageRun.id, {
-            status: "passed",
+          yield* commitStageTransition({
+            runId: run.id,
+            stageRunId: stageRun.id,
+            stageStatus: "passed",
             summary: `Completed in thread ${thread.id}`,
             durationMs,
+            outcome: { kind: "advance", nextIndex: stageIndex + 1, stageCount: run.definition.stages.length },
           })
-          return "next" as const
+          return "continue" as const
         }
         const reason =
           after.status === "interrupted"
@@ -666,16 +824,22 @@ const make = Effect.gen(function* () {
             : stopReason === "stopped"
               ? "Agent turn was stopped"
               : "Agent turn failed"
-        yield* finishStageRun(stageRun.id, { status: "failed", summary: reason, durationMs })
-        yield* failRun(run.id, reason)
+        yield* commitStageTransition({
+          runId: run.id,
+          stageRunId: stageRun.id,
+          stageStatus: "failed",
+          summary: reason,
+          durationMs,
+          outcome: { kind: "fail", error: reason },
+        })
         return "stop" as const
       }
     })
 
-  const executeGateStage = (run: PipelineRunRow, pipeline: PipelineRow, stage: GateStage, stageIndex: number) =>
+  const executeGateStage = (run: PipelineRunRow, stage: GateStage, stageIndex: number) =>
     Effect.gen(function* () {
       const { row: stageRun } = yield* startOrAdoptStageRun(run.id, stage, stageIndex)
-      const cwd = yield* cwdForRun(run, pipeline)
+      const cwd = yield* cwdForRun(run)
       const result = yield* gateExecutor.run({
         command: stage.command,
         cwd,
@@ -684,48 +848,60 @@ const make = Effect.gen(function* () {
       const latestRun = yield* getRunRow(run.id)
       if (isRunTerminal(latestRun.status)) return "stop" as const
       if (result.exitCode === 0) {
-        yield* finishStageRun(stageRun.id, {
-          status: "passed",
+        yield* commitStageTransition({
+          runId: run.id,
+          stageRunId: stageRun.id,
+          stageStatus: "passed",
           summary: `Passed in ${result.durationMs}ms`,
           output: result.output,
           exitCode: 0,
           durationMs: result.durationMs,
+          outcome: { kind: "advance", nextIndex: stageIndex + 1, stageCount: run.definition.stages.length },
         })
-        return "next" as const
+        return "continue" as const
       }
       const summary = result.timedOut
         ? `Timed out after ${stage.timeoutSeconds}s`
         : `Exited with code ${result.exitCode}`
+      const flag = `Gate "${stage.name}": ${summary}`
       if (stage.onFail === "checkpoint") {
-        yield* appendFlags(latestRun, [`Gate "${stage.name}": ${summary}`])
-        if (hasDownstreamCheckpoint(pipeline.stages, stageIndex)) {
-          yield* finishStageRun(stageRun.id, {
-            status: "flagged",
+        if (hasDownstreamCheckpoint(run.definition.stages, stageIndex)) {
+          yield* commitStageTransition({
+            runId: run.id,
+            stageRunId: stageRun.id,
+            stageStatus: "flagged",
             summary,
             output: result.output,
             exitCode: result.exitCode,
             durationMs: result.durationMs,
+            addFlags: [flag],
+            outcome: { kind: "advance", nextIndex: stageIndex + 1, stageCount: run.definition.stages.length },
           })
-          return "next" as const
+          return "continue" as const
         }
-        yield* finishStageRun(stageRun.id, {
-          status: "awaiting_decision",
+        yield* commitStageTransition({
+          runId: run.id,
+          stageRunId: stageRun.id,
+          stageStatus: "awaiting_decision",
           summary,
           output: result.output,
           exitCode: result.exitCode,
           durationMs: result.durationMs,
+          addFlags: [flag],
+          outcome: { kind: "pause" },
         })
-        yield* pauseForDecision(run.id)
-        return "pause" as const
+        return "stop" as const
       }
-      yield* finishStageRun(stageRun.id, {
-        status: "failed",
+      yield* commitStageTransition({
+        runId: run.id,
+        stageRunId: stageRun.id,
+        stageStatus: "failed",
         summary,
         output: result.output,
         exitCode: result.exitCode,
         durationMs: result.durationMs,
+        outcome: { kind: "fail", error: `Gate "${stage.name}" failed (${summary})` },
       })
-      yield* failRun(run.id, `Gate "${stage.name}" failed (${summary})`)
       return "stop" as const
     })
 
@@ -752,7 +928,7 @@ const make = Effect.gen(function* () {
           ),
         )
 
-  const executeProofStage = (run: PipelineRunRow, pipeline: PipelineRow, stage: ProofStage, stageIndex: number) =>
+  const executeProofStage = (run: PipelineRunRow, stage: ProofStage, stageIndex: number) =>
     Effect.gen(function* () {
       const startedMs = yield* Clock.currentTimeMillis
       const { row: stageRun } = yield* startOrAdoptStageRun(run.id, stage, stageIndex)
@@ -761,10 +937,22 @@ const make = Effect.gen(function* () {
       const foundArtifacts = yield* collectArtifacts(refreshed.threadId)
       const stageHistory = yield* findStageRuns(run.id).pipe(Effect.mapError(persistence("pipelines.stageRuns")))
       const latestByIndex = latestStagePerIndex(stageHistory)
+
+      let lastAgentIndex = -1
+      for (let idx = stageIndex - 1; idx >= 0; idx -= 1) {
+        if (run.definition.stages[idx]?.kind === "agent") {
+          lastAgentIndex = idx
+          break
+        }
+      }
+      const lastAgentFinishedAt = lastAgentIndex === -1 ? null : (latestByIndex.get(lastAgentIndex)?.finishedAt ?? null)
+
       const gates: Array<ProofGateEntry> = []
       for (const [index, entry] of latestByIndex) {
         if (entry.stageKind !== "gate" || index >= stageIndex) continue
-        const definition = pipeline.stages[index]
+        if (index < lastAgentIndex) continue
+        if (lastAgentFinishedAt !== null && entry.startedAt !== null && entry.startedAt < lastAgentFinishedAt) continue
+        const definition = run.definition.stages[index]
         const command = definition?.kind === "gate" ? definition.command : ""
         gates.push({
           stageId: entry.stageId,
@@ -782,7 +970,7 @@ const make = Effect.gen(function* () {
       const captureCommand =
         stage.captureCommand !== null && stage.captureCommand.trim() !== "" ? stage.captureCommand : null
       if (captureCommand !== null) {
-        const cwd = yield* cwdForRun(refreshed, pipeline)
+        const cwd = yield* cwdForRun(refreshed)
         const captured = yield* gateExecutor.run({ command: captureCommand, cwd, timeoutSeconds: 120 })
         captureOutput = captured.output
         if (captured.exitCode !== 0) {
@@ -801,37 +989,48 @@ const make = Effect.gen(function* () {
         captureOutput,
         flags: proofFlags,
       }
-      yield* sql`UPDATE pipeline_run SET proof = ${encodeProof(bundle)}, updated_at = ${now} WHERE id = ${run.id}`
       const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedMs)
       const summary = `${diff.fileCount} files changed, ${gates.filter((gate) => gate.passed).length}/${gates.length} gates passed, ${foundArtifacts.length} artifacts`
 
       if (proofFlags.length === 0) {
-        yield* finishStageRun(stageRun.id, {
-          status: "passed",
+        yield* commitStageTransition({
+          runId: run.id,
+          stageRunId: stageRun.id,
+          stageStatus: "passed",
           summary,
           output: captureOutput,
           durationMs,
+          proof: bundle,
+          outcome: { kind: "advance", nextIndex: stageIndex + 1, stageCount: run.definition.stages.length },
         })
-        return "next" as const
+        return "continue" as const
       }
-      yield* appendFlags(refreshed, proofFlags)
-      if (hasDownstreamCheckpoint(pipeline.stages, stageIndex)) {
-        yield* finishStageRun(stageRun.id, {
-          status: "flagged",
+      if (hasDownstreamCheckpoint(run.definition.stages, stageIndex)) {
+        yield* commitStageTransition({
+          runId: run.id,
+          stageRunId: stageRun.id,
+          stageStatus: "flagged",
           summary: proofFlags.join("; "),
           output: captureOutput,
           durationMs,
+          proof: bundle,
+          addFlags: proofFlags,
+          outcome: { kind: "advance", nextIndex: stageIndex + 1, stageCount: run.definition.stages.length },
         })
-        return "next" as const
+        return "continue" as const
       }
       const message = `Proof requirements not met: ${proofFlags.join("; ")}`
-      yield* finishStageRun(stageRun.id, {
-        status: "failed",
+      yield* commitStageTransition({
+        runId: run.id,
+        stageRunId: stageRun.id,
+        stageStatus: "failed",
         summary: message,
         output: captureOutput,
         durationMs,
+        proof: bundle,
+        addFlags: proofFlags,
+        outcome: { kind: "fail", error: message },
       })
-      yield* failRun(run.id, message)
       return "stop" as const
     })
 
@@ -840,32 +1039,36 @@ const make = Effect.gen(function* () {
       const { row: stageRun } = yield* startOrAdoptStageRun(run.id, stage, stageIndex)
       const refreshed = yield* getRunRow(run.id)
       if (!shouldPauseAtCheckpoint(stage.policy, refreshed.flagged)) {
-        yield* finishStageRun(stageRun.id, {
-          status: "auto_approved",
+        yield* commitStageTransition({
+          runId: run.id,
+          stageRunId: stageRun.id,
+          stageStatus: "auto_approved",
           summary: "All deterministic checks passed; skipped human interruption",
           durationMs: 0,
+          outcome: { kind: "advance", nextIndex: stageIndex + 1, stageCount: run.definition.stages.length },
         })
-        return "next" as const
+        return "continue" as const
       }
-      yield* finishStageRun(stageRun.id, {
-        status: "awaiting_decision",
+      yield* commitStageTransition({
+        runId: run.id,
+        stageRunId: stageRun.id,
+        stageStatus: "awaiting_decision",
         summary: stage.prompt,
+        outcome: { kind: "pause" },
       })
-      yield* pauseForDecision(run.id)
-      return "pause" as const
+      return "stop" as const
     })
 
   const runLoop = (runId: string) =>
     Effect.gen(function* () {
       while (true) {
-        const run = yield* getRunRow(runId)
+        let run = yield* getRunRow(runId)
         if (isRunTerminal(run.status) || run.status === "awaiting_decision") return
-        const pipeline = yield* getPipelineRow(run.pipelineId)
-        if (run.currentStageIndex >= pipeline.stages.length) {
+        if (run.currentStageIndex >= run.definition.stages.length) {
           yield* completeRun(runId)
           return
         }
-        const stage = pipeline.stages[run.currentStageIndex]
+        const stage = run.definition.stages[run.currentStageIndex]
         if (stage === undefined) {
           yield* completeRun(runId)
           return
@@ -873,30 +1076,23 @@ const make = Effect.gen(function* () {
         if (run.status === "queued") {
           const now = yield* nowIso
           yield* sql`UPDATE pipeline_run SET status = 'running', updated_at = ${now} WHERE id = ${runId}`
+          run = { ...run, status: "running", updatedAt: now }
           yield* publishRun(runId)
         }
+        run = yield* ensureWorkspaceReady(run)
         const outcome = yield* (() => {
           switch (stage.kind) {
             case "agent":
-              return executeAgentStage(run, pipeline, stage, run.currentStageIndex)
+              return executeAgentStage(run, stage, run.currentStageIndex)
             case "gate":
-              return executeGateStage(run, pipeline, stage, run.currentStageIndex)
+              return executeGateStage(run, stage, run.currentStageIndex)
             case "proof":
-              return executeProofStage(run, pipeline, stage, run.currentStageIndex)
+              return executeProofStage(run, stage, run.currentStageIndex)
             case "checkpoint":
               return executeCheckpointStage(run, stage, run.currentStageIndex)
           }
         })()
-        if (outcome === "next") {
-          const nextIndex = run.currentStageIndex + 1
-          if (nextIndex >= pipeline.stages.length) {
-            yield* completeRun(runId)
-            return
-          }
-          yield* advanceStage(runId, nextIndex)
-        } else {
-          return
-        }
+        if (outcome !== "continue") return
       }
     }).pipe(
       Effect.catchCause((cause) =>
@@ -974,10 +1170,24 @@ const make = Effect.gen(function* () {
 
   const remove = (id: string) =>
     Effect.gen(function* () {
-      const runs = yield* findRunsByPipeline({ pipelineId: id, limit: 200 }).pipe(
-        Effect.mapError(persistence("pipelines.delete")),
+      const active = yield* findNonTerminalRunsForPipeline(id).pipe(Effect.mapError(persistence("pipelines.delete")))
+      const now = yield* nowIso
+      yield* sql`
+        UPDATE pipeline_run
+        SET status = 'cancelled', error = 'Pipeline deleted', updated_at = ${now}, finished_at = ${now}
+        WHERE pipeline_id = ${id} AND status NOT IN ('completed', 'failed', 'cancelled')
+      `.pipe(Effect.mapError(persistence("pipelines.delete")))
+      yield* Effect.forEach(
+        active,
+        (run) =>
+          Effect.gen(function* () {
+            yield* FiberMap.remove(activeRuns, run.id)
+            if (run.threadId !== null && (yield* runner.isBusy(run.threadId))) {
+              yield* runner.stop(run.threadId)
+            }
+          }),
+        { discard: true },
       )
-      yield* Effect.forEach(runs, (run) => FiberMap.remove(activeRuns, run.id), { discard: true })
       yield* sql`DELETE FROM pipeline WHERE id = ${id}`.pipe(Effect.mapError(persistence("pipelines.delete")))
       yield* events.publish({ type: "pipelines.changed" })
     })
@@ -987,11 +1197,13 @@ const make = Effect.gen(function* () {
       const pipeline = yield* getPipelineRow(pipelineId)
       const now = yield* nowIso
       const runId = randomUUID()
+      const definition = encodeDefinition(snapshotOf(pipeline))
       yield* sql`INSERT INTO pipeline_run ${sql.insert({
         id: runId,
         pipelineId: pipeline.id,
         projectId: pipeline.projectId,
         threadId: null,
+        definition,
         status: "queued",
         input: input.trim(),
         currentStageIndex: 0,
@@ -1009,94 +1221,119 @@ const make = Effect.gen(function* () {
       return detail
     })
 
-  const decide = (runId: string, decision: PipelineDecision) =>
+  const decide = (runId: string, stageRunId: string, decision: PipelineDecision) =>
     Effect.gen(function* () {
-      const run = yield* getRunRow(runId)
-      if (run.status !== "awaiting_decision") {
-        return yield* new PipelineError({ reason: `Run ${runId} is not awaiting a decision` })
-      }
-      const pipeline = yield* getPipelineRow(run.pipelineId)
-      const stageRuns = yield* findStageRuns(runId).pipe(Effect.mapError(persistence("pipelines.decide")))
-      const waitingStage = stageRuns.findLast(
-        (item) => item.stageIndex === run.currentStageIndex && item.status === "awaiting_decision",
-      )
       const now = yield* nowIso
+      const shouldLaunch = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const run = yield* getRunRow(runId)
+            if (run.status !== "awaiting_decision") {
+              return yield* new PipelineError({ reason: `Run ${runId} is not awaiting a decision` })
+            }
+            if (decision.action === "revise") {
+              if (decision.note.trim() === "") {
+                return yield* new PipelineError({ reason: "Revision feedback note is required" })
+              }
+              if (run.revisionCount >= MAX_PIPELINE_REVISIONS) {
+                return yield* new PipelineError({
+                  reason: `Reached the limit of ${MAX_PIPELINE_REVISIONS} revisions for this run`,
+                })
+              }
+            }
 
-      switch (decision.action) {
-        case "approve": {
-          if (waitingStage !== undefined) {
-            yield* sql`
-              UPDATE pipeline_stage_run
-              SET status = 'approved', decision_note = ${decision.note ?? null}, finished_at = ${now}
-              WHERE id = ${waitingStage.id}
-            `.pipe(Effect.mapError(persistence("pipelines.decide")))
-          }
-          const nextIndex = run.currentStageIndex + 1
-          if (nextIndex >= pipeline.stages.length) {
-            yield* sql`
-              UPDATE pipeline_run
-              SET status = 'completed', current_stage_index = ${nextIndex}, updated_at = ${now}, finished_at = ${now}
-              WHERE id = ${runId}
-            `.pipe(Effect.mapError(persistence("pipelines.decide")))
-            return yield* publishRun(runId)
-          }
-          yield* sql`
-            UPDATE pipeline_run
-            SET status = 'running', current_stage_index = ${nextIndex}, updated_at = ${now}
-            WHERE id = ${runId}
-          `.pipe(Effect.mapError(persistence("pipelines.decide")))
-          const detail = yield* publishRun(runId)
-          yield* launchRun(runId)
-          return detail
-        }
-        case "revise": {
-          if (decision.note.trim() === "") {
-            return yield* new PipelineError({ reason: "Revision feedback note is required" })
-          }
-          if (run.revisionCount >= MAX_PIPELINE_REVISIONS) {
-            return yield* new PipelineError({
-              reason: `Reached the limit of ${MAX_PIPELINE_REVISIONS} revisions for this run`,
-            })
-          }
-          if (waitingStage !== undefined) {
-            yield* sql`
-              UPDATE pipeline_stage_run
-              SET status = 'revision_requested', decision_note = ${decision.note.trim()}, finished_at = ${now}
-              WHERE id = ${waitingStage.id}
-            `.pipe(Effect.mapError(persistence("pipelines.decide")))
-          }
-          const targetIndex = revisionTargetIndex(pipeline.stages, run.currentStageIndex)
-          yield* sql`
-            UPDATE pipeline_run
-            SET status = 'running',
-                current_stage_index = ${targetIndex},
-                revision_count = ${run.revisionCount + 1},
-                flagged = 0,
-                flag_reasons = '[]',
-                error = NULL,
-                updated_at = ${now}
-            WHERE id = ${runId}
-          `.pipe(Effect.mapError(persistence("pipelines.decide")))
-          const detail = yield* publishRun(runId)
-          yield* launchRun(runId)
-          return detail
-        }
-        case "abort": {
-          if (waitingStage !== undefined) {
-            yield* sql`
-              UPDATE pipeline_stage_run
-              SET status = 'failed', decision_note = ${decision.note ?? null}, finished_at = ${now}
-              WHERE id = ${waitingStage.id}
-            `.pipe(Effect.mapError(persistence("pipelines.decide")))
-          }
-          yield* sql`
-            UPDATE pipeline_run
-            SET status = 'cancelled', error = ${decision.note ?? "Aborted at checkpoint"}, updated_at = ${now}, finished_at = ${now}
-            WHERE id = ${runId}
-          `.pipe(Effect.mapError(persistence("pipelines.decide")))
-          return yield* publishRun(runId)
-        }
-      }
+            const nextStageStatus: PipelineStageStatus =
+              decision.action === "approve"
+                ? "approved"
+                : decision.action === "revise"
+                  ? "revision_requested"
+                  : "failed"
+            const noteValue = decision.action === "revise" ? decision.note.trim() : (decision.note ?? null)
+
+            const claimedStage = yield* sql<{ readonly id: string; readonly stageIndex: number }>`
+            UPDATE pipeline_stage_run
+            SET status = ${nextStageStatus}, decision_note = ${noteValue}, finished_at = ${now}
+            WHERE id = ${stageRunId}
+              AND run_id = ${runId}
+              AND stage_index = ${run.currentStageIndex}
+              AND status = 'awaiting_decision'
+            RETURNING id, stage_index
+          `
+            if (claimedStage.length === 0) {
+              return yield* new PipelineError({ reason: "This checkpoint decision is stale or was already handled." })
+            }
+
+            switch (decision.action) {
+              case "approve": {
+                const nextIndex = run.currentStageIndex + 1
+                const completed = nextIndex >= run.definition.stages.length
+                const claimedRun = yield* sql<{ readonly id: string }>`
+                UPDATE pipeline_run
+                SET status = ${completed ? "completed" : "running"},
+                    current_stage_index = ${nextIndex},
+                    updated_at = ${now},
+                    finished_at = ${completed ? now : null}
+                WHERE id = ${runId} AND status = 'awaiting_decision'
+                RETURNING id
+              `
+                if (claimedRun.length === 0) {
+                  return yield* new PipelineError({
+                    reason: "This checkpoint decision is stale or was already handled.",
+                  })
+                }
+                return !completed
+              }
+              case "revise": {
+                const targetIndex = revisionTargetIndex(run.definition.stages, run.currentStageIndex)
+                const history = yield* findStageRuns(runId)
+                const keptFlags = preservedFlagsBefore(history, targetIndex)
+                const claimedRun = yield* sql<{ readonly id: string }>`
+                UPDATE pipeline_run
+                SET status = 'running',
+                    current_stage_index = ${targetIndex},
+                    revision_count = ${run.revisionCount + 1},
+                    flagged = ${keptFlags.length > 0 ? 1 : 0},
+                    flag_reasons = ${encodeStringArray(keptFlags)},
+                    error = NULL,
+                    updated_at = ${now}
+                WHERE id = ${runId} AND status = 'awaiting_decision'
+                RETURNING id
+              `
+                if (claimedRun.length === 0) {
+                  return yield* new PipelineError({
+                    reason: "This checkpoint decision is stale or was already handled.",
+                  })
+                }
+                return true
+              }
+              case "abort": {
+                const claimedRun = yield* sql<{ readonly id: string }>`
+                UPDATE pipeline_run
+                SET status = 'cancelled',
+                    error = ${decision.note ?? "Aborted at checkpoint"},
+                    updated_at = ${now},
+                    finished_at = ${now}
+                WHERE id = ${runId} AND status = 'awaiting_decision'
+                RETURNING id
+              `
+                if (claimedRun.length === 0) {
+                  return yield* new PipelineError({
+                    reason: "This checkpoint decision is stale or was already handled.",
+                  })
+                }
+                return false
+              }
+            }
+          }),
+        )
+        .pipe(
+          Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("pipelines.decide")(cause))),
+          Effect.catchTag("SchemaError", (cause) => Effect.fail(persistence("pipelines.decide")(cause))),
+        )
+
+      const detail = yield* publishRun(runId)
+      if (shouldLaunch) yield* launchRun(runId)
+      return detail
     })
 
   const cancelRun = (runId: string) =>
@@ -1104,11 +1341,13 @@ const make = Effect.gen(function* () {
       const run = yield* getRunRow(runId)
       if (isRunTerminal(run.status)) return yield* buildRunDetail(run)
       const now = yield* nowIso
-      yield* sql`
+      const claimed = yield* sql<{ readonly id: string }>`
         UPDATE pipeline_run
         SET status = 'cancelled', error = 'Cancelled by user', updated_at = ${now}, finished_at = ${now}
-        WHERE id = ${runId}
+        WHERE id = ${runId} AND status NOT IN ('completed', 'failed', 'cancelled')
+        RETURNING id
       `.pipe(Effect.mapError(persistence("pipelines.cancelRun")))
+      if (claimed.length === 0) return yield* getRun(runId)
       yield* FiberMap.remove(activeRuns, runId)
       if (run.threadId !== null && (yield* runner.isBusy(run.threadId))) {
         yield* runner.stop(run.threadId)
@@ -1118,18 +1357,21 @@ const make = Effect.gen(function* () {
 
   const resumeRun = (runId: string) =>
     Effect.gen(function* () {
-      const run = yield* getRunRow(runId)
-      if (isRunTerminal(run.status)) {
-        return yield* new PipelineError({ reason: `Cannot resume a ${run.status} pipeline run` })
-      }
-      if (run.status === "awaiting_decision") {
-        return yield* new PipelineError({ reason: "This run is waiting for an explicit checkpoint decision" })
+      const now = yield* nowIso
+      const claimed = yield* sql<{ readonly id: string }>`
+        UPDATE pipeline_run
+        SET status = 'running', updated_at = ${now}
+        WHERE id = ${runId} AND status IN ('queued', 'running', 'waiting_limit')
+        RETURNING id
+      `.pipe(Effect.mapError(persistence("pipelines.resumeRun")))
+      if (claimed.length === 0) {
+        const current = yield* getRunRow(runId)
+        if (current.status === "awaiting_decision") {
+          return yield* new PipelineError({ reason: "This run is waiting for an explicit checkpoint decision" })
+        }
+        return yield* new PipelineError({ reason: `Cannot resume a ${current.status} pipeline run` })
       }
       yield* FiberMap.remove(activeRuns, runId)
-      const now = yield* nowIso
-      yield* sql`UPDATE pipeline_run SET status = 'running', updated_at = ${now} WHERE id = ${runId}`.pipe(
-        Effect.mapError(persistence("pipelines.resumeRun")),
-      )
       const detail = yield* publishRun(runId)
       yield* launchRun(runId)
       return detail
@@ -1149,6 +1391,7 @@ const make = Effect.gen(function* () {
     remove,
     startRun,
     listRuns,
+    attentionRuns,
     getRun,
     decide,
     cancelRun,
