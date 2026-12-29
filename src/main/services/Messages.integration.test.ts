@@ -330,3 +330,282 @@ describe("Messages.closeInterrupted end time", () => {
     ),
   )
 })
+
+const todoWrite = (callId: string, todos: ReadonlyArray<{ content: string; status: string }>): MessagePart => ({
+  type: "tool_call",
+  callId,
+  name: "TodoWrite",
+  input: { todos },
+  status: "done",
+})
+
+describe("Messages.currentTodos", () => {
+  it.effect("stops at the newest replace-all todo call without decoding older messages", () =>
+    withMessages(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const messages = yield* Messages.Messages
+        const { threadId } = yield* seedThread({ rootPath: `/repo/${crypto.randomUUID()}` })
+        yield* sql`INSERT INTO message ${sql.insert({
+          id: "m-old-broken",
+          threadId,
+          role: "assistant",
+          parts: JSON.stringify([{ type: "tool_call", callId: 12345, name: "TodoWrite", input: {}, status: "done" }]),
+          createdAt: "2026-11-03T00:00:00.000Z",
+          completedAt: "2026-11-03T00:00:01.000Z",
+        })}`
+        yield* messages.insert({
+          id: "m-user",
+          threadId,
+          role: "user",
+          parts: [text("plan")],
+          createdAt: "2026-11-03T00:00:02.000Z",
+          completedAt: "2026-11-03T00:00:02.000Z",
+          usage: null,
+          forkPoint: null,
+        })
+        yield* messages.insert({
+          id: "m-latest",
+          threadId,
+          role: "assistant",
+          parts: [
+            text("working"),
+            todoWrite("c1", [
+              { content: "Step 1", status: "completed" },
+              { content: "Step 2", status: "in_progress" },
+            ]),
+            {
+              type: "tool_call",
+              callId: "sub",
+              parentCallId: "agent-1",
+              name: "TodoWrite",
+              input: { todos: [{ content: "Subagent step", status: "pending" }] },
+              status: "done",
+            },
+          ],
+          createdAt: "2026-11-03T00:00:03.000Z",
+          completedAt: "2026-11-03T00:00:04.000Z",
+          usage: null,
+          forkPoint: null,
+        })
+
+        expect(yield* messages.currentTodos(threadId)).toStrictEqual([
+          { text: "Step 1", status: "completed" },
+          { text: "Step 2", status: "in_progress" },
+        ])
+      }),
+    ),
+  )
+
+  it.effect("returns empty immediately when a newer user message follows the last todo call", () =>
+    withMessages(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const messages = yield* Messages.Messages
+        const { threadId } = yield* seedThread({ rootPath: `/repo/${crypto.randomUUID()}` })
+        yield* sql`INSERT INTO message ${sql.insert({
+          id: "m-old-broken",
+          threadId,
+          role: "assistant",
+          parts: JSON.stringify([{ type: "tool_call", callId: 12345, name: "TodoWrite", input: {}, status: "done" }]),
+          createdAt: "2026-11-03T00:00:00.000Z",
+          completedAt: "2026-11-03T00:00:01.000Z",
+        })}`
+        yield* messages.insert({
+          id: "m-user-new",
+          threadId,
+          role: "user",
+          parts: [text("next turn")],
+          createdAt: "2026-11-03T00:00:02.000Z",
+          completedAt: "2026-11-03T00:00:02.000Z",
+          usage: null,
+          forkPoint: null,
+        })
+        yield* messages.insert({
+          id: "m-reply",
+          threadId,
+          role: "assistant",
+          parts: [text("no todos here")],
+          createdAt: "2026-11-03T00:00:03.000Z",
+          completedAt: "2026-11-03T00:00:04.000Z",
+          usage: null,
+          forkPoint: null,
+        })
+
+        expect(yield* messages.currentTodos(threadId)).toStrictEqual([])
+      }),
+    ),
+  )
+
+  it.effect("replays incremental TaskCreate and TaskUpdate calls across turns and live overlays", () =>
+    withMessages(
+      Effect.gen(function* () {
+        const messages = yield* Messages.Messages
+        const { threadId } = yield* seedThread({ rootPath: `/repo/${crypto.randomUUID()}` })
+        yield* messages.insert({
+          id: "m-create",
+          threadId,
+          role: "assistant",
+          parts: [
+            {
+              type: "tool_call",
+              callId: "tc1",
+              name: "TaskCreate",
+              input: { subject: "Ship perf fixes" },
+              output: "Task #1 created",
+              status: "done",
+            },
+          ],
+          createdAt: "2026-11-03T00:00:01.000Z",
+          completedAt: "2026-11-03T00:00:02.000Z",
+          usage: null,
+          forkPoint: null,
+        })
+        yield* messages.insert({
+          id: "m-user",
+          threadId,
+          role: "user",
+          parts: [text("continue")],
+          createdAt: "2026-11-03T00:00:03.000Z",
+          completedAt: "2026-11-03T00:00:03.000Z",
+          usage: null,
+          forkPoint: null,
+        })
+        const open: Message = {
+          id: "m-open",
+          threadId,
+          role: "assistant",
+          parts: [],
+          createdAt: "2026-11-03T00:00:04.000Z",
+          completedAt: null,
+          usage: null,
+          forkPoint: null,
+        }
+        yield* messages.insert(open)
+
+        const liveUpdate: Message = {
+          ...open,
+          parts: [
+            {
+              type: "tool_call",
+              callId: "tu1",
+              name: "TaskUpdate",
+              input: { taskId: "1", status: "completed" },
+              status: "done",
+            },
+          ],
+        }
+
+        expect(yield* messages.currentTodos(threadId, () => new Map([[open.id, liveUpdate]]))).toStrictEqual([
+          { text: "Ship perf fixes", status: "completed" },
+        ])
+      }),
+    ),
+  )
+
+  it.effect("reads unicode-escaped todo tool names and batches long incremental histories", () =>
+    withMessages(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const messages = yield* Messages.Messages
+        const { threadId: escapedThread } = yield* seedThread({ rootPath: `/repo/${crypto.randomUUID()}` })
+        yield* sql`INSERT INTO message ${sql.insert({
+          id: "m-escaped",
+          threadId: escapedThread,
+          role: "assistant",
+          parts:
+            '[{"type":"tool_call","callId":"c1","name":"\\u0054odoWrite","input":{"todos":[{"content":"Escaped task","status":"in_progress"}]},"status":"done"}]',
+          createdAt: "2026-11-03T00:00:01.000Z",
+          completedAt: "2026-11-03T00:00:02.000Z",
+        })}`
+        expect(yield* messages.currentTodos(escapedThread)).toStrictEqual([
+          { text: "Escaped task", status: "in_progress" },
+        ])
+
+        const { threadId: longThread } = yield* seedThread({ rootPath: `/repo/${crypto.randomUUID()}` })
+        yield* messages.insert({
+          id: "m-long-create",
+          threadId: longThread,
+          role: "assistant",
+          parts: [
+            {
+              type: "tool_call",
+              callId: "tc1",
+              name: "TaskCreate",
+              input: { subject: "Batched task" },
+              output: "Task #1 created",
+              status: "done",
+            },
+          ],
+          createdAt: "2026-11-03T00:00:00.000Z",
+          completedAt: "2026-11-03T00:00:00.000Z",
+          usage: null,
+          forkPoint: null,
+        })
+        for (let i = 1; i <= 20; i++) {
+          const at = new Date(Date.UTC(2026, 10, 3, 0, 0, i)).toISOString()
+          yield* messages.insert({
+            id: `m-long-mid-${i}`,
+            threadId: longThread,
+            role: "assistant",
+            parts: [text(`step ${i}`)],
+            createdAt: at,
+            completedAt: at,
+            usage: null,
+            forkPoint: null,
+          })
+        }
+        yield* messages.insert({
+          id: "m-long-update",
+          threadId: longThread,
+          role: "assistant",
+          parts: [
+            {
+              type: "tool_call",
+              callId: "tu1",
+              name: "TaskUpdate",
+              input: { taskId: "1", status: "completed" },
+              status: "done",
+            },
+          ],
+          createdAt: "2026-11-03T00:01:00.000Z",
+          completedAt: "2026-11-03T00:01:01.000Z",
+          usage: null,
+          forkPoint: null,
+        })
+
+        expect(yield* messages.currentTodos(longThread)).toStrictEqual([{ text: "Batched task", status: "completed" }])
+      }),
+    ),
+  )
+
+  it.effect("stops at a valid newest replace-all call before decoding an older broken message in the same batch", () =>
+    withMessages(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const messages = yield* Messages.Messages
+        const { threadId } = yield* seedThread({ rootPath: `/repo/${crypto.randomUUID()}` })
+        yield* sql`INSERT INTO message ${sql.insert({
+          id: "m-same-batch-broken",
+          threadId,
+          role: "assistant",
+          parts: JSON.stringify([{ type: "tool_call", callId: 12345, name: "TodoWrite", input: {}, status: "done" }]),
+          createdAt: "2026-11-03T00:00:01.000Z",
+          completedAt: "2026-11-03T00:00:01.000Z",
+        })}`
+        yield* messages.insert({
+          id: "m-same-batch-valid",
+          threadId,
+          role: "assistant",
+          parts: [todoWrite("c1", [{ content: "Fresh plan", status: "pending" }])],
+          createdAt: "2026-11-03T00:00:02.000Z",
+          completedAt: "2026-11-03T00:00:02.000Z",
+          usage: null,
+          forkPoint: null,
+        })
+
+        expect(yield* messages.currentTodos(threadId)).toStrictEqual([{ text: "Fresh plan", status: "pending" }])
+      }),
+    ),
+  )
+})

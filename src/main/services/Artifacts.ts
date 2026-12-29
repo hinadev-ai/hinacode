@@ -123,23 +123,98 @@ const ownerOf = (name: string | null, expected: string) => {
   return file === expected && rest.length === 0 && isArtifactId(id) ? id : undefined
 }
 
+const topLevelArtifactId = (name: string | null) => {
+  if (name === null) return undefined
+  const [id = "", ...rest] = name.split(/[\\/]/)
+  return rest.length === 0 && isArtifactId(id) ? id : undefined
+}
+
 const previewFileName = (version: number, scheme: "light" | "dark") => `.preview-v${version}-${scheme}.jpg`
 
-const make = (root: string) =>
+const make = (
+  root: string,
+  options: { readonly openStore?: typeof openArtifactStore; readonly watchDir?: typeof watch } = {},
+) =>
   Effect.gen(function* () {
     const events = yield* Events
-    const store = openArtifactStore(root)
+    const rawStore = (options.openStore ?? openArtifactStore)(root)
+    const watchDir = options.watchDir ?? watch
+    const manifests = new Map<string, Artifact>()
+    const dirtyIds = new Set<string>()
+    const versions = new Map<string, number>()
+    let globalVersion = 0
+    let fullInvalidation = 0
+    let watcherHealthy = false
+    let cacheValid = false
     const announced = new Map<string, string>()
     const timers = new Map<string, ReturnType<typeof setTimeout>>()
     const capturing = new Map<string, Promise<string | null>>()
 
-    const forget = (id: string) => {
+    const bumpVersion = (id: string) => {
+      globalVersion += 1
+      const next = (versions.get(id) ?? 0) + 1
+      versions.set(id, next)
+      return next
+    }
+
+    const snapshotVersion = (id: string) => ({ full: fullInvalidation, id: versions.get(id) ?? 0 })
+
+    const versionMatches = (id: string, snapshot: { readonly full: number; readonly id: number }) =>
+      fullInvalidation === snapshot.full && (versions.get(id) ?? 0) === snapshot.id
+
+    const rememberManifest = (artifact: Artifact) => {
+      bumpVersion(artifact.id)
+      manifests.set(artifact.id, artifact)
+      dirtyIds.delete(artifact.id)
+    }
+
+    const forgetManifest = (id: string) => {
+      bumpVersion(id)
+      manifests.delete(id)
+      dirtyIds.delete(id)
+    }
+
+    const store: ArtifactStore = {
+      ...rawStore,
+      publish: async (input) => {
+        const artifact = await rawStore.publish(input)
+        rememberManifest(artifact)
+        return artifact
+      },
+      rename: async (id, title) => {
+        const artifact = await rawStore.rename(id, title)
+        rememberManifest(artifact)
+        return artifact
+      },
+      remove: async (id) => {
+        const removed = await rawStore.remove(id)
+        if (removed) forgetManifest(id)
+        return removed
+      },
+    }
+
+    const forget = (id: string, expected?: { readonly full: number; readonly id: number }) => {
+      if (expected !== undefined) {
+        if (!versionMatches(id, expected)) return
+        bumpVersion(id)
+        manifests.delete(id)
+        dirtyIds.delete(id)
+      } else {
+        forgetManifest(id)
+      }
       if (announced.delete(id)) Effect.runFork(events.publish({ type: "artifact.removed", id }))
     }
 
     const announce = async (id: string) => {
-      const artifact = await store.get(id)
-      if (artifact === null) return forget(id)
+      const expected = snapshotVersion(id)
+      const artifact = await rawStore.get(id)
+      if (!versionMatches(id, expected)) {
+        if ((versions.get(id) ?? 0) === expected.id) schedule(id, () => void announce(id))
+        return
+      }
+      if (artifact === null) return forget(id, expected)
+      manifests.set(artifact.id, artifact)
+      dirtyIds.delete(artifact.id)
       if (announced.get(id) === artifact.updatedAt) return
       announced.set(id, artifact.updatedAt)
       Effect.runFork(events.publish({ type: "artifact.updated", artifact }))
@@ -158,10 +233,24 @@ const make = (root: string) =>
 
     const watchRoot = Effect.promise(async () => {
       await mkdir(root, { recursive: true })
-      for (const artifact of await store.list()) announced.set(artifact.id, artifact.updatedAt)
-      const watcher = watch(root, { recursive: true }, (_event, name) => {
-        const manifest = ownerOf(name, MANIFEST)
-        if (manifest !== undefined) schedule(manifest, () => void announce(manifest))
+      const initial = await rawStore.list()
+      for (const artifact of initial) {
+        manifests.set(artifact.id, artifact)
+        announced.set(artifact.id, artifact.updatedAt)
+      }
+      const watcher = watchDir(root, { recursive: true }, (_event, name) => {
+        if (name === null) {
+          fullInvalidation += 1
+          globalVersion += 1
+          cacheValid = false
+          return
+        }
+        const manifest = ownerOf(name, MANIFEST) ?? topLevelArtifactId(name)
+        if (manifest !== undefined) {
+          bumpVersion(manifest)
+          dirtyIds.add(manifest)
+          schedule(manifest, () => void announce(manifest))
+        }
         const feedback = ownerOf(name, FEEDBACK)
         if (feedback !== undefined) {
           schedule(`${feedback}/${FEEDBACK}`, () =>
@@ -173,7 +262,15 @@ const make = (root: string) =>
           schedule(`${data}/${DATA}`, () => Effect.runFork(events.publish({ type: "artifact.data", id: data })))
         }
       })
-      watcher.on("error", (cause) => Effect.runFork(Effect.logWarning("stopped watching artifacts", root, cause)))
+      watcher.on("error", (cause) => {
+        watcherHealthy = false
+        fullInvalidation += 1
+        globalVersion += 1
+        cacheValid = false
+        Effect.runFork(Effect.logWarning("stopped watching artifacts", root, cause))
+      })
+      watcherHealthy = true
+      cacheValid = true
       return watcher
     })
 
@@ -529,9 +626,66 @@ const make = (root: string) =>
         }
       })
 
+    let rescanInFlight: Promise<ReadonlyArray<Artifact>> | null = null
+    const MAX_RESCAN_RETRIES = 3
+
+    const runFullScan = async (): Promise<ReadonlyArray<Artifact>> => {
+      for (let attempt = 0; ; attempt++) {
+        const startGlobal = globalVersion
+        const startFull = fullInvalidation
+        const startVersions = new Map(versions)
+        const items = await rawStore.list()
+        if (fullInvalidation !== startFull && attempt < MAX_RESCAN_RETRIES) continue
+        if (globalVersion === startGlobal && fullInvalidation === startFull) {
+          fullInvalidation += 1
+          manifests.clear()
+          dirtyIds.clear()
+          for (const artifact of items) manifests.set(artifact.id, artifact)
+          cacheValid = watcherHealthy
+          return items
+        }
+        const seen = new Set(items.map((item) => item.id))
+        for (const id of manifests.keys()) {
+          if (!seen.has(id) && (versions.get(id) ?? 0) === (startVersions.get(id) ?? 0)) manifests.delete(id)
+        }
+        for (const artifact of items) {
+          if ((versions.get(artifact.id) ?? 0) === (startVersions.get(artifact.id) ?? 0)) {
+            manifests.set(artifact.id, artifact)
+          }
+        }
+        return [...manifests.values()].toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      }
+    }
+
+    const fullScan = () => {
+      if (rescanInFlight !== null) return rescanInFlight
+      const pending = runFullScan().finally(() => {
+        if (rescanInFlight === pending) rescanInFlight = null
+      })
+      rescanInFlight = pending
+      return pending
+    }
+
+    const list = Effect.promise(async (): Promise<ReadonlyArray<Artifact>> => {
+      if (!cacheValid || rescanInFlight !== null) return fullScan()
+      if (dirtyIds.size > 0) {
+        const pending = [...dirtyIds].map((id) => [id, snapshotVersion(id)] as const)
+        dirtyIds.clear()
+        const refreshed = await Promise.all(
+          pending.map(async ([id, expected]) => [id, expected, await rawStore.get(id)] as const),
+        )
+        for (const [id, expected, artifact] of refreshed) {
+          if (!versionMatches(id, expected)) continue
+          if (artifact === null) manifests.delete(id)
+          else manifests.set(id, artifact)
+        }
+      }
+      return [...manifests.values()].toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    })
+
     return Artifacts.of({
       store,
-      list: Effect.promise(() => store.list()),
+      list,
       file,
       preview,
       artifactPreview,
@@ -553,4 +707,7 @@ const make = (root: string) =>
     })
   })
 
-export const layer = (root: string) => Layer.effect(Artifacts, make(root))
+export const layer = (
+  root: string,
+  options?: { readonly openStore?: typeof openArtifactStore; readonly watchDir?: typeof watch },
+) => Layer.effect(Artifacts, make(root, options))

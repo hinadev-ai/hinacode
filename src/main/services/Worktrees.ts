@@ -73,12 +73,16 @@ export interface SetupTiming {
   readonly timeout: Duration.Input
   readonly forceKillAfter: Duration.Input
   readonly outputDrainTimeout: Duration.Input
+  readonly logFlushInterval?: Duration.Input
+  readonly logFlushBytes?: number
 }
 
 export const SETUP_TIMING: SetupTiming = {
   timeout: "60 seconds",
   forceKillAfter: "3 seconds",
   outputDrainTimeout: "1 second",
+  logFlushInterval: "250 millis",
+  logFlushBytes: 16 * 1024,
 }
 export const FETCH_INTERVAL: Duration.Input = "5 minutes"
 const GIT_BASH_MISSING =
@@ -225,6 +229,17 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       FROM worktree ORDER BY created_at
     `,
   })
+  const findActivePaths = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: Schema.Struct({ id: Schema.String, path: Schema.String }),
+    execute: () => sql`SELECT id, path FROM worktree WHERE status != 'removed' ORDER BY created_at`,
+  })
+  const findProjectBranches = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: Schema.Struct({ branch: Schema.String, baseRef: Schema.String, status: Worktree.fields.status }),
+    execute: (projectId) =>
+      sql`SELECT branch, base_ref, status FROM worktree WHERE project_id = ${projectId} ORDER BY created_at`,
+  })
   const findById = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: Worktree,
@@ -308,6 +323,53 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       Effect.orElseSucceed(() => false),
     )
 
+  const logFlushInterval = setupTiming.logFlushInterval ?? SETUP_TIMING.logFlushInterval!
+  const logFlushIntervalMs = Duration.toMillis(Duration.fromInputUnsafe(logFlushInterval))
+  const logFlushBytes = setupTiming.logFlushBytes ?? SETUP_TIMING.logFlushBytes!
+
+  const makeLogCoalescer = (id: string) => {
+    const flushLock = Semaphore.makeUnsafe(1)
+    let pending: Array<string> = []
+    let pendingLength = 0
+    let lastFlushedAt: number | undefined
+    const flush = flushLock.withPermit(
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          if (pending.length === 0) return
+          const batch = pending
+          const batchLength = pendingLength
+          const chunk = batch.join("")
+          pending = []
+          pendingLength = 0
+          yield* appendLog(id, chunk).pipe(
+            Effect.tapError(() =>
+              Effect.sync(() => {
+                pending = [...batch, ...pending]
+                pendingLength += batchLength
+              }),
+            ),
+          )
+          lastFlushedAt = yield* Clock.currentTimeMillis
+        }),
+      ),
+    )
+    const push = (chunk: string) =>
+      Effect.gen(function* () {
+        if (chunk === "") return
+        pending.push(chunk)
+        pendingLength += chunk.length
+        const now = yield* Clock.currentTimeMillis
+        if (
+          lastFlushedAt === undefined ||
+          pendingLength >= logFlushBytes ||
+          now - lastFlushedAt >= logFlushIntervalMs
+        ) {
+          yield* flush
+        }
+      })
+    return { push, flush }
+  }
+
   const runSetupScript = (worktree: Worktree, project: Project, script: string) =>
     Effect.gen(function* () {
       const shell = yield* Effect.promise(scriptShell)
@@ -328,14 +390,25 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
           forceKillAfter: setupTiming.forceKillAfter,
         }),
       )
+      const coalescer = makeLogCoalescer(worktree.id)
+      const flusher = yield* coalescer.flush.pipe(
+        Effect.catchCause((cause) => Effect.logWarning("worktree setup log flush failed", cause)),
+        Effect.schedule(Schedule.spaced(logFlushInterval)),
+        Effect.forkScoped,
+      )
       const logging = yield* handle.all.pipe(
         Stream.decodeText(),
-        Stream.runForEach((chunk) => appendLog(worktree.id, chunk)),
+        Stream.runForEach(coalescer.push),
+        Effect.andThen(Fiber.interrupt(flusher)),
+        Effect.andThen(coalescer.flush),
+        Effect.onInterrupt(() => Fiber.interrupt(flusher).pipe(Effect.andThen(coalescer.flush), Effect.ignore)),
         Effect.forkScoped,
       )
       const exitCode = yield* handle.exitCode
       const drained = yield* Fiber.join(logging).pipe(Effect.timeoutOption(setupTiming.outputDrainTimeout))
       if (Option.isNone(drained)) {
+        yield* Fiber.interrupt(logging)
+        yield* coalescer.flush
         yield* reportSetup(
           worktree,
           "backgroundOutput",
@@ -810,7 +883,7 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       return true
     }).pipe(Effect.orElseSucceed(() => false))
 
-  const deleteIfMerged = (rootPath: string, worktree: Worktree) =>
+  const deleteIfMerged = (rootPath: string, worktree: Pick<Worktree, "branch" | "baseRef">) =>
     Effect.gen(function* () {
       if (!(yield* branchExists(rootPath, worktree.branch))) return
       const merged =
@@ -822,7 +895,7 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
 
   const pruneMergedBranches = (rootPath: string, projectId: string) =>
     Effect.gen(function* () {
-      const all = (yield* findAll(undefined)).filter((worktree) => worktree.projectId === projectId)
+      const all = yield* findProjectBranches(projectId)
       const live = all.filter((worktree) => worktree.status !== "removed")
       const inUse = new Set(live.flatMap((worktree) => [worktree.branch, worktree.baseRef]))
       const removed = new Map(
@@ -905,14 +978,14 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
   const remove = (id: string, deleteBranch: DeleteBranch, owner?: string) =>
     exclusive(removeWhileExclusive(id, deleteBranch, owner))
 
-  const stateOf = (worktree: Worktree) =>
+  const stateOf = (worktree: Pick<Worktree, "path">) =>
     Effect.gen(function* () {
       if (!(yield* fs.exists(worktree.path))) return "missing"
       const status = yield* git.run(worktree.path, ["status", "--porcelain", "--untracked-files=normal"])
       return status.trim() === "" ? "clean" : "dirty"
     })
 
-  const checkoutOf = (worktree: Worktree) =>
+  const checkoutOf = (worktree: Pick<Worktree, "id" | "path">) =>
     stateOf(worktree).pipe(
       Effect.map((state) => Option.some<WorktreeCheckout>({ id: worktree.id, state })),
       Effect.orElseSucceed(Option.none<WorktreeCheckout>),
@@ -920,15 +993,9 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
 
   const checkoutState = (id: string) => Effect.flatMap(get(id), stateOf)
 
-  const checkouts = findAll(undefined).pipe(
+  const checkouts = findActivePaths(undefined).pipe(
     Effect.mapError(persistence("worktrees.checkouts")),
-    Effect.flatMap((all) =>
-      Effect.forEach(
-        all.filter((worktree) => worktree.status !== "removed"),
-        checkoutOf,
-        { concurrency: 8 },
-      ),
-    ),
+    Effect.flatMap((active) => Effect.forEach(active, checkoutOf, { concurrency: 8 })),
     Effect.map((states) => states.flatMap(Option.toArray)),
   )
 

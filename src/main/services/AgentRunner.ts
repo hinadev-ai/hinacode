@@ -128,7 +128,8 @@ import {
 } from "./errors.ts"
 import { Git, type CommandError } from "./Git.ts"
 import type { GitHubError, PullRequestUrlInvalidError } from "./GitHub.ts"
-import { Messages, type ToolCallRef } from "./Messages.ts"
+import { isValidReplaceAllTodoCall, Messages, type ToolCallRef } from "./Messages.ts"
+import { currentTodos as extractCurrentTodos, type Todo } from "../../shared/todos.ts"
 import { touchesPullRequest } from "./pullRequestCommand.ts"
 import { PullRequests } from "./PullRequests.ts"
 import { Attachments, extensionForMime } from "./Attachments.ts"
@@ -383,6 +384,7 @@ export class AgentRunner extends Context.Service<
       value: string,
     ) => Effect.Effect<void, PersistenceError | NotFoundError | SecretReferenceError>
     readonly transcript: (threadId: string) => Effect.Effect<RpcResponse<"threads.transcript">, PersistenceError>
+    readonly todos: (threadId: string) => Effect.Effect<ReadonlyArray<Todo>, PersistenceError>
     readonly toolOutput: (call: ToolCallRef) => Effect.Effect<unknown, PersistenceError | NotFoundError>
     readonly listModels: (provider: ProviderId) => Effect.Effect<ReadonlyArray<ModelInfo>, AgentError>
     readonly limits: Effect.Effect<ReadonlyArray<AccountLimits>, PersistenceError>
@@ -2827,6 +2829,22 @@ const make = Effect.gen(function* () {
           seq: transcriptSeqs.get(threadId) ?? 0,
           sequenceScope: "thread" as const,
         }
+      }).pipe(exclusive(threadId)),
+    todos: (threadId) =>
+      Effect.gen(function* () {
+        const turnBeforeRead = activeTurns.get(threadId)
+        const latestLive = turnBeforeRead?.messages().at(-1)
+        if (
+          latestLive !== undefined &&
+          latestLive.completedAt === null &&
+          latestLive.parts.some(isValidReplaceAllTodoCall)
+        ) {
+          return extractCurrentTodos([latestLive])
+        }
+        return yield* messages.currentTodos(threadId, () => {
+          const active = [turnBeforeRead, activeTurns.get(threadId)]
+          return new Map(active.flatMap((turn) => turn?.messages() ?? []).map((message) => [message.id, message]))
+        })
       }).pipe(exclusive(threadId)),
     toolOutput: (call) => {
       const live = activeTurns

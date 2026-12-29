@@ -4,6 +4,7 @@ import { SqlClient, SqlSchema } from "effect/sql"
 import { ForkPoint, TokenUsage } from "../../shared/agent.ts"
 import { Message, MessagePart } from "../../shared/domain.ts"
 import { failRunningParts } from "../../shared/foldEvent.ts"
+import { currentTodos as extractCurrentTodos, isLeadTodoCall, type Todo, todosInCall } from "../../shared/todos.ts"
 import { userMessageIdAt } from "../../shared/userMessageId.ts"
 import { nowIso } from "./clock.ts"
 import { type PersistenceError, persistence } from "./errors.ts"
@@ -65,10 +66,22 @@ export interface ToolCallRef {
   readonly callId: string
 }
 
+export const REPLACE_ALL_TODO_TOOLS = new Set(["write_todos", "TodoWrite", "update_plan", "update_steps"])
+
+export const isValidReplaceAllTodoCall = (part: MessagePart): boolean =>
+  isLeadTodoCall(part) && REPLACE_ALL_TODO_TOOLS.has(part.name) && todosInCall(part) !== null
+
+const TODO_TOOL_NAMES = ["write_todos", "TodoWrite", "update_plan", "update_steps", "TaskCreate", "TaskUpdate"] as const
+const TODO_QUERY_BATCH_SIZE = 16
+
 export class Messages extends Context.Service<
   Messages,
   {
     readonly list: (threadId: string) => Effect.Effect<ReadonlyArray<Message>, PersistenceError>
+    readonly currentTodos: (
+      threadId: string,
+      liveMessages?: () => ReadonlyMap<string, Message>,
+    ) => Effect.Effect<ReadonlyArray<Todo>, PersistenceError>
     readonly userWroteAt: (threadId: string) => Effect.Effect<number | null, PersistenceError>
     readonly userAnswered: (threadId: string) => Effect.Effect<void>
     readonly has: (id: string) => Effect.Effect<boolean, PersistenceError>
@@ -251,6 +264,117 @@ const make = Effect.gen(function* () {
       Effect.mapError(persistence("messages.hasUpTo")),
     )
 
+  const findMessageRolesReverse = (threadId: string) =>
+    sql<{ readonly id: string; readonly role: "user" | "assistant" }>`
+      SELECT id, role FROM message WHERE thread_id = ${threadId} ORDER BY created_at DESC, rowid DESC
+    `
+
+  const decodePartJson = Schema.decodeUnknownEffect(Schema.fromJsonString(MessagePart))
+
+  const findTodoPartsForBatch = (messageIds: ReadonlyArray<string>) =>
+    sql<{ readonly messageId: string; readonly idx: number; readonly part: string }>`
+      SELECT message.id AS message_id, CAST(part.key AS INTEGER) AS idx, part.value AS part
+      FROM message, json_each(message.parts) AS part
+      WHERE ${sql.in("message.id", messageIds)}
+        AND NOT EXISTS (SELECT 1 FROM message_part WHERE message_part.message_id = message.id)
+        AND json_extract(part.value, '$.type') = 'tool_call'
+        AND json_extract(part.value, '$.parentCallId') IS NULL
+        AND json_extract(part.value, '$.name') IN ${sql.in(TODO_TOOL_NAMES)}
+      UNION ALL
+      SELECT message_part.message_id AS message_id, message_part.idx AS idx, message_part.part AS part
+      FROM message_part
+      WHERE ${sql.in("message_part.message_id", messageIds)}
+        AND json_extract(message_part.part, '$.type') = 'tool_call'
+        AND json_extract(message_part.part, '$.parentCallId') IS NULL
+        AND json_extract(message_part.part, '$.name') IN ${sql.in(TODO_TOOL_NAMES)}
+      ORDER BY idx
+    `
+
+  const rawTodoPartsByMessage = (messageIds: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const grouped = new Map<string, Array<string>>()
+      if (messageIds.length === 0) return grouped
+      const rows = yield* findTodoPartsForBatch(messageIds)
+      for (const row of rows) {
+        let list = grouped.get(row.messageId)
+        if (list === undefined) {
+          list = []
+          grouped.set(row.messageId, list)
+        }
+        list.push(row.part)
+      }
+      return grouped
+    })
+
+  const currentTodos = (threadId: string, liveMessages?: () => ReadonlyMap<string, Message>) =>
+    Effect.gen(function* () {
+      const rows = yield* findMessageRolesReverse(threadId)
+      const live = liveMessages?.()
+      const partBatches: Array<ReadonlyArray<MessagePart>> = []
+      let seenTodo = false
+      let stop = false
+
+      const recordLeadParts = (leadParts: ReadonlyArray<MessagePart>) => {
+        if (leadParts.length === 0) return
+        seenTodo = true
+        partBatches.push(leadParts)
+        if (leadParts.some(isValidReplaceAllTodoCall)) stop = true
+      }
+
+      const firstUserIndex = rows.findIndex((row) => row.role === "user" && live?.get(row.id) === undefined)
+      const trailingRows = firstUserIndex === -1 ? rows : rows.slice(0, firstUserIndex)
+      const olderRows = firstUserIndex === -1 ? [] : rows.slice(firstUserIndex + 1)
+
+      const processWindow = (window: ReadonlyArray<{ readonly id: string; readonly role: "user" | "assistant" }>) =>
+        Effect.gen(function* () {
+          const persistedIds = window
+            .filter((row) => row.role === "assistant" && live?.get(row.id) === undefined)
+            .map((row) => row.id)
+          const fetched = yield* rawTodoPartsByMessage(persistedIds)
+          for (const row of window) {
+            const liveMessage = live?.get(row.id)
+            if (liveMessage !== undefined) {
+              recordLeadParts(liveMessage.parts.filter(isLeadTodoCall))
+            } else if (row.role === "assistant") {
+              const rawParts = fetched.get(row.id)
+              if (rawParts !== undefined) {
+                const decoded = yield* Effect.forEach(rawParts, (raw) => decodePartJson(raw))
+                recordLeadParts(decoded.filter(isLeadTodoCall))
+              }
+            }
+            if (stop) break
+          }
+        })
+
+      for (let offset = 0; offset < trailingRows.length && !stop; offset += TODO_QUERY_BATCH_SIZE) {
+        yield* processWindow(trailingRows.slice(offset, offset + TODO_QUERY_BATCH_SIZE))
+        if (offset + TODO_QUERY_BATCH_SIZE < trailingRows.length && !stop) yield* Effect.yieldNow
+      }
+
+      if (!seenTodo) return [] as ReadonlyArray<Todo>
+
+      if (!stop) {
+        const olderAssistants = olderRows.filter((row) => row.role === "assistant" || live?.get(row.id) !== undefined)
+        for (let offset = 0; offset < olderAssistants.length && !stop; offset += TODO_QUERY_BATCH_SIZE) {
+          yield* processWindow(olderAssistants.slice(offset, offset + TODO_QUERY_BATCH_SIZE))
+          if (offset + TODO_QUERY_BATCH_SIZE < olderAssistants.length && !stop) yield* Effect.yieldNow
+        }
+      }
+
+      const orderedParts = partBatches.toReversed().flat()
+      const synthetic: Message = {
+        id: "",
+        threadId,
+        role: "assistant",
+        parts: orderedParts,
+        createdAt: "",
+        completedAt: null,
+        usage: null,
+        forkPoint: null,
+      }
+      return extractCurrentTodos([synthetic])
+    }).pipe(Effect.mapError(persistence("messages.currentTodos")))
+
   return Messages.of({
     list: (threadId) =>
       messageSizes(threadId).pipe(
@@ -260,6 +384,7 @@ const make = Effect.gen(function* () {
         Effect.map((ranges) => ranges.flat().map(toMessage)),
         Effect.mapError(persistence("messages.list")),
       ),
+    currentTodos,
     userWroteAt: (threadId) =>
       sql<{ readonly at: number | null }>`
         SELECT max(min(CAST(substr(id, 6, 13) AS INTEGER), CAST(unixepoch(created_at, 'subsec') * 1000 AS INTEGER))) AS at

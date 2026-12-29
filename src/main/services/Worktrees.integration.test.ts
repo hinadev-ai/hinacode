@@ -486,6 +486,154 @@ describe("background setup", () => {
       { setupTiming: quickForceKill },
     ),
   )
+
+  it.live("coalesces bursty setup script output into fewer writes while preserving every line", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const events = yield* PubSub.subscribe(yield* Pushes)
+        yield* Projects.use((projects) =>
+          projects.update({
+            id: projectId,
+            setupScript: `node -e 'let i = 0; const timer = setInterval(() => { process.stdout.write("line-" + i + "\\n"); i += 1; if (i >= 25) clearInterval(timer); }, 10)'`,
+          }),
+        )
+        const thread = yield* createThread(projectId, "bursty", "kk/bursty")
+        const prepared = yield* Worktrees.use((worktrees) => worktrees.whenPrepared(thread.worktreeId!))
+        const collected: Array<PushEvent> = []
+        while (true) {
+          const next = yield* PubSub.take(events).pipe(Effect.timeoutOption("50 millis"))
+          if (next._tag === "None") break
+          collected.push(next.value)
+        }
+        const logChunks = collected.flatMap((event) =>
+          event.type === "worktree.setupLog" && event.id === prepared.id ? [event.chunk] : [],
+        )
+        const expected = Array.from({ length: 25 }, (_, i) => `line-${i}\n`).join("")
+
+        expect(prepared.status).toBe("ready")
+        expect(prepared.setupLog).toBe(expected)
+        expect(logChunks.join("")).toBe(expected)
+        expect(logChunks.length).toBeLessThan(8)
+      }).pipe(Effect.scoped),
+    ),
+  )
+
+  it.live("fails the worktree if flushing trailing setup log output fails", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`
+          CREATE TRIGGER fail_trailing_log
+          BEFORE UPDATE OF setup_log ON worktree
+          WHEN NEW.setup_log LIKE '%second%'
+          BEGIN
+            SELECT RAISE(ABORT, 'disk full');
+          END
+        `
+        yield* Projects.use((projects) =>
+          projects.update({
+            id: projectId,
+            setupScript: `node -e 'process.stdout.write("first\\n"); setTimeout(() => process.stdout.write("second\\n"), 20)'`,
+          }),
+        )
+        const thread = yield* createThread(projectId, "fail-flush", "kk/fail-flush")
+        const prepared = yield* Worktrees.use((worktrees) => worktrees.whenPrepared(thread.worktreeId!))
+
+        expect(prepared.status).toBe("failed")
+        expect(prepared.setupLog).toBe("first\n")
+      }),
+    ),
+  )
+
+  it.live("fails the worktree if flushing trailing setup log output fails on drain timeout", () =>
+    withRepo(
+      ({ projectId }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          yield* sql`
+            CREATE TRIGGER fail_drain_log
+            BEFORE UPDATE OF setup_log ON worktree
+            WHEN NEW.setup_log LIKE '%second%'
+            BEGIN
+              SELECT RAISE(ABORT, 'disk full');
+            END
+          `
+          yield* Projects.use((projects) =>
+            projects.update({
+              id: projectId,
+              setupScript: `node -e 'const { spawn } = require("node:child_process"); process.stdout.write("first\\n"); setTimeout(() => { process.stdout.write("second\\n"); const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", 1, 2] }); child.unref(); process.exit(0); }, 20)'`,
+            }),
+          )
+          const thread = yield* createThread(projectId, "fail-drain", "kk/fail-drain")
+          const prepared = yield* Worktrees.use((worktrees) => worktrees.whenPrepared(thread.worktreeId!))
+
+          expect(prepared.status).toBe("failed")
+        }),
+      { setupTiming: { outputDrainTimeout: "100 millis" } },
+    ),
+  )
+
+  it.live("prunes removed branches using the newest created_at baseRef even when rows are inserted out of order", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        git(root, "branch", "release")
+        git(root, "branch", "kk/pruned-sentinel", "main")
+        git(root, "checkout", "-q", "-b", "kk/reused", "main")
+        writeFileSync(join(root, "release-only.txt"), "not in release\n")
+        git(root, "add", "release-only.txt")
+        git(root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "on reused")
+        git(root, "checkout", "-q", "main")
+        git(root, "merge", "--ff-only", "-q", "kk/reused")
+
+        yield* sql`INSERT INTO worktree ${sql.insert({
+          id: "wt-newer",
+          projectId,
+          path: join(root, "..", "wt-newer"),
+          branch: "kk/reused",
+          baseRef: "release",
+          status: "removed",
+          setupLog: "",
+          createdAt: "2026-12-20T00:00:00.000Z",
+        })}`
+        yield* sql`INSERT INTO worktree ${sql.insert({
+          id: "wt-older-imported",
+          projectId,
+          path: join(root, "..", "wt-older"),
+          branch: "kk/reused",
+          baseRef: "main",
+          status: "removed",
+          setupLog: "",
+          createdAt: "2026-12-10T00:00:00.000Z",
+        })}`
+        yield* sql`INSERT INTO worktree ${sql.insert({
+          id: "wt-sentinel",
+          projectId,
+          path: join(root, "..", "wt-sentinel"),
+          branch: "kk/pruned-sentinel",
+          baseRef: "main",
+          status: "removed",
+          setupLog: "",
+          createdAt: "2026-12-25T00:00:00.000Z",
+        })}`
+
+        const trigger = yield* Worktrees.use((worktrees) =>
+          worktrees.create({ projectId, branch: "kk/trigger", baseRef: "main" }),
+        )
+        yield* Worktrees.use((worktrees) => worktrees.whenPrepared(trigger.id))
+        yield* Worktrees.use((worktrees) => worktrees.remove(trigger.id, "ifMerged"))
+        yield* Effect.sync(() => git(root, "branch", "--format=%(refname:short)").split("\n")).pipe(
+          Effect.repeat({
+            until: (list) => !list.includes("kk/pruned-sentinel"),
+            schedule: Schedule.spaced("10 millis"),
+          }),
+        )
+
+        const branches = git(root, "branch", "--format=%(refname:short)").split("\n")
+        expect(branches).toContain("kk/reused")
+      }),
+    ),
+  )
 })
 
 const quickForceKill = { forceKillAfter: "50 millis" } as const

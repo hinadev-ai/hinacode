@@ -8,7 +8,6 @@ import { MAGPIE_KEY_SECRET, SAKANA_KEY_SECRET } from "../shared/providers.ts"
 import { AgentError } from "./agents/provider.ts"
 import { compactMessage, previewTranscriptMessage, transcriptPage } from "../shared/compactTranscript.ts"
 import { compactSubagentWork, previewSubagentWork } from "../shared/subagents.ts"
-import { currentTodos } from "../shared/todos.ts"
 import { isSwitchedOff, isWiderAccess } from "../shared/domain.ts"
 import { claimHolds, senderMayNotStart, stoppedSince } from "../shared/threadLifecycle.ts"
 import { isUserMessageId } from "../shared/userMessageId.ts"
@@ -747,8 +746,7 @@ const handlers: Handlers = {
           : { ...transcript, ...transcriptPage(messages, page.before) }
       }),
     ),
-  "threads.todos": ({ threadId }) =>
-    AgentRunner.use((runner) => runner.transcript(threadId)).pipe(Effect.map(({ messages }) => currentTodos(messages))),
+  "threads.todos": ({ threadId }) => AgentRunner.use((runner) => runner.todos(threadId)),
   "threads.toolOutput": (input) => AgentRunner.use((runner) => runner.toolOutput(input)),
   "threads.send": (input, _, byUser) => sendMessage(input, byUser),
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
@@ -1039,14 +1037,36 @@ export const RpcCall = Schema.Struct({
   payload: Schema.Unknown,
 })
 
-const call = <M extends RpcMethod>(method: M, payload: unknown, desktop: DesktopCalls | null, byUser: boolean) => {
+const decodeRpcCall = Schema.decodeUnknownEffect(RpcCall)
+
+type CompiledCall = (
+  payload: unknown,
+  desktop: DesktopCalls | null,
+  byUser: boolean,
+) => Effect.Effect<unknown, HandlerError | Schema.SchemaError, AppServices>
+
+const compiledCalls = new Map<RpcMethod, CompiledCall>()
+
+const compileCall = <M extends RpcMethod>(method: M): CompiledCall => {
   const spec = RpcMethods[method]
   const handler: Handlers[M] = handlers[method]
-  return Schema.decodeUnknownEffect(spec.request)(payload).pipe(
-    Effect.flatMap((request) => handler(request, desktop, byUser)),
-    Effect.flatMap(Schema.encodeEffect(spec.response)),
-    Effect.withSpan(`rpc ${method}`),
-  )
+  const decodeRequest = Schema.decodeUnknownEffect(spec.request)
+  const encodeResponse = Schema.encodeEffect(spec.response)
+  return (payload, desktop, byUser) =>
+    decodeRequest(payload).pipe(
+      Effect.flatMap((request) => handler(request, desktop, byUser)),
+      Effect.flatMap(encodeResponse),
+      Effect.withSpan(`rpc ${method}`),
+    )
+}
+
+const call = (method: RpcMethod, payload: unknown, desktop: DesktopCalls | null, byUser: boolean) => {
+  let invoke = compiledCalls.get(method)
+  if (invoke === undefined) {
+    invoke = compileCall(method)
+    compiledCalls.set(method, invoke)
+  }
+  return invoke(payload, desktop, byUser)
 }
 
 export const dispatch = (
@@ -1054,7 +1074,7 @@ export const dispatch = (
   desktop: DesktopCalls | null,
   byUser = desktop !== null,
 ): Effect.Effect<RpcEnvelope<unknown>, never, AppServices> =>
-  Schema.decodeUnknownEffect(RpcCall)(raw).pipe(
+  decodeRpcCall(raw).pipe(
     Effect.flatMap(({ method, payload }) => call(method, payload, desktop, byUser)),
     Effect.map((result) => ({ result })),
     Effect.catch((error: HandlerError) => Effect.succeed({ error: { tag: error._tag, message: error.message } })),
