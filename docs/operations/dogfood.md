@@ -46,8 +46,9 @@ If a branch is already checked out in another worktree, a new worktree thread le
 
 **Add a separate clone to dogfood when the installed app uses the same repository.** Neither app knows about the other's threads. In a shared folder, or an existing worktree you pick by its branch:
 
-- Settling a thread stops every server that runs in its folder, including one that an agent of the other app started. For a thread in a worktree, it also runs the repository's settle script there.
+- Settling a thread, or its automatic archiving, stops every server that runs in its folder, including one that an agent of the other app started. For a thread in a worktree, it also runs the repository's settle script there.
 - Picking a branch for a thread without a worktree switches the folder under the other app's agent.
+- A fetch can move the default branch, and the files with it, to the newest commit when the folder is on that branch and has no changes.
 
 `pnpm dogfood` prints this reminder when it opens. It cannot prevent it, because the rule is part of HinaCode and applies to every version you open.
 
@@ -58,6 +59,8 @@ Save only test secrets. Dogfood does not use the login keyring, so anyone who ca
 ## If it goes wrong
 
 - **HinaCode cannot start, or its data looks wrong.** A database migration runs once, so a rebased branch may not open the data an earlier commit left. Quit that window, then delete its profile with `pnpm dogfood reset 1463`. `main`, `local` and any profile name from `pnpm dogfood list` work too. Reset deletes only profiles that `pnpm dogfood` made, and keeps their thread worktrees. A new profile with the same name takes over a kept worktree when you start a thread on its branch, so move work you need out first.
+- **It says `dogfood.json` is empty or damaged.** A full disk or a crash can cause this. Quit that window, then run the `reset` command it prints. `pnpm dogfood list` marks the profile and still shows the others.
+- **It says a folder has no `dogfood.json`.** Dogfood cannot tell whether it made that folder, so it does not open or delete it. Check what is in it, then move it away yourself.
 - **The pull request comes from a fork.** Opening it would run its code, so the command refuses. Read the changes first, then run `gh pr checkout <number>` and `pnpm dogfood local`.
 - **It says a version is still open.** One profile runs one version at a time. Quit the window and run the command again.
 - **A build fails.** Nothing opens, and the last lines of the log appear. The full log is `~/.hinacode-dogfood/build.log`.

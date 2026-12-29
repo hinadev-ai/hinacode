@@ -24,16 +24,13 @@ import {
   profileName,
   profileToReset,
   type PullRequest,
+  readProfile,
   refuseFork,
   seedSettings,
   type Target,
   USAGE,
+  type Version,
 } from "./plan.ts"
-
-interface Version {
-  readonly commit: string
-  readonly label: string
-}
 
 const checkout = resolve(import.meta.dirname, "../..")
 const ownFolder = (path: string) => {
@@ -75,11 +72,6 @@ const processes = () => execFileSync("ps", ["-axww", "-o", "command="], { encodi
 const isBuildRunning = (commit: string) => processes().some((line) => line.includes(buildOf(commit)))
 const isProfileRunning = (profile: string) =>
   processes().some((line) => `${line} `.includes(`--user-data-dir=${chromiumOf(profile)} `))
-
-const lastVersion = (profile: string): Version | undefined => {
-  const path = join(profiles, profile, PROFILE_FILE)
-  return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Version) : undefined
-}
 
 const currentBranch = () => run("git", ["branch", "--show-current"]) || "detached"
 
@@ -123,7 +115,7 @@ const findRemote = (target: Exclude<Target, { kind: "local" }>): Version => {
   return { commit, label: `PR ${target.number} ${short(commit)} ${headRefName}` }
 }
 
-const findVersion = (target: Target, profile: string): Version => {
+const findVersion = (target: Target, profile: string, last: Version | undefined): Version => {
   if (target.kind === "local") {
     const { commit, changed } = snapshotCheckout()
     const head = run("git", ["rev-parse", "--short=7", "HEAD"])
@@ -138,7 +130,6 @@ const findVersion = (target: Target, profile: string): Version => {
     return version
   } catch (error) {
     if (error instanceof DogfoodError) throw error
-    const last = lastVersion(profile)
     if (last === undefined || !isBuilt(last.commit))
       throw new DogfoodError(`Could not get ${profile} from GitHub: ${firstLine(error)}`, { cause: error })
     console.warn(`Could not reach GitHub: ${firstLine(error)}\nOpening the last build instead, which may be old.`)
@@ -218,28 +209,29 @@ const storedWorktreeRoot = (path: string) => {
   }
 }
 
-const prepareSettings = (profile: string, version: Version) => {
-  const path = join(profiles, profile, "settings.json")
+const prepareProfile = (profile: string, version: Version) => {
+  const data = join(profiles, profile)
+  const settings = join(data, "settings.json")
   const worktreeRoot = join(worktrees, profile)
-  const profileFile = join(profiles, profile, PROFILE_FILE)
-  if (!existsSync(profileFile) && !existsSync(path)) {
-    writeFileSync(profileFile, `${JSON.stringify(version)}\n`)
-    writeFileSync(path, `${JSON.stringify({ ...seedSettings(profile), worktreeRoot }, null, 2)}\n`, { flag: "wx" })
+  const { last, problem } = readProfile(profiles, profile)
+  if (problem !== undefined) throw new DogfoodError(problem)
+  const save = () => writeFileSync(join(data, PROFILE_FILE), `${JSON.stringify(version)}\n`)
+  if (last === undefined) {
+    mkdirSync(data, { recursive: true, mode: 0o700 })
+    save()
+    writeFileSync(settings, `${JSON.stringify({ ...seedSettings(profile), worktreeRoot }, null, 2)}\n`, { flag: "wx" })
   }
-  if (storedWorktreeRoot(path) !== worktreeRoot)
+  if (storedWorktreeRoot(settings) !== worktreeRoot)
     throw new DogfoodError(
       `Profile ${profile} does not keep its worktrees in ${worktreeRoot}, so it may hold worktrees of the installed app ` +
         `and delete them. Quit it if it is open, then run: pnpm dogfood reset ${profile}`,
     )
-  writeFileSync(profileFile, `${JSON.stringify(version)}\n`)
+  save()
+  return data
 }
 
 const start = async (profile: string, version: Version) => {
-  const data = join(profiles, profile)
-  mkdirSync(data, { recursive: true, mode: 0o700 })
-  if (!foldersIn(profiles).includes(profile)) throw new DogfoodError(`${data} is a link, so it was not opened.`)
-  prepareSettings(profile, version)
-
+  const data = prepareProfile(profile, version)
   const path = buildOf(version.commit)
   const electron = createRequire(join(path, "package.json"))("electron") as string
   const logPath = join(data, "dogfood.log")
@@ -276,16 +268,17 @@ const start = async (profile: string, version: Version) => {
   if (outcome === "slow") console.warn(`No window after ${START_TIMEOUT_MS / 1000} seconds. Log: ${logPath}`)
   console.log(`${outcome === 0 ? "Already open" : "Opened"}: ${version.label}\nProfile: ${data}\nLog: ${logPath}`)
   console.log(
-    "Add a separate clone of a repository that the installed app also uses. In a shared folder, settling a thread stops " +
-      "the other app's servers.",
+    "Use a separate clone in dogfood for a repository that the installed app also uses. In a shared folder, settling " +
+      "or automatically archiving a thread can stop the other app's servers, and a fetch can advance a clean default branch.",
   )
   console.log(`If it cannot open its data, quit it and run: pnpm dogfood reset ${profile}`)
 }
 
 const open = async (target: Target) => {
   const profile = profileName(target, target.kind === "local" ? currentBranch() : "")
-  const version = findVersion(target, profile)
-  const last = lastVersion(profile)
+  const { last, problem } = readProfile(profiles, profile)
+  if (problem !== undefined) throw new DogfoodError(problem)
+  const version = findVersion(target, profile, last)
   if (last !== undefined && last.commit !== version.commit && isProfileRunning(profile))
     throw new DogfoodError(`${last.label} is still open. Quit it, then run this again to open ${version.label}.`)
   if (isBuilt(version.commit)) console.log(`Already built: ${version.label}`)
@@ -305,7 +298,7 @@ const worktreesOf = (profile: string) =>
   })
 
 const list = () => {
-  const versions = foldersIn(profiles).map((profile) => ({ profile, last: lastVersion(profile) }))
+  const versions = foldersIn(profiles).map((profile) => ({ profile, ...readProfile(profiles, profile) }))
   console.log(`Builds in ${builds}`)
   for (const commit of buildsIn(builds)) {
     const usedBy = versions.filter(({ last }) => last?.commit === commit).map(({ profile }) => profile)
@@ -313,9 +306,9 @@ const list = () => {
     console.log(`  ${short(commit)}  ${size(buildOf(commit)).padStart(7)}  ${usedBy.join(", ") || "unused"}  ${state}`)
   }
   console.log(`Profiles in ${profiles}`)
-  for (const { profile, last } of versions) {
+  for (const { profile, last, problem } of versions) {
     const state = isProfileRunning(profile) ? "running" : ""
-    console.log(`  ${profile}  ${size(join(profiles, profile))}  ${last?.label ?? ""}  ${state}`)
+    console.log(`  ${profile}  ${size(join(profiles, profile))}  ${last?.label ?? problem ?? ""}  ${state}`)
   }
   console.log(`Thread worktrees in ${worktrees}`)
   for (const profile of foldersIn(worktrees))

@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -99,7 +100,7 @@ test("a profile keeps thread worktrees out of the installed app's folder", (t) =
 
   const first = dogfood()
   assert.equal(first.status, 0, first.output)
-  assert.match(first.output, /separate clone/)
+  assert.match(first.output, /separate clone.*automatically archiving.*servers.*fetch.*default branch/s)
   assert.equal(JSON.parse(readFileSync(settings, "utf8")).worktreeRoot, worktreeRoot)
 
   const changed = JSON.stringify({ worktreeRoot, archive: { x: 1 } })
@@ -146,15 +147,63 @@ test("a profile that links to other data is not opened", (t) => {
   assert.equal(readFileSync(join(installed, "settings.json"), "utf8"), "{}")
 })
 
-test("a profile whose first start failed can be reset", (t) => {
+test("damaged metadata names the profile and its reset, and list still shows the others", (t) => {
+  const { root, calls, dogfood } = sandbox(t)
+  const healthy = dogfood("local")
+  assert.equal(healthy.status, 0, healthy.output)
+  assert.equal(dogfood().status, 0)
+  const file = join(root, "profiles/main/dogfood.json")
+  for (const text of ["", "{", "null", "[]", '{"commit":"../../x","label":"x"}', `{"commit":"${COMMIT}"}`]) {
+    writeFileSync(file, text)
+    const before = calls().length
+    const opened = dogfood()
+    assert.equal(opened.status, 1, opened.output)
+    assert.match(opened.output, /dogfood\.json is empty or damaged/)
+    assert.match(opened.output, /pnpm dogfood reset main/)
+    assert.doesNotMatch(opened.output, /SyntaxError/)
+    assert.equal(calls().length, before)
+    assert.equal(readFileSync(file, "utf8"), text)
+
+    const listed = dogfood("list")
+    assert.equal(listed.status, 0, listed.output)
+    assert.match(listed.output, /main .*dogfood\.json is empty or damaged/)
+    assert.match(listed.output, /local-main-\w+ .*local \w{7} main/)
+  }
+  assert.equal(dogfood("reset", "main").status, 0)
+  assert.equal(dogfood().status, 0)
+})
+
+test("a folder without its metadata is never opened, claimed or deleted, and reset is not suggested", (t) => {
   const { folder, root, dogfood } = sandbox(t)
   const profile = join(root, "profiles/main")
+  const settings = JSON.stringify({ worktreeRoot: join(root, "worktrees/main") })
+  const refused = () => {
+    for (const { status, output } of [dogfood(), dogfood("reset", "main")]) {
+      assert.equal(status, 1, output)
+      assert.doesNotMatch(output, /pnpm dogfood reset/)
+    }
+    const { status, output } = dogfood("list")
+    assert.equal(status, 0, output)
+    assert.match(output, /main .*no dogfood\.json/)
+    assert.doesNotMatch(output, /pnpm dogfood reset/)
+  }
+  for (const [name, text] of [
+    ["settings.json", settings],
+    ["hinacode.sqlite", "data"],
+  ] as const) {
+    mkdirSync(profile, { recursive: true })
+    writeFileSync(join(profile, name), text)
+    refused()
+    assert.deepEqual(readdirSync(profile), [name])
+    assert.equal(readFileSync(join(profile, name), "utf8"), text)
+    rmSync(profile, { recursive: true })
+  }
+
+  const elsewhere = join(folder, "elsewhere.json")
+  writeFileSync(elsewhere, JSON.stringify({ commit: COMMIT, label: "x" }))
   mkdirSync(profile, { recursive: true })
-  symlinkSync(join(folder, "missing"), join(profile, "settings.json"))
-  assert.equal(dogfood().status, 1)
-  const { status, output } = dogfood("reset", "main")
-  assert.equal(status, 0, output)
-  assert.equal(dogfood().status, 0)
+  symlinkSync(elsewhere, join(profile, "dogfood.json"))
+  refused()
 })
 
 test("reset keeps thread worktrees, and list shows them", (t) => {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs"
 import { join } from "node:path"
 
 export const USAGE = `Usage:
@@ -120,12 +120,50 @@ export const cleanEnv = (env: Readonly<Record<string, string | undefined>>) =>
     }),
   )
 
+export interface Version {
+  readonly commit: string
+  readonly label: string
+}
+
+const isOwnFile = (path: string) => lstatSync(path, { throwIfNoEntry: false })?.isFile() === true
+
+const parseVersion = (path: string): Version | undefined => {
+  try {
+    const stored = JSON.parse(readFileSync(path, "utf8")) as Partial<Record<string, unknown>> | null
+    const { commit, label } = stored ?? {}
+    return typeof commit === "string" && COMMIT.test(commit) && typeof label === "string"
+      ? { commit, label }
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export const readProfile = (profiles: string, name: string): { readonly last?: Version; readonly problem?: string } => {
+  const path = join(profiles, name)
+  const file = join(path, PROFILE_FILE)
+  const found = lstatSync(path, { throwIfNoEntry: false })
+  if (found === undefined) return {}
+  if (!found.isDirectory()) return { problem: `${path} is a link or a file, so it stays closed.` }
+  if (readdirSync(path).length === 0) return {}
+  if (!PROFILE_NAME.test(name) || !isOwnFile(file))
+    return {
+      problem:
+        `${path} has no ${PROFILE_FILE} from pnpm dogfood, so it may hold other data. ` +
+        `It was not opened or deleted. Check what is in it, then move it away yourself.`,
+    }
+  const last = parseVersion(file)
+  return last === undefined
+    ? { problem: `${file} is empty or damaged. Quit ${name} if it is open, then run: pnpm dogfood reset ${name}` }
+    : { last }
+}
+
 export const profileToReset = (profiles: string, name: string) => {
   const path = join(profiles, name)
   if (!PROFILE_NAME.test(name)) throw new DogfoodError(`"${name}" is not a dogfood profile.`)
   if (!existsSync(path)) throw new DogfoodError(`There is no profile ${name}. "pnpm dogfood list" shows them.`)
   const isOwnFolder = lstatSync(path).isDirectory() && realpathSync(path) === join(realpathSync(profiles), name)
-  if (!isOwnFolder || !existsSync(join(path, PROFILE_FILE)))
-    throw new DogfoodError(`${path} was not made by pnpm dogfood, so it stays.`)
+  if (!isOwnFolder || !isOwnFile(join(path, PROFILE_FILE)))
+    throw new DogfoodError(`${path} has no ${PROFILE_FILE} from pnpm dogfood, so it stays.`)
   return path
 }

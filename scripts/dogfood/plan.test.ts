@@ -79,8 +79,8 @@ test("reset accepts only folders pnpm dogfood made", (t) => {
   symlinkSync(real, join(profiles, "pr-1"))
 
   assert.equal(profileToReset(profiles, "main"), join(profiles, "main"))
-  assert.throws(() => profileToReset(profiles, "pr-1"), /was not made by/)
-  assert.throws(() => profileToReset(profiles, "pr-2"), /was not made by/)
+  assert.throws(() => profileToReset(profiles, "pr-1"), /has no dogfood\.json from pnpm dogfood/)
+  assert.throws(() => profileToReset(profiles, "pr-2"), /has no dogfood\.json from pnpm dogfood/)
   assert.throws(() => profileToReset(profiles, "pr-3"), /There is no profile/)
   assert.throws(() => profileToReset(profiles, "../.hinacode"), /is not a dogfood profile/)
   assert.throws(() => profileToReset(profiles, ""), /is not a dogfood profile/)
