@@ -4,8 +4,9 @@ import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
 import { useId, useTransition } from "react"
 import { RiDownload2Line } from "react-icons/ri"
-import { type SharedFile, sharedFileIn, toolArgument } from "../../shared/agent.ts"
+import { isShareFileTool, isTooLargeToShare, type SharedFile, sharedFileIn, toolArgument } from "../../shared/agent.ts"
 import { type Message, type MessagePart, sharesFile } from "../../shared/domain.ts"
+import { MAX_SHARED_FILE_BYTES } from "../../shared/fileTransfer.ts"
 import { downloadSharedFile } from "../lib/downloadFile.ts"
 import { extensionOf } from "../lib/filePreview.ts"
 import { sharedFileAtom } from "../lib/rpc.ts"
@@ -19,6 +20,17 @@ type ToolCall = Extract<MessagePart, { type: "tool_call" }>
 export const sharedFileOf = (part: MessagePart): SharedFile | null =>
   part.type === "tool_call" && sharesFile(part) ? sharedFileIn(formatOutput(part.output)) : null
 
+export const isTooLargeShare = (call: ToolCall) =>
+  isShareFileTool(call.name) &&
+  call.status === "error" &&
+  call.output !== undefined &&
+  isTooLargeToShare(formatOutput(call.output))
+
+const nameOf = (call: ToolCall, fileName: string) => {
+  const given = toolArgument(call.input, "name")
+  return typeof given === "string" && given.trim() !== "" ? given.trim() : fileName
+}
+
 const MAX_TYPE_LENGTH = 8
 
 const typeOf = (name: string) => {
@@ -27,6 +39,52 @@ const typeOf = (name: string) => {
 }
 
 const card = "my-2 flex w-full max-w-md min-w-0 items-center gap-3 rounded-xl bg-muted p-3 text-start"
+
+function CardText({
+  name,
+  fileName,
+  detail,
+  detailId,
+}: {
+  name: string
+  fileName: string
+  detail: string
+  detailId?: string
+}) {
+  return (
+    <>
+      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-foreground/5 text-muted-foreground">
+        <FileIcon aria-hidden className="size-5" />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span
+          dir="auto"
+          className="truncate text-sm font-medium"
+          title={name === fileName ? name : `${name}\n${fileName}`}
+        >
+          <Highlighted text={name} />
+        </span>
+        <span id={detailId} className="text-xs wrap-break-word text-muted-foreground">
+          {detail}
+        </span>
+      </span>
+    </>
+  )
+}
+
+export function TooLargeFileCard({ call }: { call: ToolCall }) {
+  const path = toolArgument(call.input, "path")
+  const fileName = typeof path === "string" ? (path.split(/[\\/]/).at(-1) ?? path) : m.shared_file_type_unknown()
+  return (
+    <div data-slot="shared-file" className={cn(card, "text-muted-foreground")}>
+      <CardText
+        name={nameOf(call, fileName)}
+        fileName={fileName}
+        detail={m.shared_file_too_large({ limit: `${MAX_SHARED_FILE_BYTES / 1024 ** 2} MB` })}
+      />
+    </div>
+  )
+}
 
 export function SharedFileCard({
   message,
@@ -42,8 +100,7 @@ export function SharedFileCard({
   const stored = sharedFileAtom(message.threadId, message.id, call.callId)
   const gone = AsyncResult.getOrElse(useAtomValue(stored), () => undefined) === null
   const refresh = useAtomRefresh(stored)
-  const given = toolArgument(call.input, "name")
-  const name = typeof given === "string" && given.trim() !== "" ? given.trim() : file.name
+  const name = nameOf(call, file.name)
 
   const download = () => {
     if (downloading) return
@@ -54,23 +111,18 @@ export function SharedFileCard({
   }
 
   const content = (
-    <>
-      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-foreground/5 text-muted-foreground">
-        <FileIcon aria-hidden className="size-5" />
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span dir="auto" className="truncate text-sm font-medium" title={file.name}>
-          <Highlighted text={name} />
-        </span>
-        <span id={detailId} className="truncate text-xs text-muted-foreground">
-          {gone
-            ? m.shared_file_gone()
-            : downloading
-              ? m.shared_file_downloading()
-              : `${typeOf(file.name)} · ${formatBytes(file.bytes)}`}
-        </span>
-      </span>
-    </>
+    <CardText
+      name={name}
+      fileName={file.name}
+      detailId={detailId}
+      detail={
+        gone
+          ? m.shared_file_gone()
+          : downloading
+            ? m.shared_file_downloading()
+            : `${typeOf(file.name)} · ${formatBytes(file.bytes)}`
+      }
+    />
   )
 
   if (gone)

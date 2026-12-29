@@ -793,6 +793,7 @@
   "shared_file_gone": "已无法下载",
   "error_shared_file_gone": "分享的文件已不存在。",
   "shared_file_type_unknown": "文件",
+  "shared_file_too_large": "文件太大，无法分享。上限为 {limit}。",
   "explorer_mentioned": "已将 {path} 添加到消息。",
   "explorer_new_file": "新建文件",
   "explorer_new_folder": "新建文件夹",

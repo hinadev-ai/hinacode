@@ -50,7 +50,7 @@ import {
 import { PeerMessageRow } from "./PeerMessageRow.tsx"
 import { PostedQuestionsCard } from "./QuestionCard.tsx"
 import { ReplySelectionToolbar } from "./ReplySelectionToolbar.tsx"
-import { SharedFileCard, sharedFileOf } from "./SharedFileCard.tsx"
+import { isTooLargeShare, SharedFileCard, sharedFileOf, TooLargeFileCard } from "./SharedFileCard.tsx"
 import { TurnChanges } from "./TurnChanges.tsx"
 import { TurnNavigator } from "./TurnNavigator.tsx"
 import { ArrowDownIcon, ChevronRightIcon } from "@hinacode/icons"
@@ -477,10 +477,11 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
 
 function SharedFiles({ message }: { message: Message }) {
   return ownParts(message).map(({ part, index }) => {
+    if (part.type !== "tool_call") return null
+    if (isTooLargeShare(part)) return <TooLargeFileCard key={part.callId} call={part} />
     const file = sharedFileOf(part)
     return (
-      file !== null &&
-      part.type === "tool_call" && (
+      file !== null && (
         <FindPartContext key={part.callId} value={index}>
           <SharedFileCard message={message} call={part} file={file} />
         </FindPartContext>

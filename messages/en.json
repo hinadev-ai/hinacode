@@ -802,6 +802,7 @@
   "shared_file_gone": "No longer available",
   "error_shared_file_gone": "The shared file is no longer available.",
   "shared_file_type_unknown": "File",
+  "shared_file_too_large": "Too large to share. The limit is {limit}.",
   "explorer_mentioned": "Added {path} to the message.",
   "explorer_new_file": "New file",
   "explorer_new_folder": "New folder",

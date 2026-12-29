@@ -802,6 +802,7 @@
   "shared_file_gone": "ダウンロードできません",
   "error_shared_file_gone": "共有されたファイルは見つかりません。",
   "shared_file_type_unknown": "ファイル",
+  "shared_file_too_large": "大きすぎるため共有できません。上限は {limit} です。",
   "explorer_mentioned": "{path} をメッセージに入力しました。",
   "explorer_new_file": "新しいファイル",
   "explorer_new_folder": "新しいフォルダ",

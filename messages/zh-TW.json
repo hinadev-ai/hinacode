@@ -802,6 +802,7 @@
   "shared_file_gone": "已無法下載",
   "error_shared_file_gone": "分享的檔案已不存在。",
   "shared_file_type_unknown": "檔案",
+  "shared_file_too_large": "檔案太大，無法分享。上限為 {limit}。",
   "explorer_mentioned": "已將 {path} 加入訊息。",
   "explorer_new_file": "新增檔案",
   "explorer_new_folder": "新增資料夾",

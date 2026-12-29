@@ -2,7 +2,7 @@ import { Suspense } from "react"
 import { beforeEach, expect, test, vi } from "vitest"
 import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
-import { sharedFileResult } from "../../shared/agent.ts"
+import { sharedFileResult, tooLargeToShare } from "../../shared/agent.ts"
 import type { HinacodeBridge } from "../../shared/contract.ts"
 import type { Message, MessagePart } from "../../shared/domain.ts"
 import "../index.css"
@@ -16,7 +16,7 @@ let messageNumber = 0
 const bridge = {
   rpc: (method: string, payload: unknown) => {
     calls.push({ method, payload })
-    if (method === "sharedFiles.find") return Promise.resolve({ result: stored })
+    if (method === "sharedFiles.find" || method === "sharedFiles.open") return Promise.resolve({ result: stored })
     if (method === "sharedFiles.readChunk") {
       const { offset } = payload as { offset: number }
       return Promise.resolve({ result: { data: btoa("zipped".slice(offset, offset + 4)), size: 6 } })
@@ -149,6 +149,31 @@ test("a long name stays inside a narrow column", async () => {
   await expect.element(page.getByTitle(name)).toBeVisible()
   expect(card.element().scrollWidth).toBeLessThanOrEqual(card.element().clientWidth)
   expect(card.element().getBoundingClientRect().width).toBeLessThanOrEqual(280)
+})
+
+test("a truncated display name keeps the full name and the file name in reach", async () => {
+  const name = "Quarterly export for the imaginary nimbus project, final version"
+  await show([shared("c-1", "report.zip", name), { type: "text", text: "Ready." }], 280)
+  const card = page.getByRole("button", { name: `Download ${name}` })
+  await expect.element(card).toBeVisible()
+  expect(card.element().querySelector("[title]")?.getAttribute("title")).toBe(`${name}\nreport.zip`)
+})
+
+test("a file over the limit says what the limit is and offers no download", async () => {
+  await show([
+    {
+      type: "tool_call",
+      callId: "c-1",
+      name: "mcp__hinacode__share_file",
+      input: { path: "/work/export.zip" },
+      output: `${tooLargeToShare("/work/export.zip", "200 MB")} Nothing was shared.`,
+      status: "error",
+    },
+    { type: "text", text: "Ready." },
+  ])
+  await expect.element(page.getByText("Too large to share. The limit is 200 MB.")).toBeVisible()
+  await expect.element(page.getByTitle("export.zip")).toBeVisible()
+  expect(page.getByRole("button", { name: /^Download/ }).elements()).toHaveLength(0)
 })
 
 test("a call that failed or gave no file stays an ordinary tool row", async () => {
