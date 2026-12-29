@@ -52,6 +52,10 @@ import { GateExecutor } from "./GateExecutor.ts"
 
 export const MAX_PIPELINES = 100
 const DEFAULT_RUN_LIMIT = 50
+const SAFE_GIT_CAPTURE_ARGS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "git diff --stat": ["diff", "--no-ext-diff", "--no-textconv", "--stat"],
+  "git diff --shortstat": ["diff", "--no-ext-diff", "--no-textconv", "--shortstat"],
+}
 
 export class PipelineError extends Schema.TaggedError<PipelineError>()("PipelineError", {
   reason: Schema.String,
@@ -541,6 +545,9 @@ const make = Effect.gen(function* () {
         if (worktree === null || worktree.status === "removed") {
           return yield* new PipelineError({ reason: "Isolated worktree was removed before this stage ran." })
         }
+        if (worktree.status !== "ready") {
+          return yield* new PipelineError({ reason: "Isolated worktree is not ready for this stage to run." })
+        }
         return worktree.path
       }
       const project = yield* projects.get(run.projectId)
@@ -1007,18 +1014,37 @@ const make = Effect.gen(function* () {
       const captureFlags: Array<string> = []
       if (captureCommand !== null) {
         const cwd = yield* cwdForRun(refreshed)
-        const takeSnapshot = snapshotWorkingTree(cwd).pipe(Effect.provideContext(snapshotContext), Effect.option)
-        const beforeTree = yield* takeSnapshot
-        const captured = yield* gateExecutor.run({ command: captureCommand, cwd, timeoutSeconds: 120 })
-        const afterTree = yield* takeSnapshot
-        captureOutput = captured.output
-        if (captured.exitCode !== 0) {
-          captureFlags.push(`Proof capture command exited with code ${captured.exitCode}`)
-        }
-        if (Option.isNone(beforeTree) || Option.isNone(afterTree)) {
-          captureFlags.push("Could not verify whether proof capture command modified workspace files")
-        } else if (beforeTree.value !== afterTree.value) {
-          captureFlags.push("Proof capture command modified workspace files after gates ran")
+        const safeGitArgs = SAFE_GIT_CAPTURE_ARGS[captureCommand.trim()]
+        if (safeGitArgs !== undefined) {
+          const captured = yield* git.run(cwd, safeGitArgs, { timeout: "120 seconds" }).pipe(
+            Effect.map((output) => ({ exitCode: 0, output: truncateOutput(output, MAX_OUTPUT_BYTES) })),
+            Effect.catchTag("CommandError", (err) =>
+              Effect.succeed({
+                exitCode: err.exitCode,
+                output: truncateOutput(err.stderr || err.message, MAX_OUTPUT_BYTES),
+              }),
+            ),
+          )
+          captureOutput = captured.output
+          if (captured.exitCode !== 0) {
+            captureFlags.push(`Proof capture command exited with code ${captured.exitCode}`)
+          }
+        } else {
+          const takeSnapshot = snapshotWorkingTree(cwd).pipe(Effect.provideContext(snapshotContext), Effect.option)
+          const beforeTree = yield* takeSnapshot
+          const captured = yield* gateExecutor.run({ command: captureCommand, cwd, timeoutSeconds: 120 })
+          const afterTree = yield* takeSnapshot
+          captureOutput = captured.output
+          if (captured.exitCode !== 0) {
+            captureFlags.push(`Proof capture command exited with code ${captured.exitCode}`)
+          }
+          if (Option.isNone(beforeTree) || Option.isNone(afterTree)) {
+            captureFlags.push("Could not verify whether proof capture command modified workspace files")
+          } else if (beforeTree.value !== afterTree.value) {
+            captureFlags.push("Proof capture command modified workspace files after gates ran")
+          } else if (stage.requirePassingGates || gates.length > 0) {
+            captureFlags.push("Custom post-gate capture command ran outside deterministic gates")
+          }
         }
       }
 

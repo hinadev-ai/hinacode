@@ -10,6 +10,8 @@ import { MAX_OUTPUT_BYTES, type PipelineRunDetail, type PipelineStage } from "..
 import { AgentRunner } from "../AgentRunner.ts"
 import { Artifacts } from "../Artifacts.ts"
 import { Projects } from "../Projects.ts"
+import { Threads } from "../Threads.ts"
+import { Worktrees } from "../Worktrees.ts"
 import { Pipelines } from "./Pipelines.ts"
 import { makePipelineReplayLayer } from "./replay.ts"
 
@@ -1030,6 +1032,8 @@ describe("Pipelines durable orchestration", () => {
         Effect.sync(() => {
           if (request.command === "mutate-file") {
             writeFileSync(join(request.cwd, "mutated.txt"), "changed after gate\n")
+          } else if (request.command === "mutate-ignored") {
+            writeFileSync(join(request.cwd, ".env.local"), "SECRET=mutated\n")
           }
           return { exitCode: 0, output: "ok", durationMs: 4, timedOut: false }
         }),
@@ -1159,6 +1163,52 @@ describe("Pipelines durable orchestration", () => {
       const paused3 = yield* waitUntilRun(run3.id, (run) => run.status === "awaiting_decision")
       expect(paused3.flagged).toBe(true)
       expect(paused3.proof?.flags).toContain("Proof capture command modified workspace files after gates ran")
+
+      writeFileSync(join(repo, ".gitignore"), ".env.local\n")
+      execFileSync("git", ["-C", repo, "add", ".gitignore"])
+      execFileSync("git", [
+        "-C",
+        repo,
+        "-c",
+        "user.name=tester",
+        "-c",
+        "user.email=tester@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "ignore local env",
+      ])
+
+      const ignoredCapture = yield* pipelines.create({
+        projectId: project.id,
+        name: "Ignored file capture",
+        description: "",
+        workspace: "local",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          { id: "g1", kind: "gate", name: "Check", command: "ok", timeoutSeconds: 30, onFail: "fail" },
+          {
+            id: "p2",
+            kind: "proof",
+            name: "Proof",
+            requirePassingGates: true,
+            requireDiff: false,
+            requireArtifact: false,
+            maxChangedFiles: null,
+            captureCommand: "mutate-ignored",
+          },
+          { id: "c3", kind: "checkpoint", name: "Sign off", prompt: "Verify ignored capture", policy: "if_flagged" },
+        ],
+      })
+
+      const run4 = yield* pipelines.startRun(ignoredCapture.id, "")
+      const paused4 = yield* waitUntilRun(run4.id, (run) => run.status === "awaiting_decision")
+      expect(paused4.flagged).toBe(true)
+      expect(paused4.proof?.flags).toContain("Custom post-gate capture command ran outside deterministic gates")
     }).pipe(Effect.provide(layer))
   })
 
@@ -1204,6 +1254,12 @@ describe("Pipelines durable orchestration", () => {
       const okRun = yield* pipelines.startRun(okPipeline.id, "")
       const okDone = yield* waitUntilRun(okRun.id, (run) => run.status === "completed")
       expect(okDone.stages[0]?.output?.trim()).toBe("ready")
+
+      const threads = yield* Threads
+      const worktrees = yield* Worktrees
+      const okThread = yield* threads.get(okDone.threadId!)
+      const retriedReady = yield* worktrees.retrySetup(okThread.worktreeId!)
+      expect(retriedReady.status).toBe("ready")
 
       const badProject = yield* projects.create({
         name: "bad-setup",

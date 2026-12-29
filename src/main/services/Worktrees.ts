@@ -472,8 +472,7 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
   const retrySetup = (id: string) =>
     Effect.gen(function* () {
       const worktree = yield* get(id)
-      if (worktree.status === "preparing") return worktree
-      if (worktree.status === "removed") return worktree
+      if (worktree.status !== "failed") return worktree
       if (!(yield* fs.exists(worktree.path).pipe(Effect.orElseSucceed(() => false)))) return worktree
       const project = yield* projects.get(worktree.projectId)
       yield* sql`UPDATE worktree SET status = 'preparing', setup_log = '' WHERE id = ${id}`.pipe(
