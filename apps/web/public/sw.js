@@ -20,6 +20,19 @@ const pageFor = async (event) => {
   return pages.find((page) => page.frameType === "top-level")
 }
 
+const respond = (request, { status, headers, body }) => {
+  const [, first, last] = /^bytes=(\d+)-(\d*)$/.exec(request.headers.get("range") ?? "") ?? []
+  if (status !== 200 || body === null || first === undefined) return new Response(body, { status, headers })
+  const size = body.byteLength
+  const start = Number(first)
+  if (start >= size) return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } })
+  const end = last === "" ? size - 1 : Math.min(Number(last), size - 1)
+  return new Response(body.slice(start, end + 1), {
+    status: 206,
+    headers: { ...headers, "accept-ranges": "bytes", "content-range": `bytes ${start}-${end}/${size}` },
+  })
+}
+
 const answer = async (event) => {
   const page = await pageFor(event)
   if (page === undefined) return new Response(null, { status: 503 })
@@ -35,8 +48,7 @@ const answer = async (event) => {
   page.postMessage({ type: "hinacode.resource", url: event.request.url, destination: event.request.destination }, [
     channel.port2,
   ])
-  const { status, headers, body } = await reply
-  return new Response(body, { status, headers })
+  return respond(event.request, await reply)
 }
 
 self.addEventListener("notificationclick", (event) => {
@@ -48,6 +60,7 @@ const openNotifiedPage = async ({ click, page: pageUrl }) => {
   const pages = (await self.clients.matchAll({ type: "window" })).filter((page) => page.frameType === "top-level")
   const page = pages.find((candidate) => candidate.url === pageUrl) ?? pages[0]
   if (page === undefined) return self.clients.openWindow("/")
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Client.postMessage takes no targetOrigin
   if (click !== undefined) page.postMessage({ type: "hinacode.notificationClick", click })
   await page.focus()
 }

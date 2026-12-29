@@ -3,12 +3,28 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
 import type { Socket } from "node:net"
 import { join } from "node:path"
-import { Context, Deferred, type Duration, Effect, Exit, Fiber, Layer, Option, Schema, Semaphore, Stream } from "effect"
+import {
+  Cause,
+  Context,
+  Deferred,
+  type Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Schema,
+  Semaphore,
+  Stream,
+} from "effect"
 import type { PushEvent } from "../../../shared/contract.ts"
 import {
   BoatVmSize,
   defaultSettings,
   type ThreadVm,
+  type VmAudio,
+  type VmAudioChunk,
+  type VmAudioEncoding,
   type VmControl,
   type VmHostStatus,
   type VmProfile,
@@ -27,6 +43,15 @@ import { Events, PushBroadcast } from "../Events.ts"
 import { Projects } from "../Projects.ts"
 import { Settings } from "../Settings.ts"
 import { Threads } from "../Threads.ts"
+import {
+  type BoatAudioEndpoint,
+  openBoatAudio,
+  openSbxAudio,
+  prepareBoatAudio,
+  VM_AUDIO_CHANNELS,
+  VM_AUDIO_RATE,
+  type VmAudioLink,
+} from "./audio.ts"
 import { encodeAction, handshake, type VmAction, VmInputError, writeSteps } from "./rfb.ts"
 import {
   type ExecInput,
@@ -104,6 +129,7 @@ export class TinyVm extends Context.Service<
     readonly readScreen: (streamId: string, offset: number) => Effect.Effect<VmScreenChunk, VmError>
     readonly sendScreen: (streamId: string, data: Uint8Array) => Effect.Effect<void>
     readonly closeScreen: (streamId: string) => Effect.Effect<void>
+    readonly audio: (threadId: string, after: number, encoding?: VmAudioEncoding) => Effect.Effect<VmAudio, VmError>
   }
 >()("hinacode/TinyVm") {}
 
@@ -175,6 +201,29 @@ const SCREEN_UNREAD_MAX = 2 * 1024 * 1024
 const SCREEN_READ_WAIT = "1 second"
 export const SCREEN_LEASE = "10 seconds"
 export const HAND_BACK_GRACE = "2 seconds"
+const AUDIO_WAIT_MS = 1000
+const AUDIO_RING_BYTES = 2 * VM_AUDIO_RATE * VM_AUDIO_CHANNELS * 2
+const AUDIO_RING_MAX_CHUNKS = 100
+export const AUDIO_LEASE: Duration.Input = "10 seconds"
+
+interface AudioSession {
+  readonly key: string
+  readonly owner: string
+  readonly sandboxId: string
+  readonly ring: Array<{ readonly sequence: number; readonly data: string; readonly bytes: number }>
+  readonly waiters: Set<() => void>
+  ringBytes: number
+  trimmedThrough: number
+  closed: boolean
+  endReason: string | undefined
+  readers: number
+  lease: Fiber.Fiber<void> | undefined
+  connectFiber: Fiber.Fiber<void> | undefined
+  readonly link: Deferred.Deferred<VmAudioLink, VmError>
+  opened: VmAudioLink | undefined
+}
+
+const audioKey = (owner: string, encoding: VmAudioEncoding) => `${owner}:${encoding}`
 
 const NONE: ThreadVm = { status: "none" }
 
@@ -269,7 +318,7 @@ const writeStoredProfile = (dataDir: string, bytes: Uint8Array, template: string
     ),
   )
 
-const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
+const make = (source: LoginSource, dataDir: string, desktopRedirect = true, audioLease: Duration.Input = AUDIO_LEASE) =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope
     const events = yield* Events
@@ -286,6 +335,9 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
     const handBacks = new Map<string, Deferred.Deferred<void>>()
     const screens = new Map<string, Screen>()
     const openingScreens = new Set<string>()
+    const audios = new Map<string, AudioSession>()
+    const boatAudioEndpoints = new Map<string, Deferred.Deferred<BoatAudioEndpoint, VmError>>()
+    let audioSequence = 0
     const experimental = yield* settings.get.pipe(
       Effect.map((value) => value.experimental),
       Effect.orElseSucceed(() => defaultSettings.experimental),
@@ -463,15 +515,69 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
     const closeScreensOf = (threadId: string) =>
       screens.forEach((screen) => screen.threadId === threadId && screen.socket.destroy())
 
+    const closeAudio = (session: AudioSession, endReason?: string) => {
+      if (session.closed) return
+      session.closed = true
+      if (endReason !== undefined) session.endReason = endReason
+      if (audios.get(session.key) === session) audios.delete(session.key)
+      if (session.lease !== undefined) {
+        runFork(Fiber.interrupt(session.lease))
+        session.lease = undefined
+      }
+      if (session.connectFiber !== undefined) {
+        const fiber = session.connectFiber
+        session.connectFiber = undefined
+        runFork(Fiber.interrupt(fiber))
+      }
+      Deferred.doneUnsafe(
+        session.link,
+        Exit.fail(new VmError({ message: endReason ?? "The VM audio stream was closed." })),
+      )
+      session.opened?.close()
+      const waiters = [...session.waiters]
+      session.waiters.clear()
+      waiters.forEach((wake) => wake())
+    }
+
+    const hasOtherRunningSandbox = (sandboxId: string, excludingOwner?: string) => {
+      for (const [owner, vm] of vms) {
+        if (owner !== excludingOwner && vm.status === "running" && vm.sandboxId === sandboxId) return true
+      }
+      return false
+    }
+
+    const hasActiveAudioForSandbox = (sandboxId: string, excludingSession?: AudioSession) => {
+      for (const session of audios.values()) {
+        if (session !== excludingSession && !session.closed && session.sandboxId === sandboxId) return true
+      }
+      return false
+    }
+
+    const releaseBoatAudioEndpoint = (sandboxId: string, excludingOwner?: string) => {
+      if (!hasOtherRunningSandbox(sandboxId, excludingOwner) && !hasActiveAudioForSandbox(sandboxId)) {
+        boatAudioEndpoints.delete(sandboxId)
+      }
+    }
+
+    const closeAudioOf = (owner: string) => {
+      for (const session of audios.values()) {
+        if (session.owner === owner) closeAudio(session)
+      }
+    }
+
     const forget = (threadId: string, sandboxId: string) =>
-      Effect.suspend(() => {
-        const vm = current(threadId)
-        if (vm.status !== "running" || vm.sandboxId !== sandboxId) return Effect.void
-        closeScreensOf(threadId)
-        dropped.delete(threadId)
-        releaseProfileOwner(threadId)
-        return setVm(threadId, NONE)
-      })
+      Effect.uninterruptible(
+        Effect.suspend(() => {
+          const vm = current(threadId)
+          if (vm.status !== "running" || vm.sandboxId !== sandboxId) return Effect.void
+          closeScreensOf(threadId)
+          closeAudioOf(threadId)
+          boatAudioEndpoints.delete(sandboxId)
+          dropped.delete(threadId)
+          releaseProfileOwner(threadId)
+          return setVm(threadId, NONE)
+        }),
+      )
 
     const guardGone = <A, E extends { readonly _tag: string; readonly message: string }>(
       threadId: string,
@@ -725,6 +831,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
         creations.delete(threadId)
         dropped.delete(threadId)
         closeScreensOf(threadId)
+        closeAudioOf(threadId)
         if (vm.status === "none") return
         if (vm.status === "running" && vm.provider === "sbx" && vm.profile === "owner" && profileEnabled) {
           yield* sbxClientEffect.pipe(
@@ -750,7 +857,10 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
         releaseProfileOwner(threadId)
         yield* setVm(threadId, NONE)
         if (vm.status !== "running") return
-        if (vm.provider === "boat") return
+        if (vm.provider === "boat") {
+          releaseBoatAudioEndpoint(vm.sandboxId)
+          return
+        }
         yield* sbxClientEffect.pipe(
           Effect.flatMap((sbx) => sbx.remove(vm.sandboxId)),
           Effect.catch((error) =>
@@ -1278,6 +1388,232 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
 
     const closeScreen = (streamId: string) => Effect.sync(() => finishScreen(streamId))
 
+    const renewAudioLease = (session: AudioSession) => {
+      if (session.lease !== undefined) runFork(Fiber.interrupt(session.lease))
+      session.lease = runFork(
+        Effect.sleep(audioLease).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              session.lease = undefined
+              closeAudio(session)
+            }),
+          ),
+        ),
+      )
+    }
+
+    const getBoatAudioEndpoint = (owner: string, sandboxId: string): Effect.Effect<BoatAudioEndpoint, VmError> =>
+      Effect.suspend(() => {
+        const existing = boatAudioEndpoints.get(sandboxId)
+        if (existing !== undefined) return Deferred.await(existing)
+        const pending = Deferred.makeUnsafe<BoatAudioEndpoint, VmError>()
+        boatAudioEndpoints.set(sandboxId, pending)
+        runFork(
+          Effect.forkIn(
+            boatClientEffect.pipe(
+              Effect.flatMap((boat) => guardGone(owner, sandboxId, prepareBoatAudio(boat, sandboxId))),
+              Effect.matchCauseEffect({
+                onFailure: (cause) =>
+                  Effect.sync(() => {
+                    if (boatAudioEndpoints.get(sandboxId) === pending) boatAudioEndpoints.delete(sandboxId)
+                    const failure = Cause.findErrorOption(cause)
+                    const error = Option.isSome(failure)
+                      ? failure.value
+                      : new VmError({ message: "Starting VM audio was interrupted." })
+                    Deferred.doneUnsafe(pending, Exit.fail(error))
+                  }),
+                onSuccess: (endpoint) =>
+                  Effect.sync(() => {
+                    Deferred.doneUnsafe(pending, Exit.succeed(endpoint))
+                  }),
+              }),
+            ),
+            scope,
+          ),
+        )
+        return Deferred.await(pending)
+      })
+
+    const openAudioSession = (
+      owner: string,
+      vm: Extract<ThreadVm, { status: "running" }>,
+      encoding: VmAudioEncoding,
+    ) => {
+      const key = audioKey(owner, encoding)
+      const existing = audios.get(key)
+      if (existing !== undefined && !existing.closed && existing.sandboxId === vm.sandboxId) return existing
+      if (existing !== undefined) closeAudio(existing)
+      const session: AudioSession = {
+        key,
+        owner,
+        sandboxId: vm.sandboxId,
+        ring: [],
+        waiters: new Set(),
+        ringBytes: 0,
+        trimmedThrough: audioSequence,
+        closed: false,
+        endReason: undefined,
+        readers: 0,
+        lease: undefined,
+        connectFiber: undefined,
+        link: Deferred.makeUnsafe<VmAudioLink, VmError>(),
+        opened: undefined,
+      }
+      audios.set(key, session)
+      const onFrame = (payload: Buffer) => {
+        if (session.closed || payload.length === 0) return
+        session.ring.push({ sequence: ++audioSequence, data: payload.toString("base64"), bytes: payload.length })
+        session.ringBytes += payload.length
+        while (
+          (session.ringBytes > AUDIO_RING_BYTES || session.ring.length > AUDIO_RING_MAX_CHUNKS) &&
+          session.ring.length > 1
+        ) {
+          const droppedChunk = session.ring.shift()!
+          session.ringBytes -= droppedChunk.bytes
+          session.trimmedThrough = droppedChunk.sequence
+        }
+        const waiters = [...session.waiters]
+        session.waiters.clear()
+        waiters.forEach((wake) => wake())
+      }
+      const connect =
+        vm.provider === "boat"
+          ? getBoatAudioEndpoint(owner, vm.sandboxId).pipe(
+              Effect.flatMap((endpoint) =>
+                openBoatAudio(endpoint, encoding, onFrame).pipe(
+                  Effect.tapError((error) =>
+                    Effect.sync(() => {
+                      if (error.authRejected || !hasActiveAudioForSandbox(vm.sandboxId, session)) {
+                        boatAudioEndpoints.delete(vm.sandboxId)
+                      }
+                    }),
+                  ),
+                  Effect.mapError(toVmError),
+                ),
+              ),
+            )
+          : sbxClientEffect.pipe(
+              Effect.flatMap((sbx) =>
+                guardGone(owner, vm.sandboxId, openSbxAudio(sbx, vm.sandboxId, encoding, onFrame)),
+              ),
+            )
+      const fiber = runFork(
+        connect.pipe(
+          Effect.matchCauseEffect({
+            onFailure: (cause) =>
+              Effect.sync(() => {
+                session.connectFiber = undefined
+                const failure = Cause.findErrorOption(cause)
+                const error = Option.isSome(failure)
+                  ? failure.value
+                  : new VmError({ message: "The VM audio stream was interrupted." })
+                Deferred.doneUnsafe(session.link, Exit.fail(error))
+                closeAudio(session, error.message)
+              }),
+            onSuccess: (opened) =>
+              Effect.sync(() => {
+                session.connectFiber = undefined
+                if (session.closed) {
+                  opened.close()
+                  Deferred.doneUnsafe(
+                    session.link,
+                    Exit.fail(new VmError({ message: "The VM audio stream was closed." })),
+                  )
+                  return
+                }
+                session.opened = opened
+                if (session.readers === 0) renewAudioLease(session)
+                void opened.ended.then((reason) => closeAudio(session, reason))
+                Deferred.doneUnsafe(session.link, Exit.succeed(opened))
+              }),
+          }),
+        ),
+      )
+      session.connectFiber = fiber
+      return session
+    }
+
+    const audioChunksAfter = (session: AudioSession, after: number): ReadonlyArray<VmAudioChunk> => {
+      const newer = session.ring.filter((chunk) => chunk.sequence > after)
+      const fellBehind = after < session.trimmedThrough
+      return (fellBehind ? newer.slice(-1) : newer).map(({ sequence, data }) => ({ sequence, data }))
+    }
+
+    const waitAudioChunks = (
+      session: AudioSession,
+      after: number,
+    ): Effect.Effect<ReadonlyArray<VmAudioChunk>, VmError> =>
+      Effect.suspend(() => {
+        const deliver = (): Effect.Effect<ReadonlyArray<VmAudioChunk>, VmError> => {
+          const chunks = audioChunksAfter(session, after)
+          if (chunks.length > 0) return Effect.succeed(chunks)
+          if (session.closed && session.endReason !== undefined) {
+            return Effect.fail(new VmError({ message: session.endReason }))
+          }
+          return Effect.succeed(chunks)
+        }
+        if ((session.ring.at(-1)?.sequence ?? 0) > after || session.closed) return deliver()
+        return Effect.callback<void>((resume) => {
+          const timer = setTimeout(() => {
+            session.waiters.delete(wake)
+            resume(Effect.void)
+          }, AUDIO_WAIT_MS)
+          const wake = () => {
+            clearTimeout(timer)
+            resume(Effect.void)
+          }
+          session.waiters.add(wake)
+          return Effect.sync(() => {
+            clearTimeout(timer)
+            session.waiters.delete(wake)
+          })
+        }).pipe(Effect.flatMap(deliver))
+      })
+
+    const audio = (owner: string, after: number, encoding: VmAudioEncoding = "opus"): Effect.Effect<VmAudio, VmError> =>
+      Effect.suspend(() => {
+        const vm = current(owner)
+        if (vm.status !== "running") return Effect.fail(new VmError({ message: "The VM is not running." }))
+        const key = audioKey(owner, encoding)
+        const existing = audios.get(key)
+        const fresh = existing === undefined || existing.closed || existing.sandboxId !== vm.sandboxId
+        const session = openAudioSession(owner, vm, encoding)
+        return Effect.acquireUseRelease(
+          Effect.sync(() => {
+            session.readers++
+            if (session.lease !== undefined) {
+              runFork(Fiber.interrupt(session.lease))
+              session.lease = undefined
+            }
+          }),
+          () =>
+            Effect.gen(function* () {
+              const opened = yield* Deferred.await(session.link)
+              const since =
+                after === -1
+                  ? fresh
+                    ? session.trimmedThrough
+                    : audioSequence
+                  : after > audioSequence
+                    ? audioSequence
+                    : after
+              const chunks = yield* waitAudioChunks(session, since)
+              return {
+                encoding: opened.encoding,
+                rate: opened.rate,
+                channels: opened.channels,
+                frameMs: opened.frameMs,
+                chunks,
+              }
+            }),
+          () =>
+            Effect.sync(() => {
+              session.readers--
+              if (session.readers === 0 && !session.closed && session.opened !== undefined) renewAudioLease(session)
+            }),
+        )
+      })
+
     const release = (threadId: string) =>
       Effect.tryPromise(() => rm(join(dataDir, PULLED_DIR, threadId), { recursive: true, force: true })).pipe(
         Effect.catch((error) => Effect.logWarning("tiny vm: cannot delete pulled files", String(error))),
@@ -1353,6 +1689,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
         screens.forEach((screen) => screen.socket.destroy())
+        audios.forEach((session) => closeAudio(session))
         desktopServer?.close()
         yield* stopAll(PROFILE_SAVE_ON_QUIT)
       }).pipe(Effect.ignore, Effect.timeoutOrElse({ duration: QUIT_TIMEOUT, orElse: () => Effect.void })),
@@ -1378,8 +1715,12 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
       readScreen,
       sendScreen,
       closeScreen,
+      audio: (threadId, after, encoding) => Effect.flatMap(ownerOf(threadId), (owner) => audio(owner, after, encoding)),
     })
   })
 
-export const layer = (source: LoginSource, dataDir: string, options?: { readonly desktopRedirect?: boolean }) =>
-  Layer.effect(TinyVm, make(source, dataDir, options?.desktopRedirect ?? true))
+export const layer = (
+  source: LoginSource,
+  dataDir: string,
+  options?: { readonly desktopRedirect?: boolean; readonly audioLease?: Duration.Input },
+) => Layer.effect(TinyVm, make(source, dataDir, options?.desktopRedirect ?? true, options?.audioLease ?? AUDIO_LEASE))

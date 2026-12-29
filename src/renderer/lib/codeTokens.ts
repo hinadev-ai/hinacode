@@ -30,7 +30,7 @@ export const highlighterFor = (theme: string | undefined, scheme: "dark" | "ligh
   return loaded
 }
 
-export function codeRuns(loaded: Loaded, code: string, language: string): ReadonlyArray<Run> {
+export function codeRuns(loaded: Loaded, code: string, language: string, lineTimeLimitMs = 500): ReadonlyArray<Run> {
   const key = `${loaded.theme}\0${language}\0${code}`
   const cached = runsCache.get(key)
   if (cached !== undefined) {
@@ -38,7 +38,11 @@ export function codeRuns(loaded: Loaded, code: string, language: string): Readon
     runsCache.set(key, cached)
     return cached
   }
-  const { tokens } = loaded.highlighter.codeToTokens(code, { lang: language, theme: loaded.theme })
+  const { tokens } = loaded.highlighter.codeToTokens(code, {
+    lang: language,
+    theme: loaded.theme,
+    tokenizeTimeLimit: lineTimeLimitMs,
+  })
   const runs = tokens.flatMap((line, index): Array<Run> => [
     ...(index === 0 ? [] : [{ text: "\n" }]),
     ...line.map((token) => ({ text: token.content, color: token.color })),

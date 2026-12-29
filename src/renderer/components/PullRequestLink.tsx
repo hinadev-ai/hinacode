@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react"
-import { useParams } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import type { MouseEvent, ReactNode } from "react"
 import type { IconType } from "react-icons"
@@ -8,10 +7,14 @@ import type { Issue, IssueStatus, PullRequest } from "../../shared/domain.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { issueUrl, type PullRequestRef } from "../lib/pullRequestRefs.ts"
 import { useOpenThreadEnvironment } from "../lib/environments.ts"
+import { isModifiedClick } from "../lib/modifiedClick.ts"
+import { useShownThreadId } from "../lib/paneThread.ts"
 import { openPullRequest } from "../lib/openPullRequest.ts"
 import { type EnvironmentId, issueAtom, pullRequestStatusAtom } from "../lib/rpc.ts"
+import { useBotName } from "../lib/useIsChat.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
+import { useThreads } from "../stores/threads.ts"
 import {
   checksIndicator,
   pullRequestStatusLabel,
@@ -26,9 +29,6 @@ import { Skeleton } from "./ui/skeleton.tsx"
 
 const pullRequestUrl = ({ owner, name, number }: PullRequestRef) => `https://github.com/${owner}/${name}/pull/${number}`
 
-const opensInBrowser = (event: MouseEvent) =>
-  event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
-
 export function PullRequestLink({
   href,
   pullRequest,
@@ -41,9 +41,10 @@ export function PullRequestLink({
   children: ReactNode
 }) {
   const environment = useOpenThreadEnvironment()
-  const { threadId } = useParams({ strict: false })
+  const threadId = useShownThreadId()
+  const isBot = useBotName(useThreads((state) => state.byId[threadId ?? ""]?.projectId)) !== null
   const openInApp = (event: MouseEvent) => {
-    if (threadId === undefined || issue || opensInBrowser(event)) return
+    if (threadId === undefined || isBot || issue || isModifiedClick(event)) return
     event.preventDefault()
     openPullRequest(threadId, pullRequestUrl(pullRequest))
   }

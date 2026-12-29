@@ -14,7 +14,7 @@ import {
   presentNotification,
   requestNotificationPermission,
 } from "@/lib/notifications"
-import { handOverAlert, threadAlert } from "@/lib/thread-alerts"
+import { handOverAlert, pullRequestAlert, type ThreadAlert, threadAlert } from "@/lib/thread-alerts"
 import { useBanner } from "@/stores/banner"
 import { usePreferences } from "@/stores/preferences"
 import { useThreads } from "@/stores/threads"
@@ -27,14 +27,14 @@ export function Notifier() {
   const pathname = usePathname()
   const paired = useConnection((state) => state.paired)
 
-  const receive = useEffectEvent((threadId: string, alert: NonNullable<ReturnType<typeof threadAlert>>) => {
+  const receive = useEffectEvent((threadId: string, alert: ThreadAlert, showsInThread = true) => {
     if (!usePreferences.getState().notifications[alert.kind]) return
     const thread = useThreads.getState().byId[threadId]
     if (alert.kind === "completed" && (thread?.queue.length ?? 0) > 0) return
     const title = thread === undefined || thread.title === "" ? copy("mobile_notify_untitled") : thread.title
     if (AppState.currentState !== "active") {
       void presentNotification({ threadId, title, body: alert.body })
-    } else if (!isViewing(pathname, threadId)) {
+    } else if (!showsInThread || !isViewing(pathname, threadId)) {
       const open = () => openThread(threadId)
       useBanner.getState().show({
         kind: alert.kind,
@@ -71,6 +71,8 @@ export function Notifier() {
   useEffect(
     () =>
       onEvent((event) => {
+        if (event.type === "thread.pullRequests" && event.alert !== undefined)
+          return receive(event.threadId, pullRequestAlert(event.alert), false)
         if (event.type !== "thread.event") return
         recordOutcome(event.threadId, event.event)
         const alert = threadAlert(event.event)

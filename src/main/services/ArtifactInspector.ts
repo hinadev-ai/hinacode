@@ -1,4 +1,5 @@
 import { Context, Effect, Layer, Semaphore } from "effect"
+import type { ArtifactSnapshot } from "../../shared/artifactShare.ts"
 import type { ArtifactTheme } from "../../shared/artifactTheme.ts"
 
 export const INSPECTION_VIEWPORT = { width: 400, height: 720 } as const
@@ -26,6 +27,7 @@ export class ArtifactInspector extends Context.Service<
       entry: string,
       scheme: "light" | "dark",
     ) => Effect.Effect<ArtifactScreenshot | null>
+    readonly captureCover: (snapshot: ArtifactSnapshot) => Effect.Effect<string | null>
   }
 >()("hinacode/ArtifactInspector") {}
 
@@ -36,10 +38,15 @@ export type CapturePreviewPage = (
   scheme: "light" | "dark",
   theme: ArtifactTheme | undefined,
 ) => Promise<ArtifactScreenshot>
+export type CaptureCoverPage = (snapshot: ArtifactSnapshot) => Promise<string | null>
 
 const MAX_PAGES_RENDERING = 2
 
-export const layerWith = (inspectPage: InspectPage, capturePreviewPage?: CapturePreviewPage) =>
+export const layerWith = (
+  inspectPage: InspectPage,
+  capturePreviewPage?: CapturePreviewPage,
+  captureCoverPage?: CaptureCoverPage,
+) =>
   Layer.sync(ArtifactInspector, () => {
     let theme: ArtifactTheme | undefined
     const rendering = Semaphore.makeUnsafe(MAX_PAGES_RENDERING)
@@ -64,6 +71,12 @@ export const layerWith = (inspectPage: InspectPage, capturePreviewPage?: Capture
                 Effect.as(Effect.logWarning("could not capture artifact preview", id, cause), null),
               ),
             ),
+      captureCover: (snapshot) =>
+        captureCoverPage === undefined
+          ? Effect.succeed(null)
+          : Effect.tryPromise(() => captureCoverPage(snapshot)).pipe(
+              Effect.catch((cause) => Effect.as(Effect.logWarning("could not capture a share cover", cause), null)),
+            ),
     })
   })
 
@@ -73,6 +86,7 @@ export const unavailable = Layer.succeed(
     setTheme: () => Effect.void,
     inspect: () => Effect.succeed(null),
     capturePreview: () => Effect.succeed(null),
+    captureCover: () => Effect.succeed(null),
   }),
 )
 

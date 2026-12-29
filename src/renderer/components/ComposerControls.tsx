@@ -5,7 +5,6 @@ import { Toggle } from "@base-ui/react/toggle"
 import { ToggleGroup } from "@base-ui/react/toggle-group"
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { formatForDisplay } from "@tanstack/react-hotkeys"
-import { useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
@@ -43,6 +42,7 @@ import {
   branchesAtom,
   callPromise,
   currentBranchAtom,
+  takenBranchesAtom,
   defaultBranchAtom,
   type EnvironmentId,
   modelsAtom,
@@ -60,8 +60,10 @@ import { useInstalledProviders, useSettings } from "../lib/settings.ts"
 import { useAltHeld } from "../lib/useModifierHeld.ts"
 import { m } from "../paraglide/messages.js"
 import { type Draft, useDrafts } from "../stores/drafts.ts"
+import { takesPaneRequests, useProjectPanels } from "../stores/projectPanels.ts"
 import { useThreads } from "../stores/threads.ts"
 import { type ComposerPicker, returnFocus, useUi } from "../stores/ui.ts"
+import { useFollowDraft } from "../lib/useFollowDraft.ts"
 import { SandboxThreadDialog } from "./SandboxThreadDialog.tsx"
 import { EffortIcon } from "./icons/EffortIcon.tsx"
 import { ProviderIcon, providerLabel } from "./ProviderIcon.tsx"
@@ -94,6 +96,8 @@ import {
   UnlockIcon,
 } from "@hinacode/icons"
 import { projectName } from "../lib/projectName.ts"
+import { trackAccessChange } from "../../shared/accessChanges.ts"
+import { isMachineReachable } from "../stores/outbox.ts"
 
 interface ControlProps {
   readonly thread: Thread
@@ -294,7 +298,14 @@ export function ThreadPicker({
   const showsHints = tabs.some((candidate) => candidate.hint !== undefined)
   const [listRows, setListRows] = useState(0)
   if (open && models.length > listRows) setListRows(models.length)
-  const set = (patch: Omit<RpcRequest<"threads.update">, "id">) => void update({ ...patch, id: thread.id }, onError)
+  const clouds = useClouds()
+  const set = (patch: Omit<RpcRequest<"threads.update">, "id">) => {
+    const change = () => update({ ...patch, id: thread.id }, onError)
+    if (patch.accessMode === undefined) return void change()
+    if (environment !== null && !isMachineReachable(environment))
+      return onError(m.access_not_changed_offline({ name: environmentName(environment, clouds) }))
+    void trackAccessChange(thread.id, patch.accessMode, change)
+  }
   const registry = use(RegistryContext)
   const tabProviders = [...new Set(tabs.map((candidate) => candidate.provider))]
   const refreshModels = () => {
@@ -322,9 +333,10 @@ export function ThreadPicker({
       useUi.subscribe((state, previous) => {
         const request = state.pickerRequest
         if (request === previous.pickerRequest || request === null || request.inSidechat !== isSidechat) return
+        if (!isSidechat && !takesPaneRequests(thread.id, useProjectPanels.getState())) return
         showFromShortcut(request.picker)
       }),
-    [isSidechat],
+    [isSidechat, thread.id],
   )
 
   const pick = async (next: ModelInfo, target: AgentTab = tab) => {
@@ -781,12 +793,13 @@ function AccessSwitch({
 
 type RefSuggestion =
   | { readonly kind: "pullRequest"; readonly ref: string; readonly pullRequest: OpenPullRequest }
-  | { readonly kind: "branch"; readonly ref: string }
+  | { readonly kind: "branch"; readonly ref: string; readonly isTaken: boolean }
 
 const SUGGESTIONS_PER_GROUP = 20
 
 function useRefSuggestions(projectId: string, query: string) {
   const branches = AsyncResult.getOrElse(useAtomValue(branchesAtom(projectId)), (): ReadonlyArray<string> => [])
+  const taken = AsyncResult.getOrElse(useAtomValue(takenBranchesAtom(projectId)), (): ReadonlyArray<string> => [])
   const pullRequests = AsyncResult.getOrElse(
     useAtomValue(pullRequestsAtom(projectId)),
     (): ReadonlyArray<OpenPullRequest> => [],
@@ -803,7 +816,11 @@ function useRefSuggestions(projectId: string, query: string) {
     },
     {
       label: m.thread_worktree_ref_branches(),
-      items: branches.map((branch): RefSuggestion => ({ kind: "branch", ref: branch })),
+      items: branches.map((branch): RefSuggestion => ({
+        kind: "branch",
+        ref: branch,
+        isTaken: taken.includes(branch),
+      })),
     },
   ]
   const trimmed = query.trim()
@@ -840,6 +857,9 @@ function RefSuggestionItem({ suggestion }: { suggestion: RefSuggestion }) {
         <>
           <BranchIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="min-w-0 truncate font-mono">{suggestion.ref}</span>
+          {suggestion.isTaken && (
+            <span className="ml-auto shrink-0 text-muted-foreground">{m.thread_worktree_ref_taken()}</span>
+          )}
         </>
       )}
     </Autocomplete.Item>
@@ -964,7 +984,7 @@ function ContextSwitch({
 }
 
 export function ThreadProjectSwitch({ thread }: { thread: Thread }) {
-  const navigate = useNavigate()
+  const follow = useFollowDraft(thread.id)
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), (): ReadonlyArray<Project> => [])
   const [adding, setAdding] = useState(false)
   const current = projects.find((project) => project.id === thread.projectId)
@@ -976,7 +996,7 @@ export function ThreadProjectSwitch({ thread }: { thread: Thread }) {
       <ContextSwitch
         label={current ? projectName(current) : ""}
         value={thread.projectId}
-        onChoose={(projectId) => moveDraft(thread, projectId, navigate)}
+        onChoose={(projectId) => moveDraft(thread, projectId, follow)}
         options={options}
       >
         <DropdownMenuSeparator />
@@ -990,7 +1010,7 @@ export function ThreadProjectSwitch({ thread }: { thread: Thread }) {
           onOpenChange={(open) => !open && setAdding(false)}
           environment={environmentOf(current)}
           onCreated={(created) =>
-            moveDraft(thread, created.id, navigate).catch((cause: unknown) => toast.error(errorMessage(cause)))
+            moveDraft(thread, created.id, follow).catch((cause: unknown) => toast.error(errorMessage(cause)))
           }
         />
       )}
@@ -1035,7 +1055,7 @@ function usePlaceChoice(threadId: string, isPlaceable: boolean) {
 }
 
 export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
-  const navigate = useNavigate()
+  const follow = useFollowDraft(thread.id)
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), (): ReadonlyArray<Project> => [])
   const clouds = useClouds()
   const [creatingOn, setCreatingOn] = useState<EnvironmentId | undefined>(undefined)
@@ -1069,7 +1089,7 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
         label={choice?.label ?? inlineName(environment)}
         value={choice?.place ?? thread.projectId}
         onChoose={async (value) => {
-          if (!choice?.choose(value)) await moveDraft(thread, value, navigate)
+          if (!choice?.choose(value)) await moveDraft(thread, value, follow)
         }}
         options={options}
       >
@@ -1096,6 +1116,7 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
         <SandboxThreadDialog
           thread={thread}
           project={sandboxProject}
+          follow={follow}
           open={sandboxOpen}
           onOpenChange={setSandboxOpen}
         />
@@ -1107,7 +1128,7 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
           environment={creatingOn}
           source={cloneSource}
           onCreated={(created) =>
-            moveDraft(thread, created.id, navigate).catch((cause: unknown) => toast.error(errorMessage(cause)))
+            moveDraft(thread, created.id, follow).catch((cause: unknown) => toast.error(errorMessage(cause)))
           }
         />
       )}

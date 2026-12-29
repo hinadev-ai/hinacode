@@ -7,6 +7,7 @@ import {
   selectPinnedThreads,
   selectSnoozedThreads,
   selectBotChat,
+  selectProjectChat,
   selectProjectListThreads,
   selectThreadsStartedByBot,
   useThreads,
@@ -88,6 +89,14 @@ test("a project's list leaves out settled threads, which the Inbox shelves", () 
     byId: { open: thread("open", {}), settled: thread("settled", { settledAt: "2026-10-14T05:00:00.000Z" }) },
   }
   expect(ids(selectProjectListThreads("p1")(settled))).toStrictEqual(["open"])
+})
+
+test("a project without a conversation uses its draft, which can be pinned", () => {
+  const draft = thread("draft", { projectId: "bot", status: "draft", pinnedAt: "2026-10-14T01:00:00.000Z" })
+  const chat = thread("chat", { projectId: "bot" })
+  expect(selectProjectChat("bot")({ byId: {}, drafts: { draft } })).toBe(draft)
+  expect(selectProjectChat("bot")({ byId: { chat }, drafts: { draft } })).toBe(chat)
+  expect(selectProjectChat("bot")({ byId: {}, drafts: {} })).toBeUndefined()
 })
 
 test("a bot has one chat, and lists the threads it started elsewhere, latest first", () => {

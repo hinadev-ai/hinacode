@@ -13,8 +13,14 @@ import { CommandPalette } from "./CommandPalette.tsx"
 const longTitle =
   "Refactor the worktree cleanup so archived threads release their ports and terminals before the folder goes"
 
+const drafted: Array<unknown> = []
+
 const bridge: HinacodeBridge = {
-  rpc: async (method) => {
+  rpc: async (method, payload) => {
+    if (method === "threads.draft") {
+      drafted.push(payload)
+      return { error: { tag: "NotStubbed", message: method } }
+    }
     if (method === "clientSettings.get")
       return { result: Schema.encodeSync(RpcMethods["clientSettings.get"].response)(defaultClientSettings) }
     if (method === "projects.list") {
@@ -25,6 +31,25 @@ const bridge: HinacodeBridge = {
             name: "hinacode",
             rootPath: "/home/dev/code/clients/acme/monorepo/packages/desktop-shell/hinacode",
             setupScript: null,
+            createdAt: "2026-11-01T00:00:00.000Z",
+            updatedAt: "2026-11-01T00:00:00.000Z",
+          },
+          ...["storefront", "ledger"].map((name) => ({
+            id: `folder-${name}`,
+            name,
+            rootPath: `/home/dev/${name}`,
+            setupScript: null,
+            createdAt: "2026-11-01T00:00:00.000Z",
+            updatedAt: "2026-11-01T00:00:00.000Z",
+          })),
+          {
+            id: "bot-1",
+            name: "storefront",
+            rootPath: "/data/hinacode/bots/bot-1",
+            setupScript: null,
+            kind: "bot",
+            icon: "rocket",
+            folderIds: ["folder-ledger"],
             createdAt: "2026-11-01T00:00:00.000Z",
             updatedAt: "2026-11-01T00:00:00.000Z",
           },
@@ -103,4 +128,61 @@ test("offers one New chat command across machines and hides its folder", async (
   expect(chats.elements()).toHaveLength(1)
   expect(chats.element().closest('[role="group"]')?.textContent).toContain("Commands")
   expect(page.getByRole("listbox").element().textContent).not.toContain("/data/hinacode/chats")
+})
+
+test.each([
+  ["part of its name", "storef"],
+  ["part of a folder's name", "ledg"],
+])("finds a project by %s and opens its conversation", async (_by, query) => {
+  drafted.length = 0
+  useThreads.setState({ byId: {}, drafts: {}, sidechats: {} } as never)
+  usePalette.getState().show(query)
+  const rootRoute = createRootRoute({ component: CommandPalette })
+  const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory() })
+  await render(<RouterProvider router={router} />)
+
+  const project = page.getByRole("option", { name: "storefront Project ledger", exact: true })
+  await expect.element(project).toBeVisible()
+  expect(project.element().querySelector('[data-project-icon="rocket"]')).not.toBeNull()
+  await project.click()
+
+  await expect.poll(() => drafted).toStrictEqual([{ projectId: "bot-1" }])
+})
+
+test("a folder with a project's name keeps its own label", async () => {
+  useThreads.setState({ byId: {}, drafts: {}, sidechats: {} } as never)
+  usePalette.getState().show("storefront")
+  const rootRoute = createRootRoute({ component: CommandPalette })
+  const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory() })
+  await render(<RouterProvider router={router} />)
+
+  await expect.element(page.getByRole("option", { name: "storefront Project ledger", exact: true })).toBeVisible()
+  await expect
+    .element(page.getByRole("option", { name: "New thread in storefront /home/dev/storefront", exact: true }))
+    .toBeVisible()
+})
+
+test("the label of a project is not searched", async () => {
+  useThreads.setState({
+    byId: {
+      "thread-1": {
+        id: "thread-1",
+        projectId: "project-1",
+        title: "Fix project dialog",
+        provider: "claude",
+        status: "idle",
+        sortIndex: 0,
+        pinnedAt: null,
+      },
+    },
+    drafts: {},
+    sidechats: {},
+  } as never)
+  usePalette.getState().show("project")
+  const rootRoute = createRootRoute({ component: CommandPalette })
+  const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory() })
+  await render(<RouterProvider router={router} />)
+
+  await expect.element(page.getByRole("option", { name: /^Fix project dialog/ })).toBeVisible()
+  expect(page.getByRole("option").elements()).toHaveLength(1)
 })

@@ -164,6 +164,17 @@ export const SessionScope = Schema.Struct({
 })
 export type SessionScope = typeof SessionScope.Type
 
+export const ServiceToolCall = Schema.Struct({
+  service: Schema.String,
+  host: Schema.String,
+  tool: Schema.String,
+  readOnly: Schema.Boolean,
+  nowReadOnly: Schema.Boolean,
+})
+export type ServiceToolCall = typeof ServiceToolCall.Type
+
+export const APPROVAL_SHOWN_CHARS = 20_000
+
 export const ApprovalRequest = Schema.Struct({
   id: Schema.String,
   threadId: Schema.String,
@@ -175,11 +186,16 @@ export const ApprovalRequest = Schema.Struct({
   input: Schema.optional(Schema.Unknown),
   sessionScope: Schema.optional(SessionScope),
   allowForSession: Schema.optional(Schema.Boolean),
+  userOnly: Schema.optional(Schema.Boolean),
+  serviceTool: Schema.optional(ServiceToolCall),
 })
 export type ApprovalRequest = typeof ApprovalRequest.Type
 
 export const ApprovalDecision = Schema.Literals(["allow", "allow_for_session", "deny"])
 export type ApprovalDecision = typeof ApprovalDecision.Type
+
+export const UserApprovalDecision = Schema.Literals([...ApprovalDecision.literals, "allow_always"])
+export type UserApprovalDecision = typeof UserApprovalDecision.Type
 
 const QuestionOption = Schema.Struct({ label: Schema.String, description: Schema.String })
 type QuestionOption = typeof QuestionOption.Type
@@ -376,14 +392,23 @@ export interface RunTurnInput {
   readonly forkAt: string | null
   readonly home: AccountHome | null
   readonly mcpServer: McpConnection
+  readonly services: ReadonlyArray<ServiceConnection>
   readonly instructions: string
+  readonly coordinator?: boolean | undefined
   readonly unreadablePaths: ReadonlyArray<string>
   readonly onOpen?: Effect.Effect<void>
+  readonly onWithdrawn?: Effect.Effect<void>
 }
 
 export interface McpConnection {
   readonly url: string
   readonly headers: { readonly authorization: string }
+}
+
+export interface ServiceConnection {
+  readonly name: string
+  readonly version: string
+  readonly connection: McpConnection
 }
 
 export const RUN_AGENT_TOOL = "run_agent"
@@ -395,13 +420,20 @@ export const WAIT_CALL_TOOL = "wait_call"
 export const stillRunning = (tool: string, callId: string) =>
   `${tool} is still running. Call ${WAIT_CALL_TOOL} with callId "${callId}" to keep waiting for its result. Do not call ${tool} again, and do not end your turn before it answers, because the call stops when the turn ends.`
 
+export const stillWaiting = (tool: string, callId: string) =>
+  `${tool} is waiting for the user's approval and has not run. Call ${WAIT_CALL_TOOL} with callId "${callId}" to keep waiting for the answer. Do not call ${tool} again, and do not end your turn before it answers, because the question goes away when the turn ends.`
+
 export const isStillRunning = (result: string) => /^\w+ is still running\. Call wait_call with callId "/.test(result)
 
 export const RUN_SCRIPT_TOOL = "run_script"
 
 export const RUN_SCRIPT_TIMEOUT_MINUTES = 4.5
 
-export const grantsForSession = (toolName: string) => ownToolName(toolName) !== RUN_SCRIPT_TOOL
+export const SEND_FILES_TOOL = "send_files"
+
+const ASKS_EVERY_TIME: ReadonlySet<string> = new Set([RUN_SCRIPT_TOOL, SEND_FILES_TOOL])
+
+export const grantsForSession = (toolName: string) => !ASKS_EVERY_TIME.has(ownToolName(toolName) ?? "")
 
 export const sessionDecision = (toolName: string, decision: ApprovalDecision): ApprovalDecision =>
   decision === "allow_for_session" && !grantsForSession(toolName) ? "allow" : decision
@@ -466,6 +498,10 @@ export const isVmHandOverTool = (name: string) => ownToolName(name) === VM_HAND_
 export const isCreateThreadTool = (name: string) => ownToolName(name) === CREATE_THREAD_TOOL
 
 export const createdThreadId = (result: string) => /^Created thread ([\w-]+)/.exec(result)?.[1] ?? null
+
+const WRITE_PROJECT_NOTE_TOOL = "write_project_note"
+
+export const isWriteProjectNoteTool = (name: string) => ownToolName(name) === WRITE_PROJECT_NOTE_TOOL
 
 const SAVE_ROUTINE_TOOL = "save_routine"
 

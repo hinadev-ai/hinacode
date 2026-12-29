@@ -15,6 +15,7 @@ import { errorMessage } from "../../lib/errorMessage.ts"
 import { cn } from "../../lib/utils.ts"
 import { readAsDataUrl } from "../../lib/dataUrl.ts"
 import { callPromise, documentAtom, type EnvironmentId, onPushEvent } from "../../lib/rpc.ts"
+import { saveBeforeLeaving } from "../../lib/pendingSaves.ts"
 import { useClientSettings } from "../../lib/settings.ts"
 import { m } from "../../paraglide/messages.js"
 import { useDrafts } from "../../stores/drafts.ts"
@@ -151,8 +152,10 @@ function DocumentEditor({
     const stop = onPushEvent("artifact.updated", (event) => {
       if (event.artifact.id === artifact.id) void sync.published(event.artifact.revision)
     })
+    const stopSaving = saveBeforeLeaving(sync.saveEdits)
     return () => {
       stop()
+      stopSaving()
       sync.flush()
     }
   }, [artifact.id, sync])

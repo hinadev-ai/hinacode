@@ -65,6 +65,11 @@ export class MachineAnswerError extends Schema.TaggedError<MachineAnswerError>()
 export interface ForwardedCall {
   readonly method: RpcMethod
   readonly payload: unknown
+  readonly byUser?: boolean
+}
+
+export interface AskedCall extends ForwardedCall {
+  readonly machine?: string | undefined
 }
 
 export interface KeptCall extends ForwardedCall {
@@ -112,9 +117,11 @@ export class Environments extends Context.Service<
     readonly hasWaitingMutation: (id: string) => Effect.Effect<boolean>
     readonly forward: (environmentId: string, call: ForwardedCall) => Effect.Effect<RpcEnvelope<unknown>>
     readonly gather: (call: ForwardedCall) => Effect.Effect<ReadonlyArray<unknown>>
+    readonly directAddress: (id: string) => Effect.Effect<string | null>
     readonly owner: (entity: Entity, id: string) => string | undefined
-    readonly answerAsks: (answer: (call: ForwardedCall) => Effect.Effect<RpcEnvelope<unknown>>) => Effect.Effect<void>
+    readonly answerAsks: (answer: (call: AskedCall) => Effect.Effect<RpcEnvelope<unknown>>) => Effect.Effect<void>
     readonly hook: (hooks: CloudHooks) => Effect.Effect<void>
+    readonly onPush: (listener: (environmentId: string, event: PushEvent) => Effect.Effect<void>) => Effect.Effect<void>
   }
 >()("hinacode/Environments") {}
 
@@ -204,6 +211,7 @@ interface DialHandlers {
 interface Link {
   readonly socket: WebSocket
   readonly localAddress: () => string | undefined
+  readonly remoteAddress: () => string | undefined
   readonly send: (frame: ClientFrame) => void
 }
 
@@ -213,6 +221,7 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
   const socket = new WebSocket(url)
   let refused = false
   let localAddress: string | undefined
+  let remoteAddress: string | undefined
   const session = clientSession({
     ...credentials,
     send: (data) => {
@@ -221,6 +230,7 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
   })
   socket.on("upgrade", (response) => {
     localAddress = response.socket.localAddress
+    remoteAddress = response.socket.remoteAddress
   })
   const refuse = () => {
     refused = true
@@ -253,6 +263,7 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
   return {
     socket,
     localAddress: () => localAddress,
+    remoteAddress: () => remoteAddress,
     send: (frame) => {
       if (socket.readyState === WebSocket.OPEN && session.handshaken()) session.send(frame)
     },
@@ -428,6 +439,7 @@ const probeHosts = (pairing: PairingTarget, credentials: Credentials) =>
 
 interface Live {
   readonly link: Link
+  readonly viaRelay: boolean
   readonly dedupesCalls: boolean
 }
 
@@ -436,6 +448,7 @@ interface Pending {
   readonly method: RpcMethod
   readonly payload: unknown
   readonly key: string | undefined
+  readonly byUser: boolean
   readonly answer: (envelope: RpcEnvelope<unknown>) => void
   sent: boolean
   sentWithoutDedupe: boolean
@@ -508,7 +521,13 @@ const send = (live: Live, call: Pending) => {
   const key = live.dedupesCalls ? call.key : undefined
   call.sent = true
   call.sentWithoutDedupe = call.key !== undefined && key === undefined
-  const frame: ClientFrame = { type: "call", id: call.id, method: call.method, payload: call.payload }
+  const frame: ClientFrame = {
+    type: "call",
+    id: call.id,
+    method: call.method,
+    payload: call.payload,
+    ...(call.byUser && { byUser: true }),
+  }
   live.link.send(key === undefined ? frame : { ...frame, key })
 }
 
@@ -536,8 +555,9 @@ const make = Effect.gen(function* () {
   const clouds = new Map<string, Cloud>()
   const relayMachines = new Map<string, RelayMachine>()
   let nextCallId = 1
-  let answer: (call: ForwardedCall) => Effect.Effect<RpcEnvelope<unknown>> = () => Effect.succeed(notAnswering)
+  let answer: (call: AskedCall) => Effect.Effect<RpcEnvelope<unknown>> = () => Effect.succeed(notAnswering)
   let hooks: CloudHooks = { pushed: () => Effect.void, answered: () => Effect.void, offlineMutation: () => Effect.void }
+  const pushListeners: Array<(environmentId: string, event: PushEvent) => Effect.Effect<void>> = []
   const now = () => clock.currentTimeMillisUnsafe()
   const nowIso = () => new Date(now()).toISOString()
 
@@ -573,7 +593,9 @@ const make = Effect.gen(function* () {
       cloud.approval = approval
       cloud.refusal = refusal
       if (same) return Effect.void
-      return events.publish({ type: "environment.status", id: cloud.environment.id, status })
+      const event: PushEvent = { type: "environment.status", id: cloud.environment.id, status }
+      for (const listener of pushListeners) runFork(listener(cloud.environment.id, event))
+      return events.publish(event)
     })
 
   const setPower = (id: string, power: MachinePower | null) =>
@@ -602,9 +624,11 @@ const make = Effect.gen(function* () {
   const expire = (cloud: Cloud, call: Pending) => {
     const { name } = cloud.environment
     const message =
-      call.sent && call.key !== undefined
-        ? `${name} was unreachable for a minute. The call may still have run there.`
-        : `Not sent. ${name} was unreachable for a minute.`
+      call.key === undefined
+        ? `Not connected to ${name}.`
+        : call.sent
+          ? `${name} was unreachable for a minute. The call may still have run there.`
+          : `Not sent. ${name} was unreachable for a minute.`
     settle(cloud, call, { error: { tag: "Timeout", message } })
   }
 
@@ -727,11 +751,11 @@ const make = Effect.gen(function* () {
         connectedAt = now()
         cloud.protocol = null
         learnRelay(cloud, frame.relay ?? (viaRelay ? cloud.environment.relay : null))
-        const live: Live = { link, dedupesCalls: frame.features?.includes("call-keys") ?? false }
+        const live: Live = { link, viaRelay, dedupesCalls: frame.features?.includes("call-keys") ?? false }
         cloud.live = live
         cloud.power = null
         if (cloud.hasKeptAnswers) runFork(dropKeptAnswers(cloud))
-        if (frame.features?.includes("asks")) link.send({ type: "hub" })
+        if (frame.features?.includes("asks")) link.send({ type: "hub", deliversFiles: true })
         for (const call of cloud.outbox.values()) {
           pauseOfflineTimer(call)
           if (call.priorOfflineMs >= OFFLINE_LIMIT_MS) expire(cloud, call)
@@ -797,10 +821,11 @@ const make = Effect.gen(function* () {
                 case "event":
                   learnFromPush(owners, id, frame.event)
                   runFork(hooks.pushed(id, frame.event))
+                  for (const listener of pushListeners) runFork(listener(id, frame.event))
                   return runFork(windows.send(stampPush(frame.event, id)))
                 case "ask":
                   return runFork(
-                    answer({ method: frame.method, payload: frame.payload }).pipe(
+                    answer({ method: frame.method, payload: frame.payload, machine: frame.machine }).pipe(
                       Effect.map((envelope) => link.send({ type: "answer", id: frame.id, envelope })),
                     ),
                   )
@@ -1238,7 +1263,7 @@ const make = Effect.gen(function* () {
       return false
     })
 
-  const forward = (environmentId: string, { method, payload }: ForwardedCall) =>
+  const forward = (environmentId: string, { method, payload, byUser = false }: ForwardedCall) =>
     Effect.suspend(() => {
       const cloud = clouds.get(environmentId)
       if (cloud === undefined) return Effect.succeed(unknownEnvironment(environmentId))
@@ -1251,6 +1276,7 @@ const make = Effect.gen(function* () {
           method,
           payload,
           key: methodKind[method] === "mutation" ? randomUUID() : undefined,
+          byUser,
           answer: (envelope) => resume(Effect.succeed(envelope)),
           sent: false,
           sentWithoutDedupe: false,
@@ -1348,6 +1374,11 @@ const make = Effect.gen(function* () {
     sleeping: Effect.sync(() => new Set([...clouds].flatMap(([id, cloud]) => (cloud.asleep ? [id] : [])))),
     forward,
     gather,
+    directAddress: (id) =>
+      Effect.sync(() => {
+        const live = clouds.get(id)?.live
+        return live == null || live.viaRelay ? null : (live.link.remoteAddress() ?? null)
+      }),
     owner: owners.owner,
     answerAsks: (answerWith) =>
       Effect.sync(() => {
@@ -1356,6 +1387,10 @@ const make = Effect.gen(function* () {
     hook: (next) =>
       Effect.sync(() => {
         hooks = next
+      }),
+    onPush: (listener) =>
+      Effect.sync(() => {
+        pushListeners.push(listener)
       }),
   })
 })

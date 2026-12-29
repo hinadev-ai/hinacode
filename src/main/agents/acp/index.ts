@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { Cache, Deferred, Duration, Effect, Exit, Queue, Ref, Schema, Scope, Stream } from "effect"
+import { Cache, Deferred, Duration, Effect, Exit, identity, Queue, Ref, Schema, Scope, Stream } from "effect"
 import type {
   AgentAccount,
   AgentCommand,
@@ -23,6 +23,7 @@ import { answerText } from "../../../shared/questions.ts"
 import { registerAgentPid } from "../../services/Ports.ts"
 import { installedBinary } from "../binary.ts"
 import { attachmentContext } from "../elementContext.ts"
+import { emptySections, instructionsUpdate } from "../instructions.ts"
 import { AgentError, type AgentProvider, interruptedTurn, tmpEnv } from "../provider.ts"
 import {
   autoAllows,
@@ -61,6 +62,7 @@ interface AcpAgentConfig {
   readonly forgetSession?: (sessionId: string) => Effect.Effect<void>
   readonly dialect?: AcpDialect
   readonly asksWithForms?: boolean
+  readonly sessionToolFields?: (sessionId: string) => Effect.Effect<AcpDialect["toolFields"], never, Scope.Scope>
 }
 
 const CLIENT_VERSION = "0.1.0"
@@ -91,6 +93,7 @@ interface Run {
   client?: AcpClient
   sessionId?: string
   mapper?: UpdateMapper
+  toolFields?: AcpDialect["toolFields"]
   prompting: boolean
   cancelling: boolean
 }
@@ -201,6 +204,7 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
     const approvals = new Map<string, PendingApproval>()
     const questions = new Map<string, Deferred.Deferred<QuestionAnswers>>()
     const sessionGrants = new Map<string, Set<string>>()
+    const toldInstructions = new Map<string, string>()
     const commands = new Map<string, ReadonlyArray<AgentCommand>>()
 
     const runOfSession = (sessionId: string) => [...runs.values()].find((run) => run.sessionId === sessionId)
@@ -371,7 +375,7 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
         const decoded = decodePermission(raw)
         if (run.cancelling || decoded._tag === "None") return yield* client.respond(requestId, cancelled)
         const sent = decoded.value
-        const params = dialect === undefined ? sent : { ...sent, toolCall: dialect.toolFields(sent.toolCall) }
+        const params = { ...sent, toolCall: (run.toolFields ?? identity)(sent.toolCall) }
         const tool = mergePermissionTool(run.mapper?.tool(params.toolCall.toolCallId), params)
         const mode = accessModes.get(threadId) ?? "supervised"
         const grantable = dialect !== undefined && grantsForSession(toolName(tool))
@@ -545,15 +549,23 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
 
           const inbox = yield* Queue.unbounded<TurnMessage>()
           yield* client.subscribe((message) => Queue.offerUnsafe(inbox, message))
-          const mapper = makeUpdateMapper(randomUUID(), dialect)
-          Object.assign(run, { client, sessionId, mapper })
+          const toolFields = yield* (
+            config.sessionToolFields?.(sessionId) ?? Effect.succeed(dialect?.toolFields ?? identity)
+          )
+          const mapper = makeUpdateMapper(randomUUID(), { toolFields, planTool: dialect?.planTool })
+          Object.assign(run, { client, sessionId, mapper, toolFields })
 
           const images = capabilities.promptCapabilities?.image === true
           const blocks = yield* promptBlocks(input.prompt, input.attachments, images)
           const instructions = [input.instructions, ...(dialect === undefined ? [] : [dialect.instructions])].join(
             "\n\n",
           )
-          const prompt = isNew ? [instructionsBlock(instructions), ...blocks] : blocks
+          const isCommand = !isNew && input.prompt.trimStart().startsWith("/")
+          const told = toldInstructions.get(sessionId) ?? ""
+          const news = isNew ? instructions : instructionsUpdate(told, instructions)
+          const tells = news !== null && !isCommand
+          const prompt = tells ? [instructionsBlock(news), ...blocks] : blocks
+          if (tells) toldInstructions.set(sessionId, emptySections(`${told}\n\n${instructions}`))
           run.prompting = true
           yield* call(client, "session/prompt", { sessionId, prompt }, PromptResponse, null).pipe(
             Effect.exit,
@@ -565,6 +577,9 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
             const message = yield* Queue.take(inbox)
             if (message.kind === "prompted") {
               run.prompting = false
+              const reason = Exit.isSuccess(message.exit) ? message.exit.value.stopReason : null
+              const isKept = reason !== null && reason !== "refusal" && reason !== "cancelled"
+              if (tells && isKept) toldInstructions.set(sessionId, instructions)
               return yield* finishTurn(mapper, message.exit, details?.contextWindow ?? null, emit)
             }
             if (message.kind === "exit") {
@@ -716,7 +731,7 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
     const respondQuestion = (requestId: string, answers: QuestionAnswers) =>
       Effect.suspend(() => {
         const asked = questions.get(requestId)
-        return asked === undefined ? Effect.void : Effect.asVoid(Deferred.succeed(asked, answers))
+        return asked === undefined ? Effect.succeed(false) : Deferred.succeed(asked, answers)
       })
 
     const provider: AgentProvider = {

@@ -133,8 +133,9 @@ const ModelMeta = Schema.Struct({
 const decodeModelMeta = Schema.decodeUnknownOption(ModelMeta)
 
 export const grokDialect: AcpDialect = {
-  instructions:
-    "Background commands, monitors and sub-agents stop when you finish your reply, and nothing wakes you afterwards. Run sub-agents in the foreground, and wait for background work with `get_command_or_subagent_output` before you finish.",
+  instructions: `<background-work>
+Background commands, monitors and sub-agents stop when you finish your reply, and nothing wakes you afterwards. Run sub-agents in the foreground, and wait for background work with \`get_command_or_subagent_output\` before you finish.
+</background-work>`,
   planTool: "todo_write",
   authMethod: (offered) =>
     process.env["XAI_API_KEY"]?.trim() && !offered.includes("cached_token") ? "xai.api_key" : null,

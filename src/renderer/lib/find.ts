@@ -1,4 +1,5 @@
 import type { Message, MessagePart } from "../../shared/domain.ts"
+import { replaceInteractiveBlocks } from "../../shared/interactiveBlocks.ts"
 import { transcriptBlocks } from "./assistantPresentation.ts"
 import { type SkillLabels, toolRowLabel } from "./toolCall.ts"
 
@@ -44,6 +45,7 @@ export function findMatches(
   messages: ReadonlyArray<Message>,
   query: string,
   skillLabels: SkillLabels = new Map(),
+  interactive = false,
 ): Array<FindMatch> {
   const pattern = findPattern(query)
   if (pattern === null) return []
@@ -54,7 +56,9 @@ export function findMatches(
   for (const message of messages) {
     for (const block of transcriptBlocks(message, { excludeTrailingText: true })) {
       if (block.type === "part") {
-        search(message.id, block.index, searchableText(block.part, skillLabels))
+        const text = searchableText(block.part, skillLabels)
+        const drawn = interactive && message.role === "assistant" && block.part.type === "text"
+        search(message.id, block.index, drawn ? replaceInteractiveBlocks(text, [""]) : text)
         continue
       }
       for (const item of block.parts) {

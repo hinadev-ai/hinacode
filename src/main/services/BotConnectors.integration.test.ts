@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, expect, layer } from "@effect/vitest"
-import { Effect, Layer, Option, Schedule, Stream } from "effect"
+import { Fiber, Deferred, Effect, Layer, Option, Schedule, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { WebSocketServer } from "ws"
 import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
@@ -25,6 +25,8 @@ import { BotConnectors } from "./BotConnectors.ts"
 import type { GitHubApi } from "./botConnectors/github.ts"
 import type { LinearGraphQL } from "./botConnectors/linear.ts"
 import { Events, makeEventsLayer } from "./Events.ts"
+import { Messages } from "./Messages.ts"
+import { Projects } from "./Projects.ts"
 import { Secrets } from "./Secrets.ts"
 import { Threads } from "./Threads.ts"
 import { CommandError } from "./Git.ts"
@@ -36,8 +38,11 @@ const prompts: Array<{ readonly threadId: string; readonly prompt: string }> = [
 const replyTo = (prompt: string) => {
   const latest = prompt.split("</conversation_handoff>\n\n").at(-1) ?? prompt
   if (latest.includes("say nothing")) return "[silent]"
+  if (latest.includes("think it over")) return "Let me check"
   return `On it: ${/```text\n(.*)\n```/.exec(latest)?.[1] ?? latest}`
 }
+
+let closing: { readonly reached: Deferred.Deferred<void>; readonly resume: Deferred.Deferred<void> } | undefined
 
 const provider = (id: AgentProvider["id"]): AgentProvider => ({
   id,
@@ -52,14 +57,19 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
       Stream.concat(
         Stream.fromIterable<AgentEvent>([
           { type: "text_delta", text: replyTo(input.prompt) },
-          { type: "turn_completed" },
+          ...(input.prompt.includes("think it over") ? [] : [{ type: "turn_completed" } as const]),
         ]),
       ),
+      Stream.concat(input.prompt.includes("think it over") ? Stream.never : Stream.empty),
     ),
   steer: () => Effect.succeed(false),
   interrupt: () => Effect.void,
+  closeSession: () =>
+    closing === undefined
+      ? Effect.void
+      : Effect.andThen(Deferred.succeed(closing.reached, undefined), Deferred.await(closing.resume)),
   respondApproval: () => Effect.succeed(false),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 
@@ -543,6 +553,16 @@ layer(
       const reply = yield* eventually(() => telegram.sent.find((message) => message.text === "On it: Please?"))
       expect(reply).toMatchObject({ chat_id: 42, reply_to_message_id: first + 1 })
 
+      const projects = yield* Projects
+      const other = yield* seedBot
+      const usedUp = Effect.map(projects.countPeerMessage(projectId, other.projectId), (counted) => !counted)
+      while (!(yield* usedUp)) continue
+      telegramMessage({ id: 43, first_name: "Stranger" }, "Go on")
+      yield* eventually(() =>
+        Effect.runSync(connectors.list(projectId))[0]?.pending.find((request) => request.id === "43"),
+      )
+      expect(yield* usedUp).toBe(true)
+
       const followUp = telegramMessage(ada, "Also the signup test")
       const next = yield* eventually(() => prompts.find((entry) => entry.prompt.includes("Also the signup test")))
       expect(next.threadId).toBe(asked.threadId)
@@ -550,10 +570,26 @@ layer(
         telegram.sent.find((message) => message.text === "On it: Also the signup test"),
       )
       expect(answered.reply_to_message_id).toBe(followUp)
+      expect(yield* Messages.use((messages) => messages.userWroteAt(asked.threadId))).not.toBeNull()
+      expect(yield* usedUp).toBe(false)
 
       const sentBefore = telegram.sent.length
       telegramMessage(ada, "Thanks, say nothing")
       yield* eventually(() => prompts.some((entry) => entry.prompt.includes("say nothing")))
+      yield* Effect.sleep("300 millis")
+      expect(telegram.sent).toHaveLength(sentBefore)
+
+      telegramMessage(ada, "Please think it over")
+      yield* eventually(() => prompts.some((entry) => entry.prompt.includes("think it over")))
+      const held = { reached: yield* Deferred.make<void>(), resume: yield* Deferred.make<void>() }
+      closing = held
+      const reset = yield* Effect.forkChild((yield* AgentRunner).reset(asked.threadId))
+      yield* Deferred.await(held.reached)
+      yield* Effect.sleep("300 millis")
+      expect(telegram.sent).toHaveLength(sentBefore)
+      closing = undefined
+      yield* Deferred.succeed(held.resume, undefined)
+      yield* Fiber.join(reset)
       yield* Effect.sleep("300 millis")
       expect(telegram.sent).toHaveLength(sentBefore)
 
@@ -700,6 +736,7 @@ layer(
       githubComment("acme/app", 11, github.me, "bot:release-helper tidy the owner backlog")
       const ownerAsked = yield* eventually(() => asking("tidy the owner backlog"))
       expect(ownerAsked.prompt.startsWith("[HinaCode: owner asked through GitHub]\n")).toBe(true)
+      expect(yield* Messages.use((messages) => messages.userWroteAt(ownerAsked.threadId))).toBeNull()
       const ownerReply = yield* eventually(() => github.posted.find((comment) => comment.number === 11))
       expect(ownerReply.body).toBe(`On it: tidy the owner backlog${SIGNATURE}`)
       githubComment("acme/app", 11, github.me, `bot:release-helper done with the owner backlog${SIGNATURE}`)

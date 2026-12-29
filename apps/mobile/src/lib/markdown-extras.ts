@@ -19,11 +19,16 @@ const codeSpan = (text: string) => (text.includes("`") ? `\`\` ${text} \`\`` : `
 
 const keysAsCode = (prose: string) => prose.replace(KBD, (_, key: string) => codeSpan(key))
 
-function outside(protect: RegExp, text: string, rewrite: (rest: string) => string) {
+function outside(
+  protect: RegExp,
+  text: string,
+  rewrite: (rest: string) => string,
+  keep: (match: string) => string = (match) => match,
+) {
   let result = ""
   let last = 0
   for (const match of text.matchAll(protect)) {
-    result += rewrite(text.slice(last, match.index)) + match[0]
+    result += rewrite(text.slice(last, match.index)) + keep(match[0])
     last = match.index + match[0].length
   }
   return result + rewrite(text.slice(last))
@@ -63,6 +68,25 @@ function mapProseLines(
   }
   return lines.join("\n")
 }
+
+const CODE_OR_LINK =
+  /(?<!`)(`+)(?!`).*?[^`]\1(?!`)|!?\[(?:\\.|[^\\[\]`]|`[^`]*`|\[[^[\]]*\])*\](?:\([^)]*\)|\[[^\]]*\])|<[^>\s]+>|https?:\/\/[^\s<>()]+/g
+const LINK_LABEL = /^(!?\[)([\s\S]*)(\]\([^)]*\)|\]\[[^\]]*\])$/
+
+interface ProseRewrite {
+  readonly prose: (text: string) => string
+  readonly code: (span: string) => string
+  readonly linkLabel: (label: string) => string
+}
+
+export const rewriteProse = (markdown: string, { prose, code, linkLabel }: ProseRewrite) =>
+  mapProseLines(markdown, (line) =>
+    outside(CODE_OR_LINK, line, prose, (match) => {
+      if (match.startsWith("`")) return code(match)
+      const [, open, label, end] = LINK_LABEL.exec(match) ?? []
+      return label === undefined ? match : `${open}${outsideCode(label, linkLabel)}${end}`
+    }),
+  )
 
 const labelBareFence = (line: string) => (BARE_FENCE.test(line) ? `${line.trimEnd()}text` : line)
 

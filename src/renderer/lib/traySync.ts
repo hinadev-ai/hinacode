@@ -2,17 +2,20 @@ import type { TrayThreadItem } from "../../shared/domain.ts"
 
 export const TRAY_SYNC_THROTTLE_MS = 750
 
-export interface TraySummary {
+export interface TraySummary<Item = TrayThreadItem> {
   readonly attentionCount: number
   readonly runningCount: number
-  readonly items: ReadonlyArray<TrayThreadItem>
+  readonly items: ReadonlyArray<Item>
 }
 
-export function createTraySync(send: (payload: TraySummary) => void, delayMs = TRAY_SYNC_THROTTLE_MS) {
+export function createTraySync<Item = TrayThreadItem>(
+  send: (payload: TraySummary<Item>) => void,
+  delayMs = TRAY_SYNC_THROTTLE_MS,
+) {
   let lastSentKey: string | null = null
   let lastSentRunningCount: number | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
-  let pending: { readonly payload: TraySummary; readonly key: string } | null = null
+  let pending: { readonly payload: TraySummary<Item>; readonly key: string } | null = null
 
   const clearTimer = () => {
     if (timer !== null) {
@@ -21,7 +24,7 @@ export function createTraySync(send: (payload: TraySummary) => void, delayMs = T
     }
   }
 
-  const deliver = (payload: TraySummary, key: string) => {
+  const deliver = (payload: TraySummary<Item>, key: string) => {
     clearTimer()
     pending = null
     lastSentKey = key
@@ -40,7 +43,7 @@ export function createTraySync(send: (payload: TraySummary) => void, delayMs = T
   }
 
   return {
-    schedule: (payload: TraySummary) => {
+    schedule: (payload: TraySummary<Item>) => {
       const key = JSON.stringify(payload)
       if (key === lastSentKey) {
         clearTimer()

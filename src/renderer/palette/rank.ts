@@ -19,10 +19,14 @@ interface Match {
   readonly result?: KeysResult<PaletteItem>
 }
 
-const byScore = (items: ReadonlyArray<PaletteItem>, query: string): ReadonlyArray<Match> => {
+const byScore = (
+  items: ReadonlyArray<PaletteItem>,
+  query: string,
+  subtitle: (item: PaletteItem) => string | undefined,
+): ReadonlyArray<Match> => {
   if (query.trim() === "") return items.map((item) => ({ item }))
   return go(query, items, {
-    keys: [(item) => item.title, (item) => item.subtitle, (item) => item.keywords?.join(" ")],
+    keys: [(item) => item.title, subtitle, (item) => item.keywords?.join(" ")],
     threshold: 0,
     limit: 0,
   }).map((result) => ({ item: result.obj, result }))
@@ -43,11 +47,20 @@ export function rankPalette(
   recent: ReadonlyArray<string>,
 ): ReadonlyArray<RankedGroup> {
   const recency = new Map(recent.map((id, index) => [id, index]))
-  const matches = byScore(items, query)
-  const recentMatches = matches
-    .filter(({ item }) => recency.has(item.id))
-    .toSorted((a, b) => (recency.get(a.item.id) ?? 0) - (recency.get(b.item.id) ?? 0))
-  const ranked = [...recentMatches, ...matches.filter(({ item }) => !recency.has(item.id))]
+  const recentFirst = (matches: ReadonlyArray<Match>) => [
+    ...matches
+      .filter(({ item }) => recency.has(item.id))
+      .toSorted((a, b) => (recency.get(a.item.id) ?? 0) - (recency.get(b.item.id) ?? 0)),
+    ...matches.filter(({ item }) => !recency.has(item.id)),
+  ]
+  const matches = byScore(items, query, (item) => (item.subtitleMatchesLast ? undefined : item.subtitle))
+  const matched = new Set(matches.map(({ item }) => item))
+  const lastMatches = byScore(
+    items.filter((item) => item.subtitleMatchesLast && !matched.has(item)),
+    query,
+    (item) => item.subtitle,
+  )
+  const ranked = [...recentFirst(matches), ...recentFirst(lastMatches)]
 
   const groups = new Map<PaletteGroup, Array<Match>>()
   for (const entry of ranked) {

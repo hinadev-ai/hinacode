@@ -5,6 +5,7 @@ import type { PullRequest, PullRequestStatus, Thread } from "../../shared/domain
 import { environmentName, useClouds, usePullRequestHref, useThreadEnvironment } from "../lib/environments.ts"
 import { currentBranchAtom, pullRequestStatusesAtom } from "../lib/rpc.ts"
 import { cn } from "../lib/utils.ts"
+import { useBotName } from "../lib/useIsChat.ts"
 import { m } from "../paraglide/messages.js"
 import { usePullRequests } from "../stores/pullRequests.ts"
 import { useUi } from "../stores/ui.ts"
@@ -27,7 +28,8 @@ export function ComposerStatusLine({ thread, folderMissing = false }: { thread: 
   const worktree = useActiveWorktree(thread)
   const rootBranch = AsyncResult.getOrElse(useAtomValue(currentBranchAtom(thread.projectId)), () => "")
   const links = usePullRequests((state) => state.byThreadId[thread.id] ?? noLinks)
-  const urls = links.map((link) => link.url)
+  const isBot = useBotName(thread.projectId) !== null
+  const urls = isBot ? [] : links.map((link) => link.url)
   const pullRequests = useAtomValue(pullRequestStatusesAtom(environment, urls))
   const branch = worktree?.branch ?? rootBranch
   const EnvironmentIcon = environment === null ? LaptopIcon : CloudIcon

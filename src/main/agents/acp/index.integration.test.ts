@@ -3,12 +3,16 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Fiber, PubSub, Queue, Stream } from "effect"
+import { Context, Effect, Fiber, Layer, PubSub, Queue, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import type { AgentEvent, RunTurnInput } from "../../../shared/agent.ts"
 import { agentPidsOf } from "../../services/Ports.ts"
+import { AntigravityProvider } from "../antigravity/index.ts"
+import { keepResultImages } from "../antigravity/toolCalls.ts"
+import { AgentBinaries } from "../binary.ts"
 import { grokDialect } from "../grok/dialect.ts"
 import type { AcpDialect } from "./dialect.ts"
+import { instructionsUpdate } from "../instructions.ts"
 import { makeAcpProvider } from "./index.ts"
 
 const FAKE_AGENT = join(import.meta.dirname, "fakeAgent.ts")
@@ -114,6 +118,7 @@ const input = (fields: Partial<RunTurnInput> = {}): RunTurnInput => ({
   forkAt: null,
   home: null,
   mcpServer: { url: "http://127.0.0.1:9/mcp", headers: { authorization: "Bearer test" } },
+  services: [],
   instructions: "You run inside HinaCode.",
   unreadablePaths: [],
   ...fields,
@@ -208,6 +213,90 @@ describe("makeAcpProvider", () => {
       expect(yield* provider.listCommands({ threadId: "t1", cwd: tmpdir(), home: null })).toStrictEqual([
         { trigger: "/", name: "review", description: "Review the diff", argumentHint: "branch" },
       ])
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("tells an existing session what changed in its instructions", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = setup()
+      const instructions = (folders: string) =>
+        `<hinacode>\nBe brief.\n</hinacode>\n\n<project>\nFolders: ${folders}\n</project>`
+      const resumed = (prompt: string, folders: string) =>
+        input({ prompt, instructions: instructions(folders), resumeSessionId: "ses_1" })
+      const instructionsBlock = (text: string | null) =>
+        text === null ? [] : [{ type: "text", text, annotations: { audience: ["assistant"] } }]
+      const sent = () =>
+        received()
+          .filter((message) => message.method === "session/prompt")
+          .map((message) => message.params?.prompt)
+
+      const provider = yield* make
+      yield* runToEnd(provider, input({ instructions: instructions("web") }))
+      yield* runToEnd(provider, resumed("same", "web"))
+      yield* runToEnd(provider, resumed("/review", "web, api"))
+      yield* runToEnd(provider, resumed("changed", "web, api"))
+      yield* runToEnd(provider, resumed("same again", "web, api"))
+      const restarted = yield* make
+      yield* runToEnd(restarted, resumed("after a restart", "web, api"))
+
+      const update = (seen: string) => instructionsUpdate(seen, instructions("web, api"))
+      expect(update(instructions("web"))).not.toContain("Be brief.")
+      expect(sent()).toStrictEqual([
+        [...instructionsBlock(instructions("web")), { type: "text", text: "hello" }],
+        [{ type: "text", text: "same" }],
+        [{ type: "text", text: "/review" }],
+        [...instructionsBlock(update(instructions("web"))), { type: "text", text: "changed" }],
+        [{ type: "text", text: "same again" }],
+        [...instructionsBlock(update("")), { type: "text", text: "after a restart" }],
+      ])
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("repeats all instructions, the dialect's too, until a prompt an agent keeps", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = setup({ FAKE_ACP_DIALECT: "grok" }, undefined, grokDialect)
+      const provider = yield* make
+      const project = (folders: string) => `<project>\nFolders: ${folders}\n</project>`
+      const resumed = (prompt: string, folders = "web") =>
+        input({ prompt, instructions: project(folders), resumeSessionId: "ses_old" })
+      yield* runToEnd(provider, resumed("malformed")).pipe(Effect.flip)
+      yield* runToEnd(provider, resumed("refuse"))
+      yield* runToEnd(provider, resumed("kept"))
+      yield* runToEnd(provider, resumed("known"))
+      yield* runToEnd(provider, resumed("malformed", "web, api")).pipe(Effect.flip)
+      yield* runToEnd(provider, resumed("changed back"))
+      const told = received()
+        .filter((message) => message.method === "session/prompt")
+        .map((message) => (message.params?.prompt ?? []).slice(0, -1).map(({ text }) => text))
+      const everything = [instructionsUpdate("", `${project("web")}\n\n${grokDialect.instructions}`)]
+      const changed = [instructionsUpdate(project("web"), project("web, api"))]
+      expect(everything[0]).toContain("Background commands")
+      expect(told).toStrictEqual([everything, everything, everything, [], changed, everything])
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("repeats changed and removed instructions after a turn the user stopped", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = setup()
+      const provider = yield* make
+      const project = (folders: string) => `<project>\nFolders: ${folders}\n</project>`
+      const before = `<hinacode>\nBe brief.\n</hinacode>\n\n<devices>\nTap.\n</devices>\n\n${project("web")}`
+      const after = `<hinacode>\nBe brief.\n</hinacode>\n\n${project("web, api")}`
+      const resumed = (prompt: string) => input({ prompt, instructions: after, resumeSessionId: "ses_1" })
+      yield* runToEnd(provider, input({ instructions: before }))
+      const held = yield* startTurn(provider, resumed("hold"))
+      yield* held.until((event) => event.type === "tool_call_started")
+      yield* provider.interrupt("t1")
+      yield* Fiber.join(held.fiber)
+      yield* runToEnd(provider, resumed("malformed")).pipe(Effect.flip)
+      yield* runToEnd(provider, resumed("[HinaCode] @thread:w1 ended its turn."))
+      yield* runToEnd(provider, resumed("known"))
+      const told = received()
+        .filter((message) => message.method === "session/prompt")
+        .map((message) => (message.params?.prompt ?? []).slice(0, -1).map(({ text }) => text))
+      const everything = [instructionsUpdate("<devices>\n</devices>", after)]
+      expect(everything[0]).toContain("<devices>\nNo longer applies.\n</devices>")
+      expect(told).toStrictEqual([[before], [instructionsUpdate(before, after)], everything, everything, []])
     }).pipe(Effect.scoped),
   )
 
@@ -336,7 +425,14 @@ describe("makeAcpProvider", () => {
         value: "fake/other",
       })
       const prompt = received().find((message) => message.method === "session/prompt")?.params?.prompt
-      expect(prompt).toStrictEqual([{ type: "text", text: "hello" }])
+      expect(prompt).toStrictEqual([
+        {
+          type: "text",
+          text: instructionsUpdate("", "You run inside HinaCode."),
+          annotations: { audience: ["assistant"] },
+        },
+        { type: "text", text: "hello" },
+      ])
     }).pipe(Effect.scoped),
   )
 
@@ -925,6 +1021,81 @@ describe("an ACP agent with its own dialect", () => {
       const signIn = received().find(({ method }) => method === "authenticate")
       expect(signIn?.params).toStrictEqual({ methodId: "xai.api_key" })
       expect(grokDialect.authMethod(["cached_token", "grok.com"])).toBeNull()
+    }),
+  )
+})
+
+describe("AntigravityProvider", () => {
+  const onAntigravity = Effect.gen(function* () {
+    const binary = join(mkdtempSync(join(tmpdir(), "kk-fake-agy-")), "agy")
+    writeFileSync(binary, `#!/bin/sh\nexec "${process.execPath}" "${FAKE_AGENT}"\n`, { mode: 0o755 })
+    const binaries = { configured: Effect.succeed({ antigravity: binary }), simulated: new Set<never>() }
+    const context = yield* Layer.build(AntigravityProvider.layer).pipe(Effect.provideService(AgentBinaries, binaries))
+    const provider = Context.get(context, AntigravityProvider)
+    return {
+      ...provider,
+      runTurn: (turn: RunTurnInput) => provider.runTurn(turn).pipe(Stream.provideService(AgentBinaries, binaries)),
+    }
+  })
+
+  const approvalIn = (event: AgentEvent) => {
+    if (event.type !== "approval_requested") throw new Error("not an approval")
+    return event.request
+  }
+
+  it.live("shows the image HinaCode returned for a screenshot call", () =>
+    Effect.gen(function* () {
+      const provider = yield* onAntigravity
+      const turn = yield* startTurn(provider, input({ prompt: "take a screenshot" }))
+      const { id } = approvalIn(yield* turn.until((event) => event.type === "approval_requested"))
+      const conversation = "ses_1"
+      keepResultImages(
+        {
+          "antigravity.google/artifacts_dir": `/home/dev/brain/${conversation}`,
+          "antigravity.google/conversation_id": conversation,
+          progressToken: "client:7",
+        },
+        { tool: "vm_screenshot", input: {} },
+        [{ type: "image", data: Buffer.from("screen"), mimeType: "image/png" }],
+      )
+      yield* provider.respondApproval(id, "allow")
+      yield* Fiber.join(turn.fiber)
+      expect(turn.events).toContainEqual({
+        type: "tool_call_started",
+        callId: "call_mcp",
+        name: "mcp__hinacode__vm_screenshot",
+        input: {},
+      })
+      expect(turn.events).toContainEqual({
+        type: "tool_call_finished",
+        callId: "call_mcp",
+        output: [{ type: "image", data: Buffer.from("screen").toString("base64"), mimeType: "image/png" }],
+        isError: false,
+      })
+    }),
+  )
+
+  it.live("asks for every HinaCode tool in auto mode, and never remembers an answer", () =>
+    Effect.gen(function* () {
+      const provider = yield* onAntigravity
+      let resumeSessionId: string | null = null
+      for (const [tool, remembers] of [
+        ["vm_exec", undefined],
+        ["vm_exec", undefined],
+        ["run_script", false],
+      ] as const) {
+        const turn = yield* startTurn(
+          provider,
+          input({ prompt: `ask to call ${tool}`, accessMode: "auto", resumeSessionId }),
+        )
+        const request = approvalIn(yield* turn.until((event) => event.type === "approval_requested"))
+        expect(request).toMatchObject({ kind: "tool", input: { command: "ls" } })
+        expect(request.allowForSession).toBe(remembers)
+        expect(request.sessionScope).toBeUndefined()
+        yield* provider.respondApproval(request.id, "allow_for_session")
+        yield* Fiber.join(turn.fiber)
+        resumeSessionId = "ses_1"
+      }
     }),
   )
 })

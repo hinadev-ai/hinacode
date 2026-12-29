@@ -79,9 +79,9 @@ test.describe("the web app is a client of remote machines", () => {
     const violations = recordPolicyViolations(page)
 
     await openSignedIn(page, web)
-    await page.getByRole("button", { name: "Add project", exact: true }).first().click()
+    await page.getByRole("button", { name: "Add folder", exact: true }).first().click()
     const where = page
-      .getByRole("dialog", { name: "Add project", exact: true })
+      .getByRole("dialog", { name: "Add folder", exact: true })
       .getByRole("combobox", { name: "Where", exact: true })
     await expect(where).toHaveText(web.machine.name)
     await where.click()

@@ -34,7 +34,7 @@ import type { LimitWindow, PlanLimits } from "../../../shared/limits.ts"
 import { nowIso } from "../../services/clock.ts"
 import { installedBinary } from "../binary.ts"
 import { COMPACT_COMMAND, isCompactCommand } from "../compact.ts"
-import { instructionsUpdate } from "../instructions.ts"
+import { instructionsUpdate, withoutEnvironment } from "../instructions.ts"
 import {
   AgentError,
   type AgentProvider,
@@ -232,7 +232,12 @@ const make = Effect.gen(function* () {
   const subagentChanges = yield* Queue.unbounded<SubagentChange>()
   const loadedThreads = new Map<
     string,
-    { readonly autoCompactTokens: number | null; readonly instructions: string; readonly sandboxed: boolean }
+    {
+      readonly autoCompactTokens: number | null
+      readonly instructions: string
+      readonly sandboxed: boolean
+      readonly coordinator: boolean
+    }
   >()
   const loadedSessions = new Map<string, { readonly client: CodexClient; readonly codexThreadId: string }>()
   const terminalsByThread = new Map<string, Terminals>()
@@ -547,7 +552,8 @@ const make = Effect.gen(function* () {
           )
 
           const userSandbox = input.accessMode === "full" ? null : yield* readSandboxConfig(client, input.cwd)
-          const access = threadAccess(input.accessMode, input.unreadablePaths, userSandbox)
+          const coordinator = Boolean(input.coordinator)
+          const access = threadAccess(input.accessMode, input.unreadablePaths, userSandbox, coordinator)
           const overrides = {
             cwd: input.cwd,
             model: input.model,
@@ -572,7 +578,9 @@ const make = Effect.gen(function* () {
           const sandboxed = access.config !== undefined
           const reloads =
             loaded !== undefined &&
-            (loaded.autoCompactTokens !== input.autoCompactTokens || loaded.sandboxed !== sandboxed)
+            (loaded.autoCompactTokens !== input.autoCompactTokens ||
+              loaded.sandboxed !== sandboxed ||
+              loaded.coordinator !== coordinator)
           if (resumed !== null && reloads) {
             // FIXME: Codex ignores thread/resume config for a thread it has loaded
             yield* client.request("thread/unsubscribe", { threadId: resumed })
@@ -592,22 +600,25 @@ const make = Effect.gen(function* () {
                     lastTurnId: input.forkAt,
                     excludeTurns: true,
                   } satisfies ThreadForkParams)
-          const update =
-            loaded === undefined || reloads || thread.id !== resumed
-              ? null
-              : instructionsUpdate(loaded.instructions, input.instructions)
-          if (update !== null) {
-            yield* client
+          const seen =
+            loaded !== undefined && thread.id === resumed ? loaded.instructions : withoutEnvironment(input.instructions)
+          const update = resumed === null ? null : instructionsUpdate(seen, input.instructions)
+          const isTold =
+            update === null ||
+            (yield* client
               .request("thread/inject_items", {
                 threadId: thread.id,
                 items: [{ type: "message", role: "developer", content: [{ type: "input_text", text: update }] }],
               } satisfies ThreadInjectItemsParams)
-              .pipe(Effect.ignore)
-          }
+              .pipe(
+                Effect.as(true),
+                Effect.orElseSucceed(() => false),
+              ))
           loadedThreads.set(thread.id, {
             autoCompactTokens: input.autoCompactTokens,
-            instructions: input.instructions,
+            instructions: isTold ? input.instructions : seen,
             sandboxed,
+            coordinator,
           })
           loadedSessions.set(input.threadId, { client, codexThreadId: thread.id })
           yield* emit({ type: "session_bound", providerSessionId: thread.id })
@@ -623,7 +634,7 @@ const make = Effect.gen(function* () {
               cwd: input.cwd,
               ...(input.effort === null ? {} : { effort: input.effort }),
               serviceTier: input.fastMode ? FAST_SERVICE_TIER : null,
-              ...turnAccess(input.accessMode, sandbox),
+              ...turnAccess(input.accessMode, sandbox, coordinator),
             }
             const { turn } = yield* client.request<TurnStartResponse>("turn/start", turnStart)
             return turn.id
@@ -1057,8 +1068,8 @@ const make = Effect.gen(function* () {
   const respondQuestion = (requestId: string, answers: QuestionAnswers) =>
     Effect.suspend(() => {
       const deferred = questions.get(requestId)
-      return deferred ? Deferred.succeed(deferred, answers) : Effect.void
-    }).pipe(Effect.asVoid)
+      return deferred ? Deferred.succeed(deferred, answers) : Effect.succeed(false)
+    })
 
   return {
     id: "codex",

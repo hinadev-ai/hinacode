@@ -8,12 +8,12 @@ import { groupLabels, modeOf } from "../palette/modes.ts"
 import type { PaletteContext, PaletteItem, PaletteSource } from "../palette/types.ts"
 import { COMMAND_PREFIX, NEW_THREAD_PREFIX, SEARCH_PREFIX, usePalette } from "../palette/usePalette.ts"
 import { m } from "../paraglide/messages.js"
-import { useClouds } from "../lib/environments.ts"
 import { useClientSettings } from "../lib/settings.ts"
 import { useThreads } from "../stores/threads.ts"
 import { returnFocus } from "../stores/ui.ts"
 import { ChordKeys } from "./ChordKeys.tsx"
 import { CloudMark } from "./CloudMark.tsx"
+import { Badge } from "./ui/badge.tsx"
 import { Dialog, DialogOverlay, DialogPortal } from "./ui/dialog.tsx"
 import { Kbd } from "./ui/kbd.tsx"
 import { CheckIcon, SearchIcon } from "@hinacode/icons"
@@ -24,9 +24,8 @@ function usePaletteContext(): PaletteContext {
   const commandContext = useCommandContext()
   const keymap = useKeymap()
   const threads = useThreads((state) => state.byId)
-  const clouds = useClouds()
   const { appearance } = useClientSettings()
-  return { ...commandContext, keymap, threads, clouds, theme: appearance.theme }
+  return { ...commandContext, keymap, threads, theme: appearance.theme }
 }
 
 function useStaticPaletteItems(sources: ReadonlyArray<PaletteSource>) {
@@ -101,6 +100,11 @@ function PaletteResult({ entry, onChoose }: { entry: RankedItem; onChoose: (item
         <span className="min-w-0 truncate">
           <Highlighted text={item.title} matches={entry.titleMatches} />
         </span>
+        {item.label && (
+          <Badge variant="outline" className="self-center text-muted-foreground">
+            {item.label}
+          </Badge>
+        )}
         {item.cloud && (
           <span className="flex shrink-0 items-center gap-1 self-center text-xs text-muted-foreground">
             <CloudMark cloud={item.cloud} className="size-3.5" />
@@ -188,7 +192,7 @@ function PaletteModeView({
       <Autocomplete.Empty className="px-3.5 py-6 text-center text-sm text-muted-foreground empty:hidden">
         {m.palette_empty()}
       </Autocomplete.Empty>
-      <Autocomplete.List className="min-h-0 scroll-py-1 scroll-fade-y scrollbar-gutter-stable overflow-y-auto overscroll-contain p-1.5 data-empty:hidden">
+      <Autocomplete.List className="min-h-0 scroll-fade-y scroll-py-1 scrollbar-gutter-stable overflow-y-auto overscroll-contain p-1.5 data-empty:hidden">
         {(group: (typeof groups)[number]) => (
           <Autocomplete.Group key={group.group} items={group.items} className="not-last:mb-1.5">
             <Autocomplete.GroupLabel className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-muted-foreground select-none">

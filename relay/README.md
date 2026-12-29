@@ -29,6 +29,8 @@ A signed-in desktop publishes a static copy of an artifact with `PUT /v1/shares/
 
 Anyone with `SHARE_ORIGIN/s/<share id>/` can open the copy. The id is 16 random bytes and is the only secret. The Worker serves shares only on `SHARE_ORIGIN` and serves nothing else there, so an artifact never runs on the host that serves sign-in. Every file goes out with `Content-Security-Policy: sandbox allow-scripts`: the page runs in an opaque origin, so it cannot read or set cookies for `.hinacode.app`, which the next section depends on.
 
+The Worker adds the Open Graph and Twitter tags to the entry page when it serves it (`src/share-page.ts`), because crawlers run no JavaScript. That way a link published before the tags existed has them too. The upload may carry `cover`, a base64 JPEG of at most 512 KiB. It is stored next to the revision's files as `cover-<revision>.jpg`, so publishing again changes its URL and revoking deletes it, and the entry's R2 metadata names it. A missing or invalid cover never fails the upload: the page falls back to `https://hinacode.app/og.png`, which `site/public/og.png` deploys. An author's own absolute https `og:image` wins over both.
+
 ## Tunnel hostnames
 
 Whoever links a machine controls every response served from its hostname. With the tunnels in `hinacode.app`, that hostname is a separate origin on the same site as `code.hinacode.app`, and `relay.hinacode.app`.

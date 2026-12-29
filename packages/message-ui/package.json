@@ -1,0 +1,24 @@
+{
+  "name": "@hinacode/message-ui",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Compile and run agent-written UI from a chat reply in QuickJS, and emit a validated element tree.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./guide": "./src/guide.ts",
+    "./source": "./src/source.ts"
+  },
+  "dependencies": {
+    "@jitl/quickjs-singlefile-mjs-release-sync": "0.32.0",
+    "acorn": "8.19.0",
+    "acorn-jsx": "5.3.2",
+    "effect": "4.0.3",
+    "quickjs-emscripten-core": "0.32.0"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}

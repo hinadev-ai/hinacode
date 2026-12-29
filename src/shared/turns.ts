@@ -20,6 +20,11 @@ export const turnsOf = (messages: ReadonlyArray<Message>): ReadonlyArray<Turn> =
 export const messageText = (message: Message) =>
   message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n")
 
+export const lowMemoryOf = (message: Message) => {
+  const [part] = message.parts
+  return part?.type === "text" ? (part.lowMemory ?? null) : null
+}
+
 export const rewindModes = (message: Message, status: ThreadStatus, isBot: boolean): ReadonlyArray<RewindFilesMode> => {
   if (message.role !== "user" || isBot || status === "archived") return []
   return message.hasCheckpoint ? ["keep", "restore"] : ["keep"]

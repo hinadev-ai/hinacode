@@ -1,4 +1,5 @@
 import { DEFAULT_RELAY_SERVICE_URL } from "../../remote/relay.ts"
+import { SANDBOX_MARKER } from "./inCloudSandbox.ts"
 
 export const MACHINE_PORT = 48081
 
@@ -31,6 +32,7 @@ const serveFlags = (serveHost: string | null, relay: MachineRelay) =>
 
 const unit = ({ devPackage, serveHost, relay, machineName }: MachineScriptOptions) => {
   const envLines = [
+    `Environment=${SANDBOX_MARKER}=1\n`,
     devPackage ? "Environment=HINACODE_SERVE_AUTO_UPDATE=0\n" : "",
     machineName !== undefined ? systemdEnv("HINACODE_MACHINE_NAME", machineName.slice(0, MAX_MACHINE_NAME_LENGTH)) : "",
     relay.mode === "relay" && relay.serviceUrl !== undefined && relay.serviceUrl !== DEFAULT_RELAY_SERVICE_URL

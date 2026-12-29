@@ -10,5 +10,12 @@ export const ArtifactSnapshot = Schema.Struct({
 })
 export type ArtifactSnapshot = typeof ArtifactSnapshot.Type
 
+export type SharedSnapshot = ArtifactSnapshot & { readonly cover?: string }
+
+export const withEntry = (snapshot: ArtifactSnapshot, entry: SnapshotFile | undefined): ArtifactSnapshot =>
+  entry === undefined
+    ? snapshot
+    : { ...snapshot, files: snapshot.files.map((file) => (file.path === snapshot.entry ? entry : file)) }
+
 export const ShareLink = Schema.Struct({ url: Schema.String, updatedAt: Schema.String })
 export type ShareLink = typeof ShareLink.Type

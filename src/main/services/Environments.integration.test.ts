@@ -110,7 +110,7 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
   steer: () => Effect.succeed(true),
   interrupt: () => Effect.void,
   respondApproval: () => Effect.succeed(false),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 
@@ -309,6 +309,19 @@ describe("desktop environments", () => {
         { id: cloudId, status: "connected", lastSeenAt: expect.any(String) },
       ]),
     )
+  })
+
+  test("knows the address its direct link reached, and refuses to open an editor on this machine instead", async () => {
+    await vi.waitFor(async () =>
+      expect(await desktop.runPromise(Environments.use((environments) => environments.directAddress(cloudId)))).toBe(
+        "127.0.0.1",
+      ),
+    )
+    const target = { path: cloudRepo, kind: "folder", environmentId: cloudId, opener: "cursor" } as const
+    expect(failure(await invoke("shell.openWith", target))).toStrictEqual({
+      tag: "NoSshRouteError",
+      message: "home-server",
+    })
   })
 
   test("lists merge this desktop and the cloud, and new projects go where the call names", async () => {
@@ -658,10 +671,10 @@ describe("desktop environments", () => {
   })
 
   test("a bot made on a cloud lives in the cloud's data dir, and its first chat opens there", async () => {
-    const bot = result(await invoke("projects.createBot", { name: "Ann", purpose: "" }, cloudId))
+    const bot = result(await invoke("projects.createBot", { name: "Ann", purpose: "", folderIds: [] }, cloudId))
     expect(bot.environmentId).toBe(cloudId)
     expect(dirname(bot.rootPath)).toBe(join(dir, "cloud", "bots"))
-    expect(existsSync(join(bot.rootPath, "SOUL.md"))).toBe(true)
+    expect(existsSync(join(bot.rootPath, "INSTRUCTIONS.md"))).toBe(true)
 
     const draft = result(await invoke("threads.draft", { projectId: bot.id }))
     expect(draft.projectId).toBe(bot.id)
@@ -1267,6 +1280,9 @@ describe("desktop environments over a flaky link", () => {
 
       const read = forward("hung-direct", { method: "projects.list", payload: undefined })
       await vi.waitFor(() => expect(relay.calls).toHaveLength(1))
+      expect(
+        await desktop.runPromise(Environments.use((environments) => environments.directAddress("hung-direct"))),
+      ).toBeNull()
       relay.send({ type: "result", id: relay.calls[0]!.id, envelope: { result: [] } })
       expect(await read).toStrictEqual({ result: [] })
     } finally {

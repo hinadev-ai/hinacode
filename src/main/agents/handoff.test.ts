@@ -1,6 +1,7 @@
 import { expect, test } from "@effect/vitest"
 import type { Message, MessagePart } from "../../shared/domain.ts"
 import { handoffPrompt } from "./handoff.ts"
+import { sidechatPrompt } from "./sidechat.ts"
 
 const message = (id: string, role: Message["role"], parts: ReadonlyArray<MessagePart>): Message => ({
   id,
@@ -126,4 +127,20 @@ test("keeps the end of a newest message larger than the budget", () => {
     messages: [message("m1", "assistant", [{ type: "text", text: "長い返事の終わり" }])],
   })
   expect(prompt).toContain("\n…終わり\n</conversation_handoff>")
+})
+
+const warned = [
+  message("w1", "user", [{ type: "text", text: "Fix the login bug" }]),
+  message("w2", "assistant", [
+    { type: "text", text: "This machine is low on memory", lowMemory: { availableBytes: 3 * 1024 ** 3 } },
+  ]),
+  message("w3", "assistant", [{ type: "text", text: "Fixed it." }]),
+]
+
+test.each([
+  ["the next agent", handoffPrompt({ from: "claude", to: "codex", prompt: "go on", messages: warned })],
+  ["a side chat", sidechatPrompt({ history: [], unseen: warned, prompt: "why?" })],
+])("does not pass the low memory warning to %s as the agent's words", (_, prompt) => {
+  expect(prompt).toContain("## user\nFix the login bug\n\n## assistant\nFixed it.\n")
+  expect(prompt).not.toContain("low on memory")
 })

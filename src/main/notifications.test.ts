@@ -41,6 +41,7 @@ const sampleRequest = (overrides: Partial<NativeNotification> = {}): NativeNotif
   sound: true,
   bounce: true,
   replyPlaceholder: "Send a reply…",
+  questionId: null,
   actions: ["Open thread", "Snooze 1h"],
   ...overrides,
 })
@@ -153,9 +154,9 @@ describe("createNativeNotificationManager", () => {
     FakeNotification.instances[0]!.emit("click")
     expect(onRevealThread).toHaveBeenCalledWith("t-click")
 
-    manager.show(sampleRequest({ threadId: "t-reply" }))
+    manager.show(sampleRequest({ threadId: "t-reply", questionId: "question-a" }))
     FakeNotification.instances[1]!.emit("reply", {}, "   looks good   ")
-    expect(onReply).toHaveBeenCalledWith("t-reply", "looks good")
+    expect(onReply).toHaveBeenCalledWith("t-reply", "looks good", "question-a")
 
     manager.show(sampleRequest({ threadId: "t-blank-reply" }))
     FakeNotification.instances[2]!.emit("reply", {}, "   ")
@@ -193,6 +194,25 @@ describe("createNativeNotificationManager", () => {
 
     manager.dispose()
     expect(FakeNotification.instances[2]!.closed).toBe(true)
+  })
+
+  test("closes only the notification of an answered question", () => {
+    const manager = createNativeNotificationManager({
+      onRevealThread: vi.fn(),
+      onReply: vi.fn(),
+      onAction: vi.fn(),
+      isFocused: () => true,
+      platform: "darwin",
+      NotificationClass: FakeNotification as unknown as NotificationConstructor,
+    })
+
+    manager.show(sampleRequest({ questionId: "question-a" }))
+    manager.show(sampleRequest({ questionId: "question-b" }))
+    manager.close("thread-1", "question-a")
+    expect(FakeNotification.instances.map(({ closed }) => closed)).toEqual([true, false])
+
+    manager.close("thread-1")
+    expect(FakeNotification.instances.map(({ closed }) => closed)).toEqual([true, true])
   })
 
   test("probeRegistration fires a silent probe notification and immediately closes it on darwin", () => {

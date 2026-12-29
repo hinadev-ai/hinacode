@@ -1,7 +1,8 @@
+import { useAtomValue } from "@effect/atom-react"
 import { todosInCall } from "../../shared/todos.ts"
 import { TodoRow } from "./TodoActivity.tsx"
 import { RiGitPullRequestLine, RiSendToBack } from "react-icons/ri"
-import { Link, useParams } from "@tanstack/react-router"
+import { useShownThreadId } from "../lib/paneThread.ts"
 import { createContext, Fragment, type ReactNode, use, useId, useState } from "react"
 import { AnimatePresence, m as Motion, type Transition } from "motion/react"
 import { toast } from "sonner"
@@ -20,6 +21,7 @@ import {
   createsThread,
   handsOverVm,
   publishesArtifact,
+  rewritesInstructions,
   savesRoutine,
   spawnsSubagent,
   type Thread,
@@ -31,7 +33,8 @@ import { type FindRevealRequest } from "../lib/find.ts"
 import { statusOfCall } from "../../shared/subagents.ts"
 import { ownToolName } from "../../shared/toolNames.ts"
 import { useOpenSubagent } from "../lib/subagents.ts"
-import { callPromise } from "../lib/rpc.ts"
+import { sendsToProject } from "../../shared/peerMessage.ts"
+import { botProjectsAtom, callPromise } from "../lib/rpc.ts"
 import {
   activeActivityState,
   type ActivityPart,
@@ -70,8 +73,10 @@ import { CopyButton } from "./CopyButton.tsx"
 import { FindPartContext, FindPatternContext, Highlighted } from "./FindHighlight.tsx"
 import { HighlightedCode } from "./HighlightedCode.tsx"
 import { Markdown } from "./Markdown.tsx"
+import { PeerMessageRow } from "./PeerMessageRow.tsx"
 import { ProviderIcon, providerLabel, SubagentProviderIcon } from "./ProviderIcon.tsx"
-import { StatusIndicator, useThreadRowState } from "./SidebarThreadList.tsx"
+import { useThreadRowState } from "./SidebarThreadList.tsx"
+import { ThreadGlyph, ThreadPeekLink, ThreadProgress } from "./ThreadPeek.tsx"
 import { ShimmerText } from "./ShimmerText.tsx"
 import { SubagentStatusIcon } from "./ThreadAgents.tsx"
 import { useTranscriptFiles } from "./transcriptFiles.ts"
@@ -79,7 +84,7 @@ import { Button } from "./ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible.tsx"
 import {
   BrainIcon,
-  ChatNewIcon,
+  CircleIcon,
   CheckCircleIcon,
   ChevronRightIcon,
   CollapseIcon,
@@ -207,6 +212,8 @@ function ToolCallPart({ part }: { part: Extract<MessagePart, { type: "tool_call"
   if (linksSubagents && spawnsSubagent(part)) return <SubagentCallPart part={part} />
   if (publishesArtifact(part)) return <ArtifactCallPart part={part} />
   if (createsThread(part)) return <ThreadCallPart part={part} />
+  if (sendsToProject(part)) return <PeerCallPart part={part} />
+  if (rewritesInstructions(part)) return <InstructionsCallPart />
   if (handsOverVm(part)) return <VmHandOverCallPart part={part} />
   if (savesRoutine(part)) return <RoutineCard call={part} />
   return (
@@ -268,7 +275,7 @@ function useFullOutput(shipped: ToolCall) {
 }
 
 function SubagentCallPart({ part }: { part: Extract<MessagePart, { type: "tool_call" }> }) {
-  const { threadId } = useParams({ from: "/thread/$threadId" })
+  const threadId = useShownThreadId() ?? ""
   const provider = useThreads((state) => state.byId[threadId]?.provider)
   const model = useThreads((state) => state.byId[threadId]?.model ?? "")
   const subagent = useSubagentByCallId(threadId, part.callId)
@@ -314,43 +321,87 @@ function VmHandOverCallPart({ part }: { part: ToolCall }) {
   return <VmHandOverCard threadId={threadId} call={part} />
 }
 
-const threadCard = "my-2 flex w-full max-w-sm min-w-0 items-center gap-3 rounded-lg border border-border px-3 py-2.5"
+const branchRow =
+  "relative flex min-h-8 w-full min-w-0 items-center gap-2.5 text-sm before:absolute before:top-0 before:left-[6.5px] before:h-1/2 before:w-px before:bg-foreground/20 has-[+[data-thread-branch]]:before:h-full not-[[data-thread-branch]+*]:mt-1 not-has-[+[data-thread-branch]]:mb-3"
+const branchNode = "relative flex size-3.5 shrink-0 items-center justify-center bg-background ring-2 ring-background"
 
 function ThreadCallPart({ part }: { part: ToolCall }) {
   const threadId = part.output === undefined ? null : createdThreadId(formatOutput(part.output))
   const thread = useThreads((state) => (threadId === null ? undefined : state.byId[threadId]))
-  if (thread !== undefined) return <ThreadCard thread={thread} />
+  if (thread !== undefined) return <ThreadBranch thread={thread} />
   const title = toolArgument(part.input, "title")
   return (
-    <div className={cn(threadCard, "text-muted-foreground")}>
-      <ChatNewIcon aria-hidden className="size-4 shrink-0" />
-      <span className="min-w-0 flex-1 truncate text-sm">
+    <div data-thread-branch className={cn(branchRow, "text-muted-foreground")}>
+      <span className={branchNode}>
+        {part.status === "running" ? runningIcon : <CircleIcon aria-hidden className="size-3.5" />}
+      </span>
+      <span className="min-w-0 flex-1 truncate">
         <Highlighted text={typeof title === "string" ? title : ""} />
       </span>
-      {part.status === "running" && runningIcon}
     </div>
   )
 }
 
-function ThreadCard({ thread }: { thread: Thread }) {
+function ThreadBranch({ thread }: { thread: Thread }) {
   const state = useThreadRowState(thread)
   return (
-    <Link
-      to="/thread/$threadId"
-      params={{ threadId: thread.id }}
-      aria-label={m.thread_card_open({ title: thread.title })}
-      className={cn(
-        threadCard,
-        "bg-background/50 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
-      )}
-    >
-      <ProviderIcon provider={thread.provider} muted />
-      <span className="min-w-0 flex-1 truncate text-sm">
-        <Highlighted text={thread.title} />
+    <div data-thread-branch className={branchRow}>
+      <span className={branchNode}>
+        <ThreadGlyph state={state} settled={thread.settledAt !== null} />
       </span>
-      <StatusIndicator state={state} />
-      <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
-    </Link>
+      <ThreadPeekLink
+        thread={thread}
+        label={m.thread_card_open({ title: thread.title })}
+        className="max-w-[60%] min-w-0 shrink-0 truncate rounded-sm underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <Highlighted text={thread.title} />
+      </ThreadPeekLink>
+      <ThreadProgress thread={thread} />
+    </div>
+  )
+}
+
+const textArgument = (input: unknown, name: string) => {
+  const value = toolArgument(input, name)
+  return typeof value === "string" ? value : ""
+}
+
+function PeerCallPart({ part }: { part: ToolCall }) {
+  const projectId = textArgument(part.input, "projectId")
+  const message = textArgument(part.input, "message")
+  const project = useAtomValue(botProjectsAtom).find(({ id }) => id === projectId)
+  const name = project?.name ?? m.bot_event_peer_unknown()
+  const refused = part.status === "error"
+  return (
+    <div data-coordinator-event="peer-sent" className="my-2">
+      <PeerMessageRow
+        projectId={projectId}
+        label={refused ? m.bot_event_peer_refused({ project: name }) : m.bot_event_peer_sent({ project: name })}
+        body={message}
+        note={refused && part.output !== undefined ? formatOutput(part.output) : null}
+        noteWraps
+      >
+        <Highlighted text={message} />
+      </PeerMessageRow>
+    </div>
+  )
+}
+
+function InstructionsCallPart() {
+  const { threadId } = use(PartMessage)
+  return (
+    <div className="my-4 flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+      <span className="flex gap-1.5">
+        <span>{m.project_instructions_updated()}</span>
+        <button
+          type="button"
+          onClick={() => useUi.getState().showView(threadId, "context", { focus: true })}
+          className="rounded-sm text-foreground underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {m.project_instructions_view()}
+        </button>
+      </span>
+    </div>
   )
 }
 
@@ -937,6 +988,20 @@ function SessionImportPart({
       </span>
       <span aria-hidden className="h-px flex-1 bg-border" />
     </div>
+  )
+}
+
+export function LowMemoryNotice({ availableBytes }: { availableBytes: number }) {
+  const free = new Intl.NumberFormat(getLocale(), {
+    style: "unit",
+    unit: "gigabyte",
+    maximumFractionDigits: 1,
+  }).format(availableBytes / 1024 ** 3)
+  return (
+    <p className="flex items-center gap-2 rounded-lg border border-attention/30 bg-attention/10 px-3 py-2 text-sm text-attention">
+      <WarningIcon aria-hidden className="size-4 shrink-0" />
+      {m.thread_low_memory({ free })}
+    </p>
   )
 }
 

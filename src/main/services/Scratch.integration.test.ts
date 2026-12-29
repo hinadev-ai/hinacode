@@ -126,41 +126,31 @@ describe("thread tmp folders", () => {
 describe("thread secret files", () => {
   const owner = (title: string) => ({ id: randomUUID(), title, createdAt: "2026-11-25T00:00:00.000Z" })
 
-  it.effect("removes one thread's secret files and keeps the rest of its folder", () =>
+  const endpoint = { url: "http://127.0.0.1:1/secret", token: "turn-token" }
+
+  it.effect("removes one thread's secret command and keeps the rest of its folder", () =>
     Effect.gen(function* () {
       const root = mkdtempSync(join(dir, "data-"))
       const [mine, theirs] = [owner("mine"), owner("theirs")]
       const paths = yield* withScratch(
         Effect.gen(function* () {
           const scratch = yield* Scratch.Scratch
-          const mineFile = yield* scratch.writeSecret(mine, "TOKEN", "one")
-          const theirsFile = yield* scratch.writeSecret(theirs, "TOKEN", "two")
-          yield* scratch.removeSecrets(mine.id)
-          return { mineFile, theirsFile, mineFolder: yield* scratch.ensure(mine) }
+          yield* scratch.writeSecretCommand(mine, endpoint)
+          yield* scratch.writeSecretCommand(theirs, endpoint)
+          yield* scratch.removeSecretCommand(mine.id)
+          return {
+            mine: yield* scratch.secretCommand(mine),
+            theirs: yield* scratch.secretCommand(theirs),
+            mineFolder: yield* scratch.ensure(mine),
+          }
         }),
         root,
       )
 
-      expect(existsSync(paths.mineFile)).toBe(false)
+      expect(existsSync(paths.mine)).toBe(false)
       expect(existsSync(paths.mineFolder)).toBe(true)
-      expect(existsSync(paths.theirsFile)).toBe(true)
-    }),
-  )
-
-  it.effect("deletes every secret file a previous run left behind when it starts", () =>
-    Effect.gen(function* () {
-      const root = mkdtempSync(join(dir, "data-"))
-      const thread = owner("crashed")
-      const file = yield* withScratch(
-        Scratch.Scratch.use((scratch) => scratch.writeSecret(thread, "TOKEN", "left over")),
-        root,
-      )
-      const folder = dirname(dirname(file))
-
-      yield* withScratch(Effect.void, root)
-
-      expect(existsSync(file)).toBe(false)
-      expect(existsSync(folder)).toBe(true)
+      expect(lstatSync(paths.theirs).mode & 0o777).toBe(0o700)
+      expect(Scratch.isShareableScratchFile(root, paths.theirs)).toBe(false)
     }),
   )
 

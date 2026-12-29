@@ -133,6 +133,8 @@ pnpm install
 pnpm dev
 ```
 
+用 `pnpm dogfood` 在已安裝的應用程式旁執行尚未發布的 HinaCode。請見 [docs/operations/dogfood.md](docs/operations/dogfood.md)。
+
 ### 常用指令
 
 ```sh

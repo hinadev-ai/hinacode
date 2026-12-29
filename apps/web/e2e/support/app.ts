@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test"
 import type { WebStack } from "./fixtures.ts"
 import { CLERK_HOST, CLERK_SESSION_TOKEN } from "./stack.ts"
 
-export const sidebar = (page: Page) => page.getByRole("navigation", { name: "Projects and threads" })
+export const sidebar = (page: Page) => page.getByRole("navigation", { name: "Projects, folders and threads" })
 
 const CLERK_SIGNED_IN = "web-e2e.clerk.signedIn"
 
@@ -10,6 +10,7 @@ const clerkUiStub = "window.__internal_ClerkUICtor = function () {}"
 
 const clerkStub = `window.Clerk = {
   isSignedIn: false,
+  user: { id: "user_web_e2e" },
   session: { getToken: async () => ${JSON.stringify(CLERK_SESSION_TOKEN)} },
   load: async () => {
     window.Clerk.isSignedIn = sessionStorage.getItem(${JSON.stringify(CLERK_SIGNED_IN)}) === "1"
@@ -65,11 +66,11 @@ export const openMachineResources = async (page: Page) => {
 }
 
 export const addProject = async (page: Page, path: string, name: string) => {
-  await page.getByRole("button", { name: "Add project", exact: true }).first().click()
+  await page.getByRole("button", { name: "Add folder", exact: true }).first().click()
   const dialog = page.getByRole("dialog")
   await dialog.getByLabel("Folder or GitHub repository", { exact: true }).fill(path)
   await dialog.getByLabel("Name", { exact: true }).fill(name)
-  await dialog.getByRole("button", { name: "Add project", exact: true }).click()
+  await dialog.getByRole("button", { name: "Add folder", exact: true }).click()
   await expect(dialog).toBeHidden()
 }
 

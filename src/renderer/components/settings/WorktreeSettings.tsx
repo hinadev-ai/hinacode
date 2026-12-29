@@ -22,6 +22,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "../ui/alert-dialog.tsx"
+import { ArchivedProjects } from "./ArchivedProjects.tsx"
 import { ArchiveSettings } from "./ArchiveSettings.tsx"
 import { SettingsGroup, SettingsSection, settingsGroupClass } from "./SettingsSection.tsx"
 import { ChatIcon, TrashIcon } from "@hinacode/icons"
@@ -89,6 +90,7 @@ export function WorktreeSettings() {
     <div className="flex flex-col gap-12">
       <Worktrees />
       <ArchiveSettings />
+      <ArchivedProjects />
     </div>
   )
 }
