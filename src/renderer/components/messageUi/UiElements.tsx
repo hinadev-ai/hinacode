@@ -233,10 +233,15 @@ function SelectView({ element }: { element: ElementOf<"select"> }) {
   )
 }
 
+const unlessTiny = (amount: number | undefined, fallback: number) =>
+  amount === undefined || Math.abs(amount) < 1e-10 ? fallback : amount
+
 function SliderView({ element }: { element: ElementOf<"slider"> }) {
   const field = useFieldClass()
   const id = useId()
-  const { label, min = 0, max = 100, step = 1, unit = "", disabled } = element.props
+  const { label, max = 100, unit = "", disabled } = element.props
+  const min = unlessTiny(element.props.min, 0)
+  const step = unlessTiny(element.props.step, 1)
   const [value, change] = useControl(element, element.props.value, min)
   const shown = `${value}${unit}`
   return (

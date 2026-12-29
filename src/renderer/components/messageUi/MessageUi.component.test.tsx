@@ -81,6 +81,15 @@ test("the cost follows the slider from the keyboard", async () => {
   await expect.element(page.getByText("$1,920")).toBeVisible()
 })
 
+test.each(["step={1e-160}", "min={1e-160}"])("a slider with %s still moves", async (props) => {
+  await render(reply(`\`\`\`ui\n<slider label="Seats" ${props} />\n\`\`\``))
+  const slider = page.getByRole("slider", { name: "Seats" })
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "0")
+  await focus(slider)
+  await userEvent.keyboard("{ArrowRight}")
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "1")
+})
+
 test("a control moved mid-stream keeps its value when the reply ends", async () => {
   const view = await render(reply(cost.slice(0, cost.indexOf("<box columns")), { streaming: true }))
   await expect.element(page.getByRole("slider", { name: "Seats" })).toBeVisible()
