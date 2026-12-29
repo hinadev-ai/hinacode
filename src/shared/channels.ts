@@ -2,6 +2,7 @@ import type { MediaKind } from "./domain.ts"
 
 export const RPC_CHANNEL = "rpc"
 export const EVENT_CHANNEL = "event"
+export const RENDERER_STALL_CHANNEL = "renderer-stall"
 export const SAVE_PENDING = "hinacodeSavePending"
 export const SAVE_TIMEOUT_MS = 2000
 

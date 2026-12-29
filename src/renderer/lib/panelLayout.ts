@@ -10,8 +10,10 @@ export const CONTENT_MIN_WIDTH = `calc(${MIN_MESSAGE_WIDTH}px + ${COMPOSER_PADDI
 
 export type PanelLayout = "wide" | "sidebar" | "compact"
 
+// oxlint-disable-next-line hinacode/no-layout-read-in-snapshot -- cached in panelLayout snapshot and refreshed only on resize/mutation
 const mainWidth = () => document.querySelector("main")?.getBoundingClientRect().width ?? window.innerWidth
 
+// oxlint-disable-next-line hinacode/no-layout-read-in-snapshot -- cached in panelLayout snapshot and refreshed only on resize/mutation
 export const rootFontSize = () => Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
 
 const panelSpace = (fontSize: number, main: number) =>

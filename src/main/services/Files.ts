@@ -676,6 +676,7 @@ const make = Effect.gen(function* () {
         const fullRef = symbolic.trim()
         if (fullRef.startsWith("refs/")) {
           let refDir = dirname(join(commonDir, fullRef))
+          // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- walks up at most a few parent dirs inside .git/refs once per watcher setup
           while (refDir !== commonDir && refDir.startsWith(commonDir) && !existsSync(refDir)) {
             const parent = dirname(refDir)
             if (parent === refDir) break

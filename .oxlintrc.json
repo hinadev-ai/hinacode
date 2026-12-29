@@ -109,8 +109,11 @@
         "react-doctor/prefer-use-effect-event": "error",
         "react-doctor/prefer-use-sync-external-store": "error",
         "hinacode/no-async-on-click": "error",
+        "hinacode/no-json-stringify-in-render": "error",
+        "hinacode/no-layout-read-in-snapshot": "error",
         "hinacode/no-manual-memo": "error",
         "hinacode/no-promise-state-in-effect": "error",
+        "hinacode/no-render-set-state": "error",
         "hinacode/no-responsive-padding-on-scroller": "error",
         "hinacode/prefer-start-transition": "warn",
         "hinacode/stable-scrollbar-gutter": "warn",
@@ -174,10 +177,33 @@
       }
     },
     {
+      "files": ["src/renderer/stores/**", "src/renderer/palette/**"],
+      "rules": {
+        "hinacode/no-sync-zustand-persist": "error"
+      }
+    },
+    {
+      "files": ["src/main/services/**", "src/main/remote/**"],
+      "rules": {
+        "hinacode/no-sync-fs-in-service": "error"
+      }
+    },
+    {
+      "files": ["**/testing.ts"],
+      "rules": {
+        "hinacode/no-sync-fs-in-service": "off"
+      }
+    },
+    {
       "files": ["**/*.test.ts", "**/*.test.tsx", "src/**/fakeAppServer.mjs", "e2e/**", "apps/web/e2e/**"],
       "rules": {
         "hinacode/no-wall-clock-in-test": "error",
-        "hinacode/no-hardcoded-copy": "off"
+        "hinacode/no-hardcoded-copy": "off",
+        "hinacode/no-sync-fs-in-service": "off",
+        "hinacode/no-layout-read-in-snapshot": "off",
+        "hinacode/no-json-stringify-in-render": "off",
+        "hinacode/no-render-set-state": "off",
+        "hinacode/no-sync-zustand-persist": "off"
       }
     },
     {

@@ -13,6 +13,7 @@ import { ImageEditorHost } from "./components/imageEditor/ImageEditorHost.tsx"
 import { Toaster } from "./components/ui/sonner.tsx"
 import { TooltipProvider } from "./components/ui/tooltip.tsx"
 import { applyAppearance, themes, useTheme } from "./lib/appearance.ts"
+import { startLoafMonitor } from "./lib/loafMonitor.ts"
 import { registry } from "./lib/registry.ts"
 import { artifactsAtom, callPromise, clientSettingsAtom, onPushEvent, projectsAtom, settingsAtom } from "./lib/rpc.ts"
 import { terminalExited, writeTerminal } from "./lib/terminalScreens.ts"
@@ -50,6 +51,7 @@ import { useWorktrees } from "./stores/worktrees.ts"
 if (window.hinacode.liquidGlass) document.documentElement.dataset.glass = ""
 
 const activeRouter = windowRole.kind === "pullRequest" ? pullRequestWindowRouter(windowRole.entry) : router
+startLoafMonitor(() => activeRouter.state.location.pathname)
 
 const setupNoticeMessage = {
   backgroundOutput: m.panel_setup_background_output,

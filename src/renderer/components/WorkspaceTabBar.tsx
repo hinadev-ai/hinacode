@@ -33,6 +33,7 @@ import { useThreadEnvironment } from "../lib/environments.ts"
 import { useModJumpActive } from "../lib/useModJump.ts"
 import { useNow } from "../lib/useNow.ts"
 import { cn } from "../lib/utils.ts"
+import { observeVisibleAnimation } from "../lib/visibleAnimation.ts"
 import { NEW_THREAD_PREFIX, usePalette } from "../palette/usePalette.ts"
 import { useThreadFitsBeside } from "../lib/panelLayout.ts"
 import { openToSide, splitWith, toggleBeside } from "../lib/openBeside.ts"
@@ -134,7 +135,14 @@ const statusDotClass = (state: RowState): string | null => {
 function StatusDot({ state, className }: { readonly state: RowState; readonly className?: string }) {
   const dotClass = statusDotClass(state)
   if (dotClass === null) return null
-  return <span aria-hidden className={cn("size-2 shrink-0 rounded-full", dotClass, className)} />
+  const animated = state === "running" || state === "background"
+  return (
+    <span
+      ref={animated ? observeVisibleAnimation : undefined}
+      aria-hidden
+      className={cn("size-2 shrink-0 rounded-full", dotClass, className)}
+    />
+  )
 }
 
 const rowStateLabel = (state: RowState): string | null => {

@@ -288,6 +288,7 @@ export function ReasoningRow({ text }: { text: string }) {
 
 function InputSection({ input }: { input: unknown }) {
   const theme = useTheme()
+  // oxlint-disable-next-line hinacode/no-json-stringify-in-render -- formats expanded tool call input for display
   const text = JSON.stringify(input, null, 2)
   if (text === undefined || text === "{}") return null
   return (

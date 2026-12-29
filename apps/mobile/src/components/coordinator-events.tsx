@@ -26,7 +26,9 @@ function useDisclosure(reveal: string | undefined) {
   const [open, setOpen] = useState(reveal !== undefined)
   const [lastReveal, setLastReveal] = useState(reveal)
   if (reveal !== lastReveal) {
+    // oxlint-disable-next-line hinacode/no-render-set-state -- opens disclosure when a new reveal target arrives
     setLastReveal(reveal)
+    // oxlint-disable-next-line hinacode/no-render-set-state -- opens disclosure when a new reveal target arrives
     if (reveal !== undefined) setOpen(true)
   }
   return [open, setOpen] as const

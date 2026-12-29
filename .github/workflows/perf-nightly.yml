@@ -1,0 +1,129 @@
+name: Perf Nightly
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: perf-nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nightly:
+    name: nightly perf trend
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Start installing xvfb and openbox
+        run: (status=0; sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list.d | sudo xargs -0r rm -f; sudo apt-get update && sudo apt-get install --yes xvfb openbox || status=$?; echo $status > "$RUNNER_TEMP/apt.exit") > "$RUNNER_TEMP/apt.log" 2>&1 &
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@v6
+        with:
+          path: node_modules/.cache/react-compiler/src/renderer
+          key: react-compiler-electron-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: react-compiler-electron-${{ hashFiles('pnpm-lock.yaml') }}-
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: for attempt in 1 2 3 4 5; do pnpm exec install-electron && exit 0; sleep $((attempt * 15)); done; exit 1
+      - run: pnpm build
+      - name: Wait for apt
+        run: until [ -s "$RUNNER_TEMP/apt.exit" ]; do sleep 1; done; cat "$RUNNER_TEMP/apt.log"; exit "$(cat "$RUNNER_TEMP/apt.exit")"
+      - name: Run remote compaction and Noise benchmark
+        run: node scripts/perf/remote.ts .context/perf/nightly-remote.json
+      - name: Run main-process stall benchmark (scaled for CI)
+        env:
+          STALLS_SCALE: "0.25"
+          RUNS: "3"
+          PROFILE_DIR: ${{ runner.temp }}/stalls-profile
+        run: node scripts/perf/stalls.ts nightly
+      - name: Seed fanout profile and run fanout benchmark on real disk
+        env:
+          DATA_ROOT: ${{ runner.temp }}
+          PROFILE_DIR: ${{ runner.temp }}/stalls-profile
+          RUNS: "1"
+          WINDOW_SECONDS: "10"
+        run: |
+          xvfb-run -a bash -c '
+            set -euo pipefail
+            openbox 2>/dev/null &
+            FANOUT_DIR=$(mktemp -d "$RUNNER_TEMP/kk-nightly-seed-XXXXXX")
+            cp "$PROFILE_DIR/hinacode.sqlite" "$FANOUT_DIR/hinacode.sqlite"
+            node -e "
+              const { execFileSync } = require(\"node:child_process\");
+              const { mkdirSync } = require(\"node:fs\");
+              const { join } = require(\"node:path\");
+              const { DatabaseSync } = require(\"node:sqlite\");
+              const db = new DatabaseSync(process.argv[1]);
+              const rows = db.prepare(\"SELECT id FROM project\").all();
+              const update = db.prepare(\"UPDATE project SET root_path = ? WHERE id = ?\");
+              for (const row of rows) {
+                const repo = join(process.argv[2], \"repo-\" + row.id);
+                mkdirSync(repo, { recursive: true });
+                execFileSync(\"git\", [\"init\", \"-q\", \"-b\", \"main\", repo]);
+                execFileSync(\"git\", [\"-C\", repo, \"-c\", \"user.name=perf\", \"-c\", \"user.email=perf@example.invalid\", \"-c\", \"commit.gpgsign=false\", \"commit\", \"-q\", \"--allow-empty\", \"-m\", \"init\"]);
+                update.run(repo, row.id);
+              }
+              db.exec(\"UPDATE thread SET provider_session_id = id WHERE provider_session_id IS NULL\");
+              db.close();
+            " "$FANOUT_DIR/hinacode.sqlite" "$FANOUT_DIR"
+            node scripts/perf/fanout.ts nightly "$FANOUT_DIR/hinacode.sqlite"
+          '
+      - name: Run startup and memory budget snapshot
+        env:
+          RUNS: "3"
+          IDLE_SECONDS: "15"
+        run: xvfb-run -a sh -c 'openbox 2>/dev/null & node scripts/perf/budget.ts run . . .context/perf/nightly-budget.json'
+      - name: Summarize nightly perf results
+        if: always()
+        run: |
+          node -e '
+            const { existsSync, readFileSync, appendFileSync } = require("node:fs");
+            const lines = ["## Nightly perf trend", ""];
+            if (existsSync(".context/perf/nightly-stalls.json")) {
+              const s = JSON.parse(readFileSync(".context/perf/nightly-stalls.json", "utf8"));
+              lines.push("### Main-process stalls", "", "| Workload | Block median ms | Block max ms | Total median ms |", "| --- | --: | --: | --: |");
+              for (const [name, w] of Object.entries(s.workloads)) {
+                lines.push(`| ${name} | ${w.longestBlock.medianMs} | ${w.longestBlock.maxMs} | ${w.medianTotalMs} |`);
+              }
+              lines.push("");
+            }
+            if (existsSync(".context/perf/nightly-fanout.json")) {
+              const f = JSON.parse(readFileSync(".context/perf/nightly-fanout.json", "utf8"))[0];
+              if (f) {
+                lines.push("### Fanout (6 streaming threads)", "", "| Metric | Value |", "| --- | --: |");
+                for (const [k, v] of Object.entries(f)) lines.push(`| ${k} | ${v} |`);
+                lines.push("");
+              }
+            }
+            if (existsSync(".context/perf/nightly-budget.json")) {
+              const b = JSON.parse(readFileSync(".context/perf/nightly-budget.json", "utf8"));
+              const samples = b.samples?.head ?? [];
+              if (samples.length > 0) {
+                const med = (k) => { const a = samples.map((x) => x[k]).sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
+                lines.push("### Startup & footprint budget", "", "| Metric | Median |", "| --- | --: |");
+                for (const k of ["startupMs", "startupCpuMs", "openMs", "idleCpuMsPerMinute", "pssMB", "rendererHeapMB"]) {
+                  lines.push(`| ${k} | ${med(k)} |`);
+                }
+                lines.push("");
+              }
+            }
+            const out = lines.join("\n") + "\n";
+            process.stdout.write(out);
+            if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, out);
+          '
+      - name: Upload nightly perf JSON artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-nightly-${{ github.run_id }}
+          path: .context/perf/*.json
+          if-no-files-found: ignore

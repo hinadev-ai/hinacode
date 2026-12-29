@@ -24,6 +24,7 @@ import { handleContextMenu } from "./contextMenu.ts"
 import { chromiumDir, moveLegacyProfile } from "./dataDir.ts"
 import { keepAppMenu } from "./appMenu.ts"
 import { bringToFront, registerIpc, sendToWindows } from "./ipc.ts"
+import { appendStall } from "./stallLog.ts"
 import { stopLeftovers } from "./leftovers.ts"
 import { createNativeNotificationManager } from "./notifications.ts"
 import { pullRequestWindows } from "./pullRequestWindows.ts"
@@ -465,6 +466,14 @@ app.whenReady().then(async () => {
       updates: Updater.layer,
       toWindows: (event) => (event.type === "thread.reveal" ? sendToMainWindow(runtime, event) : sendToWindows(event)),
       artifactInspector: electronArtifactInspector,
+      onSuspend: (listener) => {
+        powerMonitor.on("suspend", listener)
+        return () => powerMonitor.off("suspend", listener)
+      },
+      onResume: (listener) => {
+        powerMonitor.on("resume", listener)
+        return () => powerMonitor.off("resume", listener)
+      },
     }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(() => shellPath.ready)))),
   )
   const threads = openThreadWindow(runtime)
@@ -549,6 +558,7 @@ app.whenReady().then(async () => {
       showNotification: (request) => notifications.show(request),
       closeNotification: (threadId, questionId) => notifications.close(threadId, questionId),
       testNotification: (title, body) => notifications.test(title, body),
+      onRendererStall: (entry) => void runtime.runFork(appendStall(join(dataDir, "renderer-stalls.ndjson"))(entry)),
     },
   )
   powerMonitor.on("resume", () =>

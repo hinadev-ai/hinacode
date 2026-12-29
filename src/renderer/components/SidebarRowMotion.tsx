@@ -74,6 +74,7 @@ export function SidebarRowPresence({
   const signature = placements.map(placementKey).join()
   const [seen, setSeen] = useState({ signature, placements, moves: 0 })
   if (seen.signature !== signature)
+    // oxlint-disable-next-line hinacode/no-render-set-state -- increments row move counter only when sidebar placement order changes
     setSeen({ signature, placements, moves: seen.moves + (movedBetween(seen.placements, placements) ? 1 : 0) })
   return (
     <RowMotion value={{ moves: seen.moves, still }}>
