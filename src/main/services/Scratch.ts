@@ -97,7 +97,9 @@ export const layer = (
         )
 
       const findSync = (threadId: string) => {
+        // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- sync scratch dir lookup during atomic secret launcher creation
         if (!fsWithoutAsar.existsSync(root)) return undefined
+        // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- sync scratch dir lookup during atomic secret launcher creation
         const name = fsWithoutAsar.readdirSync(root).find((entry) => entry.endsWith(`-${threadId}`))
         return name === undefined ? undefined : join(root, name)
       }
@@ -205,6 +207,7 @@ export const layer = (
             fsWithoutAsar.rmSync(folder, { recursive: true, force: true })
             fsWithoutAsar.mkdirSync(folder, { recursive: true, mode: 0o700 })
             for (const { name, content, mode } of launcherFiles(endpoint))
+              // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- writes tiny per-turn secret helper files before agent spawn
               fsWithoutAsar.writeFileSync(join(folder, name), content, { mode })
           },
           catch: persistence("scratch.writeSecretCommand"),

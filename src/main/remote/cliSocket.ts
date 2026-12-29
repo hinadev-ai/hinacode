@@ -24,6 +24,7 @@ const someoneAnswers = (socketPath: string) =>
 
 const makePrivate = (folder: string) => {
   mkdirSync(folder, { recursive: true, mode: 0o700 })
+  // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- one-time startup ownership check before binding CLI socket
   if (statSync(folder).uid !== process.getuid?.()) return false
   chmodSync(folder, 0o700)
   return true

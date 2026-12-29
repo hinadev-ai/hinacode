@@ -635,6 +635,8 @@ export const captionsAtom = familyOf((threadId: string, source: string) =>
   Atom.make(call("media.read", { threadId, source, kind: "captions" })),
 )
 
+export const fileContentKey = (root: string, path: string) => JSON.stringify([root, path])
+
 export const fileContentAtom = Atom.family((key: string) => {
   const [root, path] = JSON.parse(key) as [string, string]
   return Atom.make(call("fs.read", { root, path }))

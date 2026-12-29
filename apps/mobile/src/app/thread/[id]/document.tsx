@@ -334,7 +334,9 @@ function DocumentEditing({
   const editable = connected && !lossy
   const [shownScheme, setShownScheme] = useState(scheme)
   if (shownScheme !== scheme) {
+    // oxlint-disable-next-line hinacode/no-render-set-state -- bumps editor revision when color scheme switches
     setShownScheme(scheme)
+    // oxlint-disable-next-line hinacode/no-render-set-state -- bumps editor revision when color scheme switches
     setDocument((current) => ({
       revision: current.revision + 1,
       markdown: editor.current?.getMarkdown() ?? current.markdown,

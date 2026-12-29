@@ -2,12 +2,6 @@ import { useEffect, useSyncExternalStore } from "react"
 import { type ArtifactTheme, THEME_TOKENS } from "../../shared/artifactTheme.ts"
 import { callPromise } from "./rpc.ts"
 
-const subscribe = (listener: () => void) => {
-  const observer = new MutationObserver(listener)
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme", "style"] })
-  return () => observer.disconnect()
-}
-
 const currentTheme = (): ArtifactTheme => {
   const style = getComputedStyle(document.documentElement)
   return {
@@ -18,7 +12,42 @@ const currentTheme = (): ArtifactTheme => {
   }
 }
 
-const readTheme = () => JSON.stringify(currentTheme())
+let cachedTheme: string | null = null
+let activeObservers = 0
+let observer: MutationObserver | null = null
+const listeners = new Set<() => void>()
+
+const refreshTheme = () => {
+  const next = JSON.stringify(currentTheme())
+  if (next === cachedTheme) return
+  cachedTheme = next
+  for (const listener of listeners) listener()
+}
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener)
+  if (activeObservers === 0) {
+    observer = new MutationObserver(refreshTheme)
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme", "style"] })
+  }
+  activeObservers++
+  return () => {
+    listeners.delete(listener)
+    activeObservers--
+    if (activeObservers === 0 && observer !== null) {
+      observer.disconnect()
+      observer = null
+      cachedTheme = null
+    }
+  }
+}
+
+const readTheme = () => {
+  if (cachedTheme === null) {
+    cachedTheme = JSON.stringify(currentTheme())
+  }
+  return cachedTheme
+}
 
 export const useArtifactTheme = () => useSyncExternalStore(subscribe, readTheme)
 

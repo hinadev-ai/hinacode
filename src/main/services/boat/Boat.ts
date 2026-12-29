@@ -971,6 +971,7 @@ const SandboxCliConfig = Schema.fromJsonString(Schema.Struct({ token: Schema.Str
 const sandboxCliToken = (home: string | undefined) => {
   if (home === undefined) return undefined
   try {
+    // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- one-time fallback read of local CLI config
     const raw = readFileSync(join(home, ".config", "ascii", "boat", "config.json"), "utf8")
     const token = Option.getOrUndefined(Schema.decodeUnknownOption(SandboxCliConfig)(raw))?.token
     return token === undefined || token.length === 0 ? undefined : token

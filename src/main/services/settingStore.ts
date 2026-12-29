@@ -17,6 +17,7 @@ interface SettingFiles<A> {
 }
 
 const fileStamp = (path: string): string => {
+  // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- stat-validated cache key avoids re-reading unchanged settings files
   const stats = statSync(path, { bigint: true, throwIfNoEntry: false })
   if (stats === undefined) return "missing"
   return `${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`
@@ -25,7 +26,9 @@ const fileStamp = (path: string): string => {
 const readJson = (path: string) =>
   Effect.try({
     try: () => {
+      // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- settings cache only reads on cache miss
       if (!existsSync(path)) return undefined
+      // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- settings cache only reads on cache miss
       return JSON.parse(readFileSync(path, "utf8")) as unknown
     },
     catch: persistence(`read ${path}`),
@@ -36,6 +39,7 @@ const writeJson = (path: string, value: unknown) =>
     try: () => {
       mkdirSync(dirname(path), { recursive: true })
       const temp = `${path}.${randomUUID()}.tmp`
+      // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- serialized atomic settings write behind semaphore
       writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`)
       renameSync(temp, path)
     },

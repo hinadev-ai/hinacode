@@ -171,6 +171,7 @@ const stepIcon: Record<StepState, ReactNode> = {
 
 function Preparing({ step }: { step: PrepareStep }) {
   const [seen, setSeen] = useState<ReadonlyArray<PrepareStep>>([step])
+  // oxlint-disable-next-line hinacode/no-render-set-state -- records seen preparation steps monotonically for stepper UI
   if (!seen.includes(step)) setSeen([...seen, step])
   const current = stepOrder.indexOf(step)
   const steps = stepOrder.filter((each) => each === "booting" || each === "connecting" || seen.includes(each))
