@@ -3,7 +3,7 @@ import { type FileHandle, mkdir, open, realpath, rm, stat } from "node:fs/promis
 import { basename, dirname, isAbsolute, join } from "node:path"
 import { Context, Effect, Layer, Schema } from "effect"
 import { outputText, type SharedFile, sharedFileIn, tooLargeToShare } from "../../shared/agent.ts"
-import { MAX_SHARED_FILE_BYTES, safeFileName } from "../../shared/fileTransfer.ts"
+import { MAX_SHARED_FILE_BYTES, safeFileName, SHARED_FILE_LIMIT } from "../../shared/fileTransfer.ts"
 import { openChecked } from "../diskResponse.ts"
 import { isInside } from "../security.ts"
 import { Attachments } from "./Attachments.ts"
@@ -82,7 +82,7 @@ export const layer = Layer.effect(
             const { size } = await source.stat()
             if (size > MAX_SHARED_FILE_BYTES)
               throw refuse(
-                `${tooLargeToShare(path, `${MAX_SHARED_FILE_BYTES / 1024 ** 2} MB`)} Nothing was shared. Tell the user, and say where the file is.`,
+                `${tooLargeToShare(path, SHARED_FILE_LIMIT)} Nothing was shared. Tell the user, and say where the file is.`,
               )
             const name = safeFileName(basename(path))
             const folder = attachments.folderOf(threadId)

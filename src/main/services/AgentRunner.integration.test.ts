@@ -2622,7 +2622,10 @@ it("reads a running tool call's output only from the message that holds it", asy
     const [, calling, , reply] = messages
     const toolOutput = (messageId: string | undefined) =>
       Effect.runPromise(
-        runner.toolOutput({ threadId: thread.id, callId: "call-1", ...(messageId && { messageId }) }).pipe(Effect.exit),
+        runner.toolCall({ threadId: thread.id, callId: "call-1", ...(messageId && { messageId }) }).pipe(
+          Effect.map(({ output }) => output),
+          Effect.exit,
+        ),
       )
 
     expect(await toolOutput(calling?.id)).toStrictEqual(Exit.succeed("README.md"))

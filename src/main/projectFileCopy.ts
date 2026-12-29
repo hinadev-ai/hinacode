@@ -4,6 +4,7 @@ import { copyFile, type FileHandle, mkdir, open, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join, parse } from "node:path"
 import { Effect, Exit, Schema } from "effect"
+import { isShareFileTool } from "../shared/agent.ts"
 import { RpcMethods, type RpcResponse } from "../shared/contract.ts"
 import { safeFileName, type SharedFileRef } from "../shared/fileTransfer.ts"
 import type { HandlerError } from "./rpc.ts"
@@ -116,7 +117,11 @@ export const downloadProjectFile = (root: string, path: string, folder: string) 
     return target
   })
 
-const outputOf = (ref: SharedFileRef) => AgentRunner.use((runner) => runner.toolOutput(ref))
+const outputOf = (ref: SharedFileRef) =>
+  Effect.map(
+    AgentRunner.use((runner) => runner.toolCall(ref)),
+    ({ name, output }) => (isShareFileTool(name) ? output : ""),
+  )
 
 export const findSharedFile = (ref: SharedFileRef) =>
   Effect.flatMap(outputOf(ref), (output) => SharedFiles.use((files) => files.find(output)))

@@ -19,13 +19,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { Deferred, Effect, Layer, ManagedRuntime, Schema, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest"
-import {
-  type AgentEvent,
-  isTooLargeToShare,
-  sharedFileIn,
-  sharedFileResult,
-  unlistedModel,
-} from "../../shared/agent.ts"
+import { type AgentEvent, sharedFileIn, sharedFileResult, tooLargeToShare, unlistedModel } from "../../shared/agent.ts"
 import { isThreadBusy, threadAuthor, type ExperimentalSettings } from "../../shared/domain.ts"
 import { RPC_CHANNEL } from "../../shared/channels.ts"
 import {
@@ -684,7 +678,7 @@ describe("share_file", () => {
       [dir, "is a folder"],
       ["/dev/null", "is not a regular file"],
       [join(dir, "nowhere.zip"), "does not exist"],
-      [huge, "larger than 200 MB"],
+      [huge, tooLargeToShare(huge, "200 MB")],
       [join(other, "note.txt"), "is private to HinaCode"],
       [detour, "is private to HinaCode"],
       [join(own, "secrets", "key.txt"), "is private to HinaCode"],
@@ -693,7 +687,6 @@ describe("share_file", () => {
       expect(refused.isError, path).toBe(true)
       expect(refused.text).toContain(reason)
     }
-    expect(isTooLargeToShare((await callAs(desktop, desktopThread, "share_file", { path: huge })).text)).toBe(true)
     await share(desktop, desktopThread, join(own, "result.txt"))
   })
 
@@ -706,15 +699,22 @@ describe("share_file", () => {
 
   test("a client reads only the stored copy a call names", async () => {
     const outside = source("outside-secret.txt", "secret")
-    const forged = await reply(cloud, cloudThread, "Bash", sharedFileResult({ name: "x", bytes: 6, path: outside }))
+    const forged = await reply(
+      cloud,
+      cloudThread,
+      "mcp__hinacode__share_file",
+      sharedFileResult({ name: "x", bytes: 6, path: outside }),
+    )
     const staged = await cloud.runPromise(
       Attachments.use((attachments) => attachments.stage(cloudThread, { path: source("private-note.txt", "private") })),
     )
-    const unshared = await reply(cloud, cloudThread, "Bash", sharedFileResult(staged))
+    const unshared = await reply(cloud, cloudThread, "mcp__hinacode__share_file", sharedFileResult(staged))
+    const { file: real } = await share(cloud, cloudThread, source("real.txt", "shared"))
+    const quoted = await reply(cloud, cloudThread, "Bash", sharedFileResult(real))
     const { file, ref } = await share(cloud, cloudThread, source("swapped.txt", "shared"))
     rmSync(file.path)
     symlinkSync(outside, file.path)
-    for (const each of [forged, unshared, ref]) {
+    for (const each of [forged, unshared, quoted, ref]) {
       expect(result(await invoke("sharedFiles.find", each))).toBe(null)
       expect(await invoke("sharedFiles.readChunk", { ...each, offset: 0 })).toMatchObject({
         error: { tag: "SharedFileGoneError" },

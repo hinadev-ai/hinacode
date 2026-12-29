@@ -4,9 +4,9 @@ import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
 import { useId, useTransition } from "react"
 import { RiDownload2Line } from "react-icons/ri"
-import { isShareFileTool, isTooLargeToShare, type SharedFile, sharedFileIn, toolArgument } from "../../shared/agent.ts"
+import { isShareFileTool, type SharedFile, sharedFileIn, tooLargeToShare, toolArgument } from "../../shared/agent.ts"
 import { type Message, type MessagePart, sharesFile } from "../../shared/domain.ts"
-import { MAX_SHARED_FILE_BYTES } from "../../shared/fileTransfer.ts"
+import { SHARED_FILE_LIMIT } from "../../shared/fileTransfer.ts"
 import { downloadSharedFile } from "../lib/downloadFile.ts"
 import { extensionOf } from "../lib/filePreview.ts"
 import { sharedFileAtom } from "../lib/rpc.ts"
@@ -24,7 +24,7 @@ export const isTooLargeShare = (call: ToolCall) =>
   isShareFileTool(call.name) &&
   call.status === "error" &&
   call.output !== undefined &&
-  isTooLargeToShare(formatOutput(call.output))
+  formatOutput(call.output).includes(tooLargeToShare(String(toolArgument(call.input, "path")), SHARED_FILE_LIMIT))
 
 const nameOf = (call: ToolCall, fileName: string) => {
   const given = toolArgument(call.input, "name")
@@ -80,7 +80,7 @@ export function TooLargeFileCard({ call }: { call: ToolCall }) {
       <CardText
         name={nameOf(call, fileName)}
         fileName={fileName}
-        detail={m.shared_file_too_large({ limit: `${MAX_SHARED_FILE_BYTES / 1024 ** 2} MB` })}
+        detail={m.shared_file_too_large({ limit: SHARED_FILE_LIMIT })}
       />
     </div>
   )

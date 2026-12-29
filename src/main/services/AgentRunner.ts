@@ -383,7 +383,9 @@ export class AgentRunner extends Context.Service<
       value: string,
     ) => Effect.Effect<void, PersistenceError | NotFoundError | SecretReferenceError>
     readonly transcript: (threadId: string) => Effect.Effect<RpcResponse<"threads.transcript">, PersistenceError>
-    readonly toolOutput: (call: ToolCallRef) => Effect.Effect<unknown, PersistenceError | NotFoundError>
+    readonly toolCall: (
+      call: ToolCallRef,
+    ) => Effect.Effect<{ readonly name: string; readonly output: unknown }, PersistenceError | NotFoundError>
     readonly listModels: (provider: ProviderId) => Effect.Effect<ReadonlyArray<ModelInfo>, AgentError>
     readonly limits: Effect.Effect<ReadonlyArray<AccountLimits>, PersistenceError>
     readonly refreshLimits: (target?: {
@@ -2828,14 +2830,14 @@ const make = Effect.gen(function* () {
           sequenceScope: "thread" as const,
         }
       }).pipe(exclusive(threadId)),
-    toolOutput: (call) => {
+    toolCall: (call) => {
       const live = activeTurns
         .get(call.threadId)
         ?.messages()
         .filter((message) => call.messageId === undefined || message.id === call.messageId)
         .flatMap((message) => message.parts)
         .find((part) => part.type === "tool_call" && part.callId === call.callId)
-      const persisted = messages.toolOutput(call).pipe(
+      const persisted = messages.toolCall(call).pipe(
         Effect.flatMap(
           Option.match({
             onNone: () => Effect.fail(new NotFoundError({ entity: "tool call", id: call.callId })),
@@ -2843,7 +2845,9 @@ const make = Effect.gen(function* () {
           }),
         ),
       )
-      return live?.type === "tool_call" && live.output !== undefined ? Effect.succeed(live.output) : persisted
+      return live?.type === "tool_call" && live.output !== undefined
+        ? Effect.succeed({ name: live.name, output: live.output })
+        : persisted
     },
     listModels: (id) => providers[id].listModels,
     limits: readAllLimits,

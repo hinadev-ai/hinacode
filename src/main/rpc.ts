@@ -764,7 +764,11 @@ const handlers: Handlers = {
     ),
   "threads.todos": ({ threadId }) =>
     AgentRunner.use((runner) => runner.transcript(threadId)).pipe(Effect.map(({ messages }) => currentTodos(messages))),
-  "threads.toolOutput": (input) => AgentRunner.use((runner) => runner.toolOutput(input)),
+  "threads.toolOutput": (input) =>
+    Effect.map(
+      AgentRunner.use((runner) => runner.toolCall(input)),
+      ({ output }) => output,
+    ),
   "threads.send": (input, _, byUser) => sendMessage(input, byUser),
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
   "threads.steer": ({ threadId, text, attachments = [], by, queuedId }, _, byUser) =>

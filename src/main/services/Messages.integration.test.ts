@@ -190,7 +190,13 @@ describe("Messages.update", () => {
   )
 })
 
-describe("Messages.toolOutput with a repeated call id", () => {
+const toolOutputOf = (messages: typeof Messages.Messages.Service, call: Messages.ToolCallRef) =>
+  Effect.map(
+    messages.toolCall(call),
+    Option.map(({ output }) => output),
+  )
+
+describe("Messages.toolCall with a repeated call id", () => {
   const callWith = (output: string): MessagePart => ({ ...runningCall, status: "done", output })
 
   it.effect("reads only the requested message, open or closed", () =>
@@ -202,13 +208,13 @@ describe("Messages.toolOutput with a repeated call id", () => {
         const second: Message = { ...first, id: `${first.threadId}-second`, parts: [callWith("second")] }
         yield* messages.insert(second)
         const toolOutput = (messageId: string) =>
-          messages.toolOutput({ threadId: first.threadId, messageId, callId: "c1" })
+          toolOutputOf(messages, { threadId: first.threadId, messageId, callId: "c1" })
 
         expect(yield* toolOutput(first.id)).toStrictEqual(Option.some("first"))
         expect(yield* toolOutput(second.id)).toStrictEqual(Option.some("second"))
         expect(yield* toolOutput(`${first.threadId}-missing`)).toStrictEqual(Option.none())
         expect(
-          yield* messages.toolOutput({ threadId: first.threadId, messageId: first.id, callId: "missing" }),
+          yield* toolOutputOf(messages, { threadId: first.threadId, messageId: first.id, callId: "missing" }),
         ).toStrictEqual(Option.none())
 
         yield* messages.update({ ...first, completedAt: "2026-11-03T00:00:01.000Z" }, first)
@@ -228,12 +234,12 @@ describe("Messages.toolOutput with a repeated call id", () => {
         const closed = yield* threadWithTurn("idle", "2026-10-31T00:00:00.000Z")
         const { threadId: other } = yield* seedThread({ rootPath: `/repo/${crypto.randomUUID()}` })
 
-        expect(yield* messages.toolOutput({ threadId: other, messageId: open.id, callId: "c1" })).toStrictEqual(
+        expect(yield* toolOutputOf(messages, { threadId: other, messageId: open.id, callId: "c1" })).toStrictEqual(
           Option.none(),
         )
-        expect(yield* messages.toolOutput({ threadId: other, callId: "c1" })).toStrictEqual(Option.none())
+        expect(yield* toolOutputOf(messages, { threadId: other, callId: "c1" })).toStrictEqual(Option.none())
         expect(
-          yield* messages.toolOutput({ threadId: closed, messageId: `${closed}-turn`, callId: "c1" }),
+          yield* toolOutputOf(messages, { threadId: closed, messageId: `${closed}-turn`, callId: "c1" }),
         ).toStrictEqual(Option.none())
       }),
     ),
@@ -254,11 +260,13 @@ describe("Messages.toolOutput with a repeated call id", () => {
           completedAt: "2026-11-02T00:00:01.000Z",
         })}`
 
-        expect(yield* messages.toolOutput({ threadId: open.threadId, callId: "c1" })).toStrictEqual(Option.some("open"))
-        expect(yield* messages.toolOutput({ threadId: open.threadId, callId: "c2" })).toStrictEqual(
+        expect(yield* toolOutputOf(messages, { threadId: open.threadId, callId: "c1" })).toStrictEqual(
+          Option.some("open"),
+        )
+        expect(yield* toolOutputOf(messages, { threadId: open.threadId, callId: "c2" })).toStrictEqual(
           Option.some("closed"),
         )
-        expect(yield* messages.toolOutput({ threadId: open.threadId, callId: "c3" })).toStrictEqual(Option.none())
+        expect(yield* toolOutputOf(messages, { threadId: open.threadId, callId: "c3" })).toStrictEqual(Option.none())
       }),
     ),
   )

@@ -75,6 +75,8 @@ export type ReceiveEnd = typeof ReceiveEnd.Type
 
 export const ReceiveCancel = Schema.Struct({ id: TransferId })
 
+export const SHARED_FILE_LIMIT = `${MAX_SHARED_FILE_BYTES / 1024 ** 2} MB`
+
 export const SharedFileRef = Schema.Struct({
   threadId: Schema.String,
   messageId: Schema.String,
