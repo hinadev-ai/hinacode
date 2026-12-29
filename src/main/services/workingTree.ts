@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process"
 import { lstat, readlink } from "node:fs/promises"
 import { join } from "node:path"
 import { Effect, FileSystem, Option } from "effect"
@@ -5,6 +6,41 @@ import type { Changes } from "../../shared/domain.ts"
 import { Git, parseRawWithPatch, RAW_WITH_PATCH_ARGS } from "./Git.ts"
 
 const HASH_CHUNK_SIZE = 200
+const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+
+const stripTrailingNewline = (value: string) => value.replace(/\r?\n$/, "")
+
+const execGitBuffer = (cwd: string, args: ReadonlyArray<string>) =>
+  Effect.tryPromise(
+    () =>
+      new Promise<Buffer>((resolve, reject) => {
+        execFile(
+          "git",
+          args,
+          { cwd, encoding: "buffer", maxBuffer: 64 * 1024 * 1024, timeout: 120_000 },
+          (error, stdout) => {
+            if (error !== null) reject(error)
+            else resolve(stdout)
+          },
+        )
+      }),
+  )
+
+const decodeStrictUtf8 = (buffer: Buffer) => Effect.try(() => STRICT_UTF8.decode(buffer))
+
+const decodeNulSeparatedUtf8 = (buffer: Buffer) =>
+  Effect.try(() => {
+    const entries: Array<string> = []
+    let start = 0
+    for (let i = 0; i < buffer.length; i += 1) {
+      if (buffer[i] === 0) {
+        if (i > start) entries.push(STRICT_UTF8.decode(buffer.subarray(start, i)))
+        start = i + 1
+      }
+    }
+    if (start < buffer.length) entries.push(STRICT_UTF8.decode(buffer.subarray(start)))
+    return entries
+  })
 
 const indexPaths = new Map<string, string>()
 
@@ -50,8 +86,9 @@ export const snapshotWorkingTreeNoFilters = (cwd: string) =>
   Effect.gen(function* () {
     const git = yield* Git
     const fs = yield* FileSystem.FileSystem
-    const root = (yield* git.run(cwd, ["-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel"])).trim()
-    const raw = yield* git.run(root, [
+    const rootRaw = yield* execGitBuffer(cwd, ["-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel"])
+    const root = stripTrailingNewline(yield* decodeStrictUtf8(rootRaw))
+    const rawBuffer = yield* execGitBuffer(root, [
       "-c",
       "core.fsmonitor=false",
       "ls-files",
@@ -60,7 +97,7 @@ export const snapshotWorkingTreeNoFilters = (cwd: string) =>
       "--others",
       "--exclude-standard",
     ])
-    const uniquePaths = [...new Set(raw.split("\0").filter((entry) => entry !== ""))]
+    const uniquePaths = [...new Set(yield* decodeNulSeparatedUtf8(rawBuffer))]
     const tmpDir = yield* fs.makeTempDirectoryScoped({ prefix: "hinacode-proof-index-" })
     const index = join(tmpDir, "index")
     const env = { GIT_INDEX_FILE: index }
@@ -70,9 +107,6 @@ export const snapshotWorkingTreeNoFilters = (cwd: string) =>
     const cacheEntries: Array<{ readonly mode: string; readonly oid: string; readonly path: string }> = []
 
     for (const relPath of uniquePaths) {
-      if (relPath.includes("\uFFFD")) {
-        return yield* Effect.fail(new Error(`Cannot snapshot non-UTF-8 path: ${relPath}`))
-      }
       if (relPath.endsWith("/")) {
         return yield* Effect.fail(new Error(`Cannot snapshot nested Git repository at ${relPath}`))
       }
@@ -111,12 +145,13 @@ export const snapshotWorkingTreeNoFilters = (cwd: string) =>
           ),
         )
         if (!hasDotGit) continue
-        const topLevel = (yield* git.run(fullPath, [
+        const topLevelRaw = yield* execGitBuffer(fullPath, [
           "-c",
           "core.fsmonitor=false",
           "rev-parse",
           "--show-toplevel",
-        ])).trim()
+        ])
+        const topLevel = stripTrailingNewline(yield* decodeStrictUtf8(topLevelRaw))
         if (topLevel !== fullPath) {
           return yield* Effect.fail(new Error(`Nested directory at ${relPath} is not a Git repository root`))
         }
