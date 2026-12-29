@@ -42,6 +42,7 @@
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "test:e2e": "bddgen -c e2e/playwright.config.ts && playwright test -c e2e/playwright.config.ts",
+    "eval:message-ui": "node scripts/message-ui-evals/run.ts",
     "test:e2e:web": "playwright test -c apps/web/e2e/playwright.config.ts"
   },
   "dependencies": {
