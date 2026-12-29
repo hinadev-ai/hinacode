@@ -107,6 +107,7 @@ const LAUNCH_VARIABLES = new Set([
   "NODE_ENV",
   "NODE_OPTIONS",
 ])
+const INSTALLED_ACCOUNT = /\/\.hinacode[^/]*\/accounts\//
 const AGENT_TMP = /\/hc-[0-9a-f]{6}(?:\/|$)/
 
 export const cleanEnv = (env: Readonly<Record<string, string | undefined>>) =>
@@ -114,6 +115,7 @@ export const cleanEnv = (env: Readonly<Record<string, string | undefined>>) =>
     Object.entries(env).filter(([name, value]) => {
       if (name.startsWith("npm_") || LAUNCH_VARIABLES.has(name)) return false
       if (name.startsWith("HINACODE_")) return name.startsWith("HINACODE_MOCK_")
+      if (["CLAUDE_CONFIG_DIR", "CODEX_HOME"].includes(name)) return !INSTALLED_ACCOUNT.test(value ?? "")
       return !(["TMPDIR", "TMP", "TEMP"].includes(name) && AGENT_TMP.test(value ?? ""))
     }),
   )

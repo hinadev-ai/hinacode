@@ -57,8 +57,15 @@ test("nothing from a surrounding HinaCode reaches the app", () => {
     ELECTRON_OVERRIDE_DIST_PATH: "/opt/electron",
     TMPDIR: "/tmp/hc-0a1b2c/12345678",
     TMP: "/var/tmp",
+    CLAUDE_CONFIG_DIR: "/home/a/.hinacode/accounts/1",
+    CODEX_HOME: "/home/a/.codex-work",
   }
-  assert.deepEqual(cleanEnv(env), { PATH: "/bin", HINACODE_MOCK_CLAUDE: "everything", TMP: "/var/tmp" })
+  assert.deepEqual(cleanEnv(env), {
+    PATH: "/bin",
+    HINACODE_MOCK_CLAUDE: "everything",
+    TMP: "/var/tmp",
+    CODEX_HOME: "/home/a/.codex-work",
+  })
 })
 
 test("reset accepts only folders pnpm dogfood made", (t) => {

@@ -44,6 +44,8 @@ These live outside the profile, so both apps use them:
 
 If a branch is already checked out in another worktree, a new worktree thread leaves that one alone. HinaCode makes a branch such as `feat/x-1a2b3` from it, in the dogfood folder. Picking that branch for a thread without its own worktree is different. The thread may then work directly in the existing worktree, as in the installed app, but archiving it does not delete the worktree.
 
+Threads without a worktree work in the project folder itself, and neither app sees the other's running threads. Do not switch branches there in dogfood while an agent of the installed app works in it.
+
 `pnpm dogfood` sets the worktree folder when it makes a profile. Do not change it in dogfood's settings. HinaCode treats an unknown worktree in that folder as its own and can delete it with its thread, so `pnpm dogfood` refuses a profile with another folder until you reset it.
 
 Save only test secrets. Dogfood does not use the login keyring, so anyone who can read your files can read them.
