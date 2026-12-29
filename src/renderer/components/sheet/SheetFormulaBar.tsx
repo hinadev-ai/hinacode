@@ -66,9 +66,8 @@ export function SheetFormulaBar({
     if (event.key === "Enter") {
       event.preventDefault()
       const target = displayedName.trim()
-      setNameDraft(null)
-      if (target !== "") onJumpToRange(target)
       event.currentTarget.blur()
+      if (target !== "") onJumpToRange(target)
     }
     if (event.key === "Escape") {
       event.preventDefault()
