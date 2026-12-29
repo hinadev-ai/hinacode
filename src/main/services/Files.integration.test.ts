@@ -635,6 +635,36 @@ describe("fs.watch", () => {
       expect(leaked).toStrictEqual([])
     }),
   )
+
+  it.live("invalidates a warm git cache on git add in a linked worktree without emitting fs.changed", () =>
+    Effect.gen(function* () {
+      const pushes = yield* Queue.unbounded<PushEvent>()
+      const result = yield* run(
+        Effect.gen(function* () {
+          write(join(worktree, "stage-check.txt"), "hello\n")
+          yield* Files.use((files) => files.watch(worktree, [""]))
+          yield* Effect.sleep("150 millis")
+          yield* Queue.clear(pushes)
+
+          const before = byName(yield* list(worktree, ""))["stage-check.txt"]?.gitStatus
+          git(worktree, "add", "stage-check.txt")
+          yield* Effect.sleep("150 millis")
+          const emitted = yield* Queue.clear(pushes)
+          const after = byName(yield* list(worktree, ""))["stage-check.txt"]?.gitStatus
+
+          git(worktree, "reset", "-q", "HEAD", "--", "stage-check.txt")
+          rmSync(join(worktree, "stage-check.txt"), { force: true })
+          yield* Files.use((files) => files.watch(worktree, []))
+          return { before, after, emitted }
+        }),
+        undefined,
+        pushes,
+      )
+      expect(result.before).toBe("untracked")
+      expect(result.after).toBe("added")
+      expect(result.emitted).toStrictEqual([])
+    }),
+  )
 })
 
 describe("fs.list git dedup and caching", () => {

@@ -199,6 +199,10 @@ describe("high-volume remote event filtering", () => {
               ],
             }
           }
+          if (method === "subagents.transcript") {
+            const { callId } = payload as { callId: string }
+            return callId === "missing" ? { error: { tag: "NotFoundError", message: "missing" } } : { result: null }
+          }
           return { result: null }
         })
 
@@ -244,7 +248,8 @@ describe("high-volume remote event filtering", () => {
         expect(desktop.events()).toStrictEqual([{ type: "terminal.data", id: "term-phone", offset: 0, data: "hello" }])
 
         phone.clear()
-        phone.call(4, "subagents.transcript", { threadId: "t1", callId: "c1", compact: true })
+        phone.call(4, "subagents.transcript", { threadId: "t2", callId: "missing", compact: true })
+        phone.call(5, "subagents.transcript", { threadId: "t1", callId: "c1", compact: true })
         yield* flushMicrotasks
         publish({ type: "thread.subagents", threadId: "t1", subagents: [] })
         publish({ type: "thread.subagents", threadId: "t2", subagents: [] })
@@ -258,8 +263,8 @@ describe("high-volume remote event filtering", () => {
 
         phone.clear()
         desktop.clear()
-        phone.call(5, "terminal.close", { id: "term-phone" })
-        desktop.call(6, "terminal.close", { id: "term-phone" })
+        phone.call(6, "terminal.close", { id: "term-phone" })
+        desktop.call(7, "terminal.close", { id: "term-phone" })
         publish({ type: "terminal.data", id: "term-phone", offset: 5, data: "closed" })
         expect(phone.events()).toStrictEqual([])
         expect(desktop.events()).toStrictEqual([])
@@ -268,7 +273,7 @@ describe("high-volume remote event filtering", () => {
 })
 
 describe("socketChannel backpressure", () => {
-  it("drops offset-tracked terminal bursts above soft water mark without sealing, emits a gap sentinel on exit, and enforces the hard cap including payload size", () => {
+  it("drops offset-tracked terminal bursts above soft water mark without sealing, emits a gap sentinel on exit, and enforces the hard cap including empty-queue overshoot", () => {
     const fake = makeFakeSocket(0)
     let sealCalls = 0
     const channel = socketChannel(
@@ -277,7 +282,7 @@ describe("socketChannel backpressure", () => {
         sealCalls += 1
         return json
       },
-      { dropHighWaterBytes: 100, maxBufferedBytes: 500 },
+      { dropHighWaterBytes: 100, maxBufferedBytes: 500, recoveryIntervalMs: 5_000 },
     )
 
     channel.send({ type: "event", event: { type: "terminal.data", id: "t1", offset: 0, data: "ok" } })
@@ -306,8 +311,51 @@ describe("socketChannel backpressure", () => {
     expect(fake.terminated()).toBe(false)
 
     fake.setBuffered(480)
+    const beforeOvershootSeals = sealCalls
     channel.send({ type: "result", id: 2, envelope: { result: "overshoot-past-500-bytes" } })
     expect(fake.sent).toHaveLength(4)
+    expect(sealCalls).toBe(beforeOvershootSeals)
     expect(fake.terminated()).toBe(true)
+
+    const empty = makeFakeSocket(0)
+    let emptySeals = 0
+    const emptyChannel = socketChannel(
+      empty.socket,
+      (json) => {
+        emptySeals += 1
+        return json
+      },
+      { dropHighWaterBytes: 50, maxBufferedBytes: 60 },
+    )
+    emptyChannel.send({ type: "result", id: 3, envelope: { result: "x".repeat(80) } })
+    expect(empty.sent).toHaveLength(0)
+    expect(emptySeals).toBe(0)
+    expect(empty.terminated()).toBe(true)
   })
+
+  it.live("emits a coalesced gap sentinel once the socket drains even when an interactive shell stays open", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeSocket(0)
+      const channel = socketChannel(fake.socket, (json) => json, {
+        dropHighWaterBytes: 100,
+        maxBufferedBytes: 500,
+        recoveryIntervalMs: 10,
+      })
+
+      channel.send({ type: "event", event: { type: "terminal.data", id: "shell-1", offset: 0, data: "hi" } })
+      fake.setBuffered(250)
+      channel.send({ type: "event", event: { type: "terminal.data", id: "shell-1", offset: 2, data: "out\n" } })
+      channel.send({ type: "event", event: { type: "terminal.data", id: "shell-1", offset: 6, data: "$ " } })
+      expect(fake.sent).toHaveLength(1)
+
+      fake.setBuffered(0)
+      yield* Effect.sleep("50 millis")
+      expect(fake.sent).toHaveLength(2)
+      expect(JSON.parse(String(fake.sent[1]))).toStrictEqual({
+        type: "event",
+        event: { type: "terminal.data", id: "shell-1", offset: 8, data: "" },
+      })
+      channel.close(1000, "done")
+    }),
+  )
 })

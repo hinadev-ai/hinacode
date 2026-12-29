@@ -220,7 +220,7 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
       if (socket.readyState !== WebSocket.OPEN) return
       const buffered = socket.bufferedAmount
       const payloadBytes = typeof data === "string" ? Buffer.byteLength(data) : data.byteLength
-      if (buffered >= WS_MAX_BUFFERED_BYTES || (buffered > 0 && buffered + payloadBytes > WS_MAX_BUFFERED_BYTES)) {
+      if (buffered + payloadBytes > WS_MAX_BUFFERED_BYTES) {
         socket.terminate()
         return
       }
@@ -263,7 +263,11 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
     localAddress: () => localAddress,
     send: (frame) => {
       if (socket.readyState !== WebSocket.OPEN || !session.handshaken()) return
-      if (socket.bufferedAmount >= WS_MAX_BUFFERED_BYTES) {
+      const buffered = socket.bufferedAmount
+      if (
+        buffered >= WS_MAX_BUFFERED_BYTES ||
+        buffered + Buffer.byteLength(JSON.stringify(frame)) + 16 > WS_MAX_BUFFERED_BYTES
+      ) {
         socket.terminate()
         return
       }

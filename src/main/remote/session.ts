@@ -64,7 +64,10 @@ export interface SessionChannel {
 export interface SocketChannelOptions {
   readonly dropHighWaterBytes?: number
   readonly maxBufferedBytes?: number
+  readonly recoveryIntervalMs?: number
 }
+
+const TERMINAL_RECOVERY_INTERVAL_MS = 100
 
 const byteLengthOf = (payload: string | Uint8Array): number =>
   typeof payload === "string" ? Buffer.byteLength(payload) : payload.byteLength
@@ -76,17 +79,37 @@ export const socketChannel = (
 ): SessionChannel => {
   const dropHighWater = options?.dropHighWaterBytes ?? WS_DROP_STREAM_HIGH_WATER_BYTES
   const maxBuffered = options?.maxBufferedBytes ?? WS_MAX_BUFFERED_BYTES
+  const recoveryIntervalMs = options?.recoveryIntervalMs ?? TERMINAL_RECOVERY_INTERVAL_MS
   const droppedTerminalOffsets = new Map<string, number>()
+  let recoveryTimer: ReturnType<typeof setTimeout> | undefined
+
+  const stopRecovery = () => {
+    if (recoveryTimer !== undefined) {
+      clearTimeout(recoveryTimer)
+      recoveryTimer = undefined
+    }
+  }
 
   const transmit = (frame: typeof ServerFrame.Encoded): boolean => {
     if (socket.readyState !== WebSocket.OPEN) return false
     const buffered = socket.bufferedAmount
     if (buffered >= maxBuffered) {
+      stopRecovery()
+      droppedTerminalOffsets.clear()
       socket.terminate()
       return false
     }
-    const payload = seal(JSON.stringify(frame))
-    if (buffered > 0 && buffered + byteLengthOf(payload) > maxBuffered) {
+    const json = JSON.stringify(frame)
+    if (buffered + Buffer.byteLength(json) > maxBuffered) {
+      stopRecovery()
+      droppedTerminalOffsets.clear()
+      socket.terminate()
+      return false
+    }
+    const payload = seal(json)
+    if (buffered + byteLengthOf(payload) > maxBuffered) {
+      stopRecovery()
+      droppedTerminalOffsets.clear()
       socket.terminate()
       return false
     }
@@ -94,17 +117,57 @@ export const socketChannel = (
     return true
   }
 
+  const flushDroppedTerminals = () => {
+    recoveryTimer = undefined
+    if (droppedTerminalOffsets.size === 0) return
+    if (socket.readyState !== WebSocket.OPEN) {
+      droppedTerminalOffsets.clear()
+      return
+    }
+    const buffered = socket.bufferedAmount
+    if (buffered >= maxBuffered) {
+      droppedTerminalOffsets.clear()
+      socket.terminate()
+      return
+    }
+    if (buffered >= dropHighWater) {
+      scheduleRecovery()
+      return
+    }
+    for (const [id, offset] of droppedTerminalOffsets) {
+      if (socket.bufferedAmount >= dropHighWater) {
+        scheduleRecovery()
+        return
+      }
+      if (!transmit({ type: "event", event: { type: "terminal.data", id, offset, data: "" } })) return
+      droppedTerminalOffsets.delete(id)
+    }
+  }
+
+  const scheduleRecovery = () => {
+    if (recoveryTimer !== undefined) return
+    recoveryTimer = setTimeout(flushDroppedTerminals, recoveryIntervalMs)
+  }
+
+  socket.on("close", () => {
+    stopRecovery()
+    droppedTerminalOffsets.clear()
+  })
+
   return {
     send: (frame) => {
       if (socket.readyState !== WebSocket.OPEN) return
       const buffered = socket.bufferedAmount
       if (buffered >= maxBuffered) {
+        stopRecovery()
+        droppedTerminalOffsets.clear()
         socket.terminate()
         return
       }
       if (buffered >= dropHighWater && isDroppableStreamFrame(frame)) {
         if (frame.type === "event" && frame.event.type === "terminal.data" && frame.event.offset !== undefined) {
           droppedTerminalOffsets.set(frame.event.id, frame.event.offset + frame.event.data.length)
+          scheduleRecovery()
         }
         return
       }
@@ -128,9 +191,17 @@ export const socketChannel = (
       }
       transmit(frame)
     },
-    close: (code, reason) => socket.close(code, reason),
+    close: (code, reason) => {
+      stopRecovery()
+      droppedTerminalOffsets.clear()
+      socket.close(code, reason)
+    },
     ping: () => socket.ping(),
-    terminate: () => socket.terminate(),
+    terminate: () => {
+      stopRecovery()
+      droppedTerminalOffsets.clear()
+      socket.terminate()
+    },
     onPong: (listener) => void socket.on("pong", listener),
     onClose: (listener) => void socket.on("close", listener),
   }
@@ -170,12 +241,7 @@ const asksForHistory = Schema.is(
   }),
 )
 
-const asksForSubagentWork = Schema.is(
-  Schema.Struct({
-    method: Schema.Literal("subagents.transcript"),
-    payload: Schema.Struct({ threadId: Schema.String }),
-  }),
-)
+const isThreadIdPayload = Schema.is(Schema.Struct({ threadId: Schema.String }))
 
 const isTerminalIdPayload = Schema.is(Schema.Struct({ id: Schema.String }))
 const isTerminalSessionRef = Schema.is(Schema.Struct({ id: Schema.String, threadId: Schema.String }))
@@ -283,6 +349,9 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
         case "threads.update":
         case "threads.sidechat":
           if (isThreadWorktreeRef(result)) linkWorktree(result.id, result.worktreeId)
+          return
+        case "subagents.transcript":
+          if (peer !== undefined && isThreadIdPayload(payload)) peer.subagentThreads.add(payload.threadId)
           return
       }
     }
@@ -396,7 +465,6 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
       }
       if (asksForHistory(frame) && !peer?.watching?.has(frame.payload.threadId))
         peer?.openingUntil.set(frame.payload.threadId, now() + OPENING_MS)
-      if (asksForSubagentWork(frame)) peer?.subagentThreads.add(frame.payload.threadId)
       const { id, method, payload, key } = frame
       if (peer !== undefined && isTerminalIdPayload(payload)) {
         if (method === "terminal.attach") peer.attachedTerminals.add(payload.id)
@@ -404,7 +472,7 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
       }
       const result = key !== undefined && mutations.has(method) ? runOnce(key, method, payload) : run(method, payload)
       void result.then((envelope) => {
-        learnFromResult(peer, method, payload, envelope)
+        if (peers.get(channel) === peer) learnFromResult(peer, method, payload, envelope)
         channel.send({ type: "result", id, envelope })
       })
     }

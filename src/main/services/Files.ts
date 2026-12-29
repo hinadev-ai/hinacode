@@ -11,7 +11,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises"
-import { isAbsolute, join } from "node:path"
+import { isAbsolute, join, resolve as resolvePath } from "node:path"
 import { Clock, Context, Deferred, Effect, Layer, Schema } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import {
@@ -629,9 +629,27 @@ const make = Effect.gen(function* () {
     })
 
   const watchers = new Map<string, Map<string, () => void>>()
+  const gitDirWatchers = new Map<string, () => void>()
   const watchEpoch = new Map<string, number>()
   let nextWatchEpoch = 0
   let disposed = false
+
+  const watchGitDir = (root: string, gitDir: string) =>
+    Effect.try(() => {
+      const invalidate = () => invalidateGit(root)
+      const watcher = watchFs(gitDir, invalidate)
+      watcher.on("error", invalidate)
+      return () => watcher.close()
+    }).pipe(Effect.option)
+
+  const resolveGitDir = (root: string) =>
+    git.run(root, ["rev-parse", "--git-dir"]).pipe(
+      Effect.map((raw) => {
+        const trimmed = raw.trim()
+        return trimmed === "" ? null : resolvePath(root, trimmed)
+      }),
+      Effect.orElseSucceed(() => null),
+    )
 
   const watchDir = (root: string, path: string, dir: string) =>
     Effect.try(() => {
@@ -656,6 +674,8 @@ const make = Effect.gen(function* () {
   const closeAll = (root: string) => {
     for (const close of watchers.get(root)?.values() ?? []) close()
     watchers.delete(root)
+    gitDirWatchers.get(root)?.()
+    gitDirWatchers.delete(root)
     watchEpoch.delete(root)
     invalidateGit(root)
   }
@@ -710,12 +730,22 @@ const make = Effect.gen(function* () {
         }
         current.set(path, close.value)
       }
+      if (!isStale() && !gitDirWatchers.has(root)) {
+        const gitDir = yield* resolveGitDir(root)
+        if (!isStale() && gitDir !== null && !gitDirWatchers.has(root)) {
+          const close = yield* watchGitDir(root, gitDir)
+          if (close._tag === "Some") {
+            if (isStale()) close.value()
+            else gitDirWatchers.set(root, close.value)
+          }
+        }
+      }
     })
 
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       disposed = true
-      ;[...watchers.keys()].forEach(closeAll)
+      ;[...new Set([...watchers.keys(), ...gitDirWatchers.keys()])].forEach(closeAll)
       watchEpoch.clear()
       gitStates.clear()
     }),
