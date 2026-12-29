@@ -80,13 +80,12 @@ const IGNORED_COMMANDS = new Set([
   "sheet.mutation.set-selections",
 ])
 
-const isInputFocusedOutside = (host: HTMLElement) => {
+const OWNS_FOCUS =
+  "input, textarea, select, [contenteditable], [role='dialog'], [role='alertdialog'], [role='menu'], iframe, webview"
+
+const isFocusOwnedOutside = (host: HTMLElement) => {
   const focused = document.activeElement
-  return (
-    focused !== null &&
-    !host.contains(focused) &&
-    focused.closest("input, textarea, select, [contenteditable], [role='dialog']") !== null
-  )
+  return focused !== null && !host.contains(focused) && focused.closest(OWNS_FOCUS) !== null
 }
 
 const loadFailed = (message: string) => (
@@ -410,11 +409,11 @@ function SheetWorkspace({
     const settling = trackSettling(commands, injector.get(LifecycleService), (cells) =>
       markCircular(univerAPI, book, cells),
     )
-    // FIXME: Univer focuses the grid when it activates a cell, even after the user moved to an input
+    // FIXME: Univer focuses the grid when it activates a cell, even after the user moved elsewhere
     const focusSub = commands.beforeCommandExecuted(({ id }) => {
       const context = injector.get(IContextService)
       if (id !== SetActivateCellEditOperation.id || context.getContextValue(DISABLE_AUTO_FOCUS_KEY)) return
-      if (!isInputFocusedOutside(host)) return
+      if (!isFocusOwnedOutside(host)) return
       context.setContextValue(DISABLE_AUTO_FOCUS_KEY, true)
       queueMicrotask(() => context.setContextValue(DISABLE_AUTO_FOCUS_KEY, false))
     })

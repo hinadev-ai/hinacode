@@ -1,6 +1,6 @@
 import { StrictMode, Suspense } from "react"
 import { Schema } from "effect"
-import { beforeEach, expect, test, vi } from "vitest"
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest"
 import { page, userEvent } from "vitest/browser"
 import { cleanup, render } from "vitest-browser-react"
 import type { Artifact, ArtifactFeedback, SheetContent, SheetWorkbook } from "../../../shared/artifact.ts"
@@ -9,6 +9,7 @@ import { defaultClientSettings, type Thread } from "../../../shared/domain.ts"
 import "../../index.css"
 import { savePending } from "../../lib/pendingSaves.ts"
 import { useArtifacts } from "../../stores/artifacts.ts"
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogTitle } from "../ui/alert-dialog.tsx"
 import { ArtifactsHeader, ArtifactsView } from "../sidePanel/ArtifactsView.tsx"
 import { workbookFromXlsx, workbookToCsv, workbookToXlsx } from "../../../../packages/artifacts/src/sheetXlsx.ts"
 import { liveSheet, liveSheetKey, registerLiveSheet } from "./liveSheets.ts"
@@ -572,10 +573,57 @@ test("a grid that finishes loading late leaves the focus in the address box", as
   expect(lastCell("B5")?.input).toBe("after")
   expect(lastCell("A1")?.input).toBe("Team")
 
+  await typeInFirstCell()
+})
+
+const typeInFirstCell = async () => {
   await clickCell(32, "A1")
   await userEvent.keyboard("typed{Enter}")
   await savePending()
   expect(lastCell("A1")?.input).toBe("typed")
+}
+
+test("a grid that finishes loading late leaves the focus in a confirmation", async () => {
+  await openUnfinishedSheet()
+  await render(
+    <AlertDialog defaultOpen>
+      <AlertDialogContent>
+        <AlertDialogTitle>Delete it?</AlertDialogTitle>
+        <AlertDialogCancel>Cancel</AlertDialogCancel>
+      </AlertDialogContent>
+    </AlertDialog>,
+  )
+  const cancel = page.getByRole("button", { name: "Cancel" })
+  await expect.element(cancel).toHaveFocus()
+  finishLoading()
+  await expect.element(cancel).toHaveFocus()
+  await userEvent.keyboard("{Enter}")
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument()
+  await typeInFirstCell()
+})
+
+test("a grid that finishes loading late leaves the focus in an open menu", async () => {
+  await openUnfinishedSheet()
+  await userEvent.click(page.getByRole("button", { name: "All sheets" }))
+  const menu = page.getByRole("menu")
+  await expect.poll(() => menu.element().contains(document.activeElement)).toBe(true)
+  finishLoading()
+  expect(menu.element().contains(document.activeElement)).toBe(true)
+  await userEvent.keyboard("{Escape}")
+  await expect.element(menu).not.toBeInTheDocument()
+  await typeInFirstCell()
+})
+
+test.each(["iframe", "webview"])("a grid that finishes loading late leaves the focus in a %s", async (tag) => {
+  await openUnfinishedSheet()
+  const frame = document.createElement(tag)
+  frame.tabIndex = 0
+  document.body.append(frame)
+  onTestFinished(() => frame.remove())
+  frame.focus()
+  finishLoading()
+  expect(document.activeElement).toBe(frame)
+  await typeInFirstCell()
 })
 
 test("a grid that finishes loading late takes typing when it was clicked last", async () => {
