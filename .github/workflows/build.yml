@@ -92,6 +92,8 @@ jobs:
           GH_TOKEN: ${{ github.ref_type == 'tag' && secrets.GITHUB_TOKEN || '' }}
           # Actions mounts HOME at /github/home, which Wine refuses because root does not own it.
           WINEPREFIX: /root/.wine
+      - name: Check packaged artifact sizes
+        run: pnpm exec size-limit --config .size-limit.dist.ts
 
   # `hinacode serve` as a Node single executable, for servers without Node. It embeds the Node that builds it,
   # so each target builds on its own runner.
