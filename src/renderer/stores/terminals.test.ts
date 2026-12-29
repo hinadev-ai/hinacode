@@ -97,4 +97,66 @@ describe("useTerminals", () => {
     expect(closed).toStrictEqual(["s4"])
     vi.unstubAllGlobals()
   })
+
+  test("toggle does not open or report error when disposed mid-load, and stale list rejection does not evict a newer load", async () => {
+    const firstList = Promise.withResolvers<unknown>()
+    const secondList = Promise.withResolvers<unknown>()
+    let listCalls = 0
+    let openCalls = 0
+    vi.stubGlobal("window", {
+      hinacode: {
+        rpc: (method: string) => {
+          if (method === "terminal.list") {
+            listCalls++
+            return listCalls === 1 ? firstList.promise : secondList.promise
+          }
+          if (method === "terminal.open") {
+            openCalls++
+            return Promise.resolve({ result: session("s-open", "t5") })
+          }
+          return Promise.resolve({ error: { tag: "NotStubbed", message: method } })
+        },
+        onEvent: () => () => {},
+      },
+    })
+
+    const toggling = useTerminals.getState().toggle("t5")
+    useTerminals.getState().disposeThread("t5")
+    firstList.resolve({ result: [] })
+    await toggling
+    expect(openCalls).toBe(0)
+    expect(useTerminals.getState().byThreadId["t5"]).toBeUndefined()
+
+    const failingList = Promise.withResolvers<unknown>()
+    const freshList = Promise.withResolvers<unknown>()
+    let t6ListCalls = 0
+    vi.stubGlobal("window", {
+      hinacode: {
+        rpc: (method: string) => {
+          if (method === "terminal.list") {
+            t6ListCalls++
+            return t6ListCalls === 1 ? failingList.promise : freshList.promise
+          }
+          return Promise.resolve({ error: { tag: "NotStubbed", message: method } })
+        },
+        onEvent: () => () => {},
+      },
+    })
+
+    const oldToggle = useTerminals.getState().toggle("t6")
+    useTerminals.getState().disposeThread("t6")
+    const freshLoadA = useTerminals.getState().load("t6")
+    failingList.resolve({ error: { tag: "Closed", message: "thread gone" } })
+    await oldToggle
+    expect(useTerminals.getState().error).toBeNull()
+    expect(useTerminals.getState().byThreadId["t6"]).toBeUndefined()
+
+    const freshLoadB = useTerminals.getState().load("t6")
+    expect(freshLoadB).toBe(freshLoadA)
+    expect(t6ListCalls).toBe(2)
+
+    freshList.resolve({ result: [] })
+    await freshLoadA
+    vi.unstubAllGlobals()
+  })
 })

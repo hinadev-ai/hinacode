@@ -99,6 +99,7 @@ export function MessageList({
   const ownRef = useRef<LegendListRef>(null)
   const ref = listRef ?? ownRef
   const viewportRef = useRef<HTMLDivElement>(null)
+  const turnRailRefreshRef = useRef<(() => void) | null>(null)
   const { listProps, anchored, atEnd, jumpToLatest, release } = useFollowLatest(ref, messages)
   const skillLabels = skillLabelsOf(commands)
   const turns = turnsOf(messages)
@@ -124,13 +125,22 @@ export function MessageList({
               alignItemsAtEnd={alignItemsAtEnd && !anchored}
               initialScrollAtEnd
               maintainVisibleContentPosition
+              onItemSizeChanged={() => turnRailRefreshRef.current?.()}
               {...listProps}
               ListHeaderComponent={header ?? edgeSpacer}
               ListFooterComponent={endSpacer}
               className="min-h-0 flex-1 scroll-fade scrollbar-gutter-stable"
             />
             {onQuote !== undefined && <ReplySelectionToolbar viewportRef={viewportRef} onQuote={onQuote} />}
-            {showsTurnRail && <TurnNavigator listRef={ref} messages={messages} turns={turns} onNavigate={release} />}
+            {showsTurnRail && (
+              <TurnNavigator
+                listRef={ref}
+                messages={messages}
+                turns={turns}
+                onNavigate={release}
+                refreshRef={turnRailRefreshRef}
+              />
+            )}
             <JumpToLatest lastMessage={lastMessage} atEnd={atEnd} onJump={jumpToLatest} />
           </div>
         </LastMessageContext>

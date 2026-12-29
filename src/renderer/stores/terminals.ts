@@ -96,12 +96,12 @@ export const useTerminals = create<TerminalsState>()((set, get) => {
   }
 
   const load = (threadId: string) => {
-    const loading =
-      loads.get(threadId) ??
-      fetchSessions(threadId).catch((error: unknown) => {
-        loads.delete(threadId)
-        throw error
-      })
+    const existing = loads.get(threadId)
+    if (existing) return existing
+    const loading = fetchSessions(threadId).catch((error: unknown) => {
+      if (loads.get(threadId) === loading) loads.delete(threadId)
+      throw error
+    })
     loads.set(threadId, loading)
     return loading
   }
@@ -153,11 +153,14 @@ export const useTerminals = create<TerminalsState>()((set, get) => {
     },
     toggle: async (threadId) => {
       if (get().byThreadId[threadId]?.open) return update(threadId, () => ({ open: false }))
+      const generation = generationOf(threadId)
       try {
         await load(threadId)
+        if (generationOf(threadId) !== generation) return
         if ((get().byThreadId[threadId] ?? EMPTY).sessions.length === 0) return await openSession(threadId)
         update(threadId, () => ({ open: true }))
       } catch (error) {
+        if (generationOf(threadId) !== generation) return
         fail(threadId, error)
       }
     },

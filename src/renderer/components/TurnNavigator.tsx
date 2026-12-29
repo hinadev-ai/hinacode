@@ -63,6 +63,7 @@ function useVisibleTurns(
   listRef: RefObject<LegendListRef | null>,
   messages: ReadonlyArray<Message>,
   turns: ReadonlyArray<Turn>,
+  refreshRef?: RefObject<(() => void) | null>,
 ) {
   const [visible, setVisible] = useState<VisibleTurns>({ first: turns.length - 1, last: turns.length - 1 })
   const latest = useEffectEvent(() => ({ messages, turns }))
@@ -123,6 +124,7 @@ function useVisibleTurns(
         schedule()
       }, 250)
     }
+    if (refreshRef) refreshRef.current = scheduleContentResize
     const workspacePane = node.closest("[data-workspace-pane]")
     const dock =
       workspacePane?.querySelector("[data-composer-dock]") ?? workspacePane?.querySelector("[data-composer-form]")
@@ -153,13 +155,14 @@ function useVisibleTurns(
     rows.observe(node, { childList: true, subtree: true })
     node.addEventListener("scroll", schedule, { passive: true })
     return () => {
+      if (refreshRef && refreshRef.current === scheduleContentResize) refreshRef.current = null
       cancelAnimationFrame(frame)
       if (contentResizeTimer !== null) clearTimeout(contentResizeTimer)
       resize.disconnect()
       rows.disconnect()
       node.removeEventListener("scroll", schedule)
     }
-  }, [listRef, turnCount])
+  }, [listRef, turnCount, refreshRef])
   return visible
 }
 
@@ -168,13 +171,15 @@ export function TurnNavigator({
   messages,
   turns,
   onNavigate,
+  refreshRef,
 }: {
   listRef: RefObject<LegendListRef | null>
   messages: ReadonlyArray<Message>
   turns: ReadonlyArray<Turn>
   onNavigate: () => void
+  refreshRef?: RefObject<(() => void) | null>
 }) {
-  const visible = useVisibleTurns(listRef, messages, turns)
+  const visible = useVisibleTurns(listRef, messages, turns, refreshRef)
   const [pointed, setPointed] = useState<number | null>(null)
   const last = turns.length - 1
   if (last < 1) return null
