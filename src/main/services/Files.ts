@@ -1,4 +1,4 @@
-import { type Dirent, watch as watchFs } from "node:fs"
+import { type Dirent, existsSync, watch as watchFs } from "node:fs"
 import {
   lstat,
   mkdir,
@@ -673,7 +673,15 @@ const make = Effect.gen(function* () {
           .run(root, ["rev-parse", "--symbolic-full-name", baseRef])
           .pipe(Effect.orElseSucceed(() => ""))
         const fullRef = symbolic.trim()
-        if (fullRef.startsWith("refs/")) dirs.add(dirname(join(commonDir, fullRef)))
+        if (fullRef.startsWith("refs/")) {
+          let refDir = dirname(join(commonDir, fullRef))
+          while (refDir !== commonDir && refDir.startsWith(commonDir) && !existsSync(refDir)) {
+            const parent = dirname(refDir)
+            if (parent === refDir) break
+            refDir = parent
+          }
+          dirs.add(refDir)
+        }
       }
       return [...dirs]
     })

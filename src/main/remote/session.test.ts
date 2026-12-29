@@ -161,7 +161,10 @@ const makeFakeSocket = (bufferedAmount: number) => {
   const socket = {
     readyState: WebSocket.OPEN,
     bufferedAmount,
-    send: (data: string | Uint8Array) => sent.push(data),
+    send: (data: string | Uint8Array) => {
+      sent.push(data)
+      socket.bufferedAmount += typeof data === "string" ? Buffer.byteLength(data) : data.byteLength
+    },
     close: () => {},
     ping: () => {},
     terminate: () => {
@@ -325,7 +328,7 @@ describe("socketChannel backpressure", () => {
     channel.close(1000, "done")
   })
 
-  it("allows a single oversized attachment response on an empty queue and keeps follow-up heartbeats alive while draining, while rejecting tag-overhead overshoots before sealing", () => {
+  it("allows overlapping large RPC results without dropping the link, while capping stalled pushed event backlog before sealing with tag overhead", () => {
     const fake = makeFakeSocket(0)
     let sealCalls = 0
     const channel = socketChannel(
@@ -337,39 +340,45 @@ describe("socketChannel backpressure", () => {
       { dropHighWaterBytes: 100, maxBufferedBytes: 500, recoveryIntervalMs: 5_000, sealOverheadBytes: 16 },
     )
 
-    const attachmentFrame: typeof ServerFrame.Encoded = { type: "result", id: 1, envelope: { result: "a".repeat(600) } }
-    const attachmentWireBytes = Buffer.byteLength(JSON.stringify(attachmentFrame)) + 16
-    channel.send(attachmentFrame)
-    expect(fake.sent).toHaveLength(1)
-    expect(sealCalls).toBe(1)
-
-    fake.setBuffered(attachmentWireBytes)
+    channel.send({ type: "result", id: 1, envelope: { result: "a".repeat(350) } })
+    channel.send({ type: "result", id: 2, envelope: { result: "b".repeat(350) } })
     channel.send({ type: "pong", at: 42 })
-    expect(fake.sent).toHaveLength(2)
+    expect(fake.sent).toHaveLength(3)
     expect(fake.terminated()).toBe(false)
 
-    channel.send({ type: "result", id: 2, envelope: { result: "b".repeat(520) } })
-    expect(fake.sent).toHaveLength(2)
-    expect(sealCalls).toBe(2)
-    expect(fake.terminated()).toBe(true)
+    fake.setBuffered(0)
+    const eventA: typeof ServerFrame.Encoded = {
+      type: "event",
+      event: { type: "thread.event", seq: 1, threadId: "t1", event: { type: "text_delta", text: "x".repeat(200) } },
+    }
+    channel.send(eventA)
+    expect(fake.sent).toHaveLength(4)
+    expect(fake.terminated()).toBe(false)
 
-    const tagCheck = makeFakeSocket(0)
-    let tagSealCalls = 0
-    const tagChannel = socketChannel(
-      tagCheck.socket,
-      (json) => {
-        tagSealCalls += 1
-        return new Uint8Array(Buffer.byteLength(json) + 16)
-      },
-      { dropHighWaterBytes: 100, maxBufferedBytes: 500, recoveryIntervalMs: 5_000, sealOverheadBytes: 16 },
+    const queuedAfterA = fake.socket.bufferedAmount
+    const emptyEventBytes = Buffer.byteLength(
+      JSON.stringify({
+        type: "event",
+        event: { type: "thread.event", seq: 2, threadId: "t1", event: { type: "text_delta", text: "" } },
+      }),
     )
-    const tightFrame: typeof ServerFrame.Encoded = { type: "result", id: 3, envelope: { result: "12345" } }
-    const plaintextBytes = Buffer.byteLength(JSON.stringify(tightFrame))
-    tagCheck.setBuffered(500 - plaintextBytes - 8)
-    tagChannel.send(tightFrame)
-    expect(tagCheck.sent).toHaveLength(0)
-    expect(tagSealCalls).toBe(0)
-    expect(tagCheck.terminated()).toBe(true)
+    const tightEvent: typeof ServerFrame.Encoded = {
+      type: "event",
+      event: {
+        type: "thread.event",
+        seq: 2,
+        threadId: "t1",
+        event: { type: "text_delta", text: "y".repeat(500 - queuedAfterA - emptyEventBytes - 8) },
+      },
+    }
+    const tightPlaintext = Buffer.byteLength(JSON.stringify(tightEvent))
+    expect(queuedAfterA + tightPlaintext).toBeLessThan(500)
+    expect(queuedAfterA + tightPlaintext + 16).toBeGreaterThan(500)
+    const sealsBeforeTight = sealCalls
+    channel.send(tightEvent)
+    expect(fake.sent).toHaveLength(4)
+    expect(sealCalls).toBe(sealsBeforeTight)
+    expect(fake.terminated()).toBe(true)
   })
 
   it.live("emits a coalesced gap sentinel once the socket drains even when an interactive shell stays open", () =>

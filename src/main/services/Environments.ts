@@ -29,7 +29,6 @@ import {
   relayWebSocketUrl,
   remoteWebSocketUrl,
   type ServerFrame,
-  WS_MAX_BUFFERED_BYTES,
 } from "../../shared/remote.ts"
 import type { RelayMachine } from "../../shared/relayMachines.ts"
 import { planRelaySync } from "../../shared/relaySync.ts"
@@ -214,30 +213,10 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
   const socket = new WebSocket(url)
   let refused = false
   let localAddress: string | undefined
-  let oversizedDrainBytes = 0
-  const effectiveMaxBuffered = (buffered: number): number => {
-    if (oversizedDrainBytes === 0) return WS_MAX_BUFFERED_BYTES
-    if (buffered <= WS_MAX_BUFFERED_BYTES) {
-      oversizedDrainBytes = 0
-      return WS_MAX_BUFFERED_BYTES
-    }
-    oversizedDrainBytes = Math.min(oversizedDrainBytes, buffered)
-    return WS_MAX_BUFFERED_BYTES + oversizedDrainBytes
-  }
   const session = clientSession({
     ...credentials,
     send: (data) => {
-      if (socket.readyState !== WebSocket.OPEN) return
-      const buffered = socket.bufferedAmount
-      const limit = effectiveMaxBuffered(buffered)
-      const payloadBytes = typeof data === "string" ? Buffer.byteLength(data) : data.byteLength
-      if (buffered >= limit || (buffered > 0 && buffered + payloadBytes > limit)) {
-        oversizedDrainBytes = 0
-        socket.terminate()
-        return
-      }
-      if (buffered === 0 && payloadBytes > WS_MAX_BUFFERED_BYTES) oversizedDrainBytes = payloadBytes
-      socket.send(data)
+      if (socket.readyState === WebSocket.OPEN) socket.send(data)
     },
   })
   socket.on("upgrade", (response) => {
@@ -275,15 +254,7 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
     socket,
     localAddress: () => localAddress,
     send: (frame) => {
-      if (socket.readyState !== WebSocket.OPEN || !session.handshaken()) return
-      const buffered = socket.bufferedAmount
-      const limit = effectiveMaxBuffered(buffered)
-      if (buffered >= limit || (buffered > 0 && buffered + Buffer.byteLength(JSON.stringify(frame)) + 16 > limit)) {
-        oversizedDrainBytes = 0
-        socket.terminate()
-        return
-      }
-      session.send(frame)
+      if (socket.readyState === WebSocket.OPEN && session.handshaken()) session.send(frame)
     },
   }
 }
