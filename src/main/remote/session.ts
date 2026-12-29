@@ -17,11 +17,14 @@ import {
   CLOSE_LISTENER_STOPPED,
   CLOSE_MALFORMED_FRAME,
   isAddressNotUpYet,
+  isDroppableStreamFrame,
   REMOTE_PATH,
   REMOTE_PROTOCOL_VERSION,
-  reachesPhone,
+  reachesPeer,
   type RemoteFeature,
   type ServerFrame,
+  WS_DROP_STREAM_HIGH_WATER_BYTES,
+  WS_MAX_BUFFERED_BYTES,
 } from "../../shared/remote.ts"
 import type { EnvironmentIdentity } from "./access.ts"
 
@@ -58,19 +61,36 @@ export interface SessionChannel {
   readonly onClose: (listener: () => void) => void
 }
 
+export interface SocketChannelOptions {
+  readonly dropHighWaterBytes?: number
+  readonly maxBufferedBytes?: number
+}
+
 export const socketChannel = (
   socket: WebSocket,
   seal: (json: string) => string | Uint8Array = (json) => json,
-): SessionChannel => ({
-  send: (frame) => {
-    if (socket.readyState === WebSocket.OPEN) socket.send(seal(JSON.stringify(frame)))
-  },
-  close: (code, reason) => socket.close(code, reason),
-  ping: () => socket.ping(),
-  terminate: () => socket.terminate(),
-  onPong: (listener) => void socket.on("pong", listener),
-  onClose: (listener) => void socket.on("close", listener),
-})
+  options?: SocketChannelOptions,
+): SessionChannel => {
+  const dropHighWater = options?.dropHighWaterBytes ?? WS_DROP_STREAM_HIGH_WATER_BYTES
+  const maxBuffered = options?.maxBufferedBytes ?? WS_MAX_BUFFERED_BYTES
+  return {
+    send: (frame) => {
+      if (socket.readyState !== WebSocket.OPEN) return
+      const buffered = socket.bufferedAmount
+      if (buffered >= maxBuffered) {
+        socket.terminate()
+        return
+      }
+      if (buffered >= dropHighWater && isDroppableStreamFrame(frame)) return
+      socket.send(seal(JSON.stringify(frame)))
+    },
+    close: (code, reason) => socket.close(code, reason),
+    ping: () => socket.ping(),
+    terminate: () => socket.terminate(),
+    onPong: (listener) => void socket.on("pong", listener),
+    onClose: (listener) => void socket.on("close", listener),
+  }
+}
 
 const desktopOnly = (method: string): RpcEnvelope<never> => ({
   error: { tag: "DesktopOnly", message: `${method} is only available in the desktop window` },
@@ -95,6 +115,7 @@ interface Peer {
   awaitingPong: boolean
   watching: ReadonlySet<string> | null
   readonly openingUntil: Map<string, number>
+  readonly attachedTerminals: Set<string>
 }
 
 const asksForHistory = Schema.is(
@@ -103,6 +124,13 @@ const asksForHistory = Schema.is(
     payload: Schema.Struct({ threadId: Schema.String }),
   }),
 )
+
+const isTerminalIdPayload = Schema.is(Schema.Struct({ id: Schema.String }))
+const isTerminalSessionRef = Schema.is(Schema.Struct({ id: Schema.String, threadId: Schema.String }))
+const isTerminalAttachmentRef = Schema.is(
+  Schema.Struct({ session: Schema.Struct({ id: Schema.String, threadId: Schema.String }) }),
+)
+const isThreadWorktreeRef = Schema.is(Schema.Struct({ id: Schema.String, worktreeId: Schema.NullOr(Schema.String) }))
 
 type SessionFrame = Extract<ClientFrame, { type: "call" | "ping" | "watch" }>
 
@@ -122,6 +150,90 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
     const now = () => Effect.runSyncWith(services)(Clock.currentTimeMillis)
 
     const peers = new Map<SessionChannel, Peer>()
+    const threadWorktree = new Map<string, string>()
+    const worktreeThreads = new Map<string, Set<string>>()
+    const terminalThreads = new Map<string, string>()
+
+    const linkWorktree = (threadId: string, worktreeId: string | null) => {
+      const previous = threadWorktree.get(threadId)
+      if (previous === worktreeId) return
+      if (previous !== undefined) {
+        const set = worktreeThreads.get(previous)
+        set?.delete(threadId)
+        if (set !== undefined && set.size === 0) worktreeThreads.delete(previous)
+        threadWorktree.delete(threadId)
+      }
+      if (worktreeId === null) return
+      threadWorktree.set(threadId, worktreeId)
+      let set = worktreeThreads.get(worktreeId)
+      if (set === undefined) {
+        set = new Set()
+        worktreeThreads.set(worktreeId, set)
+      }
+      set.add(threadId)
+    }
+
+    const learnFromEvent = (event: typeof PushEvent.Encoded) => {
+      switch (event.type) {
+        case "thread.updated":
+          return linkWorktree(event.thread.id, event.thread.worktreeId)
+        case "thread.removed":
+          return linkWorktree(event.id, null)
+        case "terminal.updated":
+          return void terminalThreads.set(event.session.id, event.session.threadId)
+        case "terminal.exited":
+          terminalThreads.delete(event.id)
+          for (const peer of peers.values()) peer.attachedTerminals.delete(event.id)
+          return
+      }
+    }
+
+    const learnFromResult = (
+      peer: Peer | undefined,
+      method: string,
+      payload: unknown,
+      envelope: RpcEnvelope<unknown>,
+    ) => {
+      if ("error" in envelope) {
+        if (method === "terminal.attach" && peer !== undefined && isTerminalIdPayload(payload)) {
+          peer.attachedTerminals.delete(payload.id)
+        }
+        return
+      }
+      const { result } = envelope
+      switch (method) {
+        case "terminal.open":
+          if (isTerminalSessionRef(result)) {
+            terminalThreads.set(result.id, result.threadId)
+            peer?.attachedTerminals.add(result.id)
+          }
+          return
+        case "terminal.attach":
+          if (isTerminalAttachmentRef(result)) {
+            terminalThreads.set(result.session.id, result.session.threadId)
+          }
+          return
+        case "terminal.list":
+          if (Array.isArray(result)) {
+            for (const item of result) {
+              if (isTerminalSessionRef(item)) terminalThreads.set(item.id, item.threadId)
+            }
+          }
+          return
+        case "threads.list":
+          if (Array.isArray(result)) {
+            for (const item of result) {
+              if (isThreadWorktreeRef(item)) linkWorktree(item.id, item.worktreeId)
+            }
+          }
+          return
+        case "threads.create":
+        case "threads.update":
+        case "threads.sidechat":
+          if (isThreadWorktreeRef(result)) linkWorktree(result.id, result.worktreeId)
+          return
+      }
+    }
 
     const attach = (
       channel: SessionChannel,
@@ -131,9 +243,28 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
         hosts,
       }: { compactEvents: boolean; relay?: string; hosts?: NonEmptyReadonlyArray<string> },
     ) => {
-      const peer: Peer = { awaitingPong: false, watching: null, openingUntil: new Map() }
-      const isWatched = (threadId: string) =>
+      const peer: Peer = {
+        awaitingPong: false,
+        watching: null,
+        openingUntil: new Map(),
+        attachedTerminals: new Set(),
+      }
+      const isThreadWatched = (threadId: string) =>
         peer.watching === null || peer.watching.has(threadId) || now() < (peer.openingUntil.get(threadId) ?? 0)
+      const isWorktreeWatched = (worktreeId: string) => {
+        if (peer.watching === null) return true
+        const threads = worktreeThreads.get(worktreeId)
+        if (threads === undefined) return false
+        for (const threadId of threads) if (isThreadWatched(threadId)) return true
+        return false
+      }
+      const isTerminalWatched = (terminalId: string) => {
+        if (!peer.attachedTerminals.has(terminalId)) return false
+        if (peer.watching === null) return true
+        const threadId = terminalThreads.get(terminalId)
+        return threadId === undefined || isThreadWatched(threadId)
+      }
+      const watch = { isThreadWatched, isWorktreeWatched, isTerminalWatched }
       peers.set(channel, peer)
       channel.onPong(() => {
         peer.awaitingPong = false
@@ -142,7 +273,8 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
       const subscription = runFork(
         Effect.scoped(
           subscribe((event) => {
-            if (desktopOnlyPushes.has(event.type) || !reachesPhone(event, isWatched)) return
+            learnFromEvent(event)
+            if (desktopOnlyPushes.has(event.type) || !reachesPeer(event, watch)) return
             const outgoing = compactEvents ? compactPush(event) : event
             if (outgoing !== null) channel.send({ type: "event", event: outgoing })
           }).pipe(Effect.andThen(Effect.never)),
@@ -215,8 +347,15 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
       if (asksForHistory(frame) && !peer?.watching?.has(frame.payload.threadId))
         peer?.openingUntil.set(frame.payload.threadId, now() + OPENING_MS)
       const { id, method, payload, key } = frame
+      if (peer !== undefined && isTerminalIdPayload(payload)) {
+        if (method === "terminal.attach") peer.attachedTerminals.add(payload.id)
+        else if (method === "terminal.close") peer.attachedTerminals.delete(payload.id)
+      }
       const result = key !== undefined && mutations.has(method) ? runOnce(key, method, payload) : run(method, payload)
-      void result.then((envelope) => channel.send({ type: "result", id, envelope }))
+      void result.then((envelope) => {
+        learnFromResult(peer, method, payload, envelope)
+        channel.send({ type: "result", id, envelope })
+      })
     }
 
     const heartbeat = Effect.sync(() => {

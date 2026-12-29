@@ -1,8 +1,10 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
-import type { PushEvent } from "../../shared/contract.ts"
-import { makeSessions, type SessionChannel } from "./session.ts"
+import { WebSocket } from "ws"
+import type { PushEvent, RpcEnvelope } from "../../shared/contract.ts"
+import type { ServerFrame } from "../../shared/remote.ts"
+import { makeSessions, type SessionChannel, socketChannel } from "./session.ts"
 
 const connectPhone = Effect.gen(function* () {
   let publish: (event: typeof PushEvent.Encoded) => void = () => {}
@@ -97,4 +99,196 @@ describe("which replies a phone hears", () => {
       expect(phone.hears("hidden")).toBe(false)
     }),
   )
+})
+
+const connectPeers = (handler?: (raw: { method: string; payload: unknown }) => RpcEnvelope<unknown>) =>
+  Effect.gen(function* () {
+    const subscribers = new Set<(event: typeof PushEvent.Encoded) => void>()
+    const sessions = yield* makeSessions({
+      call: (raw) => Effect.succeed(handler ? handler(raw) : { result: null }),
+      subscribe: (sink) =>
+        Effect.acquireRelease(
+          Effect.sync(() => void subscribers.add(sink)),
+          () => Effect.sync(() => void subscribers.delete(sink)),
+        ),
+      environment: { id: "host", name: "Host" },
+      features: ["watch", "terminal-attach"],
+      remote: true,
+    })
+
+    const attachPeer = (compactEvents: boolean) => {
+      const received: Array<typeof ServerFrame.Encoded> = []
+      const channel: SessionChannel = {
+        send: (frame) => received.push(frame),
+        close: () => {},
+        ping: () => {},
+        terminate: () => {},
+        onPong: () => {},
+        onClose: () => {},
+      }
+      sessions.attach(channel, { compactEvents })
+      return {
+        received,
+        events: () => received.flatMap((frame) => (frame.type === "event" ? [frame.event] : [])),
+        clear: () => {
+          received.length = 0
+        },
+        watch: (...threadIds: Array<string>) => sessions.receive(channel, { type: "watch", threadIds }),
+        call: (id: number, method: string, payload?: unknown) =>
+          sessions.receive(channel, { type: "call", id, method, ...(payload !== undefined && { payload }) }),
+      }
+    }
+
+    const publish = (event: typeof PushEvent.Encoded) => {
+      for (const sink of subscribers) sink(event)
+    }
+
+    return { attachPeer, publish }
+  })
+
+const eventKey = (event: typeof PushEvent.Encoded) =>
+  `${event.type}:${"threadId" in event ? event.threadId : "id" in event ? event.id : ""}`
+
+const makeFakeSocket = (bufferedAmount: number) => {
+  const sent: Array<string | Uint8Array> = []
+  let terminated = false
+  const socket = {
+    readyState: WebSocket.OPEN,
+    bufferedAmount,
+    send: (data: string | Uint8Array) => sent.push(data),
+    close: () => {},
+    ping: () => {},
+    terminate: () => {
+      terminated = true
+    },
+    on: () => socket,
+  }
+  return {
+    socket: socket as unknown as WebSocket,
+    setBuffered: (bytes: number) => {
+      socket.bufferedAmount = bytes
+    },
+    sent,
+    terminated: () => terminated,
+  }
+}
+
+const flushMicrotasks = Effect.promise(async () => {
+  for (let i = 0; i < 4; i++) await Promise.resolve()
+})
+
+describe("high-volume remote event filtering", () => {
+  it.effect(
+    "filters subagents, backgroundTasks, worktree.setupLog, and terminal.data per peer watch and attachment",
+    () =>
+      Effect.gen(function* () {
+        const { attachPeer, publish } = yield* connectPeers(({ method, payload }) => {
+          if (method === "terminal.open") {
+            const { threadId } = payload as { threadId: string }
+            return { result: { id: "term-phone", threadId } }
+          }
+          if (method === "terminal.attach") {
+            const { id } = payload as { id: string }
+            return { result: { session: { id, threadId: "t1" }, offset: 0, data: "" } }
+          }
+          if (method === "threads.list") {
+            return {
+              result: [
+                { id: "t1", worktreeId: "wt-1" },
+                { id: "t2", worktreeId: "wt-2" },
+              ],
+            }
+          }
+          return { result: null }
+        })
+
+        const phone = attachPeer(true)
+        const desktop = attachPeer(false)
+        phone.watch("t1")
+        phone.call(1, "threads.list")
+        yield* flushMicrotasks
+        phone.clear()
+        desktop.clear()
+
+        publish({ type: "thread.subagents", threadId: "t1", subagents: [] })
+        publish({ type: "thread.subagents", threadId: "t2", subagents: [] })
+        publish({ type: "thread.backgroundTasks", threadId: "t1", tasks: [] })
+        publish({ type: "thread.backgroundTasks", threadId: "t2", tasks: [] })
+        publish({ type: "worktree.setupLog", id: "wt-1", chunk: "ok-1" })
+        publish({ type: "worktree.setupLog", id: "wt-2", chunk: "ok-2" })
+        publish({ type: "terminal.data", id: "term-local-unattached", data: "flood" })
+
+        expect(phone.events().map(eventKey)).toStrictEqual([
+          "thread.subagents:t1",
+          "thread.backgroundTasks:t1",
+          "worktree.setupLog:wt-1",
+        ])
+        expect(desktop.events().map(eventKey)).toStrictEqual([
+          "thread.subagents:t1",
+          "thread.subagents:t2",
+          "thread.backgroundTasks:t1",
+          "thread.backgroundTasks:t2",
+          "worktree.setupLog:wt-1",
+          "worktree.setupLog:wt-2",
+        ])
+
+        phone.clear()
+        desktop.clear()
+        phone.call(2, "terminal.open", { threadId: "t1", cols: 80, rows: 24 })
+        desktop.call(3, "terminal.attach", { id: "term-phone", since: 0 })
+        yield* flushMicrotasks
+
+        publish({ type: "terminal.data", id: "term-phone", data: "hello" })
+        expect(phone.events()).toStrictEqual([{ type: "terminal.data", id: "term-phone", data: "hello" }])
+        expect(desktop.events()).toStrictEqual([{ type: "terminal.data", id: "term-phone", data: "hello" }])
+
+        phone.clear()
+        desktop.clear()
+        phone.watch("t2")
+        publish({ type: "terminal.data", id: "term-phone", data: "away" })
+        expect(phone.events()).toStrictEqual([])
+        expect(desktop.events()).toStrictEqual([{ type: "terminal.data", id: "term-phone", data: "away" }])
+
+        desktop.clear()
+        desktop.call(4, "terminal.close", { id: "term-phone" })
+        publish({ type: "terminal.data", id: "term-phone", data: "closed" })
+        expect(desktop.events()).toStrictEqual([])
+      }),
+  )
+})
+
+describe("socketChannel backpressure", () => {
+  it("drops non-critical streaming bursts above soft water mark without sealing, and terminates stalled links at hard cap", () => {
+    const fake = makeFakeSocket(0)
+    let sealCalls = 0
+    const channel = socketChannel(
+      fake.socket,
+      (json) => {
+        sealCalls += 1
+        return json
+      },
+      { dropHighWaterBytes: 100, maxBufferedBytes: 500 },
+    )
+
+    channel.send({ type: "event", event: { type: "terminal.data", id: "t1", data: "ok" } })
+    expect(fake.sent).toHaveLength(1)
+    expect(sealCalls).toBe(1)
+
+    fake.setBuffered(200)
+    channel.send({ type: "event", event: { type: "terminal.data", id: "t1", data: "drop" } })
+    channel.send({ type: "event", event: { type: "worktree.setupLog", id: "w1", chunk: "drop" } })
+    expect(fake.sent).toHaveLength(1)
+    expect(sealCalls).toBe(1)
+
+    channel.send({ type: "result", id: 1, envelope: { result: "must-deliver" } })
+    expect(fake.sent).toHaveLength(2)
+    expect(sealCalls).toBe(2)
+    expect(fake.terminated()).toBe(false)
+
+    fake.setBuffered(500)
+    channel.send({ type: "result", id: 2, envelope: { result: "stalled" } })
+    expect(fake.sent).toHaveLength(2)
+    expect(sealCalls).toBe(2)
+    expect(fake.terminated()).toBe(true)
+  })
 })

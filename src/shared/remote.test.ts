@@ -3,11 +3,13 @@ import { describe, expect, it } from "vitest"
 import { encodeKey, generateKeyPair } from "./noise.ts"
 import {
   ClientFrame,
+  isDroppableStreamFrame,
   LegacyAuth,
   normalizeApprovalCode,
   pairingUrl,
   parsePairingUrl,
   dialPlan,
+  reachesPeer,
   RELAY_DELAY_MS,
   remoteWebSocketUrl,
   TAILSCALE_DELAY_MS,
@@ -171,5 +173,48 @@ describe("pairing URLs", () => {
     expect(dialPlan({ hosts: ["mac.local"], port: 47821, relay: null })).toEqual([
       { url: "ws://mac.local:47821/remote", route: "direct", delayMs: 0 },
     ])
+  })
+})
+
+describe("reachesPeer and backpressure classification", () => {
+  const watch = {
+    isThreadWatched: (id: string) => id === "watched-thread",
+    isWorktreeWatched: (id: string) => id === "watched-wt",
+    isTerminalWatched: (id: string) => id === "watched-term",
+  }
+
+  it("filters thread.subagents, thread.backgroundTasks, worktree.setupLog, and terminal.data by watch state", () => {
+    expect(reachesPeer({ type: "thread.subagents", threadId: "watched-thread", subagents: [] }, watch)).toBe(true)
+    expect(reachesPeer({ type: "thread.subagents", threadId: "other-thread", subagents: [] }, watch)).toBe(false)
+    expect(reachesPeer({ type: "thread.backgroundTasks", threadId: "watched-thread", tasks: [] }, watch)).toBe(true)
+    expect(reachesPeer({ type: "thread.backgroundTasks", threadId: "other-thread", tasks: [] }, watch)).toBe(false)
+    expect(reachesPeer({ type: "worktree.setupLog", id: "watched-wt", chunk: "ok" }, watch)).toBe(true)
+    expect(reachesPeer({ type: "worktree.setupLog", id: "other-wt", chunk: "ok" }, watch)).toBe(false)
+    expect(reachesPeer({ type: "terminal.data", id: "watched-term", data: "hi" }, watch)).toBe(true)
+    expect(reachesPeer({ type: "terminal.data", id: "other-term", data: "hi" }, watch)).toBe(false)
+    expect(
+      reachesPeer({ type: "thread.event", seq: 1, threadId: "other-thread", event: { type: "turn_completed" } }, watch),
+    ).toBe(true)
+  })
+
+  it("marks only recoverable high-volume stream bursts as droppable under backpressure", () => {
+    expect(isDroppableStreamFrame({ type: "event", event: { type: "terminal.data", id: "t1", data: "x" } })).toBe(true)
+    expect(isDroppableStreamFrame({ type: "event", event: { type: "worktree.setupLog", id: "w1", chunk: "x" } })).toBe(
+      true,
+    )
+    expect(
+      isDroppableStreamFrame({ type: "event", event: { type: "thread.subagents", threadId: "t1", subagents: [] } }),
+    ).toBe(true)
+    expect(
+      isDroppableStreamFrame({ type: "event", event: { type: "thread.backgroundTasks", threadId: "t1", tasks: [] } }),
+    ).toBe(true)
+    expect(
+      isDroppableStreamFrame({
+        type: "event",
+        event: { type: "thread.event", seq: 1, threadId: "t1", event: { type: "text_delta", text: "a" } },
+      }),
+    ).toBe(false)
+    expect(isDroppableStreamFrame({ type: "result", id: 1, envelope: { result: null } })).toBe(false)
+    expect(isDroppableStreamFrame({ type: "pong", at: 1 })).toBe(false)
   })
 })

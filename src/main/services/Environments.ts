@@ -29,6 +29,7 @@ import {
   relayWebSocketUrl,
   remoteWebSocketUrl,
   type ServerFrame,
+  WS_MAX_BUFFERED_BYTES,
 } from "../../shared/remote.ts"
 import type { RelayMachine } from "../../shared/relayMachines.ts"
 import { planRelaySync } from "../../shared/relaySync.ts"
@@ -216,7 +217,12 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
   const session = clientSession({
     ...credentials,
     send: (data) => {
-      if (socket.readyState === WebSocket.OPEN) socket.send(data)
+      if (socket.readyState !== WebSocket.OPEN) return
+      if (socket.bufferedAmount >= WS_MAX_BUFFERED_BYTES) {
+        socket.terminate()
+        return
+      }
+      socket.send(data)
     },
   })
   socket.on("upgrade", (response) => {
