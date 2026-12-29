@@ -374,8 +374,8 @@ function SheetWorkspace({
       sync.changed(live)
     })
 
-    const stopEvents = onPushEvent((event) => {
-      if (event.type === "artifact.updated" && event.artifact.id === artifact.id) {
+    const stopEvents = onPushEvent("artifact.updated", (event) => {
+      if (event.artifact.id === artifact.id) {
         sync.published(event.artifact.revision)
       }
     })

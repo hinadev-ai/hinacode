@@ -27,6 +27,7 @@ interface TerminalsState {
   readonly toggle: (threadId: string) => Promise<void>
   readonly openSession: (threadId: string, command?: TerminalCommand) => Promise<void>
   readonly close: (threadId: string, id: string) => Promise<void>
+  readonly disposeThread: (threadId: string) => void
   readonly attach: (id: string) => Promise<void>
   readonly markExited: (id: string, exitCode: number | null) => void
   readonly replaceSession: (session: TerminalSession) => void
@@ -51,17 +52,22 @@ export const useTerminals = create<TerminalsState>()((set, get) => {
   }
 
   const patchSession = (id: string, patch: (session: TerminalSession) => TerminalSession) =>
-    set((state) => ({
-      byThreadId: Object.fromEntries(
-        Object.entries(state.byThreadId).map(([threadId, terminals]) => [
-          threadId,
-          {
-            ...terminals,
-            sessions: terminals.sessions.map((session) => (session.id === id ? patch(session) : session)),
+    set((state) => {
+      for (const [threadId, terminals] of Object.entries(state.byThreadId)) {
+        const index = terminals.sessions.findIndex((session) => session.id === id)
+        if (index === -1) continue
+        const current = terminals.sessions[index]!
+        const next = patch(current)
+        if (next === current) return state
+        return {
+          byThreadId: {
+            ...state.byThreadId,
+            [threadId]: { ...terminals, sessions: terminals.sessions.with(index, next) },
           },
-        ]),
-      ),
-    }))
+        }
+      }
+      return state
+    })
 
   const markExited = (id: string, exitCode: number | null) =>
     patchSession(id, (session) => ({ ...session, status: "exited", exitCode, command: null }))
@@ -107,6 +113,18 @@ export const useTerminals = create<TerminalsState>()((set, get) => {
     }
   }
 
+  const disposeThread = (threadId: string) => {
+    loads.delete(threadId)
+    const existing = get().byThreadId[threadId]
+    if (!existing) return
+    for (const session of existing.sessions) disposeTerminal(session.id)
+    set((state) => {
+      if (!(threadId in state.byThreadId)) return state
+      const { [threadId]: _removed, ...rest } = state.byThreadId
+      return { byThreadId: rest }
+    })
+  }
+
   return {
     byThreadId: {},
     height: loadSize(HEIGHT_KEY, TERMINAL_HEIGHT_BOUNDS) ?? 280,
@@ -143,6 +161,7 @@ export const useTerminals = create<TerminalsState>()((set, get) => {
       disposeTerminal(id)
       await callPromise("terminal.close", { id })
     },
+    disposeThread,
     attach,
     markExited,
     replaceSession,

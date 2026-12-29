@@ -227,8 +227,8 @@ function FilePreviewPane({ preview, root, path }: { preview: FilePreview; root: 
 
   useEffect(
     () =>
-      onPushEvent((event) => {
-        if (event.type !== "fs.changed" || event.root !== root || event.path !== parentOf(path)) return
+      onPushEvent("fs.changed", (event) => {
+        if (event.root !== root || event.path !== parentOf(path)) return
         setVersion((current) => current + 1)
         setFailed(false)
       }),
@@ -287,8 +287,8 @@ function MarkdownPreview({ threadId, surface }: { threadId: string; surface: Fil
 
   useEffect(
     () =>
-      onPushEvent((event) => {
-        if (event.type === "fs.changed" && event.root === root && event.path === parentOf(path)) reload()
+      onPushEvent("fs.changed", (event) => {
+        if (event.root === root && event.path === parentOf(path)) reload()
       }),
     [reload, root, path],
   )
@@ -386,8 +386,8 @@ function FileContent({ threadId, surface, onClose, onShowChanges, onDownload, he
 
   useEffect(
     () =>
-      onPushEvent((event) => {
-        if (event.type === "fs.changed" && event.root === root && event.path === parentOf(path)) reload()
+      onPushEvent("fs.changed", (event) => {
+        if (event.root === root && event.path === parentOf(path)) reload()
       }),
     [reload, root, path],
   )

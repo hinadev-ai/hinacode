@@ -172,8 +172,8 @@ export function DeviceReady({
 
   useEffect(
     () =>
-      onPushEvent((event) => {
-        if (event.type !== "device.agentAction" || event.threadId !== threadId || event.deviceId !== deviceId) return
+      onPushEvent("device.agentAction", (event) => {
+        if (event.threadId !== threadId || event.deviceId !== deviceId) return
         setAgentAction((previous) => ({ id: (previous?.id ?? 0) + 1, action: event.action }))
       }),
     [threadId, deviceId],

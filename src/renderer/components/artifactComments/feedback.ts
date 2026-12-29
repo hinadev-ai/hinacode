@@ -7,8 +7,8 @@ import { call, callPromise, type EnvironmentId, familyOf, onPushEvent } from "..
 const feedbackAtom = familyOf((environment: EnvironmentId, id: string) =>
   Atom.make((get) => {
     get.addFinalizer(
-      onPushEvent((event) => {
-        if (event.type === "artifact.feedback" && event.id === id) get.refreshSelf()
+      onPushEvent("artifact.feedback", (event) => {
+        if (event.id === id) get.refreshSelf()
       }),
     )
     return call("artifacts.feedback", { id }, { environment })
