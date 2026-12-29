@@ -212,41 +212,6 @@ export const threadTodosAtom = familyOf((environment: EnvironmentId, threadId: s
   }),
 )
 
-export const botConnectorsAtom = familyOf((environment: EnvironmentId, projectId: string) =>
-  Atom.make((get) => {
-    get.addFinalizer(
-      onPushEvent("bot.connectors.changed", (event) => {
-        if (event.projectId === projectId) get.refreshSelf()
-      }),
-    )
-    return call("bots.connectors", { projectId }, { environment })
-  }).pipe(Atom.keepAlive),
-)
-
-export const connectBotAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.connect">>) =>
-  call("bots.connect", input, { environment }).pipe(
-    Effect.tap(() => Atom.refresh(botConnectorsAtom(environment, input.projectId))),
-  ),
-)
-
-export const disconnectBotAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.disconnect">>) =>
-  call("bots.disconnect", input, { environment }).pipe(
-    Effect.tap(() => Atom.refresh(botConnectorsAtom(environment, input.projectId))),
-  ),
-)
-
-export const allowBotSenderAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.allow">>) =>
-  call("bots.allow", input, { environment }).pipe(
-    Effect.tap(() => Atom.refresh(botConnectorsAtom(environment, input.projectId))),
-  ),
-)
-
-export const forgetBotSenderAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.forget">>) =>
-  call("bots.forget", input, { environment }).pipe(
-    Effect.tap(() => Atom.refresh(botConnectorsAtom(environment, input.projectId))),
-  ),
-)
-
 export const createProjectAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"projects.create">>) =>
   call("projects.create", input, { environment }).pipe(Effect.tap(() => Atom.refresh(projectsAtom))),
 )

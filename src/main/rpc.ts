@@ -74,7 +74,6 @@ import { sshAccess, sshHostOf } from "./ssh.ts"
 import type { SshEndpoint } from "./sshConfig.ts"
 import { RemoteAccess } from "./remote/access.ts"
 import { Relay } from "./remote/relay.ts"
-import { BotConnectors } from "./services/BotConnectors.ts"
 import { Bots } from "./services/Bots.ts"
 import { Deliveries } from "./services/Deliveries.ts"
 import { Projects } from "./services/Projects.ts"
@@ -102,7 +101,6 @@ export type AppServices =
   | Messages
   | AgentAccounts
   | Bots
-  | BotConnectors
   | AppConnections
   | Sandboxes
   | Placement
@@ -965,11 +963,6 @@ const handlers: Handlers = {
   "fileTransfers.dismiss": ({ id }) => FileSender.use((sender) => sender.dismiss(id)),
 
   "routines.list": () => Routines.use((routines) => routines.list),
-  "bots.connectors": ({ projectId }) => BotConnectors.use((connectors) => connectors.list(projectId)),
-  "bots.connect": (input) => BotConnectors.use((connectors) => connectors.connect(input)),
-  "bots.disconnect": (input) => BotConnectors.use((connectors) => connectors.disconnect(input)),
-  "bots.allow": (input) => BotConnectors.use((connectors) => connectors.allow(input)),
-  "bots.forget": (input) => BotConnectors.use((connectors) => connectors.forget(input)),
   "artifacts.list": () => Artifacts.use((artifacts) => artifacts.list),
   "artifacts.file": ({ id, path }) => Artifacts.use((artifacts) => artifacts.preview(id, path)),
   "artifacts.preview": ({ id, scheme }) =>
