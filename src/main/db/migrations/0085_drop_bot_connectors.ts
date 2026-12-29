@@ -7,4 +7,5 @@ export default Effect.gen(function* () {
   yield* sql`DROP TABLE IF EXISTS bot_request`
   yield* sql`DROP TABLE IF EXISTS bot_conversation`
   yield* sql`DROP TABLE IF EXISTS bot_connector`
+  yield* sql`DELETE FROM setting WHERE key LIKE 'secret.bot.%'`
 })

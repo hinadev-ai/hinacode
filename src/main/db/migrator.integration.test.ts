@@ -278,6 +278,63 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(freshDatabase())),
   )
 
+  it.effect(
+    "migration 85 drops populated bot connector tables and secrets, keeping projects, threads and other secrets",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const { projectId, threadId } = yield* seedThread({ rootPath: "/repo" })
+        const at = "2026-12-28T00:00:00.000Z"
+        yield* botConnector
+        yield* sql`INSERT INTO bot_connector ${sql.insert({
+          id: "conn-1",
+          projectId,
+          kind: "slack",
+          config: JSON.stringify({ kind: "slack", team: "Acme" }),
+          createdAt: at,
+          updatedAt: at,
+        })}`
+        yield* sql`INSERT INTO bot_conversation ${sql.insert({
+          connectorId: "conn-1",
+          key: "C1:1",
+          threadId,
+        })}`
+        yield* sql`INSERT INTO bot_request ${sql.insert({
+          messageId: "m-1",
+          connectorId: "conn-1",
+          threadId,
+          replyTo: "{}",
+          createdAt: at,
+        })}`
+        yield* sql`INSERT INTO bot_event ${sql.insert({
+          connectorId: "conn-1",
+          eventId: "ev-1",
+          seenAt: at,
+        })}`
+        yield* sql`INSERT INTO setting ${sql.insert({ key: "secret.bot.conn-1.token", value: "xoxb-secret" })}`
+        yield* sql`INSERT INTO setting ${sql.insert({ key: "secret.bot.conn-1.appToken", value: "xapp-secret" })}`
+        yield* sql`INSERT INTO setting ${sql.insert({ key: "secret.linear.apiKey", value: "lin-keep" })}`
+        yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 85`
+
+        const ran = yield* runMigrations
+
+        expect(ran).toStrictEqual([[85, "drop_bot_connectors"]])
+        expect(
+          yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master
+          WHERE type = 'table' AND name IN ('bot_event', 'bot_request', 'bot_conversation', 'bot_connector')
+        `,
+        ).toStrictEqual([])
+        expect(
+          yield* sql<{ readonly key: string }>`SELECT key FROM setting WHERE key LIKE 'secret.%' ORDER BY key`,
+        ).toStrictEqual([{ key: "secret.linear.apiKey" }])
+        expect(yield* sql<{ readonly id: string }>`SELECT id FROM project WHERE id = ${projectId}`).toStrictEqual([
+          { id: projectId },
+        ])
+        expect(yield* threadRow(threadId)).toStrictEqual({ title: "t", provider: "claude" })
+      }).pipe(Effect.provide(freshDatabase())),
+  )
+
   it.effect("rolls back a migration that fails halfway, names it, and keeps the data", () =>
     Effect.gen(function* () {
       const filename = databasePath()
