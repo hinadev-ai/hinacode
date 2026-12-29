@@ -168,4 +168,33 @@ describe("setting files", () => {
       }),
     ),
   )
+
+  it.effect("caches decoded settings across unchanged gets and invalidates on set or external edits", () =>
+    withDataDir((dir) =>
+      Effect.gen(function* () {
+        const settings = yield* Settings.Settings
+        const client = yield* ClientSettings.ClientSettings
+
+        const first = yield* settings.get
+        expect(yield* settings.get).toBe(first)
+
+        const updated = yield* settings.set({ textGenerationModel: "claude-opus-5-5" })
+        expect(updated).not.toBe(first)
+        expect(yield* settings.get).toBe(updated)
+
+        writeFileSync(join(dir, "settings.json"), JSON.stringify({ textGenerationModel: "claude-sonnet-5-5" }))
+        const reloaded = yield* settings.get
+        expect(reloaded).not.toBe(updated)
+        expect(reloaded.textGenerationModel).toBe("claude-sonnet-5-5")
+        expect(yield* settings.get).toBe(reloaded)
+
+        const firstClient = yield* client.get
+        expect(yield* client.get).toBe(firstClient)
+        writeFileSync(join(dir, "keybindings.json"), JSON.stringify({ "thread.new": "mod+n" }))
+        const reloadedClient = yield* client.get
+        expect(reloadedClient).not.toBe(firstClient)
+        expect(reloadedClient.keybindings).toEqual({ "thread.new": "mod+n" })
+      }),
+    ),
+  )
 })

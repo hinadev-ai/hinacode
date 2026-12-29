@@ -113,6 +113,7 @@ describe("runMigrations", () => {
         [68, "bot_item_remote_target"],
         [69, "sandbox_phase"],
         [70, "grok_provider"],
+        [71, "perf_indexes"],
       ])
       expect(yield* columnsOf("bot_item")).toContain("target_thread_id")
       expect(yield* columnsOf("bot_item")).toContain("steps")
@@ -144,7 +145,7 @@ describe("runMigrations", () => {
 
       expect(upgraded.thread).toStrictEqual({ title: "t", provider: "claude" })
       expect(upgraded.ids.slice(0, 4)).toStrictEqual([1, 2, 3, 4])
-      expect(upgraded.ids.at(-1)).toBe(70)
+      expect(upgraded.ids.at(-1)).toBe(71)
       expect(upgraded.projectColumns).toContain("trusted")
     }),
   )
@@ -240,7 +241,7 @@ describe("runMigrations", () => {
           const sql = yield* SqlClient.SqlClient
           const seeded = yield* seedThread({ rootPath: "/repo" })
           yield* sql`ALTER TABLE thread ADD COLUMN from_the_future TEXT NOT NULL DEFAULT 'kept'`
-          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (71, 'from_the_future')`
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (72, 'from_the_future')`
           return seeded
         }),
       )
@@ -260,8 +261,33 @@ describe("runMigrations", () => {
         ran: [],
         thread: { title: "t", provider: "claude" },
         future: { fromTheFuture: "kept" },
-        ids: expect.arrayContaining([70, 71]),
+        ids: expect.arrayContaining([71, 72]),
       })
     }),
+  )
+
+  it.effect("configures SQLite cache/WAL pragmas and creates worktree and bot_request indexes", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [cacheSize] = yield* sql<{ readonly cacheSize: number }>`PRAGMA cache_size`
+      const [tempStore] = yield* sql<{ readonly tempStore: number }>`PRAGMA temp_store`
+      const [journalLimit] = yield* sql<{ readonly journalSizeLimit: number }>`PRAGMA journal_size_limit`
+      const [walCheckpoint] = yield* sql<{ readonly walAutocheckpoint: number }>`PRAGMA wal_autocheckpoint`
+
+      expect(cacheSize?.cacheSize).toBe(-65536)
+      expect(tempStore?.tempStore).toBe(2)
+      expect(journalLimit?.journalSizeLimit).toBe(67108864)
+      expect(walCheckpoint?.walAutocheckpoint).toBe(16384)
+
+      const worktreePlan = yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN SELECT id, created_at FROM worktree ORDER BY created_at
+      `
+      const botRequestPlan = yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN SELECT 1 FROM bot_request WHERE thread_id = 't1' AND answered_by IS NULL LIMIT 1
+      `
+      expect(worktreePlan.map((row) => row.detail).join(" ")).toContain("idx_worktree_created_at")
+      expect(worktreePlan.map((row) => row.detail).join(" ")).not.toContain("TEMP B-TREE")
+      expect(botRequestPlan.map((row) => row.detail).join(" ")).toContain("idx_bot_request_thread_id")
+    }).pipe(Effect.provide(freshDatabase())),
   )
 })
