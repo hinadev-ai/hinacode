@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process"
+import { spawn } from "node:child_process"
 import { lstat, readlink } from "node:fs/promises"
 import { join } from "node:path"
 import { Effect, FileSystem, Option } from "effect"
@@ -6,40 +6,126 @@ import type { Changes } from "../../shared/domain.ts"
 import { Git, parseRawWithPatch, RAW_WITH_PATCH_ARGS } from "./Git.ts"
 
 const HASH_CHUNK_SIZE = 200
+const GIT_SNAPSHOT_TIMEOUT_MS = 120_000
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
-const stripTrailingNewline = (value: string) => value.replace(/\r?\n$/, "")
+const stripGitNewline = (value: string) =>
+  process.platform === "win32" ? value.replace(/\r?\n$/, "") : value.endsWith("\n") ? value.slice(0, -1) : value
 
-const execGitBuffer = (cwd: string, args: ReadonlyArray<string>) =>
-  Effect.tryPromise(
-    () =>
-      new Promise<Buffer>((resolve, reject) => {
-        execFile(
-          "git",
-          args,
-          { cwd, encoding: "buffer", maxBuffer: 64 * 1024 * 1024, timeout: 120_000 },
-          (error, stdout) => {
-            if (error !== null) reject(error)
-            else resolve(stdout)
-          },
-        )
-      }),
-  )
+const runGitRawStream = <A>(
+  cwd: string,
+  args: ReadonlyArray<string>,
+  handlers: {
+    readonly onChunk: (chunk: Buffer) => void
+    readonly finish: () => A
+  },
+) =>
+  Effect.callback<A, Error>((resume) => {
+    let settled = false
+    const stderrChunks: Array<Buffer> = []
+    const child = spawn("git", args, { cwd, stdio: ["ignore", "pipe", "pipe"] })
 
-const decodeStrictUtf8 = (buffer: Buffer) => Effect.try(() => STRICT_UTF8.decode(buffer))
+    const settle = (effect: Effect.Effect<A, Error>) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resume(effect)
+    }
 
-const decodeNulSeparatedUtf8 = (buffer: Buffer) =>
-  Effect.try(() => {
-    const entries: Array<string> = []
-    let start = 0
-    for (let i = 0; i < buffer.length; i += 1) {
-      if (buffer[i] === 0) {
-        if (i > start) entries.push(STRICT_UTF8.decode(buffer.subarray(start, i)))
-        start = i + 1
+    const stopChild = () => {
+      if (!child.killed && child.exitCode === null) {
+        child.kill("SIGTERM")
       }
     }
-    if (start < buffer.length) entries.push(STRICT_UTF8.decode(buffer.subarray(start)))
-    return entries
+
+    const timer = setTimeout(() => {
+      stopChild()
+      settle(Effect.fail(new Error(`git ${args.join(" ")} timed out after ${GIT_SNAPSHOT_TIMEOUT_MS}ms`)))
+    }, GIT_SNAPSHOT_TIMEOUT_MS)
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (settled) return
+      try {
+        handlers.onChunk(chunk)
+      } catch (error) {
+        stopChild()
+        settle(Effect.fail(error instanceof Error ? error : new Error(String(error))))
+      }
+    })
+
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (stderrChunks.length < 16) stderrChunks.push(chunk)
+    })
+
+    child.on("error", (error) => {
+      settle(Effect.fail(error))
+    })
+
+    child.on("close", (code, signal) => {
+      if (settled) return
+      if (code !== 0) {
+        const stderr = Buffer.concat(stderrChunks).toString("utf8").trim()
+        settle(
+          Effect.fail(
+            new Error(
+              stderr || `git ${args.join(" ")} failed with ${code !== null ? `code ${code}` : `signal ${signal}`}`,
+            ),
+          ),
+        )
+        return
+      }
+      try {
+        settle(Effect.succeed(handlers.finish()))
+      } catch (error) {
+        settle(Effect.fail(error instanceof Error ? error : new Error(String(error))))
+      }
+    })
+
+    return Effect.sync(() => {
+      settled = true
+      clearTimeout(timer)
+      stopChild()
+    })
+  })
+
+const readGitRawLine = (cwd: string, args: ReadonlyArray<string>) =>
+  Effect.suspend(() => {
+    const chunks: Array<Buffer> = []
+    return runGitRawStream(cwd, args, {
+      onChunk: (chunk) => {
+        chunks.push(chunk)
+      },
+      finish: () => stripGitNewline(STRICT_UTF8.decode(Buffer.concat(chunks))),
+    })
+  })
+
+const readGitNulRecords = (cwd: string, args: ReadonlyArray<string>) =>
+  Effect.suspend(() => {
+    const records: Array<string> = []
+    let pending: Array<Buffer> = []
+    return runGitRawStream(cwd, args, {
+      onChunk: (chunk) => {
+        let start = 0
+        for (let i = 0; i < chunk.length; i += 1) {
+          if (chunk[i] === 0) {
+            const part = chunk.subarray(start, i)
+            const full = pending.length === 0 ? part : Buffer.concat([...pending, part])
+            pending = []
+            if (full.length > 0) records.push(STRICT_UTF8.decode(full))
+            start = i + 1
+          }
+        }
+        if (start < chunk.length) pending.push(chunk.subarray(start))
+      },
+      finish: () => {
+        if (pending.length > 0) {
+          const full = Buffer.concat(pending)
+          pending = []
+          if (full.length > 0) records.push(STRICT_UTF8.decode(full))
+        }
+        return records
+      },
+    })
   })
 
 const indexPaths = new Map<string, string>()
@@ -86,9 +172,8 @@ export const snapshotWorkingTreeNoFilters = (cwd: string) =>
   Effect.gen(function* () {
     const git = yield* Git
     const fs = yield* FileSystem.FileSystem
-    const rootRaw = yield* execGitBuffer(cwd, ["-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel"])
-    const root = stripTrailingNewline(yield* decodeStrictUtf8(rootRaw))
-    const rawBuffer = yield* execGitBuffer(root, [
+    const root = yield* readGitRawLine(cwd, ["-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel"])
+    const rawPaths = yield* readGitNulRecords(root, [
       "-c",
       "core.fsmonitor=false",
       "ls-files",
@@ -97,7 +182,7 @@ export const snapshotWorkingTreeNoFilters = (cwd: string) =>
       "--others",
       "--exclude-standard",
     ])
-    const uniquePaths = [...new Set(yield* decodeNulSeparatedUtf8(rawBuffer))]
+    const uniquePaths = [...new Set(rawPaths)]
     const tmpDir = yield* fs.makeTempDirectoryScoped({ prefix: "hinacode-proof-index-" })
     const index = join(tmpDir, "index")
     const env = { GIT_INDEX_FILE: index }
@@ -145,13 +230,7 @@ export const snapshotWorkingTreeNoFilters = (cwd: string) =>
           ),
         )
         if (!hasDotGit) continue
-        const topLevelRaw = yield* execGitBuffer(fullPath, [
-          "-c",
-          "core.fsmonitor=false",
-          "rev-parse",
-          "--show-toplevel",
-        ])
-        const topLevel = stripTrailingNewline(yield* decodeStrictUtf8(topLevelRaw))
+        const topLevel = yield* readGitRawLine(fullPath, ["-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel"])
         if (topLevel !== fullPath) {
           return yield* Effect.fail(new Error(`Nested directory at ${relPath} is not a Git repository root`))
         }

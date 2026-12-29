@@ -1891,90 +1891,150 @@ describe("Pipelines durable orchestration", () => {
     }).pipe(Effect.provide(layer))
   })
 
-  it.live("preserves BOM and literal replacement-char filenames and submodules with trailing spaces", () => {
-    const repo = makeGitRepo()
-    const subSource = makeGitRepo()
-    const dataDir = makeTempDir("hinacode-pipeline-bom-submodule-")
-    const pushes: Array<PushEvent> = []
+  it.live(
+    "preserves first-record BOM and literal replacement-char filenames and submodules with trailing spaces",
+    () => {
+      const repo = makeGitRepo()
+      const bomFirstRepo = makeTempDir("hinacode-pipeline-bom-first-")
+      execFileSync("git", ["init", "-q", "-b", "main", bomFirstRepo])
+      writeFileSync(join(bomFirstRepo, "\uFEFFonly.ts"), "export const bom = 0\n")
+      execFileSync("git", ["-C", bomFirstRepo, "add", "."])
+      execFileSync("git", [
+        "-C",
+        bomFirstRepo,
+        "-c",
+        "user.name=tester",
+        "-c",
+        "user.email=tester@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "bom first record",
+      ])
+      const subSource = makeGitRepo()
+      const dataDir = makeTempDir("hinacode-pipeline-bom-submodule-")
+      const pushes: Array<PushEvent> = []
 
-    execFileSync("git", [
-      "-C",
-      repo,
-      "-c",
-      "protocol.file.allow=always",
-      "submodule",
-      "add",
-      "-q",
-      subSource,
-      "vendor/component ",
-    ])
-    execFileSync("git", [
-      "-C",
-      repo,
-      "-c",
-      "user.name=tester",
-      "-c",
-      "user.email=tester@example.com",
-      "-c",
-      "commit.gpgsign=false",
-      "commit",
-      "-q",
-      "-m",
-      "add trailing-space submodule",
-    ])
+      execFileSync("git", [
+        "-C",
+        repo,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        subSource,
+        "vendor/component ",
+      ])
+      execFileSync("git", [
+        "-C",
+        repo,
+        "-c",
+        "user.name=tester",
+        "-c",
+        "user.email=tester@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "add trailing-space submodule",
+      ])
 
-    const layer = makePipelineReplayLayer({
-      dataDir,
-      pushes,
-      onGate: (request) =>
-        Effect.sync(() => {
-          if (request.command === "add-unicode-files") {
-            writeFileSync(join(request.cwd, "\uFEFF00-bom.ts"), "export const bom = 1\n")
-            writeFileSync(join(request.cwd, "literal-\uFFFD.ts"), "export const rep = 2\n")
-          }
-          return { exitCode: 0, output: "ok", durationMs: 4, timedOut: false }
-        }),
-    })
-
-    return Effect.gen(function* () {
-      const projects = yield* Projects
-      const pipelines = yield* Pipelines
-      const project = yield* projects.create({ name: "unicode-sub", rootPath: repo, setupScript: null })
-      const pipeline = yield* pipelines.create({
-        projectId: project.id,
-        name: "BOM and submodule",
-        description: "",
-        workspace: "local",
-        provider: "claude",
-        model: "claude-sonnet-5-5",
-        effort: null,
-        stages: [
-          {
-            id: "g1",
-            kind: "gate",
-            name: "Create unicode files",
-            command: "add-unicode-files",
-            timeoutSeconds: 30,
-            onFail: "fail",
-          },
-          {
-            id: "p1",
-            kind: "proof",
-            name: "Proof",
-            requirePassingGates: true,
-            requireDiff: true,
-            requireArtifact: false,
-            maxChangedFiles: 5,
-            captureCommand: "git diff --stat",
-          },
-          { id: "c1", kind: "checkpoint", name: "Sign off", prompt: "Ok?", policy: "if_flagged" },
-        ],
+      const layer = makePipelineReplayLayer({
+        dataDir,
+        pushes,
+        onGate: (request) =>
+          Effect.sync(() => {
+            if (request.command === "edit-bom-first") {
+              writeFileSync(join(request.cwd, "\uFEFFonly.ts"), "export const bom = 1\n")
+            }
+            if (request.command === "add-unicode-files") {
+              writeFileSync(join(request.cwd, "\uFEFF00-bom.ts"), "export const bom = 1\n")
+              writeFileSync(join(request.cwd, "literal-\uFFFD.ts"), "export const rep = 2\n")
+            }
+            return { exitCode: 0, output: "ok", durationMs: 4, timedOut: false }
+          }),
       })
 
-      const started = yield* pipelines.startRun(pipeline.id, "")
-      const done = yield* waitUntilRun(started.id, (run) => run.status === "completed")
-      const changed = done.proof?.diff.files.map((file) => file.path).toSorted()
-      expect(changed).toEqual(["literal-\uFFFD.ts", "\uFEFF00-bom.ts"])
-    }).pipe(Effect.provide(layer))
-  })
+      return Effect.gen(function* () {
+        const projects = yield* Projects
+        const pipelines = yield* Pipelines
+
+        const bomProject = yield* projects.create({ name: "bom-first", rootPath: bomFirstRepo, setupScript: null })
+        const bomPipeline = yield* pipelines.create({
+          projectId: bomProject.id,
+          name: "First-record BOM",
+          description: "",
+          workspace: "local",
+          provider: "claude",
+          model: "claude-sonnet-5-5",
+          effort: null,
+          stages: [
+            {
+              id: "g0",
+              kind: "gate",
+              name: "Edit BOM file",
+              command: "edit-bom-first",
+              timeoutSeconds: 30,
+              onFail: "fail",
+            },
+            {
+              id: "p0",
+              kind: "proof",
+              name: "Proof",
+              requirePassingGates: true,
+              requireDiff: true,
+              requireArtifact: false,
+              maxChangedFiles: 5,
+              captureCommand: "git diff --stat",
+            },
+            { id: "c0", kind: "checkpoint", name: "Sign off", prompt: "Ok?", policy: "if_flagged" },
+          ],
+        })
+        const bomStarted = yield* pipelines.startRun(bomPipeline.id, "")
+        const bomDone = yield* waitUntilRun(bomStarted.id, (run) => run.status === "completed")
+        expect(bomDone.proof?.diff.files.map((file) => file.path)).toEqual(["\uFEFFonly.ts"])
+
+        const project = yield* projects.create({ name: "unicode-sub", rootPath: repo, setupScript: null })
+        const pipeline = yield* pipelines.create({
+          projectId: project.id,
+          name: "BOM and submodule",
+          description: "",
+          workspace: "local",
+          provider: "claude",
+          model: "claude-sonnet-5-5",
+          effort: null,
+          stages: [
+            {
+              id: "g1",
+              kind: "gate",
+              name: "Create unicode files",
+              command: "add-unicode-files",
+              timeoutSeconds: 30,
+              onFail: "fail",
+            },
+            {
+              id: "p1",
+              kind: "proof",
+              name: "Proof",
+              requirePassingGates: true,
+              requireDiff: true,
+              requireArtifact: false,
+              maxChangedFiles: 5,
+              captureCommand: "git diff --stat",
+            },
+            { id: "c1", kind: "checkpoint", name: "Sign off", prompt: "Ok?", policy: "if_flagged" },
+          ],
+        })
+
+        const started = yield* pipelines.startRun(pipeline.id, "")
+        const done = yield* waitUntilRun(started.id, (run) => run.status === "completed")
+        const changed = done.proof?.diff.files.map((file) => file.path).toSorted()
+        expect(changed).toEqual(["literal-\uFFFD.ts", "\uFEFF00-bom.ts"])
+      }).pipe(Effect.provide(layer))
+    },
+  )
 })
