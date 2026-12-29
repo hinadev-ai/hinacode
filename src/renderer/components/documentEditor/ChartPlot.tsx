@@ -7,21 +7,33 @@ import { getLocale } from "../../paraglide/runtime.js"
 import { chartLane } from "./chartLanes.ts"
 
 const HEIGHT = 240
+const MARGIN_LEFT = 52
+
+const labelWidth = (label: string) =>
+  Array.from(label).reduce((width, char) => width + (char.charCodeAt(0) > 0x2e7f ? 11 : 6), 0)
 
 const draw = (chart: Chart, tokens: ArtifactTheme["tokens"], width: number, locale: string) => {
   const { spec, labels, points, peak } = chart
   const bar = spec.type === "bar"
   const xs = Array.from(new Set(points.map((point) => point.x)))
+  const crowded = Math.max(...xs.map(labelWidth)) + 4 > (width - MARGIN_LEFT) / xs.length
   const compact = (value: number) => formatChartValue(spec, value, locale, "compact")
-  return Plot.plot({
+  const plot = Plot.plot({
     width,
     height: HEIGHT,
     ariaLabel: spec.title ?? labels.join(", "),
     marginTop: 24,
-    marginLeft: 52,
-    marginBottom: 28,
+    marginLeft: MARGIN_LEFT,
+    marginBottom: crowded ? 64 : 28,
     style: { background: "transparent", color: tokens["--muted-foreground"], fontFamily: "inherit", fontSize: "11px" },
-    x: { type: bar ? "band" : "point", domain: xs, label: null, tickSize: 0, padding: bar ? 0.35 : 0.5 },
+    x: {
+      type: bar ? "band" : "point",
+      domain: xs,
+      label: null,
+      tickSize: 0,
+      padding: bar ? 0.35 : 0.5,
+      tickRotate: crowded ? -35 : 0,
+    },
     y: { grid: true, nice: true, ticks: 4, label: null, tickSize: 0, tickFormat: compact },
     color: { domain: labels, range: labels.map((_label, index) => tokens[chartLane(index)]) },
     marks: [
@@ -44,6 +56,8 @@ const draw = (chart: Chart, tokens: ArtifactTheme["tokens"], width: number, loca
           }),
     ],
   })
+  for (const mark of plot.querySelectorAll("g[aria-label]")) mark.removeAttribute("aria-label")
+  return plot
 }
 
 export default function ChartPlot({ chart }: { chart: Chart }) {

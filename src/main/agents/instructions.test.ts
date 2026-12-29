@@ -96,3 +96,8 @@ test("defaults the coordinator to not writing MEMORY.md and stops workers from f
     expect(worker).not.toContain("durable project fact")
   }
 })
+
+test("the interactive reply guide is there only while the setting is on", () => {
+  expect(agentInstructions(experimental, environment, [])).not.toContain("<message-ui>")
+  expect(agentInstructions({ ...experimental, messageUi: true }, environment, [])).toContain("<message-ui>")
+})

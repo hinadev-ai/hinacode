@@ -124,6 +124,7 @@
     "@wterm/dom": "0.5.4",
     "@wterm/ghostty": "0.5.4",
     "anser": "2.3.5",
+    "axe-core": "4.14.1",
     "babel-plugin-react-compiler": "1.0.0",
     "chrono-node": "2.10.3",
     "class-variance-authority": "^0.7.1",

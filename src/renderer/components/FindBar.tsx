@@ -41,11 +41,13 @@ export function FindBar({
   messages,
   commands,
   query,
+  interactive,
   listRef,
 }: {
   messages: ReadonlyArray<Message>
   commands: ReadonlyArray<AgentCommand>
   query: string
+  interactive: boolean
   listRef: RefObject<LegendListRef | null>
 }) {
   const typed = useUi((state) => state.findQuery)
@@ -59,7 +61,7 @@ export function FindBar({
   const revealToken = useRef(0)
 
   const startMessageId = useUi((state) => state.findMessageId)
-  const matches = findMatches(messages, query, skillLabelsOf(commands))
+  const matches = findMatches(messages, query, skillLabelsOf(commands), interactive)
   const inMessage = matches.findLastIndex((match) => match.messageId === startMessageId)
   const start = inMessage === -1 ? matches.length - 1 : inMessage
   const [selected, setSelected] = useState<{ query: string; index: number } | null>(null)
