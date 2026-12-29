@@ -23,6 +23,12 @@ Use this to try unreleased HinaCode on your own computer, beside the installed a
    pnpm dogfood clean   # every build that is not running
    ```
 
+   Neither command deletes thread worktrees. Delete the thread together with its worktree in the dogfood app, or remove one that `list` shows. Git refuses if it has uncommitted files.
+
+   ```sh
+   git -C <path> worktree remove <path>
+   ```
+
    `list` counts files that a build shares with pnpm's store. On Btrfs and APFS, `clean` frees less than it says.
 
 ## What it shares with the installed app
@@ -33,14 +39,18 @@ These live outside the profile, so both apps use them:
 
 - Agent CLIs, their logins and their session history, such as `~/.claude` and `~/.codex`. Turns count against your real plan.
 - `gh`, `glab`, git and SSH settings, and the `sbx` login.
-- Your repositories. If you add the same folder to both apps, worktrees from both go in the same `.hinacode-worktrees` folder.
+- Your repositories, with their branches. Thread worktrees stay apart. The installed app keeps its own folder, and dogfood uses `~/.hinacode-dogfood/worktrees/<profile>`.
 - `~/Downloads`, and a compile cache in the system's app data folder.
+
+If a branch is already checked out in another worktree, a new worktree thread leaves that one alone. HinaCode makes a branch such as `feat/x-1a2b3` from it, in the dogfood folder. Picking that branch for a thread without its own worktree is different. The thread may then work directly in the existing worktree, as in the installed app, but archiving it does not delete the worktree.
+
+`pnpm dogfood` sets the worktree folder on every start. Do not change it in dogfood's settings, because HinaCode treats unknown worktrees in that folder as its own and deletes them with their thread.
 
 Save only test secrets. Dogfood does not use the login keyring, so anyone who can read your files can read them.
 
 ## If it goes wrong
 
-- **HinaCode cannot start, or its data looks wrong.** A database migration runs once, so a rebased branch may not open the data an earlier commit left. Quit that window, then delete its profile with `pnpm dogfood reset 1463`. `main`, `local` and any profile name from `pnpm dogfood list` work too. Reset deletes only profiles that `pnpm dogfood` made.
+- **HinaCode cannot start, or its data looks wrong.** A database migration runs once, so a rebased branch may not open the data an earlier commit left. Quit that window, then delete its profile with `pnpm dogfood reset 1463`. `main`, `local` and any profile name from `pnpm dogfood list` work too. Reset deletes only profiles that `pnpm dogfood` made, and keeps their thread worktrees.
 - **The pull request comes from a fork.** Opening it would run its code, so the command refuses. Read the changes first, then run `gh pr checkout <number>` and `pnpm dogfood local`.
 - **It says a version is still open.** One profile runs one version at a time. Quit the window and run the command again.
 - **A build fails.** Nothing opens, and the last lines of the log appear. The full log is `~/.hinacode-dogfood/build.log`.

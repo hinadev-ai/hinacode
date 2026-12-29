@@ -25,7 +25,7 @@ import {
   profileToReset,
   type PullRequest,
   refuseFork,
-  seedSettings,
+  settingsFor,
   type Target,
   USAGE,
 } from "./plan.ts"
@@ -43,6 +43,7 @@ const ownFolder = (path: string) => {
 const root = ownFolder(join(homedir(), ".hinacode-dogfood"))
 const builds = ownFolder(join(root, "builds"))
 const profiles = ownFolder(join(root, "profiles"))
+const worktrees = ownFolder(join(root, "worktrees"))
 const lock = join(root, "build.lock")
 const buildLog = join(root, "build.log")
 const BUILT_FILE = ".dogfood-built"
@@ -208,17 +209,33 @@ const build = ({ commit, label }: Version) =>
     }
   })
 
+const readSettings = (path: string, profile: string): object => {
+  if (!existsSync(path)) return {}
+  try {
+    const stored: unknown = JSON.parse(readFileSync(path, "utf8"))
+    if (typeof stored === "object" && stored !== null && !Array.isArray(stored)) return stored
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+  }
+  throw new DogfoodError(`${path} is not valid. Repair it, or run: pnpm dogfood reset ${profile}`)
+}
+
 const start = async (profile: string, version: Version) => {
   const data = join(profiles, profile)
   const settings = join(data, "settings.json")
   mkdirSync(data, { recursive: true, mode: 0o700 })
-  if (!existsSync(settings)) writeFileSync(settings, `${JSON.stringify(seedSettings(profile), null, 2)}\n`)
+  if (!foldersIn(profiles).includes(profile)) throw new DogfoodError(`${data} is a link, so it was not opened.`)
+  const running = isProfileRunning(profile)
+  if (!running) {
+    const next = settingsFor(profile, join(worktrees, profile), readSettings(settings, profile))
+    writeFileSync(settings, `${JSON.stringify(next, null, 2)}\n`)
+  }
   writeFileSync(join(data, PROFILE_FILE), `${JSON.stringify(version)}\n`)
 
   const path = buildOf(version.commit)
   const electron = createRequire(join(path, "package.json"))("electron") as string
   const logPath = join(data, "dogfood.log")
-  const log = openSync(logPath, isProfileRunning(profile) ? "a" : "w")
+  const log = openSync(logPath, running ? "a" : "w")
   const args = [
     `--user-data-dir=${chromiumOf(profile)}`,
     ...(process.platform === "linux" ? ["--password-store=basic"] : []),
@@ -269,6 +286,12 @@ const size = (path: string) => {
   return kilobytes < 1024 * 1024 ? `${Math.ceil(kilobytes / 1024)} MB` : `${(kilobytes / 1024 / 1024).toFixed(1)} GB`
 }
 
+const worktreesOf = (profile: string) =>
+  foldersIn(join(worktrees, profile)).flatMap((repository) => {
+    const folder = join(worktrees, profile, repository)
+    return foldersIn(folder).map((name) => join(folder, name))
+  })
+
 const list = () => {
   const versions = foldersIn(profiles).map((profile) => ({ profile, last: lastVersion(profile) }))
   console.log(`Builds in ${builds}`)
@@ -282,6 +305,9 @@ const list = () => {
     const state = isProfileRunning(profile) ? "running" : ""
     console.log(`  ${profile}  ${size(join(profiles, profile))}  ${last?.label ?? ""}  ${state}`)
   }
+  console.log(`Thread worktrees in ${worktrees}`)
+  for (const profile of foldersIn(worktrees))
+    for (const path of worktreesOf(profile)) console.log(`  ${profile}  ${size(path)}  ${path}`)
 }
 
 const clean = () =>
@@ -304,6 +330,9 @@ const reset = (target: Target | string) => {
   if (isProfileRunning(profile)) throw new DogfoodError(`${profile} is open. Quit it first.`)
   rmSync(path, { recursive: true })
   console.log(`Deleted profile ${path}`)
+  const kept = worktreesOf(profile)
+  if (kept.length > 0)
+    console.log(`Kept its thread worktrees. Remove one with: git -C <path> worktree remove <path>\n${kept.join("\n")}`)
 }
 
 try {

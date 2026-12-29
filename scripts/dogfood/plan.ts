@@ -6,7 +6,7 @@ export const USAGE = `Usage:
   pnpm dogfood                  open the latest origin/main
   pnpm dogfood <number>         open a pull request from this repository
   pnpm dogfood local            open this checkout, with its uncommitted changes
-  pnpm dogfood list             show builds and profiles with their size
+  pnpm dogfood list             show builds, profiles and thread worktrees with their size
   pnpm dogfood clean            delete every build that is not running, keep profiles
   pnpm dogfood reset <profile>  delete one profile: main, a number, local, or a name from list`
 
@@ -75,6 +75,12 @@ export const seedSettings = (profile: string) => {
         : 20_000 + 2 * (Number(pullRequest) % 5000)
   return { routines: { bindHost: "127.0.0.1", port }, remote: { enabled: false, port: port + 1 } }
 }
+
+export const settingsFor = (profile: string, worktreeRoot: string, stored: object) => ({
+  ...seedSettings(profile),
+  ...stored,
+  worktreeRoot,
+})
 
 export const foldersIn = (path: string) =>
   existsSync(path)

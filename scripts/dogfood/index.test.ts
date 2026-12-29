@@ -91,6 +91,51 @@ const runFrom = async (t: TestContext, path: string) => {
   await once(app.stdout, "data")
 }
 
+test("every start keeps thread worktrees out of the installed app's folder", (t) => {
+  const { root, dogfood } = sandbox(t)
+  const settings = join(root, "profiles/main/settings.json")
+  const read = () => JSON.parse(readFileSync(settings, "utf8"))
+  const worktreeRoot = join(root, "worktrees/main")
+
+  const first = dogfood()
+  assert.equal(first.status, 0, first.output)
+  assert.equal(read().worktreeRoot, worktreeRoot)
+  assert.equal(read().routines.port, 48180)
+
+  for (const before of [undefined, null, "/somewhere/else"]) {
+    writeFileSync(settings, JSON.stringify({ routines: { port: 5000 }, archive: { x: 1 }, worktreeRoot: before }))
+    const next = dogfood()
+    assert.equal(next.status, 0, next.output)
+    assert.deepEqual(read(), { routines: { port: 5000 }, archive: { x: 1 }, remote: read().remote, worktreeRoot })
+  }
+
+  writeFileSync(settings, "{")
+  const broken = dogfood()
+  assert.equal(broken.status, 1)
+  assert.match(broken.output, /pnpm dogfood reset main/)
+})
+
+test("a profile that links to other data is not opened", (t) => {
+  const { folder, root, dogfood } = sandbox(t)
+  const installed = join(folder, "installed")
+  for (const path of [installed, join(root, "profiles")]) mkdirSync(path, { recursive: true })
+  writeFileSync(join(installed, "settings.json"), "{}")
+  symlinkSync(installed, join(root, "profiles/main"))
+  const { status, output } = dogfood()
+  assert.equal(status, 1, output)
+  assert.equal(readFileSync(join(installed, "settings.json"), "utf8"), "{}")
+})
+
+test("reset keeps thread worktrees, and list shows them", (t) => {
+  const { root, dogfood } = sandbox(t)
+  assert.equal(dogfood().status, 0)
+  const worktree = join(root, "worktrees/main/repo/feat-x-0a1b2c3d")
+  mkdirSync(worktree, { recursive: true })
+  assert.ok(dogfood("reset", "main").output.includes(join(root, "worktrees/main")))
+  assert.ok(existsSync(worktree))
+  assert.ok(dogfood("list").output.includes(worktree))
+})
+
 test("a fork is refused before anything is fetched or installed", (t) => {
   const { root, calls, dogfood } = sandbox(t, { ...PULL_REQUEST, isCrossRepository: true })
   const { status, output } = dogfood("7")
