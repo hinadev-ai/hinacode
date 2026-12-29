@@ -1,4 +1,5 @@
-import { Suspense } from "react"
+import type { LegendListRef } from "@legendapp/list/react"
+import { createRef, Suspense } from "react"
 import { beforeEach, expect, test, vi } from "vitest"
 import { type Locator, page } from "vitest/browser"
 import { render } from "vitest-browser-react"
@@ -174,4 +175,33 @@ test.each([
   const top = scroller().scrollTop
   await writeLines(12)
   expect(scroller().scrollTop).toBeCloseTo(top, 0)
+})
+
+test("leaving a thread with an open confirmation opens the next one at its end", async () => {
+  const listRef = createRef<LegendListRef>()
+  const show = (name: string, reply: string) => (
+    <Suspense>
+      <div className="flex h-[640px] w-[640px] flex-col [--dock-height:140px]">
+        <MessageList
+          key={name}
+          listRef={listRef}
+          messages={[messageOf("user", "Which plan?", name), messageOf("assistant", reply, name)]}
+          providerLabel="Claude"
+        />
+      </div>
+    </Suspense>
+  )
+  view = await render(show("waiting", LINE.repeat(40) + BLOCK))
+  await expect.element(plan).toBeInTheDocument()
+  await frames(20)
+  press(plan)
+  await expect.element(send).toBeInTheDocument()
+  await frames(20)
+  await view.rerender(show("next", LINE.repeat(200)))
+  await expect.element(send).not.toBeInTheDocument()
+  await frames(10)
+  for (let sample = 0; sample < 10; sample += 1) {
+    expect(belowView()).toBeLessThan(5)
+    await frames(3)
+  }
 })

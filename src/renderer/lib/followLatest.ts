@@ -75,8 +75,10 @@ export function useFollowLatest(listRef: RefObject<LegendListRef | null>, messag
   const catchUp = useEffectEvent(() => {
     if (following) void listRef.current?.scrollToEnd({ animated: true })
   })
+  const wasHeld = useRef(false)
   useEffect(() => {
-    if (held) return () => catchUp()
+    if (wasHeld.current && !held) catchUp()
+    wasHeld.current = held
   }, [held])
 
   const lastMessage = messages.at(-1)
