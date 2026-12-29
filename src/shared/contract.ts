@@ -1788,6 +1788,26 @@ export const putAwayThreadId = (event: typeof PushEvent.Encoded): string | undef
   return undefined
 }
 
+export const RendererStallScript = Schema.Struct({
+  invoker: Schema.String,
+  invokerType: Schema.String,
+  sourceURL: Schema.String,
+  sourceFunctionName: Schema.String,
+  duration: Schema.Number,
+  forcedStyleAndLayoutDuration: Schema.Number,
+})
+export type RendererStallScript = typeof RendererStallScript.Type
+
+export const RendererStall = Schema.Struct({
+  kind: Schema.Literal("loaf"),
+  at: Schema.String,
+  duration: Schema.Number,
+  blockingDuration: Schema.Number,
+  styleAndLayoutDuration: Schema.Number,
+  scripts: Schema.Array(RendererStallScript),
+})
+export type RendererStall = typeof RendererStall.Type
+
 export interface HinacodeBridge {
   readonly rpc: <M extends RpcMethod>(
     method: M,
@@ -1795,6 +1815,7 @@ export interface HinacodeBridge {
     environment?: string,
   ) => Promise<RpcEnvelope<RpcResponseEncoded<M>>>
   readonly onEvent: (listener: (event: typeof PushEvent.Encoded) => void) => () => void
+  readonly reportStall?: (entry: RendererStall) => void
   readonly pathForFile: (file: File) => string
   readonly liquidGlass: boolean
   readonly runtime: { readonly kind: "desktop" } | { readonly kind: "web" }

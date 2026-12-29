@@ -24,6 +24,7 @@ import { handleContextMenu } from "./contextMenu.ts"
 import { chromiumDir, moveLegacyProfile } from "./dataDir.ts"
 import { keepAppMenu } from "./appMenu.ts"
 import { bringToFront, registerIpc, sendToWindows } from "./ipc.ts"
+import { appendStall } from "./stallLog.ts"
 import { stopLeftovers } from "./leftovers.ts"
 import { createNativeNotificationManager } from "./notifications.ts"
 import { pullRequestWindows } from "./pullRequestWindows.ts"
@@ -549,6 +550,7 @@ app.whenReady().then(async () => {
       showNotification: (request) => notifications.show(request),
       closeNotification: (threadId, questionId) => notifications.close(threadId, questionId),
       testNotification: (title, body) => notifications.test(title, body),
+      onRendererStall: (entry) => void runtime.runFork(appendStall(join(dataDir, "renderer-stalls.ndjson"))(entry)),
     },
   )
   powerMonitor.on("resume", () =>

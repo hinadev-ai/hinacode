@@ -1,9 +1,11 @@
 import type { ComponentProps } from "react"
 import { cn } from "cn"
+import { observeVisibleAnimation } from "../../lib/visibleAnimation.ts"
 
-function Skeleton({ className, ...props }: ComponentProps<"div">) {
+function Skeleton({ className, ref, ...props }: ComponentProps<"div">) {
   return (
     <div
+      ref={ref ?? observeVisibleAnimation}
       data-slot="skeleton"
       aria-hidden
       className={cn("animate-pulse rounded-md bg-muted motion-reduce:animate-none", className)}

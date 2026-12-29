@@ -1,0 +1,83 @@
+import { describe, expect, test } from "vitest"
+import type { RendererStall } from "../../shared/contract.ts"
+import { createLoafReporter, LOAF_STALL_MS, toRendererStall } from "./loafMonitor.ts"
+
+describe("loafMonitor", () => {
+  test("ignores frames below threshold and keeps top 3 scripts by duration", () => {
+    expect(toRendererStall({ duration: LOAF_STALL_MS - 1 }, "2026-12-29T00:00:00.000Z")).toBeNull()
+
+    const stall = toRendererStall(
+      {
+        startTime: 1000,
+        duration: 145.67,
+        blockingDuration: 95.44,
+        styleAndLayoutStart: 1120,
+        scripts: [
+          { invoker: "a", invokerType: "event-listener", sourceURL: "a.js", sourceFunctionName: "fa", duration: 10 },
+          {
+            invoker: "b",
+            invokerType: "user-callback",
+            sourceURL: "b.js",
+            sourceFunctionName: "fb",
+            duration: 80,
+            forcedStyleAndLayoutDuration: 22.3,
+          },
+          { invoker: "c", invokerType: "user-callback", sourceURL: "c.js", sourceFunctionName: "fc", duration: 40 },
+          { invoker: "d", invokerType: "user-callback", sourceURL: "d.js", sourceFunctionName: "fd", duration: 25 },
+        ],
+      },
+      "2026-12-29T00:00:00.000Z",
+    )
+
+    expect(stall).toStrictEqual({
+      kind: "loaf",
+      at: "2026-12-29T00:00:00.000Z",
+      duration: 145.7,
+      blockingDuration: 95.4,
+      styleAndLayoutDuration: 25.7,
+      scripts: [
+        {
+          invoker: "b",
+          invokerType: "user-callback",
+          sourceURL: "b.js",
+          sourceFunctionName: "fb",
+          duration: 80,
+          forcedStyleAndLayoutDuration: 22.3,
+        },
+        {
+          invoker: "c",
+          invokerType: "user-callback",
+          sourceURL: "c.js",
+          sourceFunctionName: "fc",
+          duration: 40,
+          forcedStyleAndLayoutDuration: 0,
+        },
+        {
+          invoker: "d",
+          invokerType: "user-callback",
+          sourceURL: "d.js",
+          sourceFunctionName: "fd",
+          duration: 25,
+          forcedStyleAndLayoutDuration: 0,
+        },
+      ],
+    })
+  })
+
+  test("rate-limits to 5 entries per minute and resets on the next window", () => {
+    let clock = 1_700_000_000_000
+    const sent: Array<RendererStall> = []
+    const emit = createLoafReporter(
+      (entry) => sent.push(entry),
+      () => clock,
+    )
+
+    emit(Array.from({ length: 8 }, () => ({ duration: 150 })))
+    expect(sent).toHaveLength(5)
+
+    clock += 60_000
+    emit([{ duration: 200 }])
+    expect(sent).toHaveLength(6)
+    expect(sent.at(-1)?.duration).toBe(200)
+  })
+})

@@ -785,6 +785,11 @@
   }
 }
 
+.animate-working-dot,
+.animate-pulse {
+  animation-play-state: var(--visible-animation-state, running);
+}
+
 /* A sticky heading that stays clear glass. A fill would stack on the chrome's tint and show as a band, and
    backdrop-filter paints an opaque band over native vibrancy, so the rows after it are cut at its bottom edge as they
    scroll under it instead. The inset is the heading's height, h-7 in SectionHeading. */
@@ -1011,6 +1016,7 @@
     color: var(--foreground);
     opacity: 0;
     animation: text-shimmer 2.4s ease-in-out infinite;
+    animation-play-state: var(--visible-animation-state, running);
 
     @media (prefers-reduced-motion: reduce) {
       animation: none;
@@ -1047,6 +1053,7 @@
       transparent 60%
     );
     animation: surface-shimmer 2s linear infinite;
+    animation-play-state: var(--visible-animation-state, running);
 
     @media (prefers-reduced-motion: reduce) {
       display: none;
@@ -1076,6 +1083,7 @@
     border-radius: 9999px;
     background: var(--working);
     animation: artifact-load-bar 1.1s var(--ease-in-out) infinite;
+    animation-play-state: var(--visible-animation-state, running);
 
     @media (prefers-reduced-motion: reduce) {
       width: 100%;

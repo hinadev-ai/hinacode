@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, session, shell } from "electron"
-import { Effect, type ManagedRuntime } from "effect"
-import { EVENT_CHANNEL, RPC_CHANNEL } from "../shared/channels.ts"
-import type { PushEvent, RpcEnvelope } from "../shared/contract.ts"
+import { Effect, type ManagedRuntime, Option, Schema } from "effect"
+import { EVENT_CHANNEL, RENDERER_STALL_CHANNEL, RPC_CHANNEL } from "../shared/channels.ts"
+import { type PushEvent, RendererStall, type RpcEnvelope } from "../shared/contract.ts"
 import type { NativeNotification, TrayThreadItem } from "../shared/domain.ts"
 import { exportArtifact } from "./artifactExport.ts"
 import { openArtifactSnapshot } from "./artifactSnapshot.ts"
@@ -41,6 +41,7 @@ export interface DesktopHooks {
   readonly showNotification?: (request: NativeNotification) => boolean
   readonly closeNotification?: (threadId: string, questionId?: string) => void
   readonly testNotification?: (title: string, body: string) => boolean
+  readonly onRendererStall?: (entry: RendererStall) => void
 }
 
 const desktopCalls = (window: BrowserWindow | null, windows: SecondaryWindows, hooks?: DesktopHooks): DesktopCalls => ({
@@ -128,6 +129,8 @@ const untrustedSender: RpcEnvelope<never> = {
   error: { tag: "UntrustedSender", message: "RPC is only available to the HinaCode window" },
 }
 
+const decodeRendererStall = Schema.decodeUnknownOption(RendererStall)
+
 export const registerIpc = (
   runtime: ManagedRuntime.ManagedRuntime<AppServices, unknown>,
   appUrl: string,
@@ -139,6 +142,14 @@ export const registerIpc = (
       ? runtime.runPromise(route(raw, desktopCalls(BrowserWindow.fromWebContents(event.sender), windows, hooks)))
       : Promise.resolve(untrustedSender),
   )
+  if (hooks?.onRendererStall && typeof ipcMain.on === "function") {
+    const onRendererStall = hooks.onRendererStall
+    ipcMain.on(RENDERER_STALL_CHANNEL, (event, raw: unknown) => {
+      if (!isTrustedSender(event.senderFrame, appUrl)) return
+      const decoded = decodeRendererStall(raw)
+      if (Option.isSome(decoded)) onRendererStall(decoded.value)
+    })
+  }
 }
 
 export const sendToWindows = (encoded: typeof PushEvent.Encoded) => {
