@@ -61,7 +61,6 @@ describe("SQLite PRAGMAs and hot query plans", () => {
             for (let p = 0; p < 5; p++) {
               yield* sql`INSERT INTO project (id, name, root_path, created_at, updated_at) VALUES (${`p-${p}`}, ${`proj-${p}`}, ${`/repo/${p}`}, ${now}, ${now})`
             }
-            yield* sql`INSERT INTO bot_connector (id, project_id, kind, config, created_at, updated_at) VALUES ('conn-1', 'p-0', 'slack', '{}', ${now}, ${now})`
             for (let i = 0; i < 30; i++) {
               const projectId = `p-${i % 5}`
               const threadId = `t-${i}`
@@ -75,7 +74,6 @@ describe("SQLite PRAGMAs and hot query plans", () => {
                 yield* sql`INSERT INTO message (id, thread_id, role, parts, created_at, completed_at) VALUES (${msgId}, ${threadId}, ${m % 2 === 0 ? "user" : "assistant"}, '[]', ${createdAt}, ${createdAt})`
                 yield* sql`INSERT INTO message_part (message_id, idx, part) VALUES (${msgId}, 0, '{"type":"text","text":"hi"}')`
               }
-              yield* sql`INSERT INTO bot_request (message_id, connector_id, thread_id, reply_to, created_at) VALUES (${`m-${i}-0`}, 'conn-1', ${threadId}, '{}', ${createdAt})`
             }
           }),
         )
@@ -103,14 +101,6 @@ describe("SQLite PRAGMAs and hot query plans", () => {
           `,
         )
         assertNoTableScan(todosParts, "message_part")
-
-        const botRequest = planDetails(
-          yield* sql<{ readonly detail: string }>`
-            EXPLAIN QUERY PLAN SELECT 1 FROM bot_request WHERE thread_id = 't-1' AND answered_by IS NULL LIMIT 1
-          `,
-        )
-        assertNoTableScan(botRequest, "bot_request")
-        expect(botRequest).toContain("idx_bot_request_thread_id")
 
         const worktreesOrdered = planDetails(
           yield* sql<{ readonly detail: string }>`

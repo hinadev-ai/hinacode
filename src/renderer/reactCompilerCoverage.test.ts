@@ -45,7 +45,6 @@ const ALLOWED_BAILOUTS: Readonly<Record<string, { readonly count: number; readon
   "components/settings/SakanaConnectionField.tsx": { count: 1, match: "within a try/catch statement" },
   "components/settings/WorktreeRootField.tsx": { count: 1, match: "within a try/catch statement" },
   "components/sidePanel/BoatVmScreen.tsx": { count: 1, match: "within a try/catch statement" },
-  "components/sidePanel/BotConnections.tsx": { count: 2, match: "within a try/catch statement" },
   "components/sidePanel/BotFileSection.tsx": { count: 1, match: "within a try/catch statement" },
   "components/sidePanel/TinyVmView.tsx": { count: 1, match: "Handle TryStatement" },
   "components/sidePanel/ViewStatus.tsx": { count: 2, match: "Hooks must be the same function on every render" },
