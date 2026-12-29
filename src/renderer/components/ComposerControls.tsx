@@ -297,6 +297,7 @@ export function ThreadPicker({
   const listing = useAtomValue(modelsAtom(environment, tab.provider))
   const showsHints = tabs.some((candidate) => candidate.hint !== undefined)
   const [listRows, setListRows] = useState(0)
+  // oxlint-disable-next-line hinacode/no-render-set-state -- remembers peak open list height to prevent menu shrink jitter
   if (open && models.length > listRows) setListRows(models.length)
   const clouds = useClouds()
   const set = (patch: Omit<RpcRequest<"threads.update">, "id">) => {

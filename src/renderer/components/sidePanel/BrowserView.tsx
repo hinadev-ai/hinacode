@@ -1,5 +1,6 @@
 import { cn } from "cn"
 import { Schema } from "effect"
+import { observeVisibleAnimation } from "../../lib/visibleAnimation.ts"
 import {
   type FormEvent,
   type KeyboardEvent,
@@ -295,6 +296,7 @@ function BrowserPage({ threadId, tabId, initialUrl, active }: BrowserPageProps) 
         )}
         {loading && (
           <div
+            ref={observeVisibleAnimation}
             aria-hidden
             className="absolute inset-x-0 top-0 h-0.5 animate-pulse bg-primary motion-reduce:animate-none"
           />

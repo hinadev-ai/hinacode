@@ -26,7 +26,9 @@ export function useSteadyActivity(active: ActiveActivityState): SteadyActivity {
 
   const relabelled = shown.kind !== kind || shown.label !== label
   const held = relabelled && isBusy(shown.kind) && isBusy(kind)
+  // oxlint-disable-next-line hinacode/no-render-set-state -- updates activity display immediately when transition is not held
   if (relabelled && !held) setShown(() => ({ kind, label, startedAt, shownAt: performance.now() }))
+  // oxlint-disable-next-line hinacode/no-render-set-state -- syncs elapsed timestamp when activity kind is unchanged
   if (!relabelled && shown.startedAt !== startedAt) setShown({ ...shown, startedAt })
 
   const { shownAt } = shown

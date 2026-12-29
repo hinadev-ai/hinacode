@@ -15,7 +15,9 @@ export function useFollowLatest(listRef: RefObject<LegendListRef | null>, messag
   const [atEnd, setAtEnd] = useState(true)
   const [followedAnchor, setFollowedAnchor] = useState(anchorId)
   if (anchorId !== followedAnchor) {
+    // oxlint-disable-next-line hinacode/no-render-set-state -- resets follow state when anchor message changes
     setFollowedAnchor(anchorId)
+    // oxlint-disable-next-line hinacode/no-render-set-state -- resets follow state when anchor message changes
     setFollowing(true)
   }
   const scrolledAnchor = useRef<string | undefined>(undefined)

@@ -174,6 +174,7 @@ function DocumentEditor({
   }, [editor, codeTheme, scheme])
 
   const currentFeedback = loadedFeedback(feedback)
+  // oxlint-disable-next-line hinacode/no-json-stringify-in-render -- stable value key for document comment highlight sync
   const highlightsKey = JSON.stringify(highlightsOf(currentFeedback))
   useEffect(() => showHighlights(editor, JSON.parse(highlightsKey)), [editor, highlightsKey])
   const detached = new Set(

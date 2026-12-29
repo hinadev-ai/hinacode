@@ -149,6 +149,7 @@ export function Chat({
   const [seen, setSeen] = useState<{ ids: ReadonlySet<string>; fresh: ReadonlySet<string> } | null>(null)
   if (status === "ready") {
     if (seen === null) {
+      // oxlint-disable-next-line hinacode/no-render-set-state -- tracks newly arrived mobile message ids
       setSeen({ ids: new Set(messageIds), fresh: emptyIdSet })
     } else if (messageIds.length > 0 && !seen.ids.has(messageIds[0]!)) {
       const fresh = new Set<string>()
@@ -158,6 +159,7 @@ export function Chat({
       }
       const ids = new Set(seen.ids)
       for (const id of messageIds) ids.add(id)
+      // oxlint-disable-next-line hinacode/no-render-set-state -- tracks newly arrived mobile message ids
       setSeen({ ids, fresh })
     }
   }
@@ -880,7 +882,9 @@ export function AssistantMessage({
   const [activityShown, setActivityShown] = useState(revealsHidden)
   const [revealed, setRevealed] = useState(revealsHidden)
   if (revealsHidden !== revealed) {
+    // oxlint-disable-next-line hinacode/no-render-set-state -- reveals folded activity block when search matches inside it
     setRevealed(revealsHidden)
+    // oxlint-disable-next-line hinacode/no-render-set-state -- reveals folded activity block when search matches inside it
     if (revealsHidden) setActivityShown(true)
   }
   const parts = ownParts(message)
