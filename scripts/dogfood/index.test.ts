@@ -99,6 +99,7 @@ test("a profile keeps thread worktrees out of the installed app's folder", (t) =
 
   const first = dogfood()
   assert.equal(first.status, 0, first.output)
+  assert.match(first.output, /separate clone/)
   assert.equal(JSON.parse(readFileSync(settings, "utf8")).worktreeRoot, worktreeRoot)
 
   const changed = JSON.stringify({ worktreeRoot, archive: { x: 1 } })
@@ -143,6 +144,17 @@ test("a profile that links to other data is not opened", (t) => {
   const { status, output } = dogfood()
   assert.equal(status, 1, output)
   assert.equal(readFileSync(join(installed, "settings.json"), "utf8"), "{}")
+})
+
+test("a profile whose first start failed can be reset", (t) => {
+  const { folder, root, dogfood } = sandbox(t)
+  const profile = join(root, "profiles/main")
+  mkdirSync(profile, { recursive: true })
+  symlinkSync(join(folder, "missing"), join(profile, "settings.json"))
+  assert.equal(dogfood().status, 1)
+  const { status, output } = dogfood("reset", "main")
+  assert.equal(status, 0, output)
+  assert.equal(dogfood().status, 0)
 })
 
 test("reset keeps thread worktrees, and list shows them", (t) => {

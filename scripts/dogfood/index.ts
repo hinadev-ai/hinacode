@@ -218,24 +218,27 @@ const storedWorktreeRoot = (path: string) => {
   }
 }
 
-const prepareSettings = (profile: string) => {
+const prepareSettings = (profile: string, version: Version) => {
   const path = join(profiles, profile, "settings.json")
   const worktreeRoot = join(worktrees, profile)
-  if (!existsSync(join(profiles, profile, PROFILE_FILE)) && !existsSync(path))
+  const profileFile = join(profiles, profile, PROFILE_FILE)
+  if (!existsSync(profileFile) && !existsSync(path)) {
+    writeFileSync(profileFile, `${JSON.stringify(version)}\n`)
     writeFileSync(path, `${JSON.stringify({ ...seedSettings(profile), worktreeRoot }, null, 2)}\n`, { flag: "wx" })
+  }
   if (storedWorktreeRoot(path) !== worktreeRoot)
     throw new DogfoodError(
       `Profile ${profile} does not keep its worktrees in ${worktreeRoot}, so it may hold worktrees of the installed app ` +
         `and delete them. Quit it if it is open, then run: pnpm dogfood reset ${profile}`,
     )
+  writeFileSync(profileFile, `${JSON.stringify(version)}\n`)
 }
 
 const start = async (profile: string, version: Version) => {
   const data = join(profiles, profile)
   mkdirSync(data, { recursive: true, mode: 0o700 })
   if (!foldersIn(profiles).includes(profile)) throw new DogfoodError(`${data} is a link, so it was not opened.`)
-  prepareSettings(profile)
-  writeFileSync(join(data, PROFILE_FILE), `${JSON.stringify(version)}\n`)
+  prepareSettings(profile, version)
 
   const path = buildOf(version.commit)
   const electron = createRequire(join(path, "package.json"))("electron") as string
@@ -272,6 +275,10 @@ const start = async (profile: string, version: Version) => {
     throw new DogfoodError(`HinaCode stopped with code ${outcome}. Log: ${logPath}`)
   if (outcome === "slow") console.warn(`No window after ${START_TIMEOUT_MS / 1000} seconds. Log: ${logPath}`)
   console.log(`${outcome === 0 ? "Already open" : "Opened"}: ${version.label}\nProfile: ${data}\nLog: ${logPath}`)
+  console.log(
+    "Add a separate clone of a repository that the installed app also uses. In a shared folder, settling a thread stops " +
+      "the other app's servers.",
+  )
   console.log(`If it cannot open its data, quit it and run: pnpm dogfood reset ${profile}`)
 }
 

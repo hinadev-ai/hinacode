@@ -44,7 +44,12 @@ These live outside the profile, so both apps use them:
 
 If a branch is already checked out in another worktree, a new worktree thread leaves that one alone. HinaCode makes a branch such as `feat/x-1a2b3` from it, in the dogfood folder. Picking that branch for a thread without its own worktree is different. The thread may then work directly in the existing worktree, as in the installed app, but archiving it does not delete the worktree.
 
-Threads without a worktree work in the project folder itself, and neither app sees the other's running threads. Do not switch branches there in dogfood while an agent of the installed app works in it.
+**Add a separate clone to dogfood when the installed app uses the same repository.** Neither app knows about the other's threads. In a shared folder, or an existing worktree you pick by its branch:
+
+- Settling a thread stops every server that runs in its folder, including one that an agent of the other app started. For a thread in a worktree, it also runs the repository's settle script there.
+- Picking a branch for a thread without a worktree switches the folder under the other app's agent.
+
+`pnpm dogfood` prints this reminder when it opens. It cannot prevent it, because the rule is part of HinaCode and applies to every version you open.
 
 `pnpm dogfood` sets the worktree folder when it makes a profile. Do not change it in dogfood's settings. HinaCode treats an unknown worktree in that folder as its own and can delete it with its thread, so `pnpm dogfood` refuses a profile with another folder until you reset it.
 
