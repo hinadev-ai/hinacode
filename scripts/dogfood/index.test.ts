@@ -91,28 +91,46 @@ const runFrom = async (t: TestContext, path: string) => {
   await once(app.stdout, "data")
 }
 
-test("every start keeps thread worktrees out of the installed app's folder", (t) => {
+test("a profile keeps thread worktrees out of the installed app's folder", (t) => {
   const { root, dogfood } = sandbox(t)
   const settings = join(root, "profiles/main/settings.json")
-  const read = () => JSON.parse(readFileSync(settings, "utf8"))
   const worktreeRoot = join(root, "worktrees/main")
 
   const first = dogfood()
   assert.equal(first.status, 0, first.output)
-  assert.equal(read().worktreeRoot, worktreeRoot)
-  assert.equal(read().routines.port, 48180)
+  assert.equal(JSON.parse(readFileSync(settings, "utf8")).worktreeRoot, worktreeRoot)
 
-  for (const before of [undefined, null, "/somewhere/else"]) {
-    writeFileSync(settings, JSON.stringify({ routines: { port: 5000 }, archive: { x: 1 }, worktreeRoot: before }))
-    const next = dogfood()
-    assert.equal(next.status, 0, next.output)
-    assert.deepEqual(read(), { routines: { port: 5000 }, archive: { x: 1 }, remote: read().remote, worktreeRoot })
+  const changed = JSON.stringify({ worktreeRoot, archive: { x: 1 } })
+  writeFileSync(settings, changed)
+  assert.equal(dogfood().status, 0)
+  assert.equal(readFileSync(settings, "utf8"), changed)
+})
+
+test("a profile that may hold the installed app's worktrees is refused until reset", (t) => {
+  const { folder, root, dogfood } = sandbox(t)
+  const settings = join(root, "profiles/main/settings.json")
+  assert.equal(dogfood().status, 0)
+  const refused = () => {
+    const { status, output } = dogfood()
+    assert.equal(status, 1, output)
+    assert.match(output, /pnpm dogfood reset main/)
   }
+  for (const before of ["{}", '{"worktreeRoot":null}', '{"worktreeRoot":"/somewhere/else"}', "{", "null"]) {
+    writeFileSync(settings, before)
+    refused()
+    assert.equal(readFileSync(settings, "utf8"), before)
+  }
+  rmSync(settings)
+  refused()
 
-  writeFileSync(settings, "{")
-  const broken = dogfood()
-  assert.equal(broken.status, 1)
-  assert.match(broken.output, /pnpm dogfood reset main/)
+  const installed = join(folder, "installed.json")
+  writeFileSync(installed, "{}")
+  symlinkSync(installed, settings)
+  refused()
+  assert.equal(readFileSync(installed, "utf8"), "{}")
+
+  assert.equal(dogfood("reset", "main").status, 0)
+  assert.equal(dogfood().status, 0)
 })
 
 test("a profile that links to other data is not opened", (t) => {

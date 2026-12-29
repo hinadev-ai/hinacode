@@ -25,7 +25,7 @@ import {
   profileToReset,
   type PullRequest,
   refuseFork,
-  settingsFor,
+  seedSettings,
   type Target,
   USAGE,
 } from "./plan.ts"
@@ -209,33 +209,37 @@ const build = ({ commit, label }: Version) =>
     }
   })
 
-const readSettings = (path: string, profile: string): object => {
-  if (!existsSync(path)) return {}
+const storedWorktreeRoot = (path: string) => {
   try {
-    const stored: unknown = JSON.parse(readFileSync(path, "utf8"))
-    if (typeof stored === "object" && stored !== null && !Array.isArray(stored)) return stored
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error
+    return (JSON.parse(readFileSync(path, "utf8")) as { worktreeRoot?: unknown } | null)?.worktreeRoot
+  } catch {
+    return undefined
   }
-  throw new DogfoodError(`${path} is not valid. Repair it, or run: pnpm dogfood reset ${profile}`)
+}
+
+const prepareSettings = (profile: string) => {
+  const path = join(profiles, profile, "settings.json")
+  const worktreeRoot = join(worktrees, profile)
+  if (!existsSync(join(profiles, profile, PROFILE_FILE)) && !existsSync(path))
+    writeFileSync(path, `${JSON.stringify({ ...seedSettings(profile), worktreeRoot }, null, 2)}\n`, { flag: "wx" })
+  if (storedWorktreeRoot(path) !== worktreeRoot)
+    throw new DogfoodError(
+      `Profile ${profile} does not keep its worktrees in ${worktreeRoot}, so it may hold worktrees of the installed app ` +
+        `and delete them. Quit it if it is open, then run: pnpm dogfood reset ${profile}`,
+    )
 }
 
 const start = async (profile: string, version: Version) => {
   const data = join(profiles, profile)
-  const settings = join(data, "settings.json")
   mkdirSync(data, { recursive: true, mode: 0o700 })
   if (!foldersIn(profiles).includes(profile)) throw new DogfoodError(`${data} is a link, so it was not opened.`)
-  const running = isProfileRunning(profile)
-  if (!running) {
-    const next = settingsFor(profile, join(worktrees, profile), readSettings(settings, profile))
-    writeFileSync(settings, `${JSON.stringify(next, null, 2)}\n`)
-  }
+  prepareSettings(profile)
   writeFileSync(join(data, PROFILE_FILE), `${JSON.stringify(version)}\n`)
 
   const path = buildOf(version.commit)
   const electron = createRequire(join(path, "package.json"))("electron") as string
   const logPath = join(data, "dogfood.log")
-  const log = openSync(logPath, running ? "a" : "w")
+  const log = openSync(logPath, isProfileRunning(profile) ? "a" : "w")
   const args = [
     `--user-data-dir=${chromiumOf(profile)}`,
     ...(process.platform === "linux" ? ["--password-store=basic"] : []),
@@ -332,7 +336,10 @@ const reset = (target: Target | string) => {
   console.log(`Deleted profile ${path}`)
   const kept = worktreesOf(profile)
   if (kept.length > 0)
-    console.log(`Kept its thread worktrees. Remove one with: git -C <path> worktree remove <path>\n${kept.join("\n")}`)
+    console.log(
+      `Kept its thread worktrees. A new ${profile} profile takes one over, and can delete it, when you start a thread ` +
+        `on its branch. Remove one with: git -C <path> worktree remove <path>\n${kept.join("\n")}`,
+    )
 }
 
 try {

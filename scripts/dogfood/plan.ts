@@ -76,12 +76,6 @@ export const seedSettings = (profile: string) => {
   return { routines: { bindHost: "127.0.0.1", port }, remote: { enabled: false, port: port + 1 } }
 }
 
-export const settingsFor = (profile: string, worktreeRoot: string, stored: object) => ({
-  ...seedSettings(profile),
-  ...stored,
-  worktreeRoot,
-})
-
 export const foldersIn = (path: string) =>
   existsSync(path)
     ? readdirSync(path, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? [entry.name] : []))
