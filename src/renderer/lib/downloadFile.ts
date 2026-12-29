@@ -27,7 +27,7 @@ export const downloadFile = async (root: string, path: string) => {
 const fileGone = () => new RpcError({ tag: "SharedFileGoneError", message: "" })
 
 const downloadInBrowser = async (ref: SharedFileRef) => {
-  const found = await callPromise("sharedFiles.find", ref)
+  const found = await callPromise("sharedFiles.open", ref)
   if (found === null) throw fileGone()
   const chunks: Array<Blob> = []
   for (let offset = 0; offset < found.bytes;) {

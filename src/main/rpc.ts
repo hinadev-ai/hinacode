@@ -735,6 +735,7 @@ const handlers: Handlers = {
   "media.check": ({ threadId, source, kind }) => MediaSources.use((media) => media.check(threadId, source, kind)),
   "media.read": ({ threadId, source, kind }) => MediaSources.use((media) => media.read(threadId, source, kind)),
   "sharedFiles.find": (ref) => findSharedFile(ref),
+  "sharedFiles.open": (ref) => findSharedFile(ref),
   "sharedFiles.readChunk": ({ offset, ...ref }) => readSharedChunk(ref, offset),
   "fs.list": ({ root, path }) => Files.use((files) => files.list(root, path)),
   "fs.read": ({ root, path }) => Files.use((files) => files.read(root, path)),

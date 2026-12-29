@@ -508,6 +508,12 @@ export const sharedFileIn = (result: string): SharedFile | null => {
   return name === undefined || path === undefined ? null : { name, bytes: Number(bytes), path }
 }
 
+const TOO_LARGE_TO_SHARE = "the most a shared file can be."
+
+export const tooLargeToShare = (path: string, limit: string) => `${path} is larger than ${limit}, ${TOO_LARGE_TO_SHARE}`
+
+export const isTooLargeToShare = (result: string) => result.includes(TOO_LARGE_TO_SHARE)
+
 const CREATE_THREAD_TOOL = "create_thread"
 
 const VM_HAND_OVER_TOOL = "vm_hand_over"

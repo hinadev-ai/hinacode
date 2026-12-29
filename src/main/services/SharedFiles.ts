@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto"
 import { type FileHandle, mkdir, open, realpath, rm, stat } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join } from "node:path"
 import { Context, Effect, Layer, Schema } from "effect"
-import { outputText, type SharedFile, sharedFileIn } from "../../shared/agent.ts"
+import { outputText, type SharedFile, sharedFileIn, tooLargeToShare } from "../../shared/agent.ts"
 import { MAX_SHARED_FILE_BYTES, safeFileName } from "../../shared/fileTransfer.ts"
 import { openChecked } from "../diskResponse.ts"
 import { isInside } from "../security.ts"
 import { Attachments } from "./Attachments.ts"
 
+const COPY_PREFIX = "shared-"
 const COPY_BYTES = 1024 * 1024
 export const SHARED_CHUNK_BYTES = 1024 * 1024
 
@@ -81,12 +82,12 @@ export const layer = Layer.effect(
             const { size } = await source.stat()
             if (size > MAX_SHARED_FILE_BYTES)
               throw refuse(
-                `${path} is larger than ${MAX_SHARED_FILE_BYTES / 1024 ** 2} MB, the most a shared file can be. Nothing was shared. Tell the user, and say where the file is.`,
+                `${tooLargeToShare(path, `${MAX_SHARED_FILE_BYTES / 1024 ** 2} MB`)} Nothing was shared. Tell the user, and say where the file is.`,
               )
             const name = safeFileName(basename(path))
             const folder = attachments.folderOf(threadId)
             await mkdir(folder, { recursive: true })
-            const target = join(folder, `${randomUUID()}-${name}`)
+            const target = join(folder, `${COPY_PREFIX}${randomUUID()}-${name}`)
             try {
               await copyWhole(source, target, size, signal)
             } catch (cause) {
@@ -109,7 +110,8 @@ export const layer = Layer.effect(
       if (file === null) return null
       const root = await realpath(dirname(attachments.folderOf("thread"))).catch(() => null)
       const real = await realpath(file.path).catch(() => null)
-      if (root === null || real === null || !isInside(root, real)) return null
+      if (root === null || real === null || !isInside(root, real) || !basename(real).startsWith(COPY_PREFIX))
+        return null
       const handle = await openChecked(real)
       return handle === null ? null : { name: file.name, handle }
     }

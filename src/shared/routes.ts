@@ -275,6 +275,7 @@ export const routes: Record<RpcMethod, Route> = {
   "media.check": thread,
   "media.read": thread,
   "sharedFiles.find": thread,
+  "sharedFiles.open": thread,
   "sharedFiles.readChunk": thread,
   "subagents.list": thread,
   "subagents.stop": thread,

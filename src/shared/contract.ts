@@ -801,6 +801,7 @@ export const RpcMethods = {
     Schema.Struct({ data: Schema.String, size: Schema.Number }),
   ),
   "sharedFiles.find": rpc(SharedFileRef, Schema.NullOr(Schema.Struct({ name: Schema.String, bytes: Schema.Number }))),
+  "sharedFiles.open": rpc(SharedFileRef, Schema.NullOr(Schema.Struct({ name: Schema.String, bytes: Schema.Number }))),
   "sharedFiles.readChunk": rpc(
     Schema.Struct({ ...SharedFileRef.fields, offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
     Schema.Struct({ data: Schema.String, size: Schema.Number }),
@@ -1393,6 +1394,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "fs.preview": "read",
   "fs.readChunk": "read",
   "sharedFiles.find": "read",
+  "sharedFiles.open": "mutation",
   "sharedFiles.readChunk": "read",
   "files.receive.begin": "mutation",
   "files.receive.chunk": "read",
