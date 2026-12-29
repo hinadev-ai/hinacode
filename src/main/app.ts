@@ -45,6 +45,8 @@ import * as Sandboxes from "./services/sandboxes/Sandboxes.ts"
 import * as Settle from "./services/Settle.ts"
 import * as Browser from "./services/Browser.ts"
 import * as Routines from "./services/routines/Routines.ts"
+import * as GateExecutor from "./services/pipelines/GateExecutor.ts"
+import * as Pipelines from "./services/pipelines/Pipelines.ts"
 import * as Scheduler from "./services/Scheduler.ts"
 import * as ClientSettings from "./services/ClientSettings.ts"
 import * as Deliveries from "./services/Deliveries.ts"
@@ -323,7 +325,13 @@ export const makeAppLayer = ({
     providers.simulated ? PullRequestGuides.idleLayer : PullRequestGuides.layer,
     updates,
     Mcp.serverLayer.pipe(
-      Layer.provideMerge(Layer.mergeAll(Settle.layer, Routines.layer.pipe(Layer.provide(Scheduler.layer)))),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Settle.layer,
+          Routines.layer.pipe(Layer.provide(Scheduler.layer)),
+          Pipelines.layer.pipe(Layer.provide(GateExecutor.layer)),
+        ),
+      ),
     ),
     AgentLogins.layer(join(userData, "cache")),
     SessionImports.layer,
