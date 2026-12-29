@@ -195,8 +195,8 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
 
   useEffect(
     () =>
-      onPushEvent((event) => {
-        if (event.type !== "fs.changed" || event.root !== root) return
+      onPushEvent("fs.changed", (event) => {
+        if (event.root !== root) return
         const { expanded } = useExplorer.getState().byRoot[root] ?? emptyTree
         const opened = new Set(tabFoldersOf(selectThreadTabs(thread.id)(usePanelTabs.getState()), root))
         for (const folder of foldersDownTo(event.path)) {

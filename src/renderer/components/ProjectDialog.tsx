@@ -138,9 +138,8 @@ function ProjectForm({ project, initialEnvironment, source: initial, onSaved }: 
 
   useEffect(
     () =>
-      onPushEvent((event) => {
-        if (event.type === "project.cloneProgress" && event.cloneId === runningClone.current?.cloneId)
-          setCloneProgress(event.progress)
+      onPushEvent("project.cloneProgress", (event) => {
+        if (event.cloneId === runningClone.current?.cloneId) setCloneProgress(event.progress)
       }),
     [],
   )

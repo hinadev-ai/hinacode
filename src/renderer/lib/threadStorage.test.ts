@@ -1,5 +1,5 @@
-import { expect, test } from "@effect/vitest"
-import { threadPartitionedStorage, withForeignEntries } from "./threadStorage.ts"
+import { expect, test, vi } from "@effect/vitest"
+import { debouncedThreadPersistStorage, threadPartitionedStorage, withForeignEntries } from "./threadStorage.ts"
 
 const KEY = "hinacode.drafts"
 
@@ -73,4 +73,63 @@ test("saving the same state again leaves storage alone", () => {
   void main.setItem(KEY, write({ a: "changes" }))
 
   expect(writes).toBe(2)
+})
+
+test("debouncedThreadPersistStorage defers JSON.stringify until flush and merges only dirty owned keys", () => {
+  vi.useFakeTimers()
+  try {
+    const { values, storage } = memoryStorage()
+    values.set(KEY, write({ foreign: "other window", untouched: "kept" }))
+    const stringifySpy = vi.spyOn(JSON, "stringify")
+    const parseSpy = vi.spyOn(JSON, "parse")
+    const setItemSpy = vi.spyOn(storage, "setItem")
+
+    const persisted = debouncedThreadPersistStorage<{ readonly byThreadId: Readonly<Record<string, string>> }>(
+      storage,
+      "byThreadId",
+      (threadId) => threadId !== "foreign",
+      250,
+    )
+    const initial = persisted.getItem(KEY)
+    const untouchedValue = initial?.state.byThreadId["untouched"] ?? "kept"
+    stringifySpy.mockClear()
+    parseSpy.mockClear()
+    setItemSpy.mockClear()
+
+    persisted.setItem(KEY, {
+      state: { byThreadId: { foreign: "stale", untouched: untouchedValue, a: "h" } },
+      version: 0,
+    })
+    persisted.setItem(KEY, {
+      state: { byThreadId: { foreign: "stale", untouched: untouchedValue, a: "he" } },
+      version: 0,
+    })
+    persisted.setItem(KEY, {
+      state: { byThreadId: { foreign: "stale", untouched: untouchedValue, a: "hel" } },
+      version: 0,
+    })
+
+    expect(stringifySpy).not.toHaveBeenCalled()
+    expect(setItemSpy).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(250)
+
+    expect(setItemSpy).toHaveBeenCalledTimes(1)
+    expect(parseSpy).not.toHaveBeenCalled()
+    expect(JSON.parse(values.get(KEY) ?? "")).toStrictEqual({
+      state: { byThreadId: { foreign: "other window", untouched: "kept", a: "hel" } },
+      version: 0,
+    })
+
+    setItemSpy.mockClear()
+    persisted.setItem(KEY, {
+      state: { byThreadId: { foreign: "stale", untouched: untouchedValue, a: "hel" } },
+      version: 0,
+    })
+    persisted.flush()
+    expect(setItemSpy).not.toHaveBeenCalled()
+  } finally {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  }
 })

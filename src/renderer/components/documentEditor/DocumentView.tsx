@@ -149,9 +149,8 @@ function DocumentEditor({
   })
 
   useEffect(() => {
-    const stop = onPushEvent((event) => {
-      if (event.type === "artifact.updated" && event.artifact.id === artifact.id)
-        void sync.published(event.artifact.revision)
+    const stop = onPushEvent("artifact.updated", (event) => {
+      if (event.artifact.id === artifact.id) void sync.published(event.artifact.revision)
     })
     const stopSaving = saveBeforeLeaving(sync.saveEdits)
     return () => {
@@ -310,12 +309,12 @@ function DocumentFooter({
   sync: DocumentSync
   comments: ReactNode
 }) {
-  const draft = useDrafts((state) => state.byThreadId[threadId]?.text ?? "")
-  const setText = useDrafts((state) => state.setText)
   const askAgent = async () => {
     const revision = await sync.saveEdits()
     if (revision === null) return
     const prompt = m.documents_ask_prompt({ title: artifact.title, id: artifact.id, revision })
+    const { byThreadId, setText } = useDrafts.getState()
+    const draft = byThreadId[threadId]?.text ?? ""
     setText(threadId, draft.trim() === "" ? prompt : `${draft.trimEnd()}\n\n${prompt}`)
   }
   return (

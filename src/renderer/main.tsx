@@ -108,11 +108,16 @@ async function revealArtifact(threadId: string, id: string) {
 onPushEvent((event) => {
   switch (event.type) {
     case "thread.updated":
+      if (event.thread.status === "archived") useTerminals.getState().disposeThread(event.thread.id)
       return useThreads.getState().upsert(event.thread)
     case "thread.removed": {
       const sidechat = useThreads.getState().sidechats[event.id]
-      if (sidechat !== undefined) useDrafts.getState().discard(sidechat.id)
+      if (sidechat !== undefined) {
+        useDrafts.getState().discard(sidechat.id)
+        useTerminals.getState().disposeThread(sidechat.id)
+      }
       useDrafts.getState().discard(event.id)
+      useTerminals.getState().disposeThread(event.id)
       useActivity.getState().forget(event.id)
       useUnseen.getState().clear(event.id)
       useWorkspaceTabs.getState().removeThread(event.id)

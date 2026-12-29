@@ -302,3 +302,48 @@ test("the ports card stops asking main for ports while the window is hidden", as
   unmount()
   registry.dispose()
 })
+
+test("event-type subscriptions receive only matching events and ignore unrelated high-frequency pushes", () => {
+  const prEvents: Array<string> = []
+  const envEvents: Array<string> = []
+  const stopPr = onPushEvent("github.pullRequest", (event) => prEvents.push(event.url))
+  const stopEnv = onPushEvent(["environment.status", "environments.changed"], (event) => envEvents.push(event.type))
+
+  expect(bridgeListeners).toHaveLength(1)
+
+  push({ type: "terminal.data", id: "term-1", data: "hello", offset: 0 })
+  push({ type: "thread.event", seq: 1, threadId: "t1", event: { type: "text_delta", text: "hi" } })
+  expect(prEvents).toStrictEqual([])
+  expect(envEvents).toStrictEqual([])
+
+  push({ type: "github.pullRequest", url: PULL_REQUEST.url })
+  push({ type: "environments.changed" })
+  expect(prEvents).toStrictEqual([PULL_REQUEST.url])
+  expect(envEvents).toStrictEqual(["environments.changed"])
+
+  stopPr()
+  stopPr()
+  expect(bridgeListeners).toHaveLength(1)
+  stopEnv()
+  expect(bridgeListeners).toHaveLength(0)
+})
+
+test("unsubscribing one registration of a shared callback leaves the other registration active", () => {
+  let calls = 0
+  const shared = () => {
+    calls++
+  }
+  const stopFirst = onPushEvent("environments.changed", shared)
+  const stopSecond = onPushEvent("environments.changed", shared)
+
+  push({ type: "environments.changed" })
+  expect(calls).toBe(2)
+
+  stopFirst()
+  expect(bridgeListeners).toHaveLength(1)
+  push({ type: "environments.changed" })
+  expect(calls).toBe(3)
+
+  stopSecond()
+  expect(bridgeListeners).toHaveLength(0)
+})

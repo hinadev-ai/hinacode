@@ -26,8 +26,8 @@ export function DevicesView({ thread }: { thread: Thread }) {
   useEffect(() => {
     const { markSeen } = useDeviceActivity.getState()
     markSeen(threadId)
-    return onPushEvent((event) => {
-      if (event.type === "device.agentAction" && event.threadId === threadId) markSeen(threadId)
+    return onPushEvent("device.agentAction", (event) => {
+      if (event.threadId === threadId) markSeen(threadId)
     })
   }, [threadId])
   const hub = useDeviceHub(threadId)
