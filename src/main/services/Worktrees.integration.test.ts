@@ -468,6 +468,37 @@ describe("background setup", () => {
       { setupTiming: quickForceKill },
     ),
   )
+
+  it.live("coalesces bursty setup script output into fewer writes while preserving every line", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const events = yield* PubSub.subscribe(yield* Pushes)
+        yield* Projects.use((projects) =>
+          projects.update({
+            id: projectId,
+            setupScript: `node -e 'for (let i = 0; i < 80; i++) process.stdout.write("line-" + i + "\\n")'`,
+          }),
+        )
+        const thread = yield* createThread(projectId, "bursty", "kk/bursty")
+        const prepared = yield* Worktrees.use((worktrees) => worktrees.whenPrepared(thread.worktreeId!))
+        const collected: Array<PushEvent> = []
+        while (true) {
+          const next = yield* PubSub.take(events).pipe(Effect.timeoutOption("50 millis"))
+          if (next._tag === "None") break
+          collected.push(next.value)
+        }
+        const logChunks = collected.flatMap((event) =>
+          event.type === "worktree.setupLog" && event.id === prepared.id ? [event.chunk] : [],
+        )
+        const expected = Array.from({ length: 80 }, (_, i) => `line-${i}\n`).join("")
+
+        expect(prepared.status).toBe("ready")
+        expect(prepared.setupLog).toBe(expected)
+        expect(logChunks.join("")).toBe(expected)
+        expect(logChunks.length).toBeLessThan(20)
+      }).pipe(Effect.scoped),
+    ),
+  )
 })
 
 const quickForceKill = { forceKillAfter: "50 millis" } as const

@@ -221,6 +221,11 @@ const make = (options: BotConnectorsOptions) =>
         sql`SELECT message_id, connector_id, reply_to FROM bot_request
           WHERE message_id = ${messageId} AND answered_by IS NULL`,
     })
+    const hasUnansweredRequest = (threadId: string) =>
+      sql`SELECT 1 FROM bot_request WHERE thread_id = ${threadId} AND answered_by IS NULL LIMIT 1`.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(persistence("botConnectors.reply")),
+      )
 
     const changed = (projectId: string) => events.publish({ type: "bot.connectors.changed", projectId })
 
@@ -471,35 +476,38 @@ const make = (options: BotConnectorsOptions) =>
 
     const postReply = (threadId: string) =>
       Effect.gen(function* () {
-        const turn = finishedTurn(yield* messages.list(threadId))
-        if (turn === undefined) return
-        const request = Option.getOrUndefined(
-          yield* unansweredRequest(turn.requestId).pipe(Effect.mapError(persistence("botConnectors.reply"))),
+        if (!(yield* hasUnansweredRequest(threadId))) return
+        yield* posting.withPermit(
+          Effect.gen(function* () {
+            if (!(yield* hasUnansweredRequest(threadId))) return
+            const turn = finishedTurn(yield* messages.list(threadId))
+            if (turn === undefined) return
+            const request = Option.getOrUndefined(
+              yield* unansweredRequest(turn.requestId).pipe(Effect.mapError(persistence("botConnectors.reply"))),
+            )
+            if (request === undefined) return
+            const row = yield* load(request.connectorId)
+            if (row === undefined) return
+            if (turn.text !== "" && turn.text !== SILENT) {
+              const transport = transportOf(row.config)
+              const credentials = yield* credentialsOf(row.id)
+              const bot = yield* projects.get(row.projectId)
+              const posted = yield* Effect.forEach(splitReply(turn.text, transport.replyLimit), (chunk) =>
+                transport.reply(credentials, request.replyTo, chunk, bot.name),
+              ).pipe(
+                Effect.retry({ schedule: Schedule.exponential("2 seconds"), times: REPLY_RETRIES }),
+                Effect.as(true),
+                Effect.catchTag("BotTransportError", (error) =>
+                  recordError(row, `Could not post a reply. ${error.message}`).pipe(Effect.as(false)),
+                ),
+              )
+              if (!posted) return
+              if (row.error !== null) yield* recordError(row, null)
+            }
+            yield* markAnswered(request.messageId, turn.replyId)
+          }),
         )
-        if (request === undefined) return
-        const row = yield* load(request.connectorId)
-        if (row === undefined) return
-        if (turn.text !== "" && turn.text !== SILENT) {
-          const transport = transportOf(row.config)
-          const credentials = yield* credentialsOf(row.id)
-          const bot = yield* projects.get(row.projectId)
-          const posted = yield* Effect.forEach(splitReply(turn.text, transport.replyLimit), (chunk) =>
-            transport.reply(credentials, request.replyTo, chunk, bot.name),
-          ).pipe(
-            Effect.retry({ schedule: Schedule.exponential("2 seconds"), times: REPLY_RETRIES }),
-            Effect.as(true),
-            Effect.catchTag("BotTransportError", (error) =>
-              recordError(row, `Could not post a reply. ${error.message}`).pipe(Effect.as(false)),
-            ),
-          )
-          if (!posted) return
-          if (row.error !== null) yield* recordError(row, null)
-        }
-        yield* markAnswered(request.messageId, turn.replyId)
-      }).pipe(
-        posting.withPermit,
-        Effect.catchCause((cause) => Effect.logWarning("a bot reply was not posted", cause)),
-      )
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning("a bot reply was not posted", cause)))
 
     const reconcile = Effect.gen(function* () {
       const stored = yield* sql<{ id: string; name: string }>`SELECT bot_connector.id, project.name
