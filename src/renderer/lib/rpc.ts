@@ -11,7 +11,7 @@ import {
   transcriptThreadId,
 } from "../../shared/contract.ts"
 import { looksLikeDirectoryPath } from "../../shared/directoryPath.ts"
-import { isProjectArchived, type SandboxProvider, type Thread } from "../../shared/domain.ts"
+import { isProjectArchived, type MediaKind, type SandboxProvider, type Thread } from "../../shared/domain.ts"
 import { PULL_REQUEST_REFRESH } from "../../shared/github.ts"
 import { msUntilNextReset } from "../../shared/planLimits.ts"
 import { pullRequestAttention } from "../../shared/threadStatus.ts"
@@ -565,6 +565,14 @@ export const defaultBranchAtom = Atom.family((projectId: string) =>
     get(remoteFetchedAtAtom(projectId))
     return call("projects.defaultBranch", { id: projectId })
   }),
+)
+
+export const mediaStatusAtom = familyOf((threadId: string, source: string, kind: MediaKind) =>
+  Atom.make(call("media.check", { threadId, source, kind })),
+)
+
+export const captionsAtom = familyOf((threadId: string, source: string) =>
+  Atom.make(call("media.read", { threadId, source, kind: "captions" })),
 )
 
 export const fileContentAtom = Atom.family((key: string) => {

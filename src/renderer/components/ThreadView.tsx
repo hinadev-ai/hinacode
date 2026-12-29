@@ -15,7 +15,9 @@ import {
 import { useShallow } from "zustand/react/shallow"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Thread } from "../../shared/domain.ts"
+import { useThreadEnvironment } from "../lib/environments.ts"
 import { findPattern } from "../lib/find.ts"
+import { useSettings } from "../lib/settings.ts"
 import { useDebouncedValue } from "../lib/useDebouncedValue.ts"
 import { useBotName, useIsChat } from "../lib/useIsChat.ts"
 import { artifactSkillCommands } from "../lib/artifactSkills.ts"
@@ -360,6 +362,7 @@ function Transcript({ thread, agent }: { thread: Thread; agent: string | undefin
     FIND_DEBOUNCE_MS,
   )
   const pattern = findOpen ? findPattern(findQuery) : null
+  const interactive = useSettings(useThreadEnvironment(thread.id)).experimental.messageUi
   const listRef = useRef<LegendListRef>(null)
 
   if (history === undefined || history.status === "loading") {
@@ -371,7 +374,13 @@ function Transcript({ thread, agent }: { thread: Thread; agent: string | undefin
   return (
     <FindPatternContext value={pattern}>
       {findOpen && agent === undefined && (
-        <FindBar messages={history.messages} commands={commands} query={findQuery} listRef={listRef} />
+        <FindBar
+          messages={history.messages}
+          commands={commands}
+          query={findQuery}
+          interactive={interactive}
+          listRef={listRef}
+        />
       )}
       {agent !== undefined ? (
         <SubagentTranscript

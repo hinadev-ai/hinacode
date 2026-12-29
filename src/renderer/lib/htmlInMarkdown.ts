@@ -140,7 +140,7 @@ export interface ServiceBadge {
 }
 
 export type MarkdownSegment =
-  | { readonly type: "markdown"; readonly text: string }
+  | { readonly type: "markdown"; readonly text: string; readonly offset: number }
   | { readonly type: "badges"; readonly badges: ReadonlyArray<ServiceBadge>; readonly note: string | null }
 
 interface ServiceBlockDelimiters {
@@ -220,16 +220,17 @@ const findBadgeBlock = (text: string) => {
 }
 
 export const segmentServiceBlocks = (text: string): ReadonlyArray<MarkdownSegment> => {
-  if (!text.includes("<!--")) return [{ type: "markdown", text }]
+  if (!text.includes("<!--")) return [{ type: "markdown", text, offset: 0 }]
   const segments: Array<MarkdownSegment> = []
   let rest = text
+  const offset = () => text.length - rest.length
   for (let found = findBadgeBlock(rest); found !== null; found = findBadgeBlock(rest)) {
     const before = rest.slice(0, found.start)
-    if (before.trim() !== "") segments.push({ type: "markdown", text: before })
+    if (before.trim() !== "") segments.push({ type: "markdown", text: before, offset: offset() })
     segments.push({ type: "badges", badges: found.parsed.badges, note: found.parsed.note })
     rest = rest.slice(found.end)
   }
-  if (segments.length === 0) return [{ type: "markdown", text }]
-  if (rest.trim() !== "") segments.push({ type: "markdown", text: rest })
+  if (segments.length === 0) return [{ type: "markdown", text, offset: 0 }]
+  if (rest.trim() !== "") segments.push({ type: "markdown", text: rest, offset: offset() })
   return segments
 }

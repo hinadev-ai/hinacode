@@ -3,7 +3,7 @@ import { Activity, createElement, Suspense, useRef } from "react"
 import type { Project, Thread } from "../../../shared/domain.ts"
 import { useThreadBeside } from "../../lib/openBeside.ts"
 import { usePanelLayout } from "../../lib/panelLayout.ts"
-import { SIDE_PANEL_BOUNDS, THREAD_PANEL_BOUNDS } from "../../lib/panelSize.ts"
+import { SIDE_PANEL_BOUNDS } from "../../lib/panelSize.ts"
 import { threadTitle } from "../../lib/threadTitle.ts"
 import { m } from "../../paraglide/messages.js"
 import { selectProjectPanel, useProjectPanels } from "../../stores/projectPanels.ts"
@@ -51,19 +51,16 @@ function OpenPanel({ thread: host, project, compact }: Required<ProjectSidePanel
     useUi((state) => state.sidePanelViews[host.id] ?? "bot"),
   )
   const expanded = useSidePanelExpanded() && !compact
-  const paneWidth = useUi((state) => state.threadPanelWidth)
-  const listWidth = useUi((state) => state.sidePanelWidth)
+  const width = useUi((state) => state.sidePanelWidth)
+  const setWidth = useUi((state) => state.setSidePanelWidth)
   const contentRef = useRef<HTMLElement>(null)
-  const beside = openThreadId !== null
   const fills = compact || expanded
-  const paneShown = beside && view.id === "bot"
+  const paneShown = openThreadId !== null && view.id === "bot"
   const threadView = threadViews.find((each) => each.id === panel.threadView) ?? null
   const shownView = paneShown && threadView !== null ? threadView : view
   useViewFocus(shownView.id, contentRef)
   const openTitle = openThread === undefined ? m.panel_tab_bot() : threadTitle(openThread, undefined)
   const panelId = `side-panel-${host.id}`
-  const width = beside ? paneWidth : listWidth
-  const half = beside && width === null
   const focusPane = () => useProjectPanels.getState().focusPane(paneShown ? openThreadId : null)
   const tracksFocus = { onFocusCapture: focusPane, onPointerDownCapture: focusPane }
 
@@ -75,28 +72,16 @@ function OpenPanel({ thread: host, project, compact }: Required<ProjectSidePanel
       className={cn(
         "relative z-10 flex min-h-0 min-w-0 bg-background",
         compact ? "w-full flex-1" : "border-s border-border",
-        (expanded || half) && "flex-1",
+        expanded && "flex-1",
       )}
     >
       <div
-        data-workspace-pane={fills ? undefined : beside ? "thread-panel" : "side-panel"}
-        style={
-          fills
-            ? undefined
-            : { width: width ?? undefined, minWidth: beside ? THREAD_PANEL_BOUNDS.min : SIDE_PANEL_BOUNDS.min }
-        }
-        className={cn("relative flex min-h-0 min-w-0 flex-col", fills || half ? "flex-1" : "w-96")}
+        data-workspace-pane={fills ? undefined : "side-panel"}
+        style={fills ? undefined : { width: width ?? undefined, minWidth: SIDE_PANEL_BOUNDS.min }}
+        className={cn("relative flex min-h-0 min-w-0 flex-col", fills ? "flex-1" : "w-96")}
       >
         {!fills && (
-          <WorkspaceSash
-            key={beside ? "thread-panel" : "side-panel"}
-            label={m.panel_resize()}
-            pane={beside ? "thread-panel" : "side-panel"}
-            edge="left"
-            onReset={() =>
-              beside ? useUi.getState().setThreadPanelWidth(null) : useUi.getState().setSidePanelWidth(null)
-            }
-          />
+          <WorkspaceSash label={m.panel_resize()} pane="side-panel" edge="left" onReset={() => setWidth(null)} />
         )}
         <div
           {...tracksFocus}

@@ -165,6 +165,7 @@ AfterScenario(async ({ app, $testInfo }) => {
     providerBinary: defaultSettings.providerBinary,
     pullRequestGuide: defaultSettings.pullRequestGuide,
     archive: { whenMerged: false, removeWorktree: false },
+    experimental: { messageUi: false },
   })
   await rpc(app.page, "clientSettings.set", {
     locale: "en",

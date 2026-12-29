@@ -42,6 +42,7 @@
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "test:e2e": "bddgen -c e2e/playwright.config.ts && playwright test -c e2e/playwright.config.ts",
+    "eval:message-ui": "node scripts/message-ui-evals/run.ts",
     "test:e2e:web": "playwright test -c apps/web/e2e/playwright.config.ts"
   },
   "dependencies": {
@@ -78,6 +79,7 @@
     "@grpc/proto-loader": "^0.8.1",
     "@hinacode/artifacts": "workspace:*",
     "@hinacode/icons": "workspace:*",
+    "@hinacode/message-ui": "workspace:*",
     "@hinacode/sandbox": "workspace:*",
     "@inlang/paraglide-js": "2.27.0",
     "@legendapp/list": "3.6.0",
@@ -123,6 +125,7 @@
     "@wterm/dom": "0.5.4",
     "@wterm/ghostty": "0.5.4",
     "anser": "2.3.5",
+    "axe-core": "4.14.1",
     "babel-plugin-react-compiler": "1.0.0",
     "chrono-node": "2.10.3",
     "class-variance-authority": "^0.7.1",

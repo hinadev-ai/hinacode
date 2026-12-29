@@ -8,7 +8,6 @@ Feature: Project and thread side by side
   Scenario: A thread opens from the list, and Back returns to it
     When I open "Migrate invoices" from the project's thread list
     Then the panel shows the thread "Migrate invoices" beside the conversation of "Billing"
-    And the two sides are about equally wide
     When I go back to the project's threads
     Then the panel lists the threads "Migrate invoices" and "Fix webhooks"
     And the row of "Migrate invoices" has the focus
@@ -49,14 +48,15 @@ Feature: Project and thread side by side
     When I press "Control+w" in the panel
     Then the panel lists the threads "Migrate invoices" and "Fix webhooks"
 
-  Scenario: The open thread and the width come back after a restart, and the list keeps its own width
-    When I open "Migrate invoices" from the project's thread list
-    And I widen the panel with the keyboard
-    And the project app restarts
+  Scenario: The panel keeps one width when a thread opens, after a restart and back at the list
+    When I widen the panel with the keyboard
+    And I open "Migrate invoices" from the project's thread list
+    Then the panel has the width I gave it
+    When the project app restarts
     Then the panel shows the thread "Migrate invoices" beside the conversation of "Billing"
     And the panel has the width I gave it
     When I go back to the project's threads
-    Then the panel is narrow again
+    Then the panel has the width I gave it
 
   Scenario: A window too narrow for two threads opens the thread as a page
     Given the project window is 1000 pixels wide

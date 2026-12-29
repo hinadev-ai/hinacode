@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react"
-import { SIDE_PANEL_BOUNDS, THREAD_PANEL_BOUNDS } from "./panelSize.ts"
+import { SIDE_PANEL_BOUNDS } from "./panelSize.ts"
 
 const MIN_MESSAGE_WIDTH = 200
+const MIN_WIDTH_FOR_TWO_THREADS = 720
 const COMPOSER_PADDING_REM = 2.75
 const ACTIVITY_BAR_WIDTH_REM = 2.75
 
@@ -21,7 +22,7 @@ export function getPanelLayout() {
   return "compact"
 }
 
-export const threadFitsBeside = () => getPanelLayout() === "wide" && mainWidth() >= 2 * THREAD_PANEL_BOUNDS.min
+export const threadFitsBeside = () => getPanelLayout() === "wide" && mainWidth() >= MIN_WIDTH_FOR_TWO_THREADS
 
 const subscribe = (onChange: () => void) => {
   window.addEventListener("resize", onChange)
