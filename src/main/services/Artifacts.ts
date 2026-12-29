@@ -622,13 +622,17 @@ const make = (
         }
       })
 
-    const list = Effect.promise(async (): Promise<ReadonlyArray<Artifact>> => {
-      if (!cacheValid) {
+    let rescanInFlight: Promise<ReadonlyArray<Artifact>> | null = null
+    const MAX_RESCAN_RETRIES = 3
+
+    const runFullScan = async (): Promise<ReadonlyArray<Artifact>> => {
+      for (let attempt = 0; ; attempt++) {
         const startGlobal = globalVersion
         const startFull = fullInvalidation
         const startVersions = new Map(versions)
         const items = await rawStore.list()
-        if (globalVersion === startGlobal) {
+        if (fullInvalidation !== startFull && attempt < MAX_RESCAN_RETRIES) continue
+        if (globalVersion === startGlobal && fullInvalidation === startFull) {
           fullInvalidation += 1
           manifests.clear()
           dirtyIds.clear()
@@ -636,19 +640,30 @@ const make = (
           cacheValid = watcherHealthy
           return items
         }
-        if (fullInvalidation === startFull) {
-          const seen = new Set(items.map((item) => item.id))
-          for (const id of manifests.keys()) {
-            if (!seen.has(id) && (versions.get(id) ?? 0) === (startVersions.get(id) ?? 0)) manifests.delete(id)
-          }
-          for (const artifact of items) {
-            if ((versions.get(artifact.id) ?? 0) === (startVersions.get(artifact.id) ?? 0)) {
-              manifests.set(artifact.id, artifact)
-            }
+        const seen = new Set(items.map((item) => item.id))
+        for (const id of manifests.keys()) {
+          if (!seen.has(id) && (versions.get(id) ?? 0) === (startVersions.get(id) ?? 0)) manifests.delete(id)
+        }
+        for (const artifact of items) {
+          if ((versions.get(artifact.id) ?? 0) === (startVersions.get(artifact.id) ?? 0)) {
+            manifests.set(artifact.id, artifact)
           }
         }
         return [...manifests.values()].toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       }
+    }
+
+    const fullScan = () => {
+      if (rescanInFlight !== null) return rescanInFlight
+      const pending = runFullScan().finally(() => {
+        if (rescanInFlight === pending) rescanInFlight = null
+      })
+      rescanInFlight = pending
+      return pending
+    }
+
+    const list = Effect.promise(async (): Promise<ReadonlyArray<Artifact>> => {
+      if (!cacheValid || rescanInFlight !== null) return fullScan()
       if (dirtyIds.size > 0) {
         const pending = [...dirtyIds].map((id) => [id, snapshotVersion(id)] as const)
         dirtyIds.clear()

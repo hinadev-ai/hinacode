@@ -590,4 +590,68 @@ describe("Artifacts", () => {
       ).pipe(Effect.provide(layer(root, { openStore, watchDir }).pipe(Layer.provide(events))))
     }),
   )
+
+  it.live("coalesces overlapping full scans and retries when a nameless watch event fires mid-scan", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-rescan-race-"))
+      const elsewhere = openArtifactStore(root)
+      const created = yield* Effect.promise(() => elsewhere.publish(page("Original", "<p>1</p>")))
+      let onWatchEvent: ((event: string, name: string | null) => void) | undefined
+      const fakeWatcher = Object.assign(new EventEmitter(), {
+        close: () => {},
+        ref: () => fakeWatcher,
+        unref: () => fakeWatcher,
+      }) as unknown as FSWatcher
+      const watchDir = ((_path: unknown, _opts: unknown, listener: (event: string, name: string | null) => void) => {
+        onWatchEvent = listener
+        return fakeWatcher
+      }) as typeof watch
+
+      const paused = Promise.withResolvers<void>()
+      const reached = Promise.withResolvers<void>()
+      let listCalls = 0
+      let pauseNextList = false
+      const openStore: typeof openArtifactStore = (dir) => {
+        const inner = openArtifactStore(dir)
+        return {
+          ...inner,
+          list: async (threadId) => {
+            listCalls += 1
+            const items = await inner.list(threadId)
+            if (pauseNextList) {
+              pauseNextList = false
+              reached.resolve()
+              await paused.promise
+            }
+            return items
+          },
+        }
+      }
+
+      const pushes = yield* Queue.unbounded<PushEvent>()
+      const events = Layer.succeed(Events, { publish: (event) => Queue.offer(pushes, event).pipe(Effect.asVoid) })
+
+      yield* Artifacts.use((artifacts) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() => elsewhere.rename(created.id, "First Rename"))
+          onWatchEvent?.("change", null)
+          pauseNextList = true
+
+          const first = Effect.runPromise(artifacts.list)
+          yield* Effect.promise(() => reached.promise)
+          const second = Effect.runPromise(artifacts.list)
+
+          yield* Effect.promise(() => elsewhere.rename(created.id, "Second Rename"))
+          onWatchEvent?.("change", null)
+          paused.resolve()
+
+          const [firstResult, secondResult] = yield* Effect.promise(() => Promise.all([first, second]))
+          expect(firstResult.find((item) => item.id === created.id)?.title).toBe("Second Rename")
+          expect(secondResult.find((item) => item.id === created.id)?.title).toBe("Second Rename")
+          expect(listCalls).toBe(3)
+          expect((yield* artifacts.list).find((item) => item.id === created.id)?.title).toBe("Second Rename")
+        }),
+      ).pipe(Effect.provide(layer(root, { openStore, watchDir }).pipe(Layer.provide(events))))
+    }),
+  )
 })
