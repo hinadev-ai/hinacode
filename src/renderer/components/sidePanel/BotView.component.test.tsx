@@ -123,7 +123,6 @@ const bridge: HinacodeBridge = {
         ],
       }
     if (method === "threads.continue") return { result: undefined }
-    if (method === "bots.connectors") return { result: [] }
     if (method === "routines.list") return { result: routines }
     if (method === "routines.run")
       return {

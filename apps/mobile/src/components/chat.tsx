@@ -61,7 +61,6 @@ import { motion } from "@/lib/motion"
 import { call } from "@/lib/connection"
 import {
   ApprovalCard,
-  BotSenderCard,
   InterruptedCallout,
   PostedQuestionsCard,
   QuestionRequestCard,
@@ -71,7 +70,6 @@ import {
   useAction,
   VmHandOverCard,
 } from "@/components/request-cards"
-import { useWaitingSenders } from "@/lib/bots"
 import { handOverRequest, useThreadVm } from "@/lib/vm"
 import { loadHistoryAtom, useMessages } from "@/stores/messages"
 import { useQuestionDraft } from "@/stores/question-drafts"
@@ -330,14 +328,12 @@ export function Chat({
     const worktree = thread.worktreeId === null ? undefined : state.worktrees[thread.worktreeId]
     return worktree?.status === "failed" ? worktree : undefined
   })
-  const waitingSenders = useWaitingSenders(thread)
   const hasRequests =
     failedSetup !== undefined ||
     handOver !== undefined ||
     thread.status === "interrupted" ||
     thread.usageLimit !== null ||
-    hasPending ||
-    waitingSenders.length > 0
+    hasPending
 
   const jumpToLatest = () => {
     selectionTap()
@@ -468,9 +464,6 @@ export function Chat({
               <UsageLimitCallout key={thread.id} thread={thread} limit={thread.usageLimit} />
             )}
             {hasPending && <PendingRequestCards threadId={thread.id} since={thread.updatedAt} />}
-            {waitingSenders.map((sender) => (
-              <BotSenderCard key={`${sender.connectorId}:${sender.request.requestId}`} sender={sender} />
-            ))}
           </ScrollView>
         )}
         <ActivityTray thread={thread} />
