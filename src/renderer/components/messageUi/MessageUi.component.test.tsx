@@ -81,13 +81,33 @@ test("the cost follows the slider from the keyboard", async () => {
   await expect.element(page.getByText("$1,920")).toBeVisible()
 })
 
-test.each(["step={1e-160}", "min={1e-160}"])("a slider with %s still moves", async (props) => {
+test.each(["step={1e-160}", "min={1e-160}", "step={0}"])("a slider with %s still moves", async (props) => {
   await render(reply(`\`\`\`ui\n<slider label="Seats" ${props} />\n\`\`\``))
   const slider = page.getByRole("slider", { name: "Seats" })
   await expect.element(slider).toHaveAttribute("aria-valuetext", "0")
   await focus(slider)
   await userEvent.keyboard("{ArrowRight}")
   await expect.element(slider).toHaveAttribute("aria-valuetext", "1")
+})
+
+test.each([
+  ["max={1e-9} step={1e-11}", "1e-11", "2e-11", "1e-9"],
+  ["max={1e-9} step={1e-100}", "1e-100", "2e-100", "1e-9"],
+  ["max={1e-9} step={1e-160}", "1e-9", "1e-9", "1e-9"],
+  ["max={0.4}", "0.4", "0.4", "0.4"],
+  ["min={5} max={5}", "6", "6", "6"],
+])("a slider with %s stays on its own scale", async (props, first, second, end) => {
+  await render(reply(`\`\`\`ui\n<slider label="Dose" ${props} />\n\`\`\``))
+  const slider = page.getByRole("slider", { name: "Dose" })
+  await focus(slider)
+  for (const [key, value] of [
+    ["ArrowRight", first],
+    ["ArrowRight", second],
+    ["End", end],
+  ] as const) {
+    await userEvent.keyboard(`{${key}}`)
+    await expect.element(slider, { timeout: 2000 }).toHaveAttribute("aria-valuetext", value)
+  }
 })
 
 test("a control moved mid-stream keeps its value when the reply ends", async () => {
