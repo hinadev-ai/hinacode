@@ -123,7 +123,11 @@ const PASSIVE_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "threads.warm",
 ])
 
-const TRANSFER_READS: ReadonlySet<RpcMethod> = new Set<RpcMethod>(["files.receive.chunk", "fs.readChunk"])
+const TRANSFER_READS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
+  "files.receive.chunk",
+  "fs.readChunk",
+  "sharedFiles.readChunk",
+])
 
 const ENDING_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>(["threads.settle", "threads.archive"])
 

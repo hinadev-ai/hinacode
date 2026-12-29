@@ -19,6 +19,7 @@ import {
 import { artifactTurn, callMcpTool, documentTurn, type MockDocument } from "./fixtures/artifacts.ts"
 import { commentSteps, feedbackScenario, whiteboardSteps } from "./fixtures/feedback.ts"
 import { pollSteps } from "./fixtures/poll.ts"
+import { shareSteps } from "./fixtures/files.ts"
 import { mockModel } from "./fixtures/sdk.ts"
 import {
   approvals,
@@ -57,6 +58,7 @@ export const mockScenarioDescriptions = {
   "long-turn": "Replay 400 steps, then stream until Stop.",
   subagents: "Run nine sub-agents, three on magpie, that report progress every two seconds.",
   artifacts: "Publish an artifact named after the prompt.",
+  files: "Share the files whose paths follow the command, one per line.",
   documents: "Publish a document named after the prompt. The next message updates it from the version it last saw.",
   comments: "Publish a document and ask about a quote in it. Answer each comment on the document.",
   whiteboard: "Draw a whiteboard. Answer a question about a selection with a note beside it.",
@@ -350,6 +352,8 @@ export const usageLimitLayer = (defaultScenario: MockScenario = "usage-limit", r
         switch (scenario) {
           case "poll":
             return played([...pollSteps(polls.get(input.threadId), (id) => polls.set(input.threadId, id)), finished()])
+          case "files":
+            return played([...shareSteps(input.prompt), finished()])
           case "usage-limit":
           case "org-spend-limit":
             return usageLimitTurn(input, scenario)

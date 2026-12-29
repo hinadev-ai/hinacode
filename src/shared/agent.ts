@@ -489,6 +489,25 @@ export const outputText = (output: unknown): string => {
       : JSON.stringify(blocks)
 }
 
+export const SHARE_FILE_TOOL = "share_file"
+
+export const isShareFileTool = (name: string) => ownToolName(name) === SHARE_FILE_TOOL
+
+export interface SharedFile {
+  readonly name: string
+  readonly bytes: number
+  readonly path: string
+}
+
+export const sharedFileResult = ({ name, bytes, path }: SharedFile) =>
+  `Shared "${name}" (${bytes} bytes). HinaCode keeps a copy at: ${path}`
+
+export const sharedFileIn = (result: string): SharedFile | null => {
+  const [, name, bytes, path] =
+    /^Shared "([^"\n]+)" \((\d+) bytes\)\. HinaCode keeps a copy at: (.+)$/m.exec(result) ?? []
+  return name === undefined || path === undefined ? null : { name, bytes: Number(bytes), path }
+}
+
 const CREATE_THREAD_TOOL = "create_thread"
 
 const VM_HAND_OVER_TOOL = "vm_hand_over"

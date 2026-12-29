@@ -70,6 +70,7 @@ import * as RelayAccount from "./services/RelayAccount.ts"
 import * as RemoteServices from "./services/remoteServices/RemoteServices.ts"
 import * as Scratch from "./services/Scratch.ts"
 import * as MediaSources from "./services/MediaSources.ts"
+import * as SharedFiles from "./services/SharedFiles.ts"
 import * as Search from "./services/Search.ts"
 import * as Secrets from "./services/Secrets.ts"
 import * as Settings from "./services/Settings.ts"
@@ -245,6 +246,7 @@ export const makeAppLayer = ({
   const domain = Layer.mergeAll(
     store,
     MediaSources.layer.pipe(Layer.provide(store)),
+    SharedFiles.layer.pipe(Layer.provide(store)),
     ClientSettings.layer(userData),
     artifactInspector,
     Search.layer,
