@@ -218,3 +218,55 @@ export const debouncedThreadPersistStorage = <S extends object>(
     },
   }
 }
+
+export const debouncedStateStorage = (
+  backing: Storage,
+  delayMs = 250,
+): StateStorage & { readonly flush: () => void } => {
+  const pending = new Map<string, string | null>()
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  const flush = () => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+    const entries = [...pending]
+    pending.clear()
+    for (const [name, value] of entries) {
+      try {
+        if (value === null) backing.removeItem(name)
+        else backing.setItem(name, value)
+      } catch {
+        continue
+      }
+    }
+  }
+
+  const schedule = () => {
+    if (timer !== null) clearTimeout(timer)
+    timer = setTimeout(flush, delayMs)
+  }
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", flush)
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") flush()
+      })
+    }
+  }
+
+  return {
+    flush,
+    getItem: (name) => (pending.has(name) ? (pending.get(name) ?? null) : backing.getItem(name)),
+    setItem: (name, value) => {
+      pending.set(name, value)
+      schedule()
+    },
+    removeItem: (name) => {
+      pending.set(name, null)
+      schedule()
+    },
+  }
+}

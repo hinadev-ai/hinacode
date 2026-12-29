@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react"
 import { ArchiveIcon, CloudIcon, LaptopIcon, MoonIcon, SettingsIcon } from "@hinacode/icons"
+import { observeVisibleAnimation } from "../../lib/visibleAnimation.ts"
 import { AsyncResult } from "effect/reactivity"
 import { RiPauseLine } from "react-icons/ri"
 import { useShallow } from "zustand/react/shallow"
@@ -94,7 +95,11 @@ function ProjectBarContent({
             onClick={() => openPanel("bot")}
             className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border/70 bg-background/80 px-2 text-foreground tabular-nums transition-[background-color,transform] duration-150 ease-out outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98] motion-reduce:transition-none"
           >
-            <span aria-hidden className="size-1.5 animate-pulse rounded-full bg-working motion-reduce:animate-none" />
+            <span
+              ref={observeVisibleAnimation}
+              aria-hidden
+              className="size-1.5 animate-pulse rounded-full bg-working motion-reduce:animate-none"
+            />
             {m.bot_bar_running({ count: runningCount })}
           </button>
         )}

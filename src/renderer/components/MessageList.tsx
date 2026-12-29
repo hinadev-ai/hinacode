@@ -1,5 +1,6 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react"
 import { cn } from "cn"
+import { observeVisibleAnimation } from "../lib/visibleAnimation.ts"
 import { createContext, Fragment, type ReactElement, type ReactNode, type RefObject, use, useRef } from "react"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Message, MessagePart } from "../../shared/domain.ts"
@@ -204,6 +205,7 @@ function JumpToLatest({
       >
         {streaming && !atEnd && (
           <span
+            ref={observeVisibleAnimation}
             aria-hidden
             className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary motion-reduce:animate-none"
           />

@@ -76,7 +76,10 @@ vi.mock("electron", () => ({
   Notification: EventTarget,
   app: { getPath: () => electron.userData, focus: () => {}, getFileIcon: async () => ({}) },
   nativeImage: { createFromPath: () => ({ isEmpty: () => true }) },
-  ipcMain: { handle: (channel: string, handler: IpcHandler) => electron.handlers.set(channel, handler) },
+  ipcMain: {
+    handle: (channel: string, handler: IpcHandler) => electron.handlers.set(channel, handler),
+    on: (channel: string, handler: IpcHandler) => electron.handlers.set(channel, handler),
+  },
   BrowserWindow: {
     getAllWindows: () => [],
     fromWebContents: () => ({ webContents: { startDrag: (item: { file: string }) => electron.drags.push(item) } }),

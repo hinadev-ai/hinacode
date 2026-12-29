@@ -7,6 +7,7 @@ import { Cause, Effect, Exit, String } from "effect"
 import { Migrator, SqlClient } from "effect/sql"
 import { layer } from "./client.ts"
 import sandboxMachine from "./migrations/0064_sandbox_machine.ts"
+import botConnector from "./migrations/0066_bot_connector.ts"
 import botItemRemoteTarget from "./migrations/0068_bot_item_remote_target.ts"
 import init from "./migrations/0001_init.ts"
 import automations from "./migrations/0002_automations.ts"
@@ -78,10 +79,10 @@ describe("runMigrations", () => {
       yield* sql`ALTER TABLE thread DROP COLUMN last_stop`
       yield* sql`DROP TABLE worker_report`
       yield* sql`ALTER TABLE routine DROP COLUMN owner_project_id`
-      yield* sql`DROP TABLE bot_event`
-      yield* sql`DROP TABLE bot_request`
-      yield* sql`DROP TABLE bot_conversation`
-      yield* sql`DROP TABLE bot_connector`
+      yield* sql`DROP TABLE IF EXISTS bot_event`
+      yield* sql`DROP TABLE IF EXISTS bot_request`
+      yield* sql`DROP TABLE IF EXISTS bot_conversation`
+      yield* sql`DROP TABLE IF EXISTS bot_connector`
       yield* sql`DROP TABLE bot_item`
       yield* sql`DROP TABLE sandbox_machine`
       yield* sql`DROP TABLE environment_answer`
@@ -142,7 +143,14 @@ describe("runMigrations", () => {
         [82, "remote_service"],
         [83, "remote_service_account"],
         [84, "perf_indexes"],
+        [85, "drop_bot_connectors"],
       ])
+      expect(
+        yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master
+          WHERE type = 'table' AND name IN ('bot_event', 'bot_request', 'bot_conversation', 'bot_connector')
+        `,
+      ).toStrictEqual([])
       expect(yield* columnsOf("bot_item")).toContain("target_thread_id")
       expect(yield* columnsOf("bot_item")).toContain("steps")
       expect(yield* columnsOf("pull_request_link")).not.toContain("observed_status")
@@ -173,7 +181,7 @@ describe("runMigrations", () => {
 
       expect(upgraded.thread).toStrictEqual({ title: "t", provider: "claude" })
       expect(upgraded.ids.slice(0, 4)).toStrictEqual([1, 2, 3, 4])
-      expect(upgraded.ids.at(-1)).toBe(84)
+      expect(upgraded.ids.at(-1)).toBe(85)
       expect(upgraded.projectColumns).toContain("trusted")
     }),
   )
@@ -230,6 +238,7 @@ describe("runMigrations", () => {
         yield* sql`INSERT INTO sandbox_machine ${sql.insert({ environmentId: id, provider: "boat", sandboxId: `sb-${id}`, use })}`
       }
       yield* sql`ALTER TABLE worktree DROP COLUMN external`
+      yield* botConnector
       yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 69`
 
       yield* runMigrations
@@ -248,6 +257,7 @@ describe("runMigrations", () => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       yield* sql`ALTER TABLE remote_service DROP COLUMN account`
+      yield* botConnector
       yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 83`
       yield* sql`INSERT INTO remote_service ${sql.insert({
         id: "s",
@@ -266,6 +276,63 @@ describe("runMigrations", () => {
         { tools: "[]", allowed: "{}", asks: '[""]', account: null },
       ])
     }).pipe(Effect.provide(freshDatabase())),
+  )
+
+  it.effect(
+    "migration 85 drops populated bot connector tables and secrets, keeping projects, threads and other secrets",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const { projectId, threadId } = yield* seedThread({ rootPath: "/repo" })
+        const at = "2026-12-28T00:00:00.000Z"
+        yield* botConnector
+        yield* sql`INSERT INTO bot_connector ${sql.insert({
+          id: "conn-1",
+          projectId,
+          kind: "slack",
+          config: JSON.stringify({ kind: "slack", team: "Acme" }),
+          createdAt: at,
+          updatedAt: at,
+        })}`
+        yield* sql`INSERT INTO bot_conversation ${sql.insert({
+          connectorId: "conn-1",
+          key: "C1:1",
+          threadId,
+        })}`
+        yield* sql`INSERT INTO bot_request ${sql.insert({
+          messageId: "m-1",
+          connectorId: "conn-1",
+          threadId,
+          replyTo: "{}",
+          createdAt: at,
+        })}`
+        yield* sql`INSERT INTO bot_event ${sql.insert({
+          connectorId: "conn-1",
+          eventId: "ev-1",
+          seenAt: at,
+        })}`
+        yield* sql`INSERT INTO setting ${sql.insert({ key: "secret.bot.conn-1.token", value: "xoxb-secret" })}`
+        yield* sql`INSERT INTO setting ${sql.insert({ key: "secret.bot.conn-1.appToken", value: "xapp-secret" })}`
+        yield* sql`INSERT INTO setting ${sql.insert({ key: "secret.linear.apiKey", value: "lin-keep" })}`
+        yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 85`
+
+        const ran = yield* runMigrations
+
+        expect(ran).toStrictEqual([[85, "drop_bot_connectors"]])
+        expect(
+          yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master
+          WHERE type = 'table' AND name IN ('bot_event', 'bot_request', 'bot_conversation', 'bot_connector')
+        `,
+        ).toStrictEqual([])
+        expect(
+          yield* sql<{ readonly key: string }>`SELECT key FROM setting WHERE key LIKE 'secret.%' ORDER BY key`,
+        ).toStrictEqual([{ key: "secret.linear.apiKey" }])
+        expect(yield* sql<{ readonly id: string }>`SELECT id FROM project WHERE id = ${projectId}`).toStrictEqual([
+          { id: projectId },
+        ])
+        expect(yield* threadRow(threadId)).toStrictEqual({ title: "t", provider: "claude" })
+      }).pipe(Effect.provide(freshDatabase())),
   )
 
   it.effect("rolls back a migration that fails halfway, names it, and keeps the data", () =>
@@ -309,7 +376,7 @@ describe("runMigrations", () => {
           const sql = yield* SqlClient.SqlClient
           const seeded = yield* seedThread({ rootPath: "/repo" })
           yield* sql`ALTER TABLE thread ADD COLUMN from_the_future TEXT NOT NULL DEFAULT 'kept'`
-          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (85, 'from_the_future')`
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (86, 'from_the_future')`
           return seeded
         }),
       )
@@ -329,12 +396,12 @@ describe("runMigrations", () => {
         ran: [],
         thread: { title: "t", provider: "claude" },
         future: { fromTheFuture: "kept" },
-        ids: expect.arrayContaining([84, 85]),
+        ids: expect.arrayContaining([85, 86]),
       })
     }),
   )
 
-  it.effect("configures SQLite cache/WAL pragmas and creates worktree and bot_request indexes", () =>
+  it.effect("configures SQLite cache/WAL pragmas and creates worktree index", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const [cacheSize] = yield* sql<{ readonly cacheSize: number }>`PRAGMA cache_size`
@@ -350,12 +417,8 @@ describe("runMigrations", () => {
       const worktreePlan = yield* sql<{ readonly detail: string }>`
         EXPLAIN QUERY PLAN SELECT id, created_at FROM worktree ORDER BY created_at
       `
-      const botRequestPlan = yield* sql<{ readonly detail: string }>`
-        EXPLAIN QUERY PLAN SELECT 1 FROM bot_request WHERE thread_id = 't1' AND answered_by IS NULL LIMIT 1
-      `
       expect(worktreePlan.map((row) => row.detail).join(" ")).toContain("idx_worktree_created_at")
       expect(worktreePlan.map((row) => row.detail).join(" ")).not.toContain("TEMP B-TREE")
-      expect(botRequestPlan.map((row) => row.detail).join(" ")).toContain("idx_bot_request_thread_id")
     }).pipe(Effect.provide(freshDatabase())),
   )
 })

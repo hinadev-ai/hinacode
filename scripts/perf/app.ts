@@ -83,7 +83,7 @@ export const launch = (checkout: string, data: string, port: number, env: Record
           ),
         ),
         XDG_SESSION_TYPE: "x11",
-        DISPLAY: process.env["DISPLAY_FOR_PERF"] ?? ":99",
+        DISPLAY: process.env["DISPLAY_FOR_PERF"] ?? process.env["DISPLAY"] ?? ":99",
         HINACODE_USER_DATA: data,
         HINACODE_MOCK_AGENTS: "stream",
         HINACODE_SKIP_AGENT_UPDATES: "1",

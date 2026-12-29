@@ -2,6 +2,7 @@ import type { useNavigate } from "@tanstack/react-router"
 import { Option, Schema } from "effect"
 import { create } from "zustand"
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
+import { debouncedStateStorage } from "../lib/threadStorage.ts"
 import { windowEntry } from "../lib/windowEntry.ts"
 
 export const ThreadWorkspaceTab = Schema.Struct({
@@ -411,6 +412,8 @@ interface WorkspaceTabsState extends WorkspaceTabsData {
 }
 
 const notStored: StateStorage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }
+const workspaceTabsStorage: StateStorage =
+  windowEntry === null && typeof localStorage !== "undefined" ? debouncedStateStorage(localStorage) : notStored
 
 const STORAGE_KEY = "hinacode.workspaceTabs"
 
@@ -473,9 +476,7 @@ export const useWorkspaceTabs = create<WorkspaceTabsState>()(
     {
       name: STORAGE_KEY,
       version: 1,
-      storage: createJSONStorage(() =>
-        windowEntry === null && typeof localStorage !== "undefined" ? localStorage : notStored,
-      ),
+      storage: createJSONStorage(() => workspaceTabsStorage),
       partialize: (state) => dataOf(state),
       migrate: () => EMPTY_WORKSPACE_TABS,
       merge: (persisted, current) => ({

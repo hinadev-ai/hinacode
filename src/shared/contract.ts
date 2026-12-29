@@ -75,8 +75,6 @@ import {
   ScheduledMessage,
   Routine,
   ThreadTodo,
-  BotConnector,
-  BotConnectRequest,
   Changes,
   UndoneTurn,
   RewindFilesMode,
@@ -1090,34 +1088,6 @@ export const RpcMethods = {
   "attachments.read": rpc(Schema.Struct({ path: Schema.String }), Schema.Struct({ dataUrl: Schema.String })),
   "dialog.pickFiles": rpc(Schema.Void, Schema.Array(Schema.String)),
   "routines.list": rpc(Schema.Void, Schema.Array(Routine)),
-  "bots.connectors": rpc(Schema.Struct({ projectId: Schema.String }), Schema.Array(BotConnector)),
-  "bots.connect": rpc(
-    Schema.Struct({
-      projectId: Schema.String,
-      config: BotConnectRequest,
-      secrets: Schema.optional(
-        Schema.Struct({
-          token: Schema.optional(Schema.String.check(Schema.isNonEmpty())),
-          appToken: Schema.optional(Schema.String.check(Schema.isNonEmpty())),
-        }),
-      ),
-    }),
-    BotConnector,
-  ),
-  "bots.disconnect": rpc(Schema.Struct({ projectId: Schema.String, connectorId: Schema.String }), Schema.Void),
-  "bots.allow": rpc(
-    Schema.Struct({
-      projectId: Schema.String,
-      connectorId: Schema.String,
-      senderId: Schema.String,
-      requestId: Schema.String,
-    }),
-    BotConnector,
-  ),
-  "bots.forget": rpc(
-    Schema.Struct({ projectId: Schema.String, connectorId: Schema.String, senderId: Schema.String }),
-    BotConnector,
-  ),
   "artifacts.list": rpc(Schema.Void, Schema.Array(Artifact)),
   "artifacts.file": rpc(
     Schema.Struct({ id: Schema.String, path: Schema.String }),
@@ -1501,11 +1471,6 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "attachments.read": "read",
   "dialog.pickFiles": "mutation",
   "routines.list": "read",
-  "bots.connectors": "read",
-  "bots.connect": "mutation",
-  "bots.disconnect": "mutation",
-  "bots.allow": "mutation",
-  "bots.forget": "mutation",
   "artifacts.list": "read",
   "artifacts.file": "read",
   "artifacts.preview": "read",
@@ -1718,7 +1683,6 @@ export const PushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("worktree.setupLog"), id: Schema.String, chunk: Schema.String }),
   Schema.Struct({ type: Schema.Literal("project.cloneProgress"), cloneId: Schema.String, progress: CloneProgress }),
   Schema.Struct({ type: Schema.Literal("projects.changed") }),
-  Schema.Struct({ type: Schema.Literal("bot.connectors.changed"), projectId: Schema.String }),
   Schema.Struct({
     type: Schema.Literal("worktree.setupNotice"),
     id: Schema.String,
@@ -1808,6 +1772,28 @@ export const putAwayThreadId = (event: typeof PushEvent.Encoded): string | undef
   return undefined
 }
 
+export const RendererStallScript = Schema.Struct({
+  invoker: Schema.String,
+  invokerType: Schema.String,
+  sourceURL: Schema.String,
+  sourceFunctionName: Schema.String,
+  duration: Schema.Number,
+  forcedStyleAndLayoutDuration: Schema.Number,
+})
+export type RendererStallScript = typeof RendererStallScript.Type
+
+export const RendererStall = Schema.Struct({
+  kind: Schema.Literal("loaf"),
+  at: Schema.String,
+  duration: Schema.Number,
+  blockingDuration: Schema.Number,
+  styleAndLayoutDuration: Schema.Number,
+  route: Schema.String,
+  lastInteraction: Schema.String,
+  scripts: Schema.Array(RendererStallScript),
+})
+export type RendererStall = typeof RendererStall.Type
+
 export interface HinacodeBridge {
   readonly rpc: <M extends RpcMethod>(
     method: M,
@@ -1815,6 +1801,7 @@ export interface HinacodeBridge {
     environment?: string,
   ) => Promise<RpcEnvelope<RpcResponseEncoded<M>>>
   readonly onEvent: (listener: (event: typeof PushEvent.Encoded) => void) => () => void
+  readonly reportStall?: (entry: RendererStall) => void
   readonly pathForFile: (file: File) => string
   readonly liquidGlass: boolean
   readonly runtime: { readonly kind: "desktop" } | { readonly kind: "web" }

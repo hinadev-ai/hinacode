@@ -43,3 +43,62 @@ export function isFunction(node: ESTree.Node): node is ESTree.Function | ESTree.
     node.type === "ArrowFunctionExpression" || node.type === "FunctionExpression" || node.type === "FunctionDeclaration"
   )
 }
+
+export function functionName(fn: ESTree.Function | ESTree.ArrowFunctionExpression): string | undefined {
+  if ((fn.type === "FunctionDeclaration" || fn.type === "FunctionExpression") && fn.id) return fn.id.name
+  const parent = fn.parent
+  if (parent?.type === "VariableDeclarator" && parent.id.type === "Identifier") return parent.id.name
+  return undefined
+}
+
+export function isComponentOrHookName(name: string | undefined): boolean {
+  return name !== undefined && /^(?:[A-Z]|use[A-Z])/.test(name)
+}
+
+const SYNC_HIGHER_ORDER_METHODS = new Set([
+  "map",
+  "flatMap",
+  "filter",
+  "reduce",
+  "reduceRight",
+  "forEach",
+  "some",
+  "every",
+  "find",
+  "findIndex",
+  "sort",
+  "toSorted",
+])
+
+export function isSyncCallback(fn: ESTree.Function | ESTree.ArrowFunctionExpression): boolean {
+  const parent = fn.parent
+  if (!parent || parent.type !== "CallExpression") return false
+  if (parent.callee === fn) return true
+  if (parent.arguments[0] !== fn) return false
+  if (parent.callee.type === "Identifier" && parent.callee.name === "useMemo") return true
+  if (
+    parent.callee.type === "MemberExpression" &&
+    !parent.callee.computed &&
+    parent.callee.property.type === "Identifier" &&
+    (SYNC_HIGHER_ORDER_METHODS.has(parent.callee.property.name) || parent.callee.property.name === "useMemo")
+  ) {
+    return true
+  }
+  return false
+}
+
+export function enclosingSyncFunction(node: ESTree.Node): ESTree.Function | ESTree.ArrowFunctionExpression | undefined {
+  for (let current = node.parent; current; current = current.parent) {
+    if (!isFunction(current)) continue
+    if (isSyncCallback(current)) continue
+    return current
+  }
+  return undefined
+}
+
+export function enclosingRenderFunction(
+  node: ESTree.Node,
+): ESTree.Function | ESTree.ArrowFunctionExpression | undefined {
+  const fn = enclosingSyncFunction(node)
+  return fn && isComponentOrHookName(functionName(fn)) ? fn : undefined
+}

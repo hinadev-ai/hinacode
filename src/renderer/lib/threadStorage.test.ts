@@ -1,5 +1,10 @@
 import { expect, test, vi } from "@effect/vitest"
-import { debouncedThreadPersistStorage, threadPartitionedStorage, withForeignEntries } from "./threadStorage.ts"
+import {
+  debouncedStateStorage,
+  debouncedThreadPersistStorage,
+  threadPartitionedStorage,
+  withForeignEntries,
+} from "./threadStorage.ts"
 
 const KEY = "hinacode.drafts"
 
@@ -128,6 +133,36 @@ test("debouncedThreadPersistStorage defers JSON.stringify until flush and merges
     })
     persisted.flush()
     expect(setItemSpy).not.toHaveBeenCalled()
+  } finally {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  }
+})
+
+test("debouncedStateStorage serves pending reads, coalesces writes, handles removeItem, and flushes", () => {
+  vi.useFakeTimers()
+  try {
+    const { values, storage } = memoryStorage()
+    const setItemSpy = vi.spyOn(storage, "setItem")
+    const removeItemSpy = vi.spyOn(storage, "removeItem")
+    const debounced = debouncedStateStorage(storage, 250)
+
+    void debounced.setItem("k", "v1")
+    void debounced.setItem("k", "v2")
+    expect(debounced.getItem("k")).toBe("v2")
+    expect(setItemSpy).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(250)
+    expect(setItemSpy).toHaveBeenCalledTimes(1)
+    expect(values.get("k")).toBe("v2")
+
+    void debounced.removeItem("k")
+    expect(debounced.getItem("k")).toBeNull()
+    expect(removeItemSpy).not.toHaveBeenCalled()
+
+    debounced.flush()
+    expect(removeItemSpy).toHaveBeenCalledTimes(1)
+    expect(values.has("k")).toBe(false)
   } finally {
     vi.restoreAllMocks()
     vi.useRealTimers()
