@@ -16,6 +16,8 @@ export interface ServiceEndpoint {
   readonly redact: (text: string) => string
 }
 
+export const redactJson = <A>({ redact }: ServiceEndpoint, value: A) => JSON.parse(redact(JSON.stringify(value))) as A
+
 const MIN_TOKEN_CHARS = 8
 
 const unrepeatable = (init: RequestInit | undefined): RequestInit | undefined => {

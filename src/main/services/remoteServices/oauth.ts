@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto"
+import { randomBytes, randomUUID } from "node:crypto"
 import {
   discoverAuthorizationServerMetadata,
   discoverOAuthProtectedResourceMetadata,
@@ -211,7 +211,7 @@ export const signIn = ({
       (error) => (isRefusedClient(oauthCode(error)) ? "rejected" : "signInFailed"),
     )
     const revocationEndpoint = advertised(metadata, "revocation_endpoint")
-    return withTokens(
+    const authorization = withTokens(
       {
         issuer: metadata.issuer,
         tokenEndpoint: metadata.token_endpoint,
@@ -228,6 +228,7 @@ export const signIn = ({
       },
       tokens,
     )
+    return { authorization, account: randomUUID() }
   }).pipe(Effect.scoped)
 
 const clientOf = ({
