@@ -497,9 +497,7 @@ const make = Effect.gen(function* () {
       const { authorization, account } = yield* signIn({ service: url, challenge, guardedFetch, openUrl })
       yield* Effect.gen(function* () {
         yield* row(id)
-        yield* sql`UPDATE remote_service SET
-          allowed = CASE WHEN account = ${account} THEN allowed ELSE '{}' END, account = ${account}
-          WHERE id = ${id}`
+        yield* sql`UPDATE remote_service SET allowed = '{}', account = ${account} WHERE id = ${id}`
         yield* saveAuthorization(id, authorization)
       }).pipe(
         sql.withTransaction,

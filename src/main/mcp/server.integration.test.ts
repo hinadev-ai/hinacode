@@ -4971,40 +4971,100 @@ layer(testLayer)("remote services", (it) => {
     ),
   )
 
-  it.effect("an answer given for one account does not run the tool as another", () =>
-    withService(({ id, mock, callFrom: callService }) =>
+  const signInTo = (id: string, mock: MockService) =>
+    Effect.gen(function* () {
+      const { lists } = mock.state
+      yield* RemoteServices.use((services) =>
+        services.signIn({
+          id,
+          openUrl: (url) => Effect.promise(async () => void (await (await fetch(url)).text())),
+          onSignedIn: Effect.void,
+        }),
+      )
+      yield* until(Effect.sync(() => (mock.state.lists > lists ? Option.some(true) : Option.none())))
+    })
+
+  const withSignedInService: typeof withService = (use) =>
+    withService((service) =>
+      Effect.gen(function* () {
+        service.mock.state.requiresSignIn = true
+        service.mock.state.subject = "ann"
+        yield* RemoteServices.use((services) => services.check(service.id)).pipe(Effect.orDie)
+        yield* signInTo(service.id, service.mock).pipe(Effect.orDie)
+        return yield* use(service)
+      }),
+    )
+
+  for (const [how, leaves] of [
+    ["signing in again", false],
+    ["signing out and in", true],
+  ] as const) {
+    it.effect(`an open card does not count after ${how} with the same account`, () =>
+      withSignedInService(({ id, mock, callFrom: callService }) =>
+        Effect.gen(function* () {
+          const services = yield* RemoteServices
+          const isAllowed = Effect.map(services.list, (all) => all.find((service) => service.id === id)?.tools[1])
+          const caller = yield* threadWith("full")
+          for (const answer of ["allow_always", "allow"] as const) {
+            const { length } = mock.state.calls
+            const call = yield* Effect.forkChild(callService(caller, "generate_video"))
+            const first = yield* askedOn(caller)
+            if (leaves) yield* services.signOut(id)
+            yield* signInTo(id, mock)
+            yield* answerAs(first.id, answer)
+            const second = yield* until(
+              Effect.map(approvalsOf(caller), (asked) =>
+                Option.fromNullishOr(asked.find((request) => request.id !== first.id)),
+              ),
+            )
+            expect(mock.state.calls).toHaveLength(length)
+            expect(yield* isAllowed).toMatchObject({ name: "generate_video", alwaysAllowed: false })
+            yield* answerAs(second.id, "allow")
+            expect((yield* Fiber.join(call)).isError).toBe(false)
+            expect(mock.state.calls).toHaveLength(length + 1)
+          }
+          yield* interruptTurn(caller)
+        }),
+      ),
+    )
+  }
+
+  it.effect("an open card still counts after a token refresh", () =>
+    withSignedInService(({ id, mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        const call = yield* Effect.forkChild(callService(caller, "generate_video"))
+        const card = yield* askedOn(caller)
+        mock.expireAccess()
+        yield* RemoteServices.use((services) => services.check(id))
+        expect(mock.state.refreshes).toBe(1)
+        yield* answerAs(card.id, "allow_always")
+        expect((yield* Fiber.join(call)).isError).toBe(false)
+        expect((yield* callService(caller, "generate_video")).isError).toBe(false)
+        expect(mock.state.calls).toHaveLength(2)
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
+
+  it.effect("a read-only tool asks when a new sign-in ends right after its list was checked", () =>
+    withSignedInService(({ id, mock, callFrom: callService }) =>
       Effect.gen(function* () {
         const services = yield* RemoteServices
-        const signIn = Effect.gen(function* () {
-          const { lists } = mock.state
-          yield* services.signIn({
-            id,
-            openUrl: (url) => Effect.promise(async () => void (await (await fetch(url)).text())),
-            onSignedIn: Effect.void,
-          })
-          yield* until(Effect.sync(() => (mock.state.lists > lists ? Option.some(true) : Option.none())))
-        })
-        mock.state.requiresSignIn = true
-        yield* services.check(id)
-        yield* signIn
         const caller = yield* threadWith("full")
-        for (const answer of ["allow_always", "allow"] as const) {
-          const { length } = mock.state.calls
-          const call = yield* Effect.forkChild(callService(caller, "generate_video"))
-          const first = yield* askedOn(caller)
-          yield* signIn
-          yield* answerAs(first.id, answer)
-          const second = yield* until(
-            Effect.map(approvalsOf(caller), (asked) =>
-              Option.fromNullishOr(asked.find((request) => request.id !== first.id)),
-            ),
+        const context = yield* Effect.context<RemoteServices>()
+        const { refreshTools } = services
+        const spy = vi
+          .spyOn(services, "refreshTools")
+          .mockImplementationOnce((...input) =>
+            Effect.tap(refreshTools(...input), () => signInTo(id, mock).pipe(Effect.orDie, Effect.provide(context))),
           )
-          expect(mock.state.calls).toHaveLength(length)
-          yield* answerAs(second.id, answer)
-          expect((yield* Fiber.join(call)).isError).toBe(false)
-          expect(mock.state.calls).toHaveLength(length + 1)
-          yield* signIn
-        }
+        const call = yield* Effect.forkChild(callService(caller, "list_models"))
+        const card = yield* askedOn(caller)
+        spy.mockRestore()
+        expect(mock.state.calls).toEqual([])
+        yield* answerAs(card.id, "deny")
+        expect((yield* Fiber.join(call)).isError).toBe(true)
         yield* interruptTurn(caller)
       }),
     ),

@@ -38,7 +38,7 @@ const showArguments = (args: Record<string, unknown>) => {
 
 const unavailable = (service: string, name: string, { problem, status }: RemoteServiceError) => {
   if (problem === "needsSignIn") {
-    return `${service} signed the user out or the account changed, so ${name} did not run. Ask the user to check the sign-in in HinaCode under Settings > Services.`
+    return `${service} signed the user out or the user signed in again, so ${name} did not run. Ask the user to check the sign-in in HinaCode under Settings > Services.`
   }
   return status === undefined
     ? `${service} did not answer, so ${name} did not run. It may be down. Continue without it, or try again later.`
