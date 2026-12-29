@@ -3,6 +3,13 @@ import { SqlClient, SqlSchema } from "effect/sql"
 import { ForkPoint, TokenUsage } from "../../shared/agent.ts"
 import { Message, MessagePart } from "../../shared/domain.ts"
 import { failRunningParts } from "../../shared/foldEvent.ts"
+import {
+  currentTodos as extractCurrentTodos,
+  isLeadTodoCall,
+  isTodoTool,
+  type Todo,
+  todosInCall,
+} from "../../shared/todos.ts"
 import { nowIso } from "./clock.ts"
 import { type PersistenceError, persistence } from "./errors.ts"
 
@@ -52,10 +59,29 @@ export interface ToolCallRef {
   readonly callId: string
 }
 
+export const REPLACE_ALL_TODO_TOOLS = new Set(["write_todos", "TodoWrite", "update_plan", "update_steps"])
+
+export const isValidReplaceAllTodoCall = (part: MessagePart): boolean =>
+  isLeadTodoCall(part) && REPLACE_ALL_TODO_TOOLS.has(part.name) && todosInCall(part) !== null
+
+const isRawLeadTodoCall = (value: unknown): boolean =>
+  typeof value === "object" &&
+  value !== null &&
+  "type" in value &&
+  value.type === "tool_call" &&
+  (!("parentCallId" in value) || value.parentCallId === undefined) &&
+  "name" in value &&
+  typeof value.name === "string" &&
+  isTodoTool(value.name)
+
 export class Messages extends Context.Service<
   Messages,
   {
     readonly list: (threadId: string) => Effect.Effect<ReadonlyArray<Message>, PersistenceError>
+    readonly currentTodos: (
+      threadId: string,
+      liveMessages?: () => ReadonlyMap<string, Message>,
+    ) => Effect.Effect<ReadonlyArray<Todo>, PersistenceError>
     readonly has: (id: string) => Effect.Effect<boolean, PersistenceError>
     readonly toolOutput: (call: ToolCallRef) => Effect.Effect<Option.Option<unknown>, PersistenceError>
     readonly insert: (message: Message) => Effect.Effect<void, PersistenceError>
@@ -71,6 +97,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const encodeRow = Schema.encodeEffect(MessageWriteRow)
   const encodePart = Schema.encodeEffect(Schema.fromJsonString(MessagePart))
+  const decodePart = Schema.decodeUnknownEffect(MessagePart)
 
   const messageColumns = sql.literal(`
     message.id, message.thread_id, message.role, message.created_at, message.completed_at, message.usage, message.fork_point,
@@ -214,6 +241,104 @@ const make = Effect.gen(function* () {
     )
   })
 
+  const findMessageRolesReverse = (threadId: string) =>
+    sql<{ readonly id: string; readonly role: "user" | "assistant" }>`
+      SELECT id, role FROM message WHERE thread_id = ${threadId} ORDER BY created_at DESC, rowid DESC
+    `
+
+  const findRawTodoParts = (messageId: string) =>
+    sql<{ readonly parts: string | null }>`
+      SELECT
+        CASE
+          WHEN EXISTS (SELECT 1 FROM message_part WHERE message_id = message.id) THEN
+            CASE
+              WHEN EXISTS (
+                SELECT 1 FROM message_part
+                WHERE message_id = message.id
+                  AND (
+                    instr(part, '"write_todos"') > 0
+                    OR instr(part, '"TodoWrite"') > 0
+                    OR instr(part, '"update_plan"') > 0
+                    OR instr(part, '"update_steps"') > 0
+                    OR instr(part, '"TaskCreate"') > 0
+                    OR instr(part, '"TaskUpdate"') > 0
+                  )
+              ) THEN (SELECT '[' || group_concat(part, ',' ORDER BY idx) || ']' FROM message_part WHERE message_id = message.id)
+              ELSE NULL
+            END
+          ELSE
+            CASE
+              WHEN (
+                instr(parts, '"write_todos"') > 0
+                OR instr(parts, '"TodoWrite"') > 0
+                OR instr(parts, '"update_plan"') > 0
+                OR instr(parts, '"update_steps"') > 0
+                OR instr(parts, '"TaskCreate"') > 0
+                OR instr(parts, '"TaskUpdate"') > 0
+              ) THEN parts
+              ELSE NULL
+            END
+        END AS parts
+      FROM message
+      WHERE id = ${messageId}
+    `
+
+  const leadTodoPartsOf = (messageId: string) =>
+    Effect.gen(function* () {
+      const [row] = yield* findRawTodoParts(messageId)
+      if (row?.parts == null) return [] as ReadonlyArray<MessagePart>
+      const parsed: unknown = yield* Effect.try(() => JSON.parse(row.parts!) as unknown)
+      if (!Array.isArray(parsed)) return [] as ReadonlyArray<MessagePart>
+      const candidates = parsed.filter(isRawLeadTodoCall)
+      if (candidates.length === 0) return [] as ReadonlyArray<MessagePart>
+      return yield* Effect.forEach(candidates, (candidate) => decodePart(candidate))
+    })
+
+  const currentTodos = (threadId: string, liveMessages?: () => ReadonlyMap<string, Message>) =>
+    Effect.gen(function* () {
+      const rows = yield* findMessageRolesReverse(threadId)
+      const live = liveMessages?.()
+      const partBatches: Array<ReadonlyArray<MessagePart>> = []
+      let seenTodo = false
+
+      for (const row of rows) {
+        const liveMessage = live?.get(row.id)
+        if (liveMessage !== undefined) {
+          const leadParts = liveMessage.parts.filter(isLeadTodoCall)
+          if (leadParts.length > 0) {
+            seenTodo = true
+            partBatches.push(leadParts)
+            if (leadParts.some(isValidReplaceAllTodoCall)) break
+          }
+          continue
+        }
+        if (row.role === "user") {
+          if (!seenTodo) return [] as ReadonlyArray<Todo>
+          continue
+        }
+        const leadParts = yield* leadTodoPartsOf(row.id)
+        if (leadParts.length > 0) {
+          seenTodo = true
+          partBatches.push(leadParts)
+          if (leadParts.some(isValidReplaceAllTodoCall)) break
+        }
+      }
+
+      if (partBatches.length === 0) return [] as ReadonlyArray<Todo>
+      const orderedParts = partBatches.toReversed().flat()
+      const synthetic: Message = {
+        id: "",
+        threadId,
+        role: "assistant",
+        parts: orderedParts,
+        createdAt: "",
+        completedAt: null,
+        usage: null,
+        forkPoint: null,
+      }
+      return extractCurrentTodos([synthetic])
+    }).pipe(Effect.mapError(persistence("messages.currentTodos")))
+
   return Messages.of({
     list: (threadId) =>
       messageSizes(threadId).pipe(
@@ -223,6 +348,7 @@ const make = Effect.gen(function* () {
         Effect.map((ranges) => ranges.flat().map(toMessage)),
         Effect.mapError(persistence("messages.list")),
       ),
+    currentTodos,
     has: (id) =>
       sql`SELECT 1 FROM message WHERE id = ${id}`.pipe(
         Effect.map((rows) => rows.length > 0),

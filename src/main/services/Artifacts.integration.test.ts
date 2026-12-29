@@ -405,4 +405,49 @@ describe("Artifacts", () => {
       expect(missing._tag).toBe("NotFoundError")
     }),
   )
+
+  it.live("keeps artifacts.list cached in memory and in sync across local and external changes", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-cache-"))
+      const elsewhere = openArtifactStore(root)
+      const initial = yield* Effect.promise(() => elsewhere.publish(page("Initial", "<p>0</p>")))
+
+      yield* withArtifacts(root, (pushes) =>
+        Artifacts.use((artifacts) =>
+          Effect.gen(function* () {
+            expect((yield* artifacts.list).map((item) => item.id)).toEqual([initial.id])
+
+            const created = yield* artifacts.createDocument({ threadId: "t-1", title: "Draft" })
+            expect((yield* artifacts.list).map((item) => [item.id, item.title])).toContainEqual([created.id, "Draft"])
+
+            yield* artifacts.rename(created.id, "Renamed")
+            expect((yield* artifacts.list).find((item) => item.id === created.id)?.title).toBe("Renamed")
+
+            const direct = yield* Effect.promise(() => artifacts.store.publish(page("Direct", "<p>via store</p>")))
+            expect((yield* artifacts.list).some((item) => item.id === direct.id)).toBe(true)
+
+            yield* artifacts.remove(direct.id)
+            expect((yield* artifacts.list).some((item) => item.id === direct.id)).toBe(false)
+
+            const external = yield* Effect.promise(() => elsewhere.publish(page("External", "<p>ext</p>")))
+            let sawExternal = false
+            for (let attempt = 0; attempt < 40 && !sawExternal; attempt++) {
+              sawExternal = (yield* artifacts.list).some((item) => item.id === external.id)
+              if (!sawExternal) yield* Effect.sleep("25 millis")
+            }
+            expect(sawExternal).toBe(true)
+
+            yield* Effect.promise(() => elsewhere.remove(external.id))
+            let sawRemoved = false
+            for (let attempt = 0; attempt < 40 && !sawRemoved; attempt++) {
+              sawRemoved = !(yield* artifacts.list).some((item) => item.id === external.id)
+              if (!sawRemoved) yield* Effect.sleep("25 millis")
+            }
+            expect(sawRemoved).toBe(true)
+            yield* Queue.clear(pushes)
+          }),
+        ),
+      )
+    }),
+  )
 })
