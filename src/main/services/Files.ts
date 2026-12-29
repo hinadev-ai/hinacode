@@ -12,7 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { isAbsolute, join } from "node:path"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Clock, Context, Deferred, Effect, Layer, Schema } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import {
   type ChangedFileStatus,
@@ -116,6 +116,40 @@ export class Files extends Context.Service<
 >()("hinacode/Files") {}
 
 const WATCH_DEBOUNCE_MS = 100
+const GIT_CACHE_TTL_MS = 1_000
+
+const IGNORED_WATCH_NAMES: ReadonlySet<string> = new Set([".DS_Store", "Thumbs.db", "4913"])
+const IGNORED_WATCH_SEGMENTS: ReadonlySet<string> = new Set([".git", "node_modules"])
+const IGNORED_WATCH_SUFFIXES: ReadonlyArray<string> = [
+  ".swp",
+  ".swo",
+  ".swx",
+  ".swn",
+  "~",
+  ".tmp",
+  ".part",
+  ".crdownload",
+]
+
+const watchSegments = (filename: string | Buffer | null | undefined): ReadonlyArray<string> => {
+  if (filename == null) return []
+  const text = typeof filename === "string" ? filename : filename.toString("utf8")
+  return text.replaceAll("\\", "/").split("/").filter(Boolean)
+}
+
+export const isGitWatchFilename = (filename: string | Buffer | null | undefined): boolean =>
+  watchSegments(filename).includes(".git")
+
+export const isIgnoredWatchFilename = (filename: string | Buffer | null | undefined): boolean => {
+  const segments = watchSegments(filename)
+  if (segments.length === 0) return false
+  if (segments.some((segment) => IGNORED_WATCH_SEGMENTS.has(segment))) return true
+  const name = segments.at(-1) ?? ""
+  if (IGNORED_WATCH_NAMES.has(name)) return true
+  if (name.startsWith(".#") || name.startsWith(".~lock.") || name.startsWith("~$")) return true
+  if (name.length >= 2 && name.startsWith("#") && name.endsWith("#")) return true
+  return IGNORED_WATCH_SUFFIXES.some((suffix) => name.endsWith(suffix))
+}
 
 export const MAX_READ_BYTES = 1024 * 1024
 
@@ -155,27 +189,81 @@ const porcelainStatus = (code: string): ChangedFileStatus => {
   return "modified"
 }
 
-const summarize = (statuses: ReadonlyArray<ChangedFileStatus>): ChangedFileStatus | null => {
-  const [first] = statuses
-  if (first === undefined) return null
-  if (statuses.includes("conflict")) return "conflict"
-  return first !== "deleted" && statuses.every((status) => status === first) ? first : "modified"
+const normalizeStatus = (status: ChangedFileStatus): ChangedFileStatus => (status === "deleted" ? "modified" : status)
+
+const combineStatus = (current: ChangedFileStatus | undefined, next: ChangedFileStatus): ChangedFileStatus => {
+  const normalized = normalizeStatus(next)
+  if (current === undefined) return normalized
+  if (current === "conflict" || normalized === "conflict") return "conflict"
+  return current === normalized ? current : "modified"
 }
 
-const statusOf = (path: string, changed: ReadonlyMap<string, ChangedFileStatus>) => {
-  const below = `${path}/`
-  const statuses: Array<ChangedFileStatus> = []
-  for (const [changedPath, status] of changed) {
-    const untrackedAbove = changedPath.endsWith("/") && path.startsWith(changedPath)
-    if (changedPath === path || changedPath.startsWith(below) || untrackedAbove) statuses.push(status)
+const addStatus = (map: Map<string, ChangedFileStatus>, key: string, status: ChangedFileStatus) => {
+  map.set(key, combineStatus(map.get(key), status))
+}
+
+export interface GitIndex {
+  readonly statusByPath: ReadonlyMap<string, ChangedFileStatus>
+  readonly dirPrefixStatus: ReadonlyMap<string, ChangedFileStatus>
+  readonly ignoredExact: ReadonlySet<string>
+  readonly ignoredDirs: ReadonlySet<string>
+}
+
+const EMPTY_GIT_INDEX: GitIndex = {
+  statusByPath: new Map(),
+  dirPrefixStatus: new Map(),
+  ignoredExact: new Set(),
+  ignoredDirs: new Set(),
+}
+
+export const buildGitIndex = (
+  changed: ReadonlyMap<string, ChangedFileStatus>,
+  ignored: ReadonlyArray<string>,
+): GitIndex => {
+  const statusByPath = new Map<string, ChangedFileStatus>()
+  const dirPrefixStatus = new Map<string, ChangedFileStatus>()
+  for (const [rawPath, status] of changed) {
+    const isDir = rawPath.endsWith("/")
+    const path = isDir ? rawPath.slice(0, -1) : rawPath
+    if (path === "") continue
+    addStatus(statusByPath, path, status)
+    if (isDir) addStatus(dirPrefixStatus, path, status)
+    for (let slash = path.lastIndexOf("/"); slash !== -1; slash = path.lastIndexOf("/", slash - 1)) {
+      addStatus(statusByPath, path.slice(0, slash), status)
+    }
   }
-  return summarize(statuses)
+  const ignoredExact = new Set<string>()
+  const ignoredDirs = new Set<string>()
+  for (const ignoredPath of ignored) {
+    if (ignoredPath.endsWith("/")) {
+      const dir = ignoredPath.slice(0, -1)
+      if (dir !== "") ignoredDirs.add(dir)
+    } else if (ignoredPath !== "") {
+      ignoredExact.add(ignoredPath)
+    }
+  }
+  return { statusByPath, dirPrefixStatus, ignoredExact, ignoredDirs }
 }
 
-const isIgnored = (path: string, ignored: ReadonlyArray<string>) =>
-  ignored.some(
-    (ignoredPath) => ignoredPath === path || (ignoredPath.endsWith("/") && `${path}/`.startsWith(ignoredPath)),
-  )
+export const statusOfPath = (path: string, index: GitIndex): ChangedFileStatus | null => {
+  let result = index.statusByPath.get(path)
+  if (index.dirPrefixStatus.size > 0) {
+    for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+      const prefixStatus = index.dirPrefixStatus.get(path.slice(0, slash))
+      if (prefixStatus !== undefined) result = combineStatus(result, prefixStatus)
+    }
+  }
+  return result ?? null
+}
+
+export const isPathIgnored = (path: string, index: GitIndex): boolean => {
+  if (index.ignoredExact.has(path) || index.ignoredDirs.has(path)) return true
+  if (index.ignoredDirs.size === 0) return false
+  for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+    if (index.ignoredDirs.has(path.slice(0, slash))) return true
+  }
+  return false
+}
 
 const relativeSegments = (root: string, path: string) => {
   const segments = path === "" ? [] : path.split("/")
@@ -231,6 +319,7 @@ const chatFolderParts = (root: string) => {
 }
 
 const make = Effect.gen(function* () {
+  const scope = yield* Effect.scope
   const sql = yield* SqlClient.SqlClient
   const git = yield* Git
   const events = yield* Events
@@ -262,6 +351,21 @@ const make = Effect.gen(function* () {
     })
 
   const prefixes = new Map<string, string>()
+  const gitCache = new Map<
+    string,
+    { readonly baseRef: string | null; readonly index: GitIndex; readonly cachedAt: number; readonly expiresAt: number }
+  >()
+  const gitInFlight = new Map<
+    string,
+    { readonly baseRef: string | null; readonly deferred: Deferred.Deferred<GitIndex> }
+  >()
+  const gitGenerations = new Map<string, number>()
+
+  const invalidateGit = (root: string) => {
+    gitGenerations.set(root, (gitGenerations.get(root) ?? 0) + 1)
+    gitCache.delete(root)
+    gitInFlight.delete(root)
+  }
 
   const prefixOf = (root: string) =>
     Effect.gen(function* () {
@@ -272,29 +376,18 @@ const make = Effect.gen(function* () {
       return prefix
     })
 
-  const committed = (root: string, pathspec: string, baseRef: string | null) =>
+  const committed = (root: string, baseRef: string | null) =>
     baseRef === null
       ? Effect.succeed([])
       : git
-          .run(root, [
-            "diff",
-            "--name-status",
-            "-z",
-            "--no-renames",
-            "--relative",
-            "--merge-base",
-            baseRef,
-            "--",
-            pathspec,
-          ])
+          .run(root, ["diff", "--name-status", "-z", "--no-renames", "--relative", "--merge-base", baseRef, "--", "."])
           .pipe(
             Effect.map(parseNameStatus),
             Effect.orElseSucceed(() => []),
           )
 
-  const gitState = (root: string, path: string, baseRef: string | null) =>
+  const computeGitState = (root: string, baseRef: string | null) =>
     Effect.gen(function* () {
-      const pathspec = path === "" ? "." : path
       const [prefix, porcelain, fromBase] = yield* Effect.all(
         [
           prefixOf(root),
@@ -306,9 +399,9 @@ const make = Effect.gen(function* () {
             "--untracked-files=normal",
             "--ignored=matching",
             "--",
-            pathspec,
+            ".",
           ]),
-          committed(root, pathspec, baseRef),
+          committed(root, baseRef),
         ],
         { concurrency: "unbounded" },
       )
@@ -323,19 +416,57 @@ const make = Effect.gen(function* () {
         if (code === "!!") ignored.push(relativePath)
         else if (status === "conflict" || !changed.has(relativePath)) changed.set(relativePath, status)
       }
-      return { changed, ignored }
-    }).pipe(Effect.orElseSucceed(() => ({ changed: new Map<string, ChangedFileStatus>(), ignored: [] })))
+      return buildGitIndex(changed, ignored)
+    }).pipe(Effect.orElseSucceed(() => EMPTY_GIT_INDEX))
+
+  const gitState = (root: string, baseRef: string | null) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis
+      const cached = gitCache.get(root)
+      if (cached !== undefined && cached.baseRef === baseRef && now >= cached.cachedAt && now < cached.expiresAt) {
+        return cached.index
+      }
+      const running = gitInFlight.get(root)
+      if (running !== undefined && running.baseRef === baseRef) return yield* Deferred.await(running.deferred)
+      const deferred = yield* Deferred.make<GitIndex>()
+      const generation = gitGenerations.get(root) ?? 0
+      const entry = { baseRef, deferred }
+      gitInFlight.set(root, entry)
+      yield* computeGitState(root, baseRef).pipe(
+        Effect.onExit((exit) =>
+          Effect.gen(function* () {
+            if (gitInFlight.get(root) === entry) gitInFlight.delete(root)
+            if (exit._tag === "Success") {
+              if ((gitGenerations.get(root) ?? 0) === generation) {
+                const finishedAt = yield* Clock.currentTimeMillis
+                gitCache.set(root, {
+                  baseRef,
+                  index: exit.value,
+                  cachedAt: finishedAt,
+                  expiresAt: finishedAt + GIT_CACHE_TTL_MS,
+                })
+              }
+              yield* Deferred.succeed(deferred, exit.value)
+            } else {
+              yield* Deferred.succeed(deferred, EMPTY_GIT_INDEX)
+            }
+          }),
+        ),
+        Effect.forkIn(scope),
+      )
+      return yield* Deferred.await(deferred)
+    })
 
   const list = (root: string, path: string) =>
     Effect.gen(function* () {
       const baseRef = yield* knownRoot(root)
       const entries = yield* readEntries(root, path, yield* resolveInside(root, path))
-      const { changed, ignored } = yield* gitState(root, path, baseRef)
+      const index = yield* gitState(root, baseRef)
       return entries
         .map((entry) => ({
           ...entry,
-          ignored: isIgnored(entry.path, ignored),
-          gitStatus: statusOf(entry.path, changed),
+          ignored: isPathIgnored(entry.path, index),
+          gitStatus: statusOfPath(entry.path, index),
         }))
         .toSorted(byKindThenName)
     })
@@ -398,6 +529,7 @@ const make = Effect.gen(function* () {
         try: () => writeFile(file, content),
         catch: () => new FsAccessError({ root, path, reason: "unwritable" }),
       })
+      invalidateGit(root)
     })
 
   const resolveEntry = (root: string, path: string) =>
@@ -416,6 +548,7 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const entry = yield* resolveEntry(root, path)
       yield* mutate(root, path, () => (kind === "dir" ? mkdir(entry) : writeFile(entry, "", { flag: "wx" })))
+      invalidateGit(root)
     })
 
   const rename = (root: string, from: string, to: string) =>
@@ -428,25 +561,34 @@ const make = Effect.gen(function* () {
       })
       if (same === false) return yield* new FsAccessError({ root, path: to, reason: "exists" })
       yield* mutate(root, from, () => renameFs(source, target))
+      invalidateGit(root)
     })
 
   const remove = (root: string, path: string) =>
     Effect.gen(function* () {
       const entry = yield* resolveEntry(root, path)
       yield* mutate(root, path, () => rm(entry, { recursive: true }))
+      invalidateGit(root)
     })
 
   const watchers = new Map<string, Map<string, () => void>>()
+  const watchEpoch = new Map<string, number>()
+  let disposed = false
 
   const watchDir = (root: string, path: string, dir: string) =>
     Effect.try(() => {
       let timer: ReturnType<typeof setTimeout> | undefined
-      const changed = () => {
+      const schedule = () => {
+        invalidateGit(root)
         clearTimeout(timer)
         timer = setTimeout(() => Effect.runFork(events.publish({ type: "fs.changed", root, path })), WATCH_DEBOUNCE_MS)
       }
-      const watcher = watchFs(dir, changed)
-      watcher.on("error", changed)
+      const watcher = watchFs(dir, (_eventType, filename) => {
+        if (isGitWatchFilename(filename)) return invalidateGit(root)
+        if (isIgnoredWatchFilename(filename)) return
+        schedule()
+      })
+      watcher.on("error", schedule)
       return () => {
         clearTimeout(timer)
         watcher.close()
@@ -460,17 +602,26 @@ const make = Effect.gen(function* () {
 
   const watch = (root: string, paths: ReadonlyArray<string>) =>
     Effect.gen(function* () {
+      const epoch = (watchEpoch.get(root) ?? 0) + 1
+      watchEpoch.set(root, epoch)
+      const isStale = () => disposed || watchEpoch.get(root) !== epoch
       if (paths.length === 0) return closeAll(root)
       yield* knownRoot(root)
-      const current = watchers.get(root) ?? new Map<string, () => void>()
-      for (const [path, close] of current) {
-        if (!paths.includes(path)) {
-          close()
-          current.delete(path)
+      if (isStale()) return
+      const wanted = new Set(paths)
+      const existing = watchers.get(root)
+      if (existing !== undefined) {
+        for (const [path, close] of existing) {
+          if (!wanted.has(path)) {
+            close()
+            existing.delete(path)
+          }
         }
+        if (existing.size === 0) watchers.delete(root)
       }
-      for (const path of new Set(paths)) {
-        if (current.has(path)) continue
+      for (const path of wanted) {
+        if (isStale()) return
+        if (watchers.get(root)?.has(path)) continue
         const dir = yield* resolveInside(root, path).pipe(
           Effect.map((resolved): string | null => resolved),
           Effect.catchIf(
@@ -478,14 +629,29 @@ const make = Effect.gen(function* () {
             () => Effect.succeed(null),
           ),
         )
+        if (isStale()) return
         if (dir === null) continue
         const close = yield* watchDir(root, path, dir)
-        if (close._tag === "Some") current.set(path, close.value)
+        if (close._tag !== "Some") continue
+        if (isStale()) {
+          close.value()
+          return
+        }
+        let current = watchers.get(root)
+        if (current === undefined) {
+          current = new Map()
+          watchers.set(root, current)
+        }
+        current.set(path, close.value)
       }
-      watchers.set(root, current)
     })
 
-  yield* Effect.addFinalizer(() => Effect.sync(() => [...watchers.keys()].forEach(closeAll)))
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      disposed = true
+      ;[...watchers.keys()].forEach(closeAll)
+    }),
+  )
 
   return Files.of({ list, resolve, read, preview, readChunk, write, create, rename, remove, watch })
 })

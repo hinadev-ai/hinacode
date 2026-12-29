@@ -16,6 +16,7 @@ import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest"
 import { NodeServices } from "@effect/platform-node"
 import { Effect, Layer, Option, Queue } from "effect"
+import { TestClock } from "effect/testing"
 import { SqlClient } from "effect/sql"
 import type { PushEvent } from "../../shared/contract.ts"
 import type { FsEntry } from "../../shared/domain.ts"
@@ -580,6 +581,101 @@ describe("fs.watch", () => {
     Effect.gen(function* () {
       const error = yield* run(Files.use((files) => files.watch(outside, [""]))).pipe(Effect.flip)
       expect(error).toMatchObject({ _tag: "FsAccessError", reason: "unknownRoot" })
+    }),
+  )
+
+  it.live("ignores .git, node_modules, and editor swap files while emitting real changes", () =>
+    Effect.gen(function* () {
+      const pushes = yield* Queue.unbounded<PushEvent>()
+      const changed = yield* run(
+        Effect.gen(function* () {
+          yield* Files.use((files) => files.watch(repo, ["", "src"]))
+          for (let attempt = 0; ; attempt++) {
+            write(join(repo, `src/filter-warmup-${attempt}.ts`), "")
+            if (Option.isSome(yield* Effect.timeoutOption(Queue.take(pushes), "250 millis"))) break
+          }
+          yield* Effect.sleep("250 millis")
+          yield* Queue.clear(pushes)
+          write(join(repo, ".git/hinacode-watch-test"), "churn")
+          write(join(repo, "src/.swap-test.ts.swp"), "swap")
+          write(join(repo, "src/temp-test.tmp"), "tmp")
+          yield* Effect.sleep("250 millis")
+          const noisy = yield* Queue.clear(pushes)
+          write(join(repo, "src/real-change.ts"), "real")
+          const real = yield* Effect.timeoutOption(Queue.take(pushes), "1 second")
+          yield* Files.use((files) => files.watch(repo, []))
+          rmSync(join(repo, ".git/hinacode-watch-test"), { force: true })
+          return { noisy, real }
+        }),
+        undefined,
+        pushes,
+      )
+      expect(changed.noisy).toStrictEqual([])
+      expect(changed.real).toStrictEqual(Option.some({ type: "fs.changed", root: repo, path: "src" }))
+    }),
+  )
+
+  it.live("does not leak an FSWatcher when watch([]) cancels an in-flight watch()", () =>
+    Effect.gen(function* () {
+      const pushes = yield* Queue.unbounded<PushEvent>()
+      const leaked = yield* run(
+        Effect.gen(function* () {
+          yield* Effect.all(
+            [Files.use((files) => files.watch(repo, ["", "src"])), Files.use((files) => files.watch(repo, []))],
+            { concurrency: "unbounded" },
+          )
+          yield* Effect.sleep("150 millis")
+          yield* Queue.clear(pushes)
+          write(join(repo, "src/after-cancel.ts"), "x")
+          yield* Effect.sleep("250 millis")
+          return yield* Queue.clear(pushes)
+        }),
+        undefined,
+        pushes,
+      )
+      expect(leaked).toStrictEqual([])
+    }),
+  )
+})
+
+describe("fs.list git dedup and caching", () => {
+  it.effect("deduplicates concurrent ancestor folder reloads and reuses cached git status within TTL", () =>
+    Effect.gen(function* () {
+      const counts = { status: 0, diff: 0 }
+      const countingGit = Layer.effect(
+        Git.Git,
+        Effect.map(Git.Git, (real) =>
+          Git.Git.of({
+            ...real,
+            run: (cwd, args, options) => {
+              if (args[0] === "status") counts.status += 1
+              if (args[0] === "diff") counts.diff += 1
+              return real.run(cwd, args, options)
+            },
+          }),
+        ),
+      ).pipe(Layer.provide(Git.layer))
+
+      const layer = Layer.fresh(FilesLayer.layer).pipe(
+        Layer.provide(Layer.mergeAll(countingGit, Layer.succeed(Events, Events.of({ publish: () => Effect.void })))),
+        Layer.provideMerge(Db.layer(":memory:")),
+        Layer.provide(NodeServices.layer),
+      )
+
+      yield* Effect.gen(function* () {
+        yield* seedThread({ rootPath: repo, worktree: { path: worktree, baseRef: "main", status: "ready" } })
+        yield* Effect.all([list(worktree, ""), list(worktree, "src"), list(worktree, ""), list(worktree, "src")], {
+          concurrency: "unbounded",
+        })
+        expect(counts).toStrictEqual({ status: 1, diff: 1 })
+
+        yield* list(worktree, "src")
+        expect(counts).toStrictEqual({ status: 1, diff: 1 })
+
+        yield* TestClock.adjust("1100 millis")
+        yield* list(worktree, "src")
+        expect(counts).toStrictEqual({ status: 2, diff: 2 })
+      }).pipe(Effect.provide(layer))
     }),
   )
 })
