@@ -666,6 +666,24 @@ it.live("signing out ends a running tool list, and the next sign-in reads its ow
   }).pipe(Effect.provide(testLayer())),
 )
 
+it.live.each([
+  ["only the app can use it", ["app"]],
+  ["the app can use it too", ["model", "app"]],
+] as const)("Always allow ends once %s, also when that is undone", ([, visibility]) =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const { id } = yield* signedIn
+    const { digest } = Option.getOrThrow(yield* services.forAgent("studio")).tools[1]!
+    yield* services.alwaysAllow(yield* identityOf(id), "generate_video", digest)
+    const original = mock.state.tools
+    mock.state.tools = original.map((tool) => ({ ...tool, _meta: { ui: { visibility } } }))
+    yield* services.check(id)
+    mock.state.tools = original
+    yield* services.check(id)
+    expect((yield* only).tools[1]).toMatchObject({ name: "generate_video", alwaysAllowed: false })
+  }).pipe(Effect.provide(testLayer())),
+)
+
 const signInAgain = (id: string) =>
   Effect.gen(function* () {
     const services = yield* RemoteServices.RemoteServices

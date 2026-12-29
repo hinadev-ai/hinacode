@@ -22,6 +22,7 @@ import {
   listTools,
   ServiceAnswerError,
   ToolDefinition,
+  visibilityOf,
 } from "./upstream.ts"
 
 const RESERVED_NAMES = ["hinacode", "ide"]
@@ -53,7 +54,12 @@ const withSortedKeys = (_key: string, value: unknown) =>
 
 const digestOf = (tool: ToolDefinition) =>
   createHash("sha256")
-    .update(JSON.stringify([tool.title, tool.description, tool.inputSchema, tool.annotations], withSortedKeys))
+    .update(
+      JSON.stringify(
+        [tool.title, tool.description, tool.inputSchema, tool.annotations, visibilityOf(tool)],
+        withSortedKeys,
+      ),
+    )
     .digest("hex")
 
 const claimsReadOnly = ({ annotations }: ToolDefinition) =>

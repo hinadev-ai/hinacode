@@ -47,8 +47,10 @@ export type ToolDefinition = typeof ToolDefinition.Type
 const AppVisibility = Schema.Struct({ ui: Schema.Struct({ visibility: Schema.Array(Schema.Json) }) })
 const declaresVisibility = Schema.is(AppVisibility)
 
-export const isForModel = ({ _meta }: ToolDefinition) =>
-  !declaresVisibility(_meta) || _meta.ui.visibility.includes("model")
+export const visibilityOf = ({ _meta }: ToolDefinition) =>
+  declaresVisibility(_meta) ? _meta.ui.visibility.map(String).toSorted() : null
+
+export const isForModel = (tool: ToolDefinition) => visibilityOf(tool)?.includes("model") ?? true
 
 const decodeTool = (tool: unknown) =>
   ToolSchema.safeParse(tool).success
