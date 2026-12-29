@@ -20,6 +20,7 @@ import type { Artifact, ArtifactComment, WhiteboardContent } from "../../../shar
 import { useTheme } from "../../lib/appearance.ts"
 import { readAsDataUrl } from "../../lib/dataUrl.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
+import { saveBeforeLeaving } from "../../lib/pendingSaves.ts"
 import { call, callPromise, type EnvironmentId, familyOf, onPushEvent } from "../../lib/rpc.ts"
 import { useClientSettings } from "../../lib/settings.ts"
 import { m } from "../../paraglide/messages.js"
@@ -115,8 +116,10 @@ function WhiteboardCanvas({
       if (event.type === "artifact.updated" && event.artifact.id === artifact.id)
         sync.published(event.artifact.revision)
     })
+    const stopSaving = saveBeforeLeaving(sync.save)
     return () => {
       stop()
+      stopSaving()
       sync.close()
     }
   }, [artifact.id, sync])

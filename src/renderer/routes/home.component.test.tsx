@@ -27,6 +27,7 @@ const project = (id: string, kind: Project["kind"]): Project => ({
   createdAt: "2026-11-01T00:00:00.000Z",
   updatedAt: "2026-11-01T00:00:00.000Z",
   linearReview: false,
+  folderIds: [],
   kind,
   actions: [],
 })
@@ -119,7 +120,7 @@ const openHome = async () => {
 
 const agents = () => page.getByRole("list", { name: "Agents on this computer" })
 const step = (name: string) => page.getByRole("heading", { level: 3, name })
-const addProject = () => page.getByRole("button", { name: /^Add project/ })
+const addProject = () => page.getByRole("button", { name: /^Add folder/ })
 const newThread = () => page.getByRole("button", { name: /^New thread/ })
 
 test("a fresh install starts on signing in, with each installed agent's login command", async () => {
@@ -165,7 +166,7 @@ test("a folder project ticks the project step and moves the primary button to Ne
   projects = [project("chats", "chats"), project("repo", "folder")]
   await openHome()
 
-  await expect.element(step("Add a project (done)")).toBeVisible()
+  await expect.element(step("Add a folder (done)")).toBeVisible()
   await expect.element(newThread()).toHaveClass("bg-primary")
   await expect.element(addProject()).not.toHaveClass("bg-primary")
 })

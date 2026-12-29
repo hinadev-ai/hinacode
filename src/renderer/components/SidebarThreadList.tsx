@@ -13,7 +13,7 @@ import { move } from "@dnd-kit/helpers"
 import { DragDropProvider } from "@dnd-kit/react"
 import { useSortable } from "@dnd-kit/react/sortable"
 import { useAtomValue } from "@effect/atom-react"
-import { Link, useNavigate } from "@tanstack/react-router"
+import { Link } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import {
   type ComponentProps,
@@ -39,7 +39,6 @@ import { formatSnoozeTime } from "../lib/snooze.ts"
 import { nestChildren } from "../lib/threadTree.ts"
 import { pullRequestDetail, type RowDetail, rowDetail } from "../lib/rowDetail.ts"
 import {
-  askingBotsAtom,
   callPromise,
   currentBranchAtom,
   type EnvironmentId,
@@ -59,7 +58,7 @@ import { lastActivity, useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { SidebarRow, SidebarRowPresence } from "./SidebarRowMotion.tsx"
 import { useUnseen } from "../stores/unseen.ts"
-import { navigateToTab, threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
+import { useThreadTabActions } from "../lib/useThreadTabActions.ts"
 import { ProjectIcon } from "./ProjectIcon.tsx"
 import { ThreadProviderIcon } from "./ProviderIcon.tsx"
 import { SidebarPullRequests } from "./SidebarPullRequests.tsx"
@@ -139,9 +138,10 @@ interface SidebarThreadListProps {
   readonly reorderable: boolean
   readonly showProject?: boolean
   readonly showEmptyHint?: boolean
-  readonly newThreadButtonRef?: RefObject<HTMLButtonElement | null>
+  readonly focusWhenEmpty?: RefObject<HTMLElement | null>
   readonly className?: string
   readonly pageSize?: number
+  readonly renderRow?: (thread: Thread) => ReactNode
 }
 
 export const encodeThreadKey = (id: string, nested: boolean) => (nested ? `1:${id}` : `0:${id}`)
@@ -155,12 +155,13 @@ export function SidebarThreadList({
   reorderable,
   showProject = false,
   showEmptyHint = false,
-  newThreadButtonRef,
+  focusWhenEmpty,
   className = "",
   pageSize = Number.POSITIVE_INFINITY,
+  renderRow,
 }: SidebarThreadListProps) {
   const firstRowRef = useRef<HTMLAnchorElement>(null)
-  const focusAfterRemoval = () => firstRowRef.current ?? newThreadButtonRef?.current ?? null
+  const focusAfterRemoval = () => firstRowRef.current ?? focusWhenEmpty?.current ?? null
   const filtering = useUi((state) => state.sidebarQuery !== "")
   const [dragging, setDragging] = useState(false)
   const DROP_ANIMATION_MS = 300
@@ -217,8 +218,10 @@ export function SidebarThreadList({
             placements={shownItems.map((item) => ({ id: item.id, section: "" }))}
             still={filtering || dragging}
           >
-            {shownItems.map(({ id, nested, thread }, index) =>
-              thread !== undefined ? (
+            {shownItems.map(({ id, nested, thread }, index) => {
+              const row = thread && renderRow?.(thread)
+              if (row) return <SidebarRow key={id}>{row}</SidebarRow>
+              return thread !== undefined ? (
                 <ThreadRow
                   key={id}
                   thread={thread}
@@ -244,8 +247,8 @@ export function SidebarThreadList({
                   linkRef={index === 0 ? firstRowRef : undefined}
                   focusAfterRemoval={focusAfterRemoval}
                 />
-              ),
-            )}
+              )
+            })}
           </SidebarRowPresence>
         </ul>
       </DragDropProvider>
@@ -399,28 +402,20 @@ function ProjectLine({ project, projectId, trailing }: { project: string; projec
   )
 }
 
-function useThreadTabActions(thread: Thread, isBot: boolean) {
-  const navigate = useNavigate()
+function useSidebarTabActions(thread: Thread) {
+  const { onClick, onAuxClick } = useThreadTabActions(thread.id)
   return {
     onClick(event: MouseEvent<HTMLAnchorElement>) {
       const ui = useUi.getState()
       if (ui.sidePanelOverlayOpen) ui.setSidePanelOverlayOpen(false)
-      if (!event.metaKey && !event.ctrlKey) return
-      event.preventDefault()
-      const tab = threadTab(thread.id)
-      if (!isBot) useWorkspaceTabs.getState().open(tab)
-      navigateToTab(navigate, tab)
+      onClick(event)
     },
-    onAuxClick(event: MouseEvent<HTMLAnchorElement>) {
-      if (event.button !== 1) return
-      event.preventDefault()
-      if (!isBot) useWorkspaceTabs.getState().open(threadTab(thread.id), "background")
-    },
+    onAuxClick,
   }
 }
 
 function DraftRow({ thread, title, project }: { thread: Thread; title: string; project: string | null }) {
-  const tabActions = useThreadTabActions(thread, false)
+  const tabActions = useSidebarTabActions(thread)
   const discard = () => {
     const discarded = useDrafts.getState().take(thread.id)
     toast(m.sidebar_unsent_discarded(), {
@@ -527,7 +522,7 @@ const ThreadRow = memo(function ThreadRow({
     return draft !== undefined && hasContent(draft)
   })
   const when = drafted ? m.sidebar_thread_draft() : <ActivityTime {...meta} />
-  const tabActions = useThreadTabActions(thread, meta.isBot)
+  const tabActions = useSidebarTabActions(thread)
 
   const draggable = reorderable && menu.mode !== "renaming" && !menu.reopenable
   const rowElRef = useRef<HTMLLIElement | null>(null)
@@ -695,7 +690,6 @@ const statusIcons: Partial<Record<RowState, { label: () => string; Icon: IconCom
     Icon: QuestionIcon,
     className: `${awaiting.className} after:absolute after:inset-0.5 after:animate-attention after:rounded-full after:border after:border-current after:[animation-fill-mode:forwards] motion-reduce:after:hidden`,
   },
-  needs_you: { label: m.thread_status_needs_you, ...toIcon(rowStatusIndicator.needs_you), Icon: QuestionIcon },
   interrupted: { label: m.thread_status_interrupted, ...toIcon(rowStatusIndicator.interrupted) },
   limited: { label: m.thread_status_limited, ...toIcon(rowStatusIndicator.limited), Icon: HourglassIcon },
   unseen_completed: {
@@ -742,7 +736,6 @@ export function useThreadRowState(thread: Thread): RowState {
     useBackgroundTasks((state) => (state.byThreadId[thread.id]?.length ?? 0) > 0),
     useUnseen((unseen) => unseen.byThreadId[thread.id]),
     usePullRequestAttention(thread),
-    useAtomValue(askingBotsAtom).has(thread.projectId) && thread.status !== "archived",
   )
 }
 
@@ -760,14 +753,22 @@ const useThreadBranch = (thread: Thread, worktree: Worktree | undefined) => {
   return worksInRoot ? root : (worktree?.branch ?? "")
 }
 
-export function StatusIndicator({ state }: { state: RowState }): ReactNode {
+export const rowStateLabel = (state: RowState) => statusIcons[state]?.label() ?? null
+
+export function StatusIndicator({
+  state,
+  label = rowStateLabel(state),
+}: {
+  state: RowState
+  label?: string | null
+}): ReactNode {
   const status = statusIcons[state]
-  if (!status) return null
-  const { label, Icon, className } = status
+  if (!status || label === null) return null
+  const { Icon, className } = status
   return (
-    <span title={label()} className={cn("relative flex shrink-0 items-center", className)}>
+    <span title={label} className={cn("relative flex shrink-0 items-center", className)}>
       <Icon aria-hidden className="size-3.5" />
-      <span className="sr-only">{label()}</span>
+      <span className="sr-only">{label}</span>
     </span>
   )
 }

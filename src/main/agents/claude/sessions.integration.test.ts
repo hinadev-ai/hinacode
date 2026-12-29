@@ -170,6 +170,20 @@ describe("readClaudeSession", () => {
     ])
   })
 
+  test("leaves out the instructions HinaCode put in front of a prompt", async () => {
+    write(
+      sessionId,
+      transcript(
+        prompt(1, null, "<hinacode-update>\n<environment>\n</environment>\n</hinacode-update>\n\nFix the login"),
+        reply(2, 1, "Fixed"),
+      ),
+    )
+    expect(await said()).toStrictEqual([
+      ["user", "Fix the login"],
+      ["assistant", "Fixed"],
+    ])
+  })
+
   test("replays a long session in full", async () => {
     const lines = Array.from({ length: 600 }, (_, turn) => [
       prompt(turn * 2 + 1, turn === 0 ? null : turn * 2, `prompt ${turn}`),

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "@effect/vitest"
 import { NodeServices } from "@effect/platform-node"
-import { Effect, Layer, ManagedRuntime, Schema } from "effect"
+import { type Duration, Effect, Layer, ManagedRuntime, Schema } from "effect"
 import type { PushEvent } from "../../../shared/contract.ts"
 import { defaultSettings, type ExperimentalSettings, Thread } from "../../../shared/domain.ts"
 import * as Db from "../../db/client.ts"
@@ -14,7 +14,12 @@ import { encodeTar } from "./tar.ts"
 import { type FakeSbx, startFakeSbx } from "./testing.ts"
 import { MAX_TRANSFER_BYTES, TinyVm, layer } from "./TinyVm.ts"
 
-const makeRuntime = (fake: FakeSbx, profileDir: string, experimental: Partial<ExperimentalSettings> = {}) =>
+const makeRuntime = (
+  fake: FakeSbx,
+  profileDir: string,
+  experimental: Partial<ExperimentalSettings> = {},
+  audioLease?: Duration.Input,
+) =>
   ManagedRuntime.make(
     Layer.unwrap(
       Effect.gen(function* () {
@@ -28,7 +33,7 @@ const makeRuntime = (fake: FakeSbx, profileDir: string, experimental: Partial<Ex
             ...experimental,
           },
         })
-        return layer({ configPath: fake.configPath, env: {} }, profileDir)
+        return layer({ configPath: fake.configPath, env: {} }, profileDir, audioLease ? { audioLease } : undefined)
       }),
     ).pipe(
       Layer.provideMerge(
@@ -266,3 +271,132 @@ for (const [name, event] of [
     ),
   )
 }
+
+it.effect("streams Opus and PCM audio over a passive sbx tunnel without extra execs, and closes on VM stop", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fake = yield* startFakeSbx
+      const dir = mkdtempSync(join(tmpdir(), "hinacode-vm-audio-"))
+      const runtime = yield* Effect.acquireRelease(
+        Effect.sync(() => makeRuntime(fake, dir, { tinyVmProfile: false })),
+        (value) => Effect.promise(() => value.dispose()),
+      )
+      const run = <A, E>(effect: Effect.Effect<A, E, TinyVm>) => Effect.promise(() => runtime.runPromise(effect))
+      const vm = yield* run(TinyVm.use((tinyVm) => tinyVm.start("thread")))
+      if (vm.status !== "running") throw new Error("VM did not start")
+      const execsBeforeAudio = fake.execs.length
+
+      const opusPacket = Buffer.from([0xfc, 0x01, 0x02, 0x03, 0x04])
+      fake.pushAudio(vm.sandboxId, opusPacket)
+
+      const first = yield* run(TinyVm.use((tinyVm) => tinyVm.audio("thread", -1)))
+      expect(first.encoding).toBe("opus")
+      expect(first.rate).toBe(48_000)
+      expect(first.channels).toBe(2)
+      expect(first.frameMs).toBe(20)
+      expect(first.chunks).toHaveLength(1)
+      expect(Buffer.from(first.chunks[0]!.data, "base64")).toEqual(opusPacket)
+      expect(fake.execs.length).toBe(execsBeforeAudio)
+      expect(fake.audioTunnels).toEqual([{ sandboxId: vm.sandboxId, passive: true, encoding: "opus" }])
+
+      const secondOpus = Buffer.from([0xfc, 0x05, 0x06])
+      const pending = runtime.runPromise(TinyVm.use((tinyVm) => tinyVm.audio("thread", first.chunks[0]!.sequence)))
+      fake.pushAudio(vm.sandboxId, secondOpus)
+      const second = yield* Effect.promise(() => pending)
+      expect(second.chunks).toHaveLength(1)
+      expect(Buffer.from(second.chunks[0]!.data, "base64")).toEqual(secondOpus)
+
+      const pcmPacket = Buffer.from([1, 0, 2, 0, 3, 0, 4, 0])
+      const pcmPending = runtime.runPromise(TinyVm.use((tinyVm) => tinyVm.audio("thread", -1, "pcm-s16le")))
+      yield* Effect.promise(() => fake.whenAudioConnected(vm.sandboxId, 2))
+      fake.pushAudio(vm.sandboxId, pcmPacket)
+      const pcm = yield* Effect.promise(() => pcmPending)
+      expect(pcm.encoding).toBe("pcm-s16le")
+      expect(Buffer.from(pcm.chunks[0]!.data, "base64")).toEqual(pcmPacket)
+      expect(fake.audioTunnels[1]).toEqual({ sandboxId: vm.sandboxId, passive: true, encoding: "pcm-s16le" })
+
+      yield* run(TinyVm.use((tinyVm) => tinyVm.stop("thread")))
+      const afterStop = yield* run(Effect.flip(TinyVm.use((tinyVm) => tinyVm.audio("thread", -1))))
+      expect(afterStop._tag).toBe("VmError")
+    }),
+  ),
+)
+
+it.effect("tears down an sbx audio tunnel after the viewer lease expires and skips lagging viewers", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fake = yield* startFakeSbx
+      const dir = mkdtempSync(join(tmpdir(), "hinacode-vm-audio-"))
+      const runtime = yield* Effect.acquireRelease(
+        Effect.sync(() => makeRuntime(fake, dir, { tinyVmProfile: false }, "120 millis")),
+        (value) => Effect.promise(() => value.dispose()),
+      )
+      const run = <A, E>(effect: Effect.Effect<A, E, TinyVm>) => Effect.promise(() => runtime.runPromise(effect))
+      const vm = yield* run(TinyVm.use((tinyVm) => tinyVm.start("thread")))
+      if (vm.status !== "running") throw new Error("VM did not start")
+
+      fake.pushAudio(vm.sandboxId, Buffer.from([0xfc, 0x00]))
+      const first = yield* run(TinyVm.use((tinyVm) => tinyVm.audio("thread", -1)))
+      const staleSeq = first.chunks[0]!.sequence
+      expect(fake.audioConnections(vm.sandboxId)).toBe(1)
+
+      for (let i = 1; i <= 105; i++) {
+        fake.pushAudio(vm.sandboxId, Buffer.from([0xfc, i]))
+      }
+      const lastPayload = Buffer.from([0xfc, 105]).toString("base64")
+      let cursor = staleSeq
+      let latest = yield* run(TinyVm.use((tinyVm) => tinyVm.audio("thread", cursor)))
+      while (latest.chunks.at(-1)?.data !== lastPayload) {
+        cursor = latest.chunks.at(-1)?.sequence ?? cursor
+        latest = yield* run(TinyVm.use((tinyVm) => tinyVm.audio("thread", cursor)))
+      }
+      const caughtUp = yield* run(TinyVm.use((tinyVm) => tinyVm.audio("thread", staleSeq)))
+      expect(caughtUp.chunks).toHaveLength(1)
+      expect(Buffer.from(caughtUp.chunks[0]!.data, "base64")).toEqual(Buffer.from([0xfc, 105]))
+
+      yield* Effect.promise(() => fake.whenAudioClosed(vm.sandboxId))
+      expect(fake.audioConnections(vm.sandboxId)).toBe(0)
+    }),
+  ),
+)
+
+it.effect("reports a clear error when an older sbx template does not listen on port 5901", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fake = yield* startFakeSbx
+      fake.disableAudio()
+      const dir = mkdtempSync(join(tmpdir(), "hinacode-vm-audio-"))
+      const runtime = yield* Effect.acquireRelease(
+        Effect.sync(() => makeRuntime(fake, dir, { tinyVmProfile: false })),
+        (value) => Effect.promise(() => value.dispose()),
+      )
+      const run = <A, E>(effect: Effect.Effect<A, E, TinyVm>) => Effect.promise(() => runtime.runPromise(effect))
+      yield* run(TinyVm.use((tinyVm) => tinyVm.start("thread")))
+
+      const error = yield* run(Effect.flip(TinyVm.use((tinyVm) => tinyVm.audio("thread", -1))))
+      expect(error._tag).toBe("VmError")
+      expect(error.message).toContain("does not stream audio")
+    }),
+  ),
+)
+
+it.effect("audio forgets an sbx VM that expired before connecting", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fake = yield* startFakeSbx
+      const dir = mkdtempSync(join(tmpdir(), "hinacode-vm-audio-"))
+      const runtime = yield* Effect.acquireRelease(
+        Effect.sync(() => makeRuntime(fake, dir, { tinyVmProfile: false })),
+        (value) => Effect.promise(() => value.dispose()),
+      )
+      const run = <A, E>(effect: Effect.Effect<A, E, TinyVm>) => Effect.promise(() => runtime.runPromise(effect))
+      const vm = yield* run(TinyVm.use((tinyVm) => tinyVm.start("thread")))
+      if (vm.status !== "running") throw new Error("VM did not start")
+      fake.expire(vm.sandboxId)
+
+      const error = yield* run(Effect.flip(TinyVm.use((tinyVm) => tinyVm.audio("thread", -1))))
+      expect(error._tag).toBe("VmError")
+      expect(yield* run(TinyVm.use((tinyVm) => tinyVm.get("thread")))).toEqual({ status: "none" })
+    }),
+  ),
+)

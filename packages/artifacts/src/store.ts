@@ -175,6 +175,7 @@ export type ArtifactStore = {
   file(id: string, path: string): Promise<ArtifactFileContent | null>
   remove(id: string): Promise<boolean>
   rename(id: string, title: string): Promise<Artifact>
+  giveTo(id: string, threadId: string): Promise<Artifact>
   addDocumentImage(id: string, image: { bytes: Uint8Array; type: string }): Promise<string>
   feedback(id: string): Promise<ArtifactFeedback | null>
   comment(id: string, input: CommentInput): Promise<{ feedback: ArtifactFeedback; comment: ArtifactComment }>
@@ -550,6 +551,17 @@ export const openArtifactStore = (root: string, options: { now?: () => Date } = 
     })
   }
 
+  const giveTo = async (id: string, threadId: string) => {
+    if (!isArtifactId(id)) throw missing(id)
+    return withLock(id, async (assertLocked) => {
+      const previous = await get(id)
+      if (previous === null) throw missing(id)
+      const artifact = { ...previous, threadId }
+      await writeManifest(artifact, assertLocked)
+      return artifact
+    })
+  }
+
   const renameArtifact = async (id: string, title: string) => {
     const name = titleOf(title)
     if (!isArtifactId(id)) throw missing(id)
@@ -717,6 +729,7 @@ export const openArtifactStore = (root: string, options: { now?: () => Date } = 
     file,
     remove,
     rename: renameArtifact,
+    giveTo,
     addDocumentImage,
     feedback,
     comment,

@@ -157,13 +157,15 @@ const eventKey = (event: typeof PushEvent.Encoded) =>
 
 const makeFakeSocket = (bufferedAmount: number) => {
   const sent: Array<string | Uint8Array> = []
+  const callbacks: Array<() => void> = []
   let terminated = false
   const socket = {
     readyState: WebSocket.OPEN,
     bufferedAmount,
-    send: (data: string | Uint8Array) => {
+    send: (data: string | Uint8Array, cb?: () => void) => {
       sent.push(data)
       socket.bufferedAmount += typeof data === "string" ? Buffer.byteLength(data) : data.byteLength
+      if (cb !== undefined) callbacks.push(cb)
     },
     close: () => {},
     ping: () => {},
@@ -176,6 +178,10 @@ const makeFakeSocket = (bufferedAmount: number) => {
     socket: socket as unknown as WebSocket,
     setBuffered: (bytes: number) => {
       socket.bufferedAmount = bytes
+    },
+    flush: () => {
+      socket.bufferedAmount = 0
+      for (const cb of callbacks.splice(0)) cb()
     },
     sent,
     terminated: () => terminated,
@@ -346,13 +352,18 @@ describe("socketChannel backpressure", () => {
     expect(fake.sent).toHaveLength(3)
     expect(fake.terminated()).toBe(false)
 
-    fake.setBuffered(0)
+    fake.flush()
     const eventA: typeof ServerFrame.Encoded = {
       type: "event",
       event: { type: "thread.event", seq: 1, threadId: "t1", event: { type: "text_delta", text: "x".repeat(200) } },
     }
     channel.send(eventA)
     expect(fake.sent).toHaveLength(4)
+    expect(fake.terminated()).toBe(false)
+
+    fake.flush()
+    channel.send(eventA)
+    expect(fake.sent).toHaveLength(5)
     expect(fake.terminated()).toBe(false)
 
     const queuedAfterA = fake.socket.bufferedAmount
@@ -376,7 +387,7 @@ describe("socketChannel backpressure", () => {
     expect(queuedAfterA + tightPlaintext + 16).toBeGreaterThan(500)
     const sealsBeforeTight = sealCalls
     channel.send(tightEvent)
-    expect(fake.sent).toHaveLength(4)
+    expect(fake.sent).toHaveLength(5)
     expect(sealCalls).toBe(sealsBeforeTight)
     expect(fake.terminated()).toBe(true)
   })

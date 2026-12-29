@@ -12,6 +12,8 @@ import { watch } from "./commands/watch.ts"
 import { threadCommands } from "./commands.ts"
 import { CliFailure, EXIT } from "./exit.ts"
 import { RpcError } from "./client.ts"
+import runWithSecrets from "../main/services/secretCommand/command.mjs"
+import { SECRET_SUBCOMMAND } from "../main/services/secretCommand/launcher.ts"
 import { cloudCommands } from "./serve.ts"
 import { service } from "./service.ts"
 import { DataDir } from "./session.ts"
@@ -34,7 +36,7 @@ const exitCode = (exit: Exit.Exit<unknown, unknown>) => {
   return getErrorExitCode(error)
 }
 
-Command.run(hinacode, { version }).pipe(
+const runCli = Command.run(hinacode, { version }).pipe(
   Effect.tapError((error) =>
     (error instanceof CliFailure && error.message !== "") || error instanceof RpcError
       ? Effect.sync(() => process.stderr.write(`hinacode: ${error.message}\n`))
@@ -44,5 +46,8 @@ Command.run(hinacode, { version }).pipe(
     NodeServices.layer,
     CliConfig.layer({ builtIns: [GlobalFlag.Help, GlobalFlag.Version, GlobalFlag.Completions] }),
   ]),
-  NodeRuntime.runMain({ teardown: (exit, onExit) => onExit(exitCode(exit)) }),
+  (program) => () => NodeRuntime.runMain(program, { teardown: (exit, onExit) => onExit(exitCode(exit)) }),
 )
+
+if (process.argv[2] === SECRET_SUBCOMMAND) void runWithSecrets(process.argv.slice(3))
+else runCli()

@@ -47,9 +47,12 @@ import * as Browser from "./services/Browser.ts"
 import * as Routines from "./services/routines/Routines.ts"
 import * as Scheduler from "./services/Scheduler.ts"
 import * as ClientSettings from "./services/ClientSettings.ts"
+import * as Deliveries from "./services/Deliveries.ts"
 import * as Environments from "./services/Environments.ts"
 import { type Events, makeEventsLayer } from "./services/Events.ts"
 import * as Favicons from "./services/Favicons.ts"
+import * as FileReceiver from "./services/FileReceiver.ts"
+import * as FileSender from "./services/FileSender.ts"
 import * as Files from "./services/Files.ts"
 import * as Git from "./services/Git.ts"
 import * as GitHub from "./services/GitHub.ts"
@@ -58,13 +61,15 @@ import * as Linear from "./services/Linear.ts"
 import * as Messages from "./services/Messages.ts"
 import * as Ports from "./services/Ports.ts"
 import * as BotConnectors from "./services/BotConnectors.ts"
-import * as BotItems from "./services/BotItems.ts"
+import * as ProjectWorkers from "./services/ProjectWorkers.ts"
 import * as Bots from "./services/Bots.ts"
 import * as Projects from "./services/Projects.ts"
 import * as PullRequestGuides from "./services/PullRequestGuides.ts"
 import * as PullRequestWatcher from "./services/PullRequestWatcher.ts"
 import * as RelayAccount from "./services/RelayAccount.ts"
+import * as RemoteServices from "./services/remoteServices/RemoteServices.ts"
 import * as Scratch from "./services/Scratch.ts"
+import * as MediaSources from "./services/MediaSources.ts"
 import * as Search from "./services/Search.ts"
 import * as Secrets from "./services/Secrets.ts"
 import * as Settings from "./services/Settings.ts"
@@ -94,6 +99,7 @@ export interface AppOptions {
   readonly updates: Layer.Layer<Updates, never, Events | Threads.Threads | Worktrees.Worktrees | Terminals.Terminals>
   readonly toWindows: (event: typeof PushEvent.Encoded) => void
   readonly serve?: ServeConfig
+  readonly downloadsFolder?: string
   readonly artifactInspector?: Layer.Layer<ArtifactInspector.ArtifactInspector>
 }
 
@@ -216,6 +222,7 @@ export const makeAppLayer = ({
   updates,
   toWindows,
   serve,
+  downloadsFolder,
   artifactInspector = ArtifactInspector.unavailable,
 }: AppOptions) => {
   const providers = agentProviders(process.env)
@@ -234,8 +241,10 @@ export const makeAppLayer = ({
     }),
   ).pipe(Layer.provide(settings))
   const spans = new SpanLedger(STALL_MS)
+  const store = threadStore(userData, settings)
   const domain = Layer.mergeAll(
-    threadStore(userData, settings),
+    store,
+    MediaSources.layer.pipe(Layer.provide(store)),
     ClientSettings.layer(userData),
     artifactInspector,
     Search.layer,
@@ -277,8 +286,18 @@ export const makeAppLayer = ({
       })
     }),
   ).pipe(Layer.provide(Secrets.layer))
+  const transfers = FileSender.layer.pipe(
+    Layer.provideMerge(
+      downloadsFolder === undefined
+        ? FileReceiver.layer
+        : FileReceiver.layer.pipe(Layer.provide(Layer.succeed(FileReceiver.DownloadsFolder, () => downloadsFolder))),
+    ),
+    Layer.provide(Layer.mergeAll(peers, remoteAccess)),
+  )
   const features = Layer.mergeAll(
+    transfers,
     Mcp.credentialsLayer,
+    RemoteServices.layer.pipe(Layer.provide(Secrets.layer)),
     Ports.layer,
     Browser.layer,
     SystemResources.layer,
@@ -291,7 +310,7 @@ export const makeAppLayer = ({
     devices,
     linearLayer(process.env),
   ).pipe(Layer.provide(domain))
-  const agents = Layer.mergeAll(BotItems.layer, BotConnectors.layer()).pipe(
+  const agents = Layer.mergeAll(ProjectWorkers.layer, BotConnectors.layer(), Deliveries.layer).pipe(
     Layer.provideMerge(AgentRunner.layer.pipe(Layer.provideMerge(Layer.mergeAll(domain, features)))),
   )
   const relayAccount = RelayAccount.layer({ serviceUrl: relayServiceUrl }).pipe(Layer.provide(Secrets.layer))

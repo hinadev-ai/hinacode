@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -23,6 +24,7 @@ import { layer as boatLayer } from "../boat/Boat.ts"
 import { API_KEY, type FakeBoat, withFake } from "../boat/testing.ts"
 import { type CloudHooks, Environments, type ForwardedCall, type KeptCall, type MachinePower } from "../Environments.ts"
 import { Events } from "../Events.ts"
+import { GitHub } from "../GitHub.ts"
 import { Projects } from "../Projects.ts"
 import { RelayAccount } from "../RelayAccount.ts"
 import * as Secrets from "../Secrets.ts"
@@ -214,6 +216,7 @@ const run = async <A, E>(
     readonly state?: string
     readonly use?: SandboxUse
     readonly label?: SandboxUse | null
+    readonly githubLoginSent?: boolean
   } = {},
 ) =>
   withFake(async (fake) => {
@@ -313,6 +316,10 @@ const run = async <A, E>(
           } as unknown as PullRequestDetail),
         pullRequest: () => Effect.sync(() => ({ status: world.pullRequest }) as PullRequest),
       }),
+      Layer.mock(GitHub, {
+        auth: Effect.succeed({ type: "signedIn" as const, host: "github.com", login: "octocat" }),
+        token: Effect.succeed("machine-login"),
+      }),
       Layer.mock(ThreadTransfer, {
         import: (projectId, moved, alongside) =>
           world.importFails
@@ -352,6 +359,7 @@ const run = async <A, E>(
           environmentId: ENV,
           use: recordUse,
           phase,
+          ...(seed.githubLoginSent !== undefined && { githubLoginSent: Number(seed.githubLoginSent) }),
           createdAt: minutesAgo(600),
         })}`
         const records = yield* SandboxRecords
@@ -360,6 +368,51 @@ const run = async <A, E>(
       }).pipe(Effect.provide(layer), Effect.provideServiceEffect(Clock.Clock, stoppedClock)),
     )
   })
+
+describe("a resumed sandbox that ran on this machine's GitHub login", () => {
+  const { publicKey } = generateKeyPairSync("rsa", {
+    modulusLength: 3072,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  })
+
+  it.each([
+    ["gets it again", { githubLoginSent: true }, true, 0, true],
+    ["does not get it once the user took the permission back", { githubLoginSent: true }, false, 0, false],
+    ["does not get it when it still has one", { githubLoginSent: true }, true, 1, false],
+    ["does not get it on its own word that it had one", { githubLoginSent: false }, true, 0, false],
+  ])("%s", (_, seed, sendGitHubLogin, lostLogin, isSent) =>
+    run(
+      ({ keeper, fake }) =>
+        Effect.gen(function* () {
+          yield* Settings.Settings.use((settings) => settings.set({ sandboxes: { sendGitHubLogin } }))
+          fake.answerScript("readlink", "", lostLogin)
+          fake.answerScript("openssl genrsa", publicKey)
+          yield* keeper.wake(ENV)
+          expect(fake.commands.some((command) => command.includes("openssl pkeyutl"))).toBe(isSent)
+        }),
+      { state: "archived", ...seed },
+    ),
+  )
+
+  it("does not get it when the setting is turned off while the sandbox makes its key", () =>
+    run(
+      ({ keeper, fake }) =>
+        Effect.gen(function* () {
+          const settings = yield* Settings.Settings
+          yield* settings.set({ sandboxes: { sendGitHubLogin: true } })
+          fake.answerScript("readlink", "", 0)
+          fake.answerScript("openssl genrsa", () => {
+            Effect.runSync(settings.set({ sandboxes: { sendGitHubLogin: false } }))
+            return publicKey
+          })
+          yield* keeper.wake(ENV)
+          expect(fake.commands.some((command) => command.includes("openssl genrsa"))).toBe(true)
+          expect(fake.commands.some((command) => command.includes("openssl pkeyutl"))).toBe(false)
+        }),
+      { state: "archived", githubLoginSent: true },
+    ))
+})
 
 describe("an idle cloud thread", () => {
   it("is put to sleep before its sandbox stops, and a message starts it again", () =>
@@ -421,6 +474,8 @@ describe("an idle cloud thread", () => {
 
   it.each([
     ["keeps running while the user works in its terminal", "terminal.write", []],
+    ["keeps running while a file arrives", "files.receive.chunk", []],
+    ["keeps running while a file is read from it", "fs.readChunk", []],
     ["stops although something still reads from it", "threads.list", [SANDBOX]],
   ] as const)("%s", (_, method, stopped) =>
     run(({ keeper, world, fake }) =>
@@ -522,15 +577,19 @@ describe("an idle cloud thread", () => {
       }),
     ))
 
-  it("does not wake because someone looks at it", () =>
+  it.each([
+    ["someone looks at it", "fs.watch"],
+    ["a transfer to it was cut off", "files.receive.cancel"],
+  ] as const)("does not wake because %s", (_, method) =>
     run(({ keeper, world, fake }) =>
       Effect.gen(function* () {
         yield* keeper.sweep
-        const error = yield* Effect.flip(world.hooks!.offlineMutation(ENV, "fs.watch"))
+        const error = yield* Effect.flip(world.hooks!.offlineMutation(ENV, method))
         expect(error.message).toContain("stopped")
         expect(fake.resumed).toEqual([])
       }),
-    ))
+    ),
+  )
 
   it("is woken once, not again and again, when its HinaCode never answers", () =>
     run(

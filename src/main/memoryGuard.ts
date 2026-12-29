@@ -1,6 +1,6 @@
 import { access, readdir, readFile } from "node:fs/promises"
 import { basename, join } from "node:path"
-import { Clock, Effect, Layer, Schedule } from "effect"
+import { Clock, Effect, Layer } from "effect"
 import { threadOfSession } from "./agents/provider.ts"
 import { AgentRunner } from "./services/AgentRunner.ts"
 import { agentPidsBySession } from "./services/Ports.ts"
@@ -8,11 +8,15 @@ import { agentPidsBySession } from "./services/Ports.ts"
 const GIB = 1024 ** 3
 const MIB = 1024 ** 2
 export const STALL_LIMIT_PERCENT = 40
-export const STALL_HOLD_MS = 10_000
+export const STALL_HOLD_MS = 2_000
+export const STALL_FADE_MS = 10_000
 export const STOP_SETTLE_LIMIT_MS = 60_000
-export const KILL_RELIEF_MS = 6_000
+export const KILL_RELIEF_MS = 5_000
+const KILL_EXIT_MS = 1_500
+const RELIEF_SPAN_MS = 2_000
 const STALL_AVERAGE_MS = 10_000
-const CHECK_INTERVAL = "1 second"
+const CHECK_INTERVAL_MS = 1_000
+const LONGEST_FREEZE_MS = 10_000
 const REST_AFTER_NOTHING_TO_SHED_MS = 30_000
 const COMMAND_CHARS = 80
 const PROC = "/proc"
@@ -282,16 +286,29 @@ const kill = (pid: number) => {
   }
 }
 
+const monotonicMillis = Effect.map(Clock.monotonicTimeNanos, (nanos) => Number(nanos) / 1_000_000)
+
 export const memoryGuard = (
-  runner: Pick<typeof AgentRunner.Service, "isBusy" | "abort" | "steerWhen">,
+  runner: Pick<typeof AgentRunner.Service, "isBusy" | "isStopping" | "abort" | "steerWhen">,
   read: Effect.Effect<MemoryReading>,
 ) =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope
     const shedding = new Set<string>()
     let stalledSince: number | null = null
-    let restUntil = 0
+    let startedAt = yield* monotonicMillis
+    let nextCheckAt = startedAt
+    let readTook = 0
+    let restUntil = startedAt
+    let stallFadesAt = startedAt
     let lastKill: ProcessKill | null = null
+
+    const awaitRelief = (at: number, stalledPercent: number) => {
+      lastKill = { at, stalledPercent }
+      restUntil = at + KILL_RELIEF_MS
+      stallFadesAt = at + STALL_FADE_MS
+      readTook = 0
+    }
 
     const runningAgents = Effect.gen(function* () {
       const byThread = new Map<string, Set<number>>()
@@ -316,17 +333,16 @@ export const memoryGuard = (
     const killProcess = (threadId: string, largest: ProcessUsage, text: string, reading: MemoryReading) =>
       Effect.gen(function* () {
         kill(largest.pid)
-        const at = yield* Clock.currentTimeMillis
-        lastKill = { at, stalledPercent: reading.stalledPercent }
-        restUntil = at + KILL_RELIEF_MS
-        yield* runner
-          .steerWhen({ threadId, text, attachments: [], when: runner.isBusy(threadId), priority: "next" })
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("memory guard could not tell a thread about its process", cause),
-            ),
-            Effect.forkIn(scope),
-          )
+        awaitRelief(yield* monotonicMillis, reading.stalledPercent)
+        const when = Effect.all([runner.isBusy(threadId), runner.isStopping(threadId)]).pipe(
+          Effect.map(([busy, stopping]) => busy && !stopping),
+        )
+        yield* runner.steerWhen({ threadId, text, attachments: [], when, priority: "next" }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("memory guard could not tell a thread about its process", cause),
+          ),
+          Effect.forkIn(scope),
+        )
         yield* Effect.logWarning(
           `memory guard killed process ${largest.pid} of thread ${threadId} holding ${size(largest.bytes)}: ${logged(reading)}`,
         )
@@ -336,10 +352,11 @@ export const memoryGuard = (
       Effect.gen(function* () {
         for (const tool of tools) kill(tool.pid)
         shedding.add(threadId)
-        restUntil = (yield* Clock.currentTimeMillis) + STOP_SETTLE_LIMIT_MS
+        restUntil = (yield* monotonicMillis) + STOP_SETTLE_LIMIT_MS
         const settled = Effect.gen(function* () {
           shedding.delete(threadId)
-          restUntil = (yield* Clock.currentTimeMillis) + STALL_HOLD_MS
+          restUntil = (yield* monotonicMillis) + STALL_FADE_MS
+          stallFadesAt = restUntil
         })
         yield* runner.abort(threadId, message).pipe(Effect.ensuring(settled), Effect.forkIn(scope))
         yield* Effect.logWarning(`memory guard stopped thread ${threadId} holding ${size(bytes)}: ${logged(reading)}`)
@@ -349,31 +366,56 @@ export const memoryGuard = (
       Effect.gen(function* () {
         const victim = yield* heaviestThread(reading)
         if (victim === undefined) {
-          restUntil = (yield* Clock.currentTimeMillis) + REST_AFTER_NOTHING_TO_SHED_MS
-          return
+          restUntil = (yield* monotonicMillis) + REST_AFTER_NOTHING_TO_SHED_MS
+          return "nothing to shed"
         }
         const [largest] = victim.tools
         const command = largest === undefined ? "" : yield* Effect.promise(() => commandOf(largest.pid))
-        if (!(yield* runner.isBusy(victim.threadId))) return
+        if (!(yield* runner.isBusy(victim.threadId))) return "turn ended"
         const largestRestoresReserve = largest !== undefined && largest.bytes >= reserveBytes(reading.capacityBytes)
-        yield* largestRestoresReserve && !killWasNotEnough
-          ? killProcess(victim.threadId, largest, killMessage(shortage, largest, command), reading)
-          : stopThread(victim, stopMessage(shortage, victim, command), reading)
+        if (killWasNotEnough || (!largestRestoresReserve && shortage === "free"))
+          yield* stopThread(victim, stopMessage(shortage, victim, command), reading)
+        else if (largestRestoresReserve)
+          yield* killProcess(victim.threadId, largest, killMessage(shortage, largest, command), reading)
+        else awaitRelief(yield* monotonicMillis, reading.stalledPercent)
+        return "acted"
       })
 
     const check = Effect.gen(function* () {
+      startedAt = yield* monotonicMillis
+      if (startedAt - nextCheckAt > LONGEST_FREEZE_MS) {
+        stalledSince = null
+        lastKill = null
+      }
       const reading = yield* read
-      const now = yield* Clock.currentTimeMillis
-      const verdict = judge(stalledSince, reading, now)
+      const readAt = yield* monotonicMillis
+      readTook = readAt - startedAt
+      const settledReading = startedAt < stallFadesAt ? { ...reading, stalledPercent: 0 } : reading
+      const verdict = judge(stalledSince, settledReading, startedAt)
       stalledSince = verdict.stalledSince
-      if (now < restUntil) return
-      const outlasting = lastKill === null ? null : shortageSince(lastKill, reading, now)
+      if (lastKill !== null && readAt >= lastKill.at + KILL_EXIT_MS && readAt <= restUntil - RELIEF_SPAN_MS)
+        lastKill = { at: readAt, stalledPercent: reading.stalledPercent }
+      if (startedAt < restUntil) return
+      const outlasting = lastKill === null ? null : shortageSince(lastKill, reading, startedAt)
       lastKill = null
       const shortage = outlasting ?? verdict.shortage
-      if (shortage !== null) yield* shed(reading, shortage, outlasting !== null)
+      if (shortage === null) return
+      const outcome = yield* shed(reading, shortage, outlasting !== null)
+      if (outlasting === "stall" && outcome === "turn ended")
+        awaitRelief(yield* monotonicMillis, reading.stalledPercent)
     }).pipe(Effect.catchCause((cause) => Effect.logWarning("memory guard check failed", cause)))
 
-    yield* Effect.schedule(check, Schedule.spaced(CHECK_INTERVAL)).pipe(Effect.forkScoped)
+    const untilNextCheck = Effect.gen(function* () {
+      let now = yield* monotonicMillis
+      const straddlesRest = startedAt < restUntil && now + CHECK_INTERVAL_MS + readTook > restUntil
+      nextCheckAt = straddlesRest ? Math.max(now, restUntil) : now + CHECK_INTERVAL_MS
+      while (now < nextCheckAt) {
+        yield* Effect.sleep(Math.ceil(nextCheckAt - now))
+        now = yield* monotonicMillis
+      }
+    })
+
+    yield* check.pipe(Effect.andThen(untilNextCheck), Effect.forever, Effect.forkScoped)
   })
 
 export const memoryGuardLayer = Layer.effectDiscard(

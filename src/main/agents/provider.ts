@@ -22,6 +22,7 @@ export class AgentError extends Schema.TaggedError<AgentError>()("AgentError", {
   provider: Schema.String,
   message: Schema.String,
   loginCommand: Schema.optional(Schema.String),
+  threadBusy: Schema.optional(Schema.Boolean),
 }) {}
 
 export const interruptedTurn: Extract<AgentEvent, { type: "turn_failed" }> = {
@@ -66,7 +67,7 @@ export interface SessionHistory {
 
 export const LISTED_SESSIONS = 50
 
-export type SessionInput = Omit<RunTurnInput, "prompt" | "attachments" | "onOpen">
+export type SessionInput = Omit<RunTurnInput, "prompt" | "attachments" | "onOpen" | "onWithdrawn">
 
 export interface AgentProvider {
   readonly id: ProviderId
@@ -101,6 +102,7 @@ export interface AgentProvider {
     text: string,
     attachments: ReadonlyArray<Attachment>,
     priority: SteerPriority,
+    onWithdrawn?: Effect.Effect<void>,
   ) => Effect.Effect<boolean, AgentError>
   readonly interrupt: (threadId: string) => Effect.Effect<void>
   readonly closeSession?: (threadId: string, home: AccountHome | null) => Effect.Effect<void, AgentError>
@@ -113,7 +115,7 @@ export interface AgentProvider {
   readonly subagentChanges?: Stream.Stream<SubagentChange>
   readonly stopSubagent?: (threadId: string, subagentId: string) => Effect.Effect<void, AgentError>
   readonly respondApproval: (requestId: string, decision: ApprovalDecision, note?: string) => Effect.Effect<boolean>
-  readonly respondQuestion: (requestId: string, answers: QuestionAnswers) => Effect.Effect<void>
+  readonly respondQuestion: (requestId: string, answers: QuestionAnswers) => Effect.Effect<boolean>
   readonly setAccessMode: (threadId: string, accessMode: AccessMode) => Effect.Effect<void, AgentError>
 }
 

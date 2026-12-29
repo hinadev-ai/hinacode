@@ -100,32 +100,26 @@ export const socketChannel = (
     socket.terminate()
   }
 
-  const currentEventBytes = () => {
-    queuedEventBytes = Math.min(queuedEventBytes, socket.bufferedAmount)
-    return queuedEventBytes
-  }
-
   const transmit = (frame: typeof ServerFrame.Encoded): boolean => {
     if (socket.readyState !== WebSocket.OPEN) return false
     const isEvent = frame.type === "event"
-    const eventBytes = isEvent ? currentEventBytes() : 0
-    if (isEvent && eventBytes >= maxBuffered) {
+    if (isEvent && queuedEventBytes >= maxBuffered) {
       terminateStalled()
       return false
     }
     const json = JSON.stringify(frame)
-    if (isEvent && eventBytes + Buffer.byteLength(json) + sealOverhead > maxBuffered) {
+    if (isEvent && queuedEventBytes + Buffer.byteLength(json) + sealOverhead > maxBuffered) {
       terminateStalled()
       return false
     }
     const payload = seal(json)
     const wireBytes = byteLengthOf(payload)
-    if (isEvent && eventBytes + wireBytes > maxBuffered) {
+    if (isEvent && queuedEventBytes + wireBytes > maxBuffered) {
       terminateStalled()
       return false
     }
     if (isEvent) {
-      queuedEventBytes = eventBytes + wireBytes
+      queuedEventBytes += wireBytes
       socket.send(payload, () => {
         queuedEventBytes = Math.max(0, queuedEventBytes - wireBytes)
       })
@@ -142,7 +136,7 @@ export const socketChannel = (
       droppedTerminalOffsets.clear()
       return
     }
-    if (currentEventBytes() >= maxBuffered) {
+    if (queuedEventBytes >= maxBuffered) {
       terminateStalled()
       return
     }
@@ -174,7 +168,7 @@ export const socketChannel = (
   return {
     send: (frame) => {
       if (socket.readyState !== WebSocket.OPEN) return
-      if (frame.type === "event" && currentEventBytes() >= maxBuffered) {
+      if (frame.type === "event" && queuedEventBytes >= maxBuffered) {
         terminateStalled()
         return
       }
@@ -243,6 +237,7 @@ interface Peer {
   awaitingPong: boolean
   watching: ReadonlySet<string> | null
   watchVersion: number
+  readonly isPhone: boolean
   readonly openingUntil: Map<string, number>
   readonly attachedTerminals: Set<string>
   readonly subagentThreads: Set<string>
@@ -270,7 +265,10 @@ const isThreadWorktreeRef = Schema.is(Schema.Struct({ id: Schema.String, worktre
 type SessionFrame = Extract<ClientFrame, { type: "call" | "ping" | "watch" }>
 
 interface SessionOptions<R> {
-  readonly call: (raw: { method: string; payload: unknown }) => Effect.Effect<RpcEnvelope<unknown>, never, R>
+  readonly call: (
+    raw: { method: string; payload: unknown },
+    byUser: boolean,
+  ) => Effect.Effect<RpcEnvelope<unknown>, never, R>
   readonly subscribe: (sink: (event: typeof PushEvent.Encoded) => void) => Effect.Effect<void, never, Scope.Scope>
   readonly environment: EnvironmentIdentity
   readonly features: ReadonlyArray<RemoteFeature>
@@ -393,6 +391,7 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
         awaitingPong: false,
         watching: null,
         watchVersion: 0,
+        isPhone: compactEvents,
         openingUntil: new Map(),
         attachedTerminals: new Set(),
         subagentThreads: new Set(),
@@ -438,12 +437,12 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
       })
     }
 
-    const run = (method: string, payload: unknown): Promise<RpcEnvelope<unknown>> =>
+    const run = (method: string, payload: unknown, byUser: boolean): Promise<RpcEnvelope<unknown>> =>
       desktopOnlyMethods.has(method as RpcMethod)
         ? Promise.resolve(desktopOnly(method))
         : remote && machineOnlyMethods.has(method as RpcMethod)
           ? Promise.resolve(machineOnly(method))
-          : runPromise(call({ method, payload })).catch((error: unknown) => ({
+          : runPromise(call({ method, payload }, byUser)).catch((error: unknown) => ({
               error: { tag: "Defect", message: describeError(error) },
             }))
 
@@ -459,7 +458,7 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
       keyed.set(key, { result, settledAt: now() })
     }
 
-    const runOnce = (key: string, method: string, payload: unknown): Promise<RpcEnvelope<unknown>> => {
+    const runOnce = (key: string, method: string, payload: unknown, byUser: boolean): Promise<RpcEnvelope<unknown>> => {
       const at = now()
       for (const [stored, entry] of keyed) {
         if (entry.settledAt === null) continue
@@ -473,7 +472,7 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
         if (evicted === undefined) return Promise.resolve(busy)
         keyed.delete(evicted)
       }
-      const result = run(method, payload)
+      const result = run(method, payload, byUser)
       keyed.set(key, { result, settledAt: null })
       void result.then(() => markSettled(key, result))
       return result
@@ -500,7 +499,12 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
         if (method === "terminal.attach") peer.attachedTerminals.add(payload.id)
         else if (method === "terminal.close") peer.attachedTerminals.delete(payload.id)
       }
-      const result = key !== undefined && mutations.has(method) ? runOnce(key, method, payload) : run(method, payload)
+      // FIXME: phones from before byUser never send it, but only the phone app asks for compact events and it runs no agents
+      const byUser = frame.byUser === true || peer?.isPhone === true
+      const result =
+        key !== undefined && mutations.has(method)
+          ? runOnce(key, method, payload, byUser)
+          : run(method, payload, byUser)
       void result.then((envelope) => {
         if (peers.get(channel) === peer) learnFromResult(peer, watchVersion, method, payload, envelope)
         channel.send({ type: "result", id, envelope })

@@ -1,6 +1,16 @@
 import { execFileSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -9,7 +19,7 @@ import { Deferred, Effect, Layer, ManagedRuntime, Schema, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest"
 import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
-import { isThreadBusy, type ExperimentalSettings } from "../../shared/domain.ts"
+import { isThreadBusy, threadAuthor, type ExperimentalSettings } from "../../shared/domain.ts"
 import { RPC_CHANNEL } from "../../shared/channels.ts"
 import {
   PushEvent,
@@ -31,12 +41,15 @@ import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import { registerIpc } from "../ipc.ts"
 import { RemoteAccess } from "../remote/access.ts"
-import { unusedLoopbackPort } from "../remote/testing.ts"
+import { remoteClient, unusedLoopbackPort } from "../remote/testing.ts"
 import { Peers } from "../remote/peers.ts"
 import { Environments } from "../services/Environments.ts"
+import { AgentRunner } from "../services/AgentRunner.ts"
 import { Events, PushBroadcast, WindowPush } from "../services/Events.ts"
 import { Messages } from "../services/Messages.ts"
 import { Settings } from "../services/Settings.ts"
+import { seedThread } from "../db/testing.ts"
+import { Projects } from "../services/Projects.ts"
 import { Threads } from "../services/Threads.ts"
 import { CHUNK_BYTES } from "../services/Files.ts"
 import { makeTestAppLayer } from "../testing.ts"
@@ -82,7 +95,7 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
   steer: () => Effect.succeed(true),
   interrupt: () => Effect.void,
   respondApproval: () => Effect.succeed(false),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 
@@ -149,10 +162,14 @@ const askingProvider: AgentProvider = {
   ...provider("claude"),
   runTurn: ({ threadId, prompt }) => {
     const request = requestOf(threadId, prompt)
-    if (request === undefined) return Stream.empty
+    if (request === undefined && prompt !== "Keep working")
+      return Stream.make<ReadonlyArray<AgentEvent>>({ type: "turn_completed" })
     const stopped = Deferred.makeUnsafe<void>()
     turns.set(threadId, stopped)
-    return Stream.concat(Stream.make(request), Stream.drain(Stream.fromEffect(Deferred.await(stopped))))
+    return Stream.concat(
+      Stream.fromIterable(request === undefined ? [] : [request]),
+      Stream.drain(Stream.fromEffect(Deferred.await(stopped))),
+    )
   },
   interrupt: (threadId) =>
     Effect.suspend(() => {
@@ -160,7 +177,7 @@ const askingProvider: AgentProvider = {
       return turn === undefined ? Effect.void : Effect.asVoid(Deferred.succeed(turn, undefined))
     }),
   respondApproval: (id, decision) => Effect.sync(() => answers.push({ id, decision }) > 0),
-  respondQuestion: (id, given) => Effect.sync(() => void answers.push({ id, given })),
+  respondQuestion: (id, given) => Effect.sync(() => answers.push({ id, given }) > 0),
 }
 
 const makeCloud = (dbPath: string) =>
@@ -602,25 +619,185 @@ const callAsApp = async (runtime: Runtime, name: string, args: Record<string, un
   }
 }
 
+describe("sending files to another machine", () => {
+  const inbox = (machine: "cloud" | "desktop") => join(dir, machine, "Downloads", "HinaCode")
+  const sourceFile = (name: string, content: string | Buffer) => {
+    const folder = join(dir, "to-send")
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, name), content)
+    return join(folder, name)
+  }
+  const settled = (id: string) =>
+    vi.waitFor(
+      async () => {
+        const transfer = result(await invoke("fileTransfers.list", undefined)).find((each) => each.id === id)!
+        expect(transfer.state.status).not.toBe("sending")
+        return transfer
+      },
+      { timeout: 10_000 },
+    )
+
+  test("the window sends several files, byte for byte", async () => {
+    const big = randomBytes(3 * 1024 * 1024 + 11)
+    const sources = [
+      { path: sourceFile("big.bin", big) },
+      { path: sourceFile("empty.txt", "") },
+      { path: sourceFile("\u5199\u771f.txt", "photo") },
+    ]
+    const { id } = result(await invoke("fileTransfers.start", { sources, machine: cloudId }))
+    const transfer = await settled(id)
+    expect(transfer.state).toEqual({ status: "done" })
+    expect(transfer.files.map(({ path }) => path)).toEqual(
+      ["big.bin", "empty.txt", "\u5199\u771f.txt"].map((name) => join(inbox("cloud"), name)),
+    )
+    expect(readFileSync(join(inbox("cloud"), "big.bin")).equals(big)).toBe(true)
+  })
+
+  test("a file of a cloud project comes to this machine", async () => {
+    const content = randomBytes(CHUNK_BYTES + 5)
+    writeFileSync(join(cloudRepo, "build.bin"), content)
+    const { id } = result(
+      await invoke("fileTransfers.start", {
+        sources: [{ root: cloudRepo, path: "build.bin" }],
+        machine: desktopMachine.id,
+      }),
+    )
+    expect((await settled(id)).state).toEqual({ status: "done" })
+    expect(readFileSync(join(inbox("desktop"), "build.bin")).equals(content)).toBe(true)
+  })
+
+  test("a failed transfer says why, and a retry sends only what is left", async () => {
+    const first = sourceFile("first.txt", "1")
+    const second = join(dir, "to-send", "second.txt")
+    const { id } = result(
+      await invoke("fileTransfers.start", { sources: [{ path: first }, { path: second }], machine: cloudId }),
+    )
+    expect((await settled(id)).state).toEqual({
+      status: "failed",
+      message: `${second} does not exist or cannot be read.`,
+    })
+    sourceFile("second.txt", "2")
+    result(await invoke("fileTransfers.retry", { id }))
+    expect((await settled(id)).state).toEqual({ status: "done" })
+    expect(readFileSync(join(inbox("cloud"), "second.txt"), "utf8")).toBe("2")
+    expect(existsSync(join(inbox("cloud"), "first (1).txt"))).toBe(false)
+  })
+
+  test("cancelling leaves nothing on the other machine", async () => {
+    const path = sourceFile("cancelled.bin", randomBytes(60 * 1024 * 1024))
+    const { id } = result(await invoke("fileTransfers.start", { sources: [{ path }], machine: cloudId }))
+    await vi.waitFor(() => expect(readdirSync(inbox("cloud")).some((name) => name.endsWith(".part"))).toBe(true), {
+      interval: 5,
+    })
+    result(await invoke("fileTransfers.cancel", { id }))
+    expect((await settled(id)).state).toEqual({ status: "cancelled" })
+    expect(readdirSync(inbox("cloud")).filter((name) => /part$|cancelled/.test(name))).toEqual([])
+  })
+
+  test("send_files answers with the final path, also from a cloud through the desktop", async () => {
+    const path = sourceFile("agent.txt", "from an agent")
+    expect(await callAs(desktop, desktopThread, "send_files", { paths: [path], machine: cloudId })).toStrictEqual({
+      isError: false,
+      text: `Sent to cloud:\n${join(inbox("cloud"), "agent.txt")}`,
+    })
+    const back = await callAs(cloud, cloudThread, "send_files", {
+      paths: [path],
+      machine: desktopMachine.id,
+      folder: desktopRepo,
+    })
+    expect(back).toStrictEqual({
+      isError: false,
+      text: `Sent to ${desktopMachine.name}:\n${join(realpathSync(desktopRepo), "agent.txt")}`,
+    })
+    expect(readFileSync(join(desktopRepo, "agent.txt"), "utf8")).toBe("from an agent")
+  })
+
+  test("the target refuses a folder outside its workspaces, whoever asks", async () => {
+    const path = sourceFile("outside.txt", "x")
+    const refused = `${dir} is not inside a project or thread workspace on the receiving machine.`
+    expect(
+      await callAs(desktop, desktopThread, "send_files", { paths: [path], machine: cloudId, folder: dir }),
+    ).toStrictEqual({ isError: true, text: refused })
+    const forged = await desktop.runPromise(
+      Environments.use((environments) =>
+        environments.forward(cloudId, {
+          method: "files.receive.begin",
+          payload: { name: "../../x", size: 1, folder: dir },
+        }),
+      ),
+    )
+    expect(forged).toMatchObject({ error: { message: refused } })
+  })
+
+  test("send_files refuses symlinks, folders and another thread's private files", async () => {
+    const link = join(dir, "to-send", "link.txt")
+    symlinkSync(sourceFile("real.txt", "x"), link)
+    const secrets = join(dir, "desktop", "scratch", "20260101-000000-other-00000000-0000-4000-8000-000000000000")
+    mkdirSync(secrets, { recursive: true })
+    writeFileSync(join(secrets, "note.txt"), "private")
+    writeFileSync(join(secrets, ".env"), "private")
+    const detour = join(dir, "to-send", "detour")
+    symlinkSync(secrets, detour)
+    for (const [path, reason] of [
+      [link, "is a symbolic link"],
+      [join(dir, "to-send"), "is a folder"],
+      [join(secrets, "note.txt"), "is private to HinaCode"],
+      [join(secrets, ".env"), "is private to HinaCode"],
+      [join(detour, "note.txt"), "is private to HinaCode"],
+    ] as const) {
+      const refused = await callAs(desktop, desktopThread, "send_files", { paths: [path], machine: cloudId })
+      expect(refused.isError, path).toBe(true)
+      expect(refused.text).toContain(reason)
+    }
+  })
+
+  test("the connected phone or machine cannot start transfers here", async () => {
+    const answer = await desktop.runPromise(
+      Environments.use((environments) =>
+        environments.forward(cloudId, {
+          method: "fileTransfers.start",
+          payload: { sources: [{ path: "/etc/hostname" }], machine: cloudId },
+        }),
+      ),
+    )
+    expect(answer).toMatchObject({ error: { tag: "DesktopOnly" } })
+  })
+})
+
+const threadsWithProject = (text: string) => {
+  const { projects, threads } = JSON.parse(text) as {
+    projects: Record<string, { id: string; machine?: unknown }>
+    threads: Array<{ id: string; project?: string; self?: true }>
+  }
+  return threads.map((thread) => ({
+    ...thread,
+    project: thread.project === undefined ? undefined : projects[thread.project],
+  }))
+}
+
 describe("a bot with threads on another machine", () => {
   let bot = ""
   let secondBot = ""
 
   beforeAll(async () => {
-    const first = result(await invoke("projects.createBot", { name: "Conductor", purpose: "" }))
-    const second = result(await invoke("projects.createBot", { name: "Other", purpose: "" }, cloudId))
+    const first = result(
+      await invoke("projects.createBot", { name: "Conductor", purpose: "", folderIds: [desktopProject] }),
+    )
+    const second = result(
+      await invoke("projects.createBot", { name: "Other", purpose: "", folderIds: [cloudProject] }, cloudId),
+    )
     bot = result(await invoke("threads.draft", { projectId: first.id })).id
     secondBot = result(await invoke("threads.draft", { projectId: second.id })).id
   })
 
   const listedBy = async (args: Record<string, unknown>) =>
-    JSON.parse((await callAs(desktop, bot, "list_threads", args)).text) as Array<{ id: string; machine?: unknown }>
+    threadsWithProject((await callAs(desktop, bot, "list_threads", args)).text)
 
   test("lists them for every project and for the project of the same repository", async () => {
-    const machine = { id: cloudId, name: "cloud" }
-    expect(await listedBy({ scope: "all" })).toContainEqual(expect.objectContaining({ id: cloudThread, machine }))
+    const project = expect.objectContaining({ id: cloudProject, name: "web", machine: { id: cloudId, name: "cloud" } })
+    expect(await listedBy({ scope: "all" })).toContainEqual(expect.objectContaining({ id: cloudThread, project }))
     expect(await listedBy({ project: desktopProject })).toContainEqual(
-      expect.objectContaining({ id: cloudThread, machine }),
+      expect.objectContaining({ id: cloudThread, project }),
     )
     expect((await listedBy({})).map(({ id }) => id)).not.toContain(cloudThread)
   })
@@ -686,12 +863,35 @@ describe("a bot with threads on another machine", () => {
     await cloud.runPromise(Threads.use((threads) => threads.remove(worker)))
   })
 
-  test("links one to an item, and refuses a thread no machine has", async () => {
-    const saved = await callAs(desktop, bot, "save_bot_item", { title: "Cloud work", targetThreadId: cloudThread })
-    expect(saved.isError).toBe(false)
-    expect((await callAs(desktop, bot, "list_bot_items")).text).toContain(cloudThread)
-    const unknown = await callAs(desktop, bot, "save_bot_item", { title: "Nothing", targetThreadId: "nowhere" })
-    expect(unknown).toEqual({ isError: true, text: "Thread nowhere does not exist." })
+  test("wakes the desktop coordinator when a worker it started on another machine ends its turn", async () => {
+    const { projectId: ownerProjectId } = await desktop.runPromise(Threads.use((threads) => threads.get(bot)))
+    const worker = result(
+      await invoke("threads.create", {
+        projectId: cloudProject,
+        title: "Remote wakeup",
+        createdBy: threadAuthor(bot),
+        ownerProjectId,
+      }),
+    ).id
+    try {
+      const sent = await callAs(desktop, bot, "send_to_thread", {
+        threadId: worker,
+        prompt: "Finish the task",
+      })
+      expect(sent.isError).toBe(false)
+
+      await vi.waitFor(async () => {
+        const messages = await desktop.runPromise(Messages.use((store) => store.list(bot)))
+        const texts = messages
+          .filter((message) => message.role === "user")
+          .map((message) => message.parts.map((part) => (part.type === "text" ? part.text : "")).join(""))
+        expect(
+          texts.some((text) => text.includes(`@thread:${worker} "Remote wakeup" (on cloud) ended its turn.`)),
+        ).toBe(true)
+      })
+    } finally {
+      await cloud.runPromise(Threads.use((threads) => threads.remove(worker)))
+    }
   })
 
   test("on a cloud renames a desktop thread through the hub, but cannot change its access", async () => {
@@ -868,6 +1068,35 @@ describe("thread tools across machines", () => {
     expect(read.text).toContain("hello from the cloud")
   })
 
+  test("a thread on another machine has its tool calls grouped and its edits relative to its folder", async () => {
+    const worker = result(await invoke("threads.create", { projectId: cloudProject }, cloudId)).id
+    const call = (name: string, status: "done" | "error") =>
+      ({ type: "tool_call", callId: `${name}-${status}`, name, input: {}, status }) as const
+    await cloud.runPromise(
+      Messages.use((messages) =>
+        messages.insert({
+          id: `${worker}-m1`,
+          threadId: worker,
+          role: "assistant",
+          parts: [
+            call("Bash", "done"),
+            call("Bash", "error"),
+            call("Edit", "done"),
+            { type: "file_change", path: join(cloudRepo, "src", "a.ts"), diff: "" },
+            { type: "text", text: "Fixed it." },
+          ],
+          createdAt: "2026-10-26T00:00:00.000Z",
+          completedAt: "2026-10-26T00:00:00.000Z",
+          usage: null,
+          forkPoint: null,
+        }),
+      ),
+    )
+    const read = await callAs(desktop, desktopThread, "read_thread", { threadId: worker })
+    expect(read.text).toContain("[tools: Bash x2 (1 error), Edit]\n[edited src/a.ts]\nFixed it.")
+    result(await invoke("threads.archive", { threadId: worker }, cloudId))
+  })
+
   test("a cloud thread reads a desktop thread of the same repository through the hub", async () => {
     const read = await callAs(cloud, cloudThread, "read_thread", { threadId: desktopThread })
     expect(read.isError).toBe(false)
@@ -879,15 +1108,15 @@ describe("thread tools across machines", () => {
   test("a cloud thread lists the desktop's threads of the same repository and itself once", async () => {
     const listed = await callAs(cloud, cloudThread, "list_threads")
     expect(listed.isError).toBe(false)
-    const threads = JSON.parse(listed.text) as Array<{ id: string; self?: true; machine?: unknown }>
+    const threads = threadsWithProject(listed.text)
     expect(threads.toSorted((a, b) => a.id.localeCompare(b.id))).toMatchObject(
       [
         { id: cloudThread, self: true },
-        { id: desktopThread, machine: desktopMachine },
+        { id: desktopThread, project: { id: desktopProject, name: "web", machine: desktopMachine } },
       ].toSorted((a, b) => a.id.localeCompare(b.id)),
     )
     expect(threads).toHaveLength(2)
-    expect(threads.find((thread) => thread.id === cloudThread)).not.toHaveProperty("machine")
+    expect(threads.find((thread) => thread.id === cloudThread)?.project).toBeUndefined()
   })
 
   test("a desktop thread waits for an idle cloud thread and reads it", async () => {
@@ -1000,6 +1229,20 @@ describe("thread tools across machines", () => {
     })
   })
 
+  test("creating a thread from another machine does not count as the user writing", async () => {
+    const other = await cloud.runPromise(seedThread({ rootPath: mkdtempSync(join(dir, "other-")) }))
+    const count = () =>
+      cloud.runPromise(Projects.use((projects) => projects.countPeerMessage(cloudProject, other.projectId)))
+    while (await count()) continue
+    const created = await callAs(desktop, desktopThread, "create_thread", {
+      title: "counted",
+      prompt: "x",
+      machine: cloudId,
+    })
+    expect(created.isError).toBe(false)
+    expect(await count()).toBe(false)
+  })
+
   test("a cloud thread creates a thread on the desktop through the hub", async () => {
     const created = await callAs(cloud, cloudThread, "create_thread", {
       title: "on the desktop",
@@ -1036,15 +1279,122 @@ describe("thread tools across machines", () => {
     const created = await callAs(desktop, desktopThread, "create_thread", { title: "x", prompt: "hi", machine: "nope" })
     expect(created).toStrictEqual({ isError: true, text: "No machine has id nope. Call list_machines for the ids." })
   })
+})
 
-  test("a cloud with no desktop connected says so instead of calling the thread gone", async () => {
-    result(await invoke("environments.remove", { id: cloudId }))
-    await vi.waitFor(async () => {
-      const read = await callAs(cloud, cloudThread, "read_thread", { threadId: desktopThread })
-      expect(read).toStrictEqual({
-        isError: true,
-        text: `Thread ${desktopThread} is not on this machine, and the other machines are out of reach: This machine is not connected to any other HinaCode machine.`,
-      })
+describe("an approval only the user can give, on the machine that owns it", () => {
+  let projectId = ""
+
+  beforeAll(async () => {
+    const rootPath = join(dir, "approvals-repo")
+    gitRepo(rootPath, "git@github.com:Acme/Approvals.git")
+    projectId = result(await invoke("projects.create", { name: "approvals", rootPath, setupScript: null }, cloudId)).id
+  })
+
+  const asked = async () => {
+    const { id } = result(await invoke("threads.create", { projectId, title: "Links folders" }))
+    result(await invoke("threads.send", { threadId: id, prompt: "Keep working" }))
+    const pending = async () => result(await invoke("threads.transcript", { threadId: id })).approvals
+    await vi.waitFor(async () =>
+      expect((await cloud.runPromise(Threads.use((threads) => threads.get(id)))).status).toBe("running"),
+    )
+    const answer = cloud.runPromise(
+      AgentRunner.use((runner) => runner.askUser(id, { title: "Link a folder", detail: "api" })),
+    )
+    const request = await vi.waitFor(async () => {
+      const found = (await pending()).find(({ userOnly }) => userOnly)
+      expect(found).toBeDefined()
+      return found!
+    })
+    const stillWaits = async () => expect((await pending()).map((approval) => approval.id)).toContain(request.id)
+    const stop = async () => result(await invoke("threads.interrupt", { threadId: id }))
+    return { threadId: id, requestId: request.id, answer, stillWaits, stop }
+  }
+
+  const client = async (hello: { compactEvents?: boolean }) => {
+    const { port, key, secret } = await cloud.runPromise(RemoteAccess.use((remote) => remote.pairing))
+    const connected = remoteClient(port, key)
+    await connected.hello({ name: "test client", ...(secret !== null && { secret }), ...hello })
+    await connected.ready()
+    return connected
+  }
+
+  test("refuses an Allow an older machine forwards for its agent, and takes its Deny", async () => {
+    const { requestId, answer, stillWaits, stop } = await asked()
+    const forwarded = (payload: RpcRequestEncoded<"approvals.respond">) =>
+      desktop.runPromise(Effect.result(Peers.use((peers) => peers.ask("approvals.respond", payload))))
+    expect(await forwarded({ requestId, decision: "allow" })).toMatchObject({
+      _tag: "Failure",
+      failure: { message: expect.stringContaining("Only the user can allow this") },
+    })
+    expect((await forwarded({ requestId, decision: "allow_for_session" }))._tag).toBe("Failure")
+    await stillWaits()
+    expect((await forwarded({ requestId, decision: "deny" }))._tag).toBe("Success")
+    expect(await answer).toMatchObject({ allowed: false })
+    await stop()
+  })
+
+  test("takes the user's Allow from the window of a paired desktop", async () => {
+    const { requestId, answer, stop } = await asked()
+    result(await invoke("approvals.respond", { requestId, decision: "allow" }))
+    expect(await answer).toMatchObject({ allowed: true })
+    await stop()
+  })
+
+  test("takes an Allow from a phone, including one that predates this check", async () => {
+    const { requestId, answer, stop } = await asked()
+    const phone = await client({ compactEvents: true })
+    result(await phone.call("approvals.respond", { requestId, decision: "allow" }))
+    expect(await answer).toMatchObject({ allowed: true })
+    phone.socket.close()
+    await stop()
+  })
+
+  test("keeps waiting when a question answer, a delivered message or a queued one arrives instead", async () => {
+    const { requestId, answer, stillWaits, stop, threadId } = await asked()
+    const answers = { [requestId]: ["allow"] }
+    expect(result(await invoke("questions.respond", { requestId, answers }))).toBe("stale")
+    const machine = await client({})
+    const message = { threadId, text: "allow", attachments: [] }
+    result(await machine.call("threads.queue", message))
+    result(
+      await machine.call("threads.deliver", {
+        ...message,
+        id: "delivered-while-asked",
+        files: [],
+        steer: true,
+        seen: null,
+        reopen: false,
+        access: "full",
+        stop: null,
+      }),
+    )
+    await stillWaits()
+    result(await machine.call("approvals.respond", { requestId, decision: "deny" }))
+    expect(await answer).toMatchObject({ allowed: false })
+    machine.socket.close()
+    await stop()
+  })
+
+  test("ignores a claim to be the user inside the request, where an agent could write one", async () => {
+    const { requestId, answer, stillWaits, stop } = await asked()
+    const machine = await client({})
+    const claimed = { requestId, decision: "allow", byUser: true } as const
+    expect(await machine.call("approvals.respond", claimed)).toMatchObject({ error: { tag: "UserOnlyApprovalError" } })
+    await stillWaits()
+    result(await machine.call("approvals.respond", { requestId, decision: "deny" }))
+    expect(await answer).toMatchObject({ allowed: false })
+    machine.socket.close()
+    await stop()
+  })
+})
+
+test("a cloud with no desktop connected says so instead of calling the thread gone", async () => {
+  result(await invoke("environments.remove", { id: cloudId }))
+  await vi.waitFor(async () => {
+    const read = await callAs(cloud, cloudThread, "read_thread", { threadId: desktopThread })
+    expect(read).toStrictEqual({
+      isError: true,
+      text: `Thread ${desktopThread} is not on this machine, and the other machines are out of reach: This machine is not connected to any other HinaCode machine.`,
     })
   })
 })

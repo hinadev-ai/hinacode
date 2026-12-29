@@ -4,6 +4,7 @@ import { useKeymap } from "../keybindings/useKeybindings.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
 import { AccountMenu } from "./AccountMenu.tsx"
+import { AppUpdateButton } from "./AppUpdate.tsx"
 import { ChordKeys } from "./ChordKeys.tsx"
 import { MachineResourcesButton } from "./MachineResources.tsx"
 import { PlanUsageButton } from "./PlanUsage.tsx"
@@ -21,6 +22,7 @@ export function SidebarFooter({ className }: { className?: string }) {
       <div className="flex min-w-0 flex-1">
         <AccountMenu />
       </div>
+      <AppUpdateButton />
       <PlanUsageButton />
       <MachineResourcesButton />
       <SettingsLink />

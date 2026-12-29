@@ -1,8 +1,6 @@
 import { Clock, Context, Effect, FiberMap, Layer, Option, Schedule } from "effect"
-import { SqlClient } from "effect/sql"
 import { isThreadBusy, type PullRequest, type PullRequestLink, type Thread } from "../../shared/domain.ts"
 import { AgentRunner } from "./AgentRunner.ts"
-import { asksOwner } from "./BotItems.ts"
 import { ThreadBusyError, type NotFoundError, type PersistenceError } from "./errors.ts"
 import { Events } from "./Events.ts"
 import { SourceControl } from "./SourceControl.ts"
@@ -59,7 +57,6 @@ const isOpen = (pullRequest: PullRequest) => pullRequest.status === "open" || pu
 
 const make = Effect.gen(function* () {
   const settings = yield* Settings
-  const sql = yield* SqlClient.SqlClient
   const threads = yield* Threads
   const projects = yield* Projects
   const pullRequests = yield* PullRequests
@@ -79,11 +76,7 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const tasks = yield* runner.backgroundTasks(threadId)
       const subagents = yield* runner.subagents(threadId)
-      return (
-        tasks.length > 0 ||
-        subagents.some((subagent) => subagent.status === "running") ||
-        (yield* asksOwner(sql, threadId))
-      )
+      return tasks.length > 0 || subagents.some((subagent) => subagent.status === "running")
     })
 
   const hasListeningPort = (threadId: string) =>

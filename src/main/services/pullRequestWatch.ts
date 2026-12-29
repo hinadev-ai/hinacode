@@ -1,10 +1,27 @@
 import type {
+  CheckRun,
+  CiRounds,
   PullRequestComment,
   PullRequestDetail,
+  PullRequestWatch,
   PullRequestWatchSnapshot,
   ReviewStatus,
   WatchEventKind,
 } from "../../shared/domain.ts"
+
+export const CI_LIMIT = 3
+
+export const noFailedRounds: CiRounds = { failed: 0, head: null, told: [] }
+
+type FailedJob = Pick<CheckRun, "name" | "url">
+
+interface CiNews {
+  readonly ci: CiRounds
+  readonly opened: CiRounds | null
+  readonly failing: ReadonlyArray<FailedJob>
+  readonly cancelled: ReadonlyArray<FailedJob>
+  readonly forUser: FailedJob | null
+}
 
 export const snapshotFromDetail = (detail: PullRequestDetail): PullRequestWatchSnapshot => ({
   status: detail.status,
@@ -26,15 +43,60 @@ const neutral = (next: PullRequestWatchSnapshot): PullRequestWatchSnapshot => ({
   comments: next.comments,
 })
 
-const toldFailing = (previous: PullRequestWatchSnapshot, next: PullRequestWatchSnapshot) =>
-  previous.head === next.head ? previous.failingChecks : []
+const jobOf = ({ name, url }: CheckRun): FailedJob => ({ name, url })
+const isSameJob = (a: FailedJob, b: FailedJob) => a.name === b.name && a.url === b.url
+const UNNAMED: FailedJob = { name: "", url: null }
 
-const newFailingChecks = (
-  previous: PullRequestWatchSnapshot | null,
-  next: PullRequestWatchSnapshot,
-): ReadonlyArray<string> => {
-  const told = new Set(toldFailing(previous ?? neutral(next), next))
-  return next.failingChecks.filter((name) => !told.has(name))
+const failedJobs = (detail: PullRequestDetail): ReadonlyArray<FailedJob> => {
+  const failing = detail.checkRuns.filter((run) => run.status === "failing")
+  if (failing.length === 0 && detail.checks === "failing") return [UNNAMED]
+  return failing.filter((run) => !run.cancelled).map(jobOf)
+}
+
+const roundsBefore = (
+  { ci, snapshot }: Pick<PullRequestWatch, "ci" | "snapshot">,
+  detail: PullRequestDetail,
+): CiRounds => {
+  if (ci !== undefined) return ci
+  if (snapshot === null || snapshot.checks !== "failing") return noFailedRounds
+  const names = snapshot.failingChecks.length === 0 ? [UNNAMED.name] : snapshot.failingChecks
+  const told = failedJobs(detail).filter(({ name }) => names.includes(name))
+  return { failed: 1, head: snapshot.head, told: snapshot.head === detail.head ? told : [] }
+}
+
+export const readCi = (watch: Pick<PullRequestWatch, "ci" | "snapshot">, detail: PullRequestDetail): CiNews => {
+  const before = roundsBefore(watch, detail)
+  const quiet = { opened: null, failing: [], cancelled: [], forUser: null }
+  if (detail.checks === "passing") return { ...quiet, ci: noFailedRounds }
+
+  const jobs = failedJobs(detail)
+  const isSameCommit = before.head === detail.head
+  const told = isSameCommit
+    ? before.told.map((job) => (jobs.some((failed) => isSameJob(failed, job)) ? job : { ...job, over: true }))
+    : []
+  const fresh = jobs.filter((job) => !told.some((known) => !known.over && isSameJob(known, job)))
+  const [first] = fresh
+
+  if (first === undefined) {
+    const ci = isSameCommit ? { ...before, told } : before
+    const cancelled = detail.checkRuns.filter((run) => run.cancelled).map(jobOf)
+    const isOver = !detail.checkRuns.some((run) => run.status === "pending")
+    if (jobs.length > 0 || cancelled.length === 0 || !isOver || ci.askedRerun === detail.head || ci.failed >= CI_LIMIT)
+      return { ...quiet, ci }
+    return { ...quiet, ci: { ...ci, askedRerun: detail.head }, cancelled }
+  }
+
+  const failsAgain = fresh.some((job) => told.some((known) => known.over && known.name === job.name))
+  const opens = !isSameCommit || failsAgain
+  const failed = opens ? Math.min(before.failed + 1, CI_LIMIT) : before.failed
+  const ci = { ...before, failed, head: detail.head, told: opens ? jobs : [...told, ...fresh] }
+  if (failed >= CI_LIMIT) return { ...quiet, ci, forUser: before.failed < CI_LIMIT ? first : null }
+  return {
+    ...quiet,
+    ci,
+    opened: opens ? { ...ci, told: [] } : null,
+    failing: opens ? jobs : fresh,
+  }
 }
 
 const newComments = (
@@ -61,13 +123,6 @@ export const watchEvents = (
 
   const newHead = before.head !== next.head
   const events: Array<WatchEventKind> = []
-  const failingWithoutNames = next.checks === "failing" && next.failingChecks.length === 0
-  if (
-    newFailingChecks(previous, next).length > 0 ||
-    (failingWithoutNames && (newHead || before.checks !== "failing"))
-  ) {
-    events.push("checksFailed")
-  }
   if (next.checks === "passing" && (newHead || before.checks !== "passing")) events.push("checksPassed")
   if ((next.review === "approved" || next.review === "changesRequested") && next.review !== before.review) {
     events.push("reviewChanged")
@@ -75,6 +130,26 @@ export const watchEvents = (
   if (next.mergeable === "conflicting" && before.mergeable !== "conflicting") events.push("conflicting")
   if (newComments(previous, next).length > 0) events.push("commented")
   return events.filter((kind) => wants.has(kind))
+}
+
+export interface WatchNews extends CiNews {
+  readonly snapshot: PullRequestWatchSnapshot
+  readonly events: ReadonlyArray<WatchEventKind>
+}
+
+export const watchNews = (
+  watch: Pick<PullRequestWatch, "ci" | "snapshot" | "events">,
+  detail: PullRequestDetail,
+): WatchNews => {
+  const snapshot = snapshotFromDetail(detail)
+  const events = watchEvents(watch.snapshot, snapshot, watch.events)
+  if (!isOpen(snapshot) || !watch.events.includes("checksFailed")) {
+    const ci = watch.ci ?? noFailedRounds
+    return { snapshot, events, ci, opened: null, failing: [], cancelled: [], forUser: null }
+  }
+  const checks = readCi(watch, detail)
+  const hasFailed = checks.failing.length > 0 || checks.cancelled.length > 0
+  return { ...checks, snapshot, events: hasFailed ? ["checksFailed", ...events] : events }
 }
 
 const reviewText: Record<ReviewStatus, string> = {
@@ -94,18 +169,27 @@ const commentLines = ({ author, authorKind, body, url, location }: PullRequestCo
   ]
 }
 
+const jobLines = (jobs: ReadonlyArray<FailedJob>) =>
+  jobs.filter(({ name }) => name !== "").map(({ name, url }) => `- ${name}${url ? `: ${url}` : ""}`)
+
 const eventLines = (
   detail: PullRequestDetail,
   previous: PullRequestWatchSnapshot | null,
+  { failing, cancelled }: WatchNews,
   kind: WatchEventKind,
 ): Array<string> => {
   switch (kind) {
     case "checksFailed": {
-      const fresh = new Set(newFailingChecks(previous, snapshotFromDetail(detail)))
-      const runs = detail.checkRuns.filter((run) => run.status === "failing" && fresh.has(run.name))
+      if (cancelled.length > 0) {
+        return [
+          "Checks were cancelled before they finished:",
+          ...jobLines(cancelled),
+          "Rerun them (for GitHub Actions, `gh run rerun <run-id> --failed`). A cancelled job says nothing about the code, so do not change code for it.",
+        ]
+      }
       return [
         "Checks failed:",
-        ...runs.map((run) => `- ${run.name}${run.url ? `: ${run.url}` : ""}`),
+        ...jobLines(failing),
         "Read the failing logs (for GitHub Actions, `gh run view <run-id> --log-failed`), find the root cause, fix it, verify locally, and push.",
       ]
     }
@@ -147,14 +231,14 @@ const closingLines = (events: ReadonlyArray<WatchEventKind>, ended: boolean): Re
 export const watchMessage = (
   detail: PullRequestDetail,
   previous: PullRequestWatchSnapshot | null,
-  events: ReadonlyArray<WatchEventKind>,
+  news: WatchNews,
   { ended = false }: { readonly ended?: boolean } = {},
 ): string =>
   [
     `Pull request watch: news on ${detail.url} (branch ${detail.headRef}, base ${detail.baseRef}).`,
     "",
-    ...events.flatMap((kind) => [...eventLines(detail, previous, kind), ""]),
-    ...closingLines(events, ended),
+    ...news.events.flatMap((kind) => [...eventLines(detail, previous, news, kind), ""]),
+    ...closingLines(news.events, ended),
   ]
     .join("\n")
     .trimEnd()

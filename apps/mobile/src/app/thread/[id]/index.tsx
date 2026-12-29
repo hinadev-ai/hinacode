@@ -1,13 +1,14 @@
 import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams } from "expo-router"
 import { useHeaderHeight } from "expo-router/react-navigation"
 import { type ReactNode, useRef, useState } from "react"
-import { AppState, KeyboardAvoidingView, StyleSheet, Text, useWindowDimensions, View } from "react-native"
+import { AppState, StyleSheet, Text, useWindowDimensions, View } from "react-native"
 import { SafeAreaView } from "react-native-safe-area-context"
 import { ArtifactList } from "@/components/artifact-list"
 import { Chat, type ChatHandle } from "@/components/chat"
 import { ConversationOutline } from "@/components/conversation-outline"
 import { FilesPanel } from "@/components/files"
 import { isIOS } from "@/components/glass"
+import { KeyboardPadding } from "@/components/keyboard-padding"
 import { PullRequests } from "@/components/pull-requests"
 import { RaceBar } from "@/components/race-bar"
 import { TerminalPanel } from "@/components/terminal"
@@ -25,6 +26,7 @@ import { headerStatus } from "@/lib/header-status"
 import { useNow } from "@/hooks/use-now"
 import { useSplitLayout } from "@/hooks/use-split-layout"
 import { useTheme } from "@/hooks/use-theme"
+import { useThreadTitle } from "@/hooks/use-thread-title"
 import { copy } from "@/lib/copy"
 import { relativeTime } from "@/lib/relative-time"
 import { routineIdOf, type Thread } from "@shared/domain.ts"
@@ -47,7 +49,6 @@ export default function ThreadScreen() {
   })
   const loaded = useThreads((state) => state.status === "ready")
   const status = useThreadConnection(id)
-  // FIXME: KeyboardAvoidingView measures itself against its parent, which starts below the stack header.
   const headerHeight = useHeaderHeight()
   const [tab, setTab] = useState<ThreadTab>("chat")
   const [opened, setOpened] = useState<ReadonlySet<ThreadTab>>(() => new Set(["chat"]))
@@ -83,7 +84,7 @@ export default function ThreadScreen() {
     chat.current?.jumpTo(messageId)
   }
 
-  const title = thread?.title || copy("mobile_notify_untitled")
+  const title = useThreadTitle(thread, copy("mobile_notify_untitled"))
 
   return (
     <SafeAreaView
@@ -159,7 +160,7 @@ export default function ThreadScreen() {
         </View>
       ) : (
         // FIXME: Android draws edge to edge, so the window no longer shrinks for the keyboard and needs padding too.
-        <KeyboardAvoidingView style={styles.flex} behavior="padding" keyboardVerticalOffset={headerHeight}>
+        <KeyboardPadding top={headerHeight}>
           <View style={styles.flex}>
             <TabPanel shown={tab === "chat"} readable>
               <Chat ref={chat} thread={thread} active={tab === "chat"} focusMessageId={message} focusQuery={query} />
@@ -181,7 +182,7 @@ export default function ThreadScreen() {
               </TabPanel>
             )}
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardPadding>
       )}
       {thread !== undefined && <ThreadControlBar tab={tab} onSelect={select} />}
       {thread !== undefined && (

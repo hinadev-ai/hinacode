@@ -5,7 +5,7 @@ import { ArrowUpRightIcon, CopyIcon, GlobeIcon } from "@hinacode/icons"
 import type { Artifact } from "../../../shared/artifact.ts"
 import type { ShareLink } from "../../../shared/artifactShare.ts"
 import { useArtifactTheme } from "../../lib/artifactTheme.ts"
-import { artifactSnapshot } from "../../lib/artifactSnapshot.ts"
+import { artifactShare, artifactSnapshot } from "../../lib/artifactSnapshot.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { formatRelativeTime } from "../../lib/relativeTime.ts"
 import {
@@ -98,7 +98,7 @@ function PublicLinkControls({ artifact, theme }: { artifact: Artifact; theme: st
 
   const publish = async () => {
     try {
-      const published = await publishShare(await artifactSnapshot(artifact, theme))
+      const published = await publishShare(await artifactShare(artifact, theme))
       await navigator.clipboard.writeText(published.url)
       toast(m.artifacts_public_link_copied())
     } catch (cause) {
