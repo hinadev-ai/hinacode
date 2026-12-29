@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react"
 import { Link } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
-import { type ReactNode, type RefObject, startTransition, useRef, useState } from "react"
+import { type ReactNode, type RefObject, startTransition, useEffect, useRef, useState } from "react"
 import { RiGitPullRequestLine, RiGithubFill, RiGitlabFill } from "react-icons/ri"
 import { toast } from "sonner"
 import { useShallow } from "zustand/react/shallow"
@@ -165,6 +165,32 @@ function ActionsMenuButton({ thread, project }: { thread: Thread; project: Proje
 }
 
 export function ThreadOverview({ thread }: { thread: Thread }) {
+  const asideRef = useRef<HTMLElement>(null)
+  const [visible, setVisible] = useState(false)
+
+  useEffect(() => {
+    const aside = asideRef.current
+    if (!aside) return
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry?.borderBoxSize[0]?.inlineSize ?? entry?.contentRect.width ?? 0
+      setVisible(width > 0)
+    })
+    observer.observe(aside)
+    return () => observer.disconnect()
+  }, [])
+
+  return (
+    <aside
+      ref={asideRef}
+      aria-label={m.overview_label()}
+      className="-m-1 hidden min-h-0 w-70 scroll-fade-y scrollbar-none flex-col overflow-y-auto p-1 beside-overview:flex"
+    >
+      {visible && <ThreadOverviewContent thread={thread} />}
+    </aside>
+  )
+}
+
+function ThreadOverviewContent({ thread }: { thread: Thread }) {
   const project = useThreadProject(thread)
   const worktree = useWorktrees((state) => (thread.worktreeId ? state.byId[thread.worktreeId] : undefined))
   if (!project) return null
@@ -172,19 +198,14 @@ export function ThreadOverview({ thread }: { thread: Thread }) {
   const run = runInTerminal(thread.id)
 
   return (
-    <aside
-      aria-label={m.overview_label()}
-      className="-m-1 hidden min-h-0 w-70 scroll-fade-y scrollbar-none flex-col overflow-y-auto p-1 beside-overview:flex"
-    >
-      <div className="flex flex-col gap-0.5 rounded-2xl border border-border bg-background/95 p-1.5 shadow-sm backdrop-blur">
-        <RoutineRuns thread={thread} />
-        <Environment thread={thread} project={project} worktree={live} />
-        <PullRequests thread={thread} worktree={live} />
-        {project.kind === "folder" && <SetupScript thread={thread} project={project} worktree={live} onRun={run} />}
-        <Actions thread={thread} project={project} onRun={run} />
-        <Subagents thread={thread} />
-      </div>
-    </aside>
+    <div className="flex flex-col gap-0.5 rounded-2xl border border-border bg-background/95 p-1.5 shadow-sm">
+      <RoutineRuns thread={thread} />
+      <Environment thread={thread} project={project} worktree={live} />
+      <PullRequests thread={thread} worktree={live} />
+      {project.kind === "folder" && <SetupScript thread={thread} project={project} worktree={live} onRun={run} />}
+      <Actions thread={thread} project={project} onRun={run} />
+      <Subagents thread={thread} />
+    </div>
   )
 }
 
