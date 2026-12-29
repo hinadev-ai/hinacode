@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react"
 import { AsyncResult } from "effect/reactivity"
-import { useEffect, useSyncExternalStore } from "react"
+import { useEffect, useState, useSyncExternalStore } from "react"
 import { toast } from "sonner"
 import { useShallow } from "zustand/react/shallow"
 import { threadFolder, type TrayThreadItem } from "../../shared/domain.ts"
@@ -11,6 +11,7 @@ import { askingBotsAtom, callPromise, onPushEvent, projectsAtom, pullRequestAtte
 import { inBrowser } from "../lib/runtime.ts"
 import { dismissThreadNotification } from "../lib/threadNotifications.ts"
 import { threadTitle } from "../lib/threadTitle.ts"
+import { createTraySync, type TraySummary } from "../lib/traySync.ts"
 import { useNow } from "../lib/useNow.ts"
 import { m } from "../paraglide/messages.js"
 import { router } from "../router.tsx"
@@ -40,7 +41,7 @@ const threadIdFromPathname = (pathname: string): string | null => {
   }
 }
 
-const useTraySummary = (scope: "app" | "inbox") => {
+const useTraySummary = (): TraySummary => {
   const now = useNow()
   const awake = useThreads(useShallow(selectAwakeThreads(now)))
   const unseen = useUnseen((state) => state.byThreadId)
@@ -49,27 +50,23 @@ const useTraySummary = (scope: "app" | "inbox") => {
   const links = usePullRequests((state) => state.byThreadId)
   const locale = useLocale((state) => state.locale)
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
-  const threads =
-    scope === "app"
-      ? awake
-      : awake.filter((thread) => projects.some((project) => project.id === thread.projectId && project.kind !== "bot"))
+  const projectById = new Map(projects.map((project) => [project.id, project]))
+  const threads = awake.filter((thread) => thread.settledAt === null)
   const asking = useAtomValue(askingBotsAtom)
   const pullRequests = useAtomValue(
     pullRequestAttentionsAtom(
       threads.map((thread) => [
-        environmentOf(projects.find((project) => project.id === thread.projectId)),
+        environmentOf(projectById.get(thread.projectId)),
         (links[thread.id] ?? []).map((link) => link.url),
       ]),
     ),
   )
 
-  const projectNames = new Map(projects.map((project) => [project.id, project.name]))
   const attentionRows: Array<{ readonly activity: string; readonly item: TrayThreadItem }> = []
   const workingRows: Array<{ readonly activity: string; readonly item: TrayThreadItem }> = []
 
   for (let index = 0; index < threads.length; index++) {
     const thread = threads[index]!
-    if (thread.settledAt !== null) continue
     const state = rowState(
       thread.status,
       (background[thread.id]?.length ?? 0) > 0,
@@ -94,7 +91,7 @@ const useTraySummary = (scope: "app" | "inbox") => {
       item: {
         id: thread.id,
         title: thread.title,
-        project: projectNames.get(thread.projectId) ?? "",
+        project: projectById.get(thread.projectId)?.name ?? "",
         status: emphasis,
         detail,
       } satisfies TrayThreadItem,
@@ -119,7 +116,41 @@ const useTraySummary = (scope: "app" | "inbox") => {
 }
 
 export function useInboxCount() {
-  return useTraySummary("inbox").attentionCount
+  const now = useNow()
+  const awake = useThreads(useShallow(selectAwakeThreads(now)))
+  const unseen = useUnseen((state) => state.byThreadId)
+  const background = useBackgroundTasks((state) => state.byThreadId)
+  const links = usePullRequests((state) => state.byThreadId)
+  const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
+  const projectById = new Map(projects.map((project) => [project.id, project]))
+  const threads = awake.filter((thread) => {
+    if (thread.settledAt !== null) return false
+    const project = projectById.get(thread.projectId)
+    return project !== undefined && project.kind !== "bot"
+  })
+  const asking = useAtomValue(askingBotsAtom)
+  const pullRequests = useAtomValue(
+    pullRequestAttentionsAtom(
+      threads.map((thread) => [
+        environmentOf(projectById.get(thread.projectId)),
+        (links[thread.id] ?? []).map((link) => link.url),
+      ]),
+    ),
+  )
+
+  let count = 0
+  for (let index = 0; index < threads.length; index++) {
+    const thread = threads[index]!
+    const state = rowState(
+      thread.status,
+      (background[thread.id]?.length ?? 0) > 0,
+      unseen[thread.id],
+      pullRequests[index],
+      asking.has(thread.projectId),
+    )
+    if (needsAttention(state)) count++
+  }
+  return count
 }
 
 export const handleNotificationReply = (threadId: string, reply: string) => {
@@ -150,9 +181,13 @@ export const handleNotificationAction = (threadId: string, actionIndex: number) 
 }
 
 export function DockBadge() {
-  const summary = useTraySummary("app")
+  const summary = useTraySummary()
   const count = summary.attentionCount
-  const trayPayload = JSON.stringify(summary)
+  const [traySync] = useState(() =>
+    createTraySync((payload) => {
+      void callPromise("app.syncTray", payload).catch(() => undefined)
+    }),
+  )
 
   const pathname = useSyncExternalStore(subscribeToRouter, getRouterPathname)
   const activeThreadId = threadIdFromPathname(pathname)
@@ -186,13 +221,10 @@ export function DockBadge() {
 
   useEffect(() => {
     if (inBrowser()) return
-    const parsed = JSON.parse(trayPayload) as {
-      readonly attentionCount: number
-      readonly runningCount: number
-      readonly items: ReadonlyArray<TrayThreadItem>
-    }
-    void callPromise("app.syncTray", parsed).catch(() => undefined)
-  }, [trayPayload])
+    traySync.schedule(summary)
+  }, [traySync, summary])
+
+  useEffect(() => () => traySync.cancel(), [traySync])
 
   useEffect(() => {
     document.title = windowTitle
@@ -212,13 +244,11 @@ export function DockBadge() {
 
   useEffect(
     () =>
-      onPushEvent((event) => {
-        if (event.type === "quit.armed") {
-          toast.warning(m.quit_guard_prompt({ count: event.runningCount }), {
-            id: "quit-guard",
-            duration: 1800,
-          })
-        }
+      onPushEvent("quit.armed", (event) => {
+        toast.warning(m.quit_guard_prompt({ count: event.runningCount }), {
+          id: "quit-guard",
+          duration: 1800,
+        })
       }),
     [],
   )
