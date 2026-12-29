@@ -545,11 +545,40 @@ describe("background setup", () => {
     ),
   )
 
+  it.live("fails the worktree if flushing trailing setup log output fails on drain timeout", () =>
+    withRepo(
+      ({ projectId }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          yield* sql`
+            CREATE TRIGGER fail_drain_log
+            BEFORE UPDATE OF setup_log ON worktree
+            WHEN NEW.setup_log LIKE '%second%'
+            BEGIN
+              SELECT RAISE(ABORT, 'disk full');
+            END
+          `
+          yield* Projects.use((projects) =>
+            projects.update({
+              id: projectId,
+              setupScript: `node -e 'const { spawn } = require("node:child_process"); process.stdout.write("first\\n"); setTimeout(() => { process.stdout.write("second\\n"); const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", 1, 2] }); child.unref(); process.exit(0); }, 20)'`,
+            }),
+          )
+          const thread = yield* createThread(projectId, "fail-drain", "kk/fail-drain")
+          const prepared = yield* Worktrees.use((worktrees) => worktrees.whenPrepared(thread.worktreeId!))
+
+          expect(prepared.status).toBe("failed")
+        }),
+      { setupTiming: { outputDrainTimeout: "100 millis" } },
+    ),
+  )
+
   it.live("prunes removed branches using the newest created_at baseRef even when rows are inserted out of order", () =>
     withRepo(({ root, projectId }) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         git(root, "branch", "release")
+        git(root, "branch", "kk/pruned-sentinel", "main")
         git(root, "checkout", "-q", "-b", "kk/reused", "main")
         writeFileSync(join(root, "release-only.txt"), "not in release\n")
         git(root, "add", "release-only.txt")
@@ -577,13 +606,28 @@ describe("background setup", () => {
           setupLog: "",
           createdAt: "2026-12-10T00:00:00.000Z",
         })}`
+        yield* sql`INSERT INTO worktree ${sql.insert({
+          id: "wt-sentinel",
+          projectId,
+          path: join(root, "..", "wt-sentinel"),
+          branch: "kk/pruned-sentinel",
+          baseRef: "main",
+          status: "removed",
+          setupLog: "",
+          createdAt: "2026-12-25T00:00:00.000Z",
+        })}`
 
         const trigger = yield* Worktrees.use((worktrees) =>
           worktrees.create({ projectId, branch: "kk/trigger", baseRef: "main" }),
         )
         yield* Worktrees.use((worktrees) => worktrees.whenPrepared(trigger.id))
         yield* Worktrees.use((worktrees) => worktrees.remove(trigger.id, "ifMerged"))
-        yield* waitUntilUnregistered(root, trigger.path)
+        yield* Effect.sync(() => git(root, "branch", "--format=%(refname:short)").split("\n")).pipe(
+          Effect.repeat({
+            until: (list) => !list.includes("kk/pruned-sentinel"),
+            schedule: Schedule.spaced("10 millis"),
+          }),
+        )
 
         const branches = git(root, "branch", "--format=%(refname:short)").split("\n")
         expect(branches).toContain("kk/reused")

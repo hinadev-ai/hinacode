@@ -290,20 +290,18 @@ const make = Effect.gen(function* () {
       ORDER BY idx
     `
 
-  const leadTodoPartsByMessage = (messageIds: ReadonlyArray<string>) =>
+  const rawTodoPartsByMessage = (messageIds: ReadonlyArray<string>) =>
     Effect.gen(function* () {
-      const grouped = new Map<string, Array<MessagePart>>()
+      const grouped = new Map<string, Array<string>>()
       if (messageIds.length === 0) return grouped
       const rows = yield* findTodoPartsForBatch(messageIds)
       for (const row of rows) {
-        const part = yield* decodePartJson(row.part)
-        if (!isLeadTodoCall(part)) continue
         let list = grouped.get(row.messageId)
         if (list === undefined) {
           list = []
           grouped.set(row.messageId, list)
         }
-        list.push(part)
+        list.push(row.part)
       }
       return grouped
     })
@@ -332,13 +330,17 @@ const make = Effect.gen(function* () {
           const persistedIds = window
             .filter((row) => row.role === "assistant" && live?.get(row.id) === undefined)
             .map((row) => row.id)
-          const fetched = yield* leadTodoPartsByMessage(persistedIds)
+          const fetched = yield* rawTodoPartsByMessage(persistedIds)
           for (const row of window) {
             const liveMessage = live?.get(row.id)
             if (liveMessage !== undefined) {
               recordLeadParts(liveMessage.parts.filter(isLeadTodoCall))
             } else if (row.role === "assistant") {
-              recordLeadParts(fetched.get(row.id) ?? [])
+              const rawParts = fetched.get(row.id)
+              if (rawParts !== undefined) {
+                const decoded = yield* Effect.forEach(rawParts, (raw) => decodePartJson(raw))
+                recordLeadParts(decoded.filter(isLeadTodoCall))
+              }
             }
             if (stop) break
           }

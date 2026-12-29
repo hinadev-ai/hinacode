@@ -143,6 +143,7 @@ const make = (
     const dirtyIds = new Set<string>()
     const versions = new Map<string, number>()
     let globalVersion = 0
+    let fullInvalidation = 0
     let watcherHealthy = false
     let cacheValid = false
     const announced = new Map<string, string>()
@@ -155,6 +156,11 @@ const make = (
       versions.set(id, next)
       return next
     }
+
+    const snapshotVersion = (id: string) => ({ full: fullInvalidation, id: versions.get(id) ?? 0 })
+
+    const versionMatches = (id: string, snapshot: { readonly full: number; readonly id: number }) =>
+      fullInvalidation === snapshot.full && (versions.get(id) ?? 0) === snapshot.id
 
     const rememberManifest = (artifact: Artifact) => {
       bumpVersion(artifact.id)
@@ -187,9 +193,9 @@ const make = (
       },
     }
 
-    const forget = (id: string, expectedVersion?: number) => {
-      if (expectedVersion !== undefined) {
-        if ((versions.get(id) ?? 0) !== expectedVersion) return
+    const forget = (id: string, expected?: { readonly full: number; readonly id: number }) => {
+      if (expected !== undefined) {
+        if (!versionMatches(id, expected)) return
         manifests.delete(id)
         dirtyIds.delete(id)
       } else {
@@ -199,10 +205,10 @@ const make = (
     }
 
     const announce = async (id: string) => {
-      const version = versions.get(id) ?? 0
+      const expected = snapshotVersion(id)
       const artifact = await rawStore.get(id)
-      if ((versions.get(id) ?? 0) !== version) return
-      if (artifact === null) return forget(id, version)
+      if (!versionMatches(id, expected)) return
+      if (artifact === null) return forget(id, expected)
       manifests.set(artifact.id, artifact)
       dirtyIds.delete(artifact.id)
       if (announced.get(id) === artifact.updatedAt) return
@@ -230,6 +236,7 @@ const make = (
       }
       const watcher = watchDir(root, { recursive: true }, (_event, name) => {
         if (name === null) {
+          fullInvalidation += 1
           globalVersion += 1
           cacheValid = false
           return
@@ -253,6 +260,7 @@ const make = (
       })
       watcher.on("error", (cause) => {
         watcherHealthy = false
+        fullInvalidation += 1
         globalVersion += 1
         cacheValid = false
         Effect.runFork(Effect.logWarning("stopped watching artifacts", root, cause))
@@ -617,34 +625,38 @@ const make = (
     const list = Effect.promise(async (): Promise<ReadonlyArray<Artifact>> => {
       if (!cacheValid) {
         const startGlobal = globalVersion
+        const startFull = fullInvalidation
         const startVersions = new Map(versions)
         const items = await rawStore.list()
         if (globalVersion === startGlobal) {
+          fullInvalidation += 1
           manifests.clear()
           dirtyIds.clear()
           for (const artifact of items) manifests.set(artifact.id, artifact)
           cacheValid = watcherHealthy
           return items
         }
-        const seen = new Set(items.map((item) => item.id))
-        for (const id of manifests.keys()) {
-          if (!seen.has(id) && (versions.get(id) ?? 0) === (startVersions.get(id) ?? 0)) manifests.delete(id)
-        }
-        for (const artifact of items) {
-          if ((versions.get(artifact.id) ?? 0) === (startVersions.get(artifact.id) ?? 0)) {
-            manifests.set(artifact.id, artifact)
+        if (fullInvalidation === startFull) {
+          const seen = new Set(items.map((item) => item.id))
+          for (const id of manifests.keys()) {
+            if (!seen.has(id) && (versions.get(id) ?? 0) === (startVersions.get(id) ?? 0)) manifests.delete(id)
+          }
+          for (const artifact of items) {
+            if ((versions.get(artifact.id) ?? 0) === (startVersions.get(artifact.id) ?? 0)) {
+              manifests.set(artifact.id, artifact)
+            }
           }
         }
         return [...manifests.values()].toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       }
       if (dirtyIds.size > 0) {
-        const pending = [...dirtyIds].map((id) => [id, versions.get(id) ?? 0] as const)
+        const pending = [...dirtyIds].map((id) => [id, snapshotVersion(id)] as const)
         dirtyIds.clear()
         const refreshed = await Promise.all(
-          pending.map(async ([id, version]) => [id, version, await rawStore.get(id)] as const),
+          pending.map(async ([id, expected]) => [id, expected, await rawStore.get(id)] as const),
         )
-        for (const [id, version, artifact] of refreshed) {
-          if ((versions.get(id) ?? 0) !== version) continue
+        for (const [id, expected, artifact] of refreshed) {
+          if (!versionMatches(id, expected)) continue
           if (artifact === null) manifests.delete(id)
           else manifests.set(id, artifact)
         }

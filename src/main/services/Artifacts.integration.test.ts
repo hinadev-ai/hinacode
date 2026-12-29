@@ -534,4 +534,60 @@ describe("Artifacts", () => {
       ).pipe(Effect.provide(layer(root, { openStore, watchDir }).pipe(Layer.provide(events))))
     }),
   )
+
+  it.live("discards a stale debounced announce that resolves after a full rescan", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-stale-announce-"))
+      const elsewhere = openArtifactStore(root)
+      const created = yield* Effect.promise(() => elsewhere.publish(page("Old Title", "<p>1</p>")))
+      let onWatchEvent: ((event: string, name: string | null) => void) | undefined
+      const fakeWatcher = Object.assign(new EventEmitter(), {
+        close: () => {},
+        ref: () => fakeWatcher,
+        unref: () => fakeWatcher,
+      }) as unknown as FSWatcher
+      const watchDir = ((_path: unknown, _opts: unknown, listener: (event: string, name: string | null) => void) => {
+        onWatchEvent = listener
+        return fakeWatcher
+      }) as typeof watch
+
+      const paused = Promise.withResolvers<void>()
+      const reached = Promise.withResolvers<void>()
+      let pauseNextGet = false
+      const openStore: typeof openArtifactStore = (dir) => {
+        const inner = openArtifactStore(dir)
+        return {
+          ...inner,
+          get: async (id) => {
+            const value = await inner.get(id)
+            if (pauseNextGet && id === created.id) {
+              pauseNextGet = false
+              reached.resolve()
+              await paused.promise
+            }
+            return value
+          },
+        }
+      }
+
+      const pushes = yield* Queue.unbounded<PushEvent>()
+      const events = Layer.succeed(Events, { publish: (event) => Queue.offer(pushes, event).pipe(Effect.asVoid) })
+
+      yield* Artifacts.use((artifacts) =>
+        Effect.gen(function* () {
+          pauseNextGet = true
+          onWatchEvent?.("change", `${created.id}/artifact.json`)
+          yield* Effect.promise(() => reached.promise)
+
+          yield* Effect.promise(() => elsewhere.rename(created.id, "Rescanned Title"))
+          onWatchEvent?.("change", null)
+          expect((yield* artifacts.list).find((item) => item.id === created.id)?.title).toBe("Rescanned Title")
+
+          paused.resolve()
+          yield* Effect.sleep("50 millis")
+          expect((yield* artifacts.list).find((item) => item.id === created.id)?.title).toBe("Rescanned Title")
+        }),
+      ).pipe(Effect.provide(layer(root, { openStore, watchDir }).pipe(Layer.provide(events))))
+    }),
+  )
 })

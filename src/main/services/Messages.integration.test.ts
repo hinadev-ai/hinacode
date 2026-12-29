@@ -578,4 +578,34 @@ describe("Messages.currentTodos", () => {
       }),
     ),
   )
+
+  it.effect("stops at a valid newest replace-all call before decoding an older broken message in the same batch", () =>
+    withMessages(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const messages = yield* Messages.Messages
+        const { threadId } = yield* seedThread({ rootPath: `/repo/${crypto.randomUUID()}` })
+        yield* sql`INSERT INTO message ${sql.insert({
+          id: "m-same-batch-broken",
+          threadId,
+          role: "assistant",
+          parts: JSON.stringify([{ type: "tool_call", callId: 12345, name: "TodoWrite", input: {}, status: "done" }]),
+          createdAt: "2026-11-03T00:00:01.000Z",
+          completedAt: "2026-11-03T00:00:01.000Z",
+        })}`
+        yield* messages.insert({
+          id: "m-same-batch-valid",
+          threadId,
+          role: "assistant",
+          parts: [todoWrite("c1", [{ content: "Fresh plan", status: "pending" }])],
+          createdAt: "2026-11-03T00:00:02.000Z",
+          completedAt: "2026-11-03T00:00:02.000Z",
+          usage: null,
+          forkPoint: null,
+        })
+
+        expect(yield* messages.currentTodos(threadId)).toStrictEqual([{ text: "Fresh plan", status: "pending" }])
+      }),
+    ),
+  )
 })

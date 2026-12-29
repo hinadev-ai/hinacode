@@ -408,6 +408,7 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       const drained = yield* Fiber.join(logging).pipe(Effect.timeoutOption(setupTiming.outputDrainTimeout))
       if (Option.isNone(drained)) {
         yield* Fiber.interrupt(logging)
+        yield* coalescer.flush
         yield* reportSetup(
           worktree,
           "backgroundOutput",
