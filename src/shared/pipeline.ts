@@ -1,0 +1,485 @@
+import { Schema } from "effect"
+import { ProviderId } from "./agent.ts"
+import { ChangedFileStatus, RoutineWorkspace, Timestamp } from "./domain.ts"
+
+export const MAX_PIPELINE_STAGES = 20
+export const MAX_PIPELINE_REVISIONS = 10
+export const MAX_PROOF_FILES = 50
+export const MAX_OUTPUT_BYTES = 16_384
+
+export const AgentStage = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literal("agent"),
+  name: Schema.String,
+  objective: Schema.String,
+  doNot: Schema.String,
+  verifyHint: Schema.String,
+  provider: Schema.NullOr(ProviderId),
+  model: Schema.NullOr(Schema.String),
+  effort: Schema.NullOr(Schema.String),
+})
+export type AgentStage = typeof AgentStage.Type
+
+export const GateFailPolicy = Schema.Literals(["fail", "checkpoint"])
+export type GateFailPolicy = typeof GateFailPolicy.Type
+
+export const GateStage = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literal("gate"),
+  name: Schema.String,
+  command: Schema.String,
+  timeoutSeconds: Schema.Int,
+  onFail: GateFailPolicy,
+})
+export type GateStage = typeof GateStage.Type
+
+export const ProofStage = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literal("proof"),
+  name: Schema.String,
+  requirePassingGates: Schema.Boolean,
+  requireDiff: Schema.Boolean,
+  requireArtifact: Schema.Boolean,
+  maxChangedFiles: Schema.NullOr(Schema.Int),
+  captureCommand: Schema.NullOr(Schema.String),
+})
+export type ProofStage = typeof ProofStage.Type
+
+export const CheckpointPolicy = Schema.Literals(["always", "if_flagged"])
+export type CheckpointPolicy = typeof CheckpointPolicy.Type
+
+export const CheckpointStage = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literal("checkpoint"),
+  name: Schema.String,
+  prompt: Schema.String,
+  policy: CheckpointPolicy,
+})
+export type CheckpointStage = typeof CheckpointStage.Type
+
+export const PipelineStage = Schema.Union([AgentStage, GateStage, ProofStage, CheckpointStage])
+export type PipelineStage = typeof PipelineStage.Type
+export type PipelineStageKind = PipelineStage["kind"]
+
+export const PipelineStageKindSchema = Schema.Literals(["agent", "gate", "proof", "checkpoint"])
+
+export const PipelineRunStatus = Schema.Literals([
+  "queued",
+  "running",
+  "awaiting_decision",
+  "waiting_limit",
+  "completed",
+  "failed",
+  "cancelled",
+])
+export type PipelineRunStatus = typeof PipelineRunStatus.Type
+
+export const PipelineStageStatus = Schema.Literals([
+  "pending",
+  "running",
+  "passed",
+  "flagged",
+  "auto_approved",
+  "awaiting_decision",
+  "approved",
+  "revision_requested",
+  "failed",
+  "skipped",
+])
+export type PipelineStageStatus = typeof PipelineStageStatus.Type
+
+export const ProofGateEntry = Schema.Struct({
+  stageId: Schema.String,
+  stageName: Schema.String,
+  command: Schema.String,
+  passed: Schema.Boolean,
+  exitCode: Schema.Int,
+  durationMs: Schema.Int,
+  outputTail: Schema.String,
+})
+export type ProofGateEntry = typeof ProofGateEntry.Type
+
+export const ProofArtifactRef = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  kind: Schema.String,
+})
+export type ProofArtifactRef = typeof ProofArtifactRef.Type
+
+export const ProofDiffSummary = Schema.Struct({
+  fileCount: Schema.Int,
+  added: Schema.Int,
+  modified: Schema.Int,
+  deleted: Schema.Int,
+  files: Schema.Array(Schema.Struct({ path: Schema.String, status: ChangedFileStatus })),
+  truncated: Schema.Boolean,
+})
+export type ProofDiffSummary = typeof ProofDiffSummary.Type
+
+export const ProofBundle = Schema.Struct({
+  capturedAt: Timestamp,
+  diff: ProofDiffSummary,
+  gates: Schema.Array(ProofGateEntry),
+  artifacts: Schema.Array(ProofArtifactRef),
+  captureCommand: Schema.NullOr(Schema.String),
+  captureOutput: Schema.NullOr(Schema.String),
+  flags: Schema.Array(Schema.String),
+})
+export type ProofBundle = typeof ProofBundle.Type
+
+export const PipelineStageRun = Schema.Struct({
+  id: Schema.String,
+  runId: Schema.String,
+  stageId: Schema.String,
+  stageIndex: Schema.Int,
+  stageKind: PipelineStageKindSchema,
+  stageName: Schema.String,
+  attempt: Schema.Int,
+  status: PipelineStageStatus,
+  summary: Schema.NullOr(Schema.String),
+  output: Schema.NullOr(Schema.String),
+  exitCode: Schema.NullOr(Schema.Int),
+  durationMs: Schema.NullOr(Schema.Int),
+  decisionNote: Schema.NullOr(Schema.String),
+  startedAt: Schema.NullOr(Timestamp),
+  finishedAt: Schema.NullOr(Timestamp),
+})
+export type PipelineStageRun = typeof PipelineStageRun.Type
+
+export const PipelineRunSummary = Schema.Struct({
+  id: Schema.String,
+  pipelineId: Schema.String,
+  projectId: Schema.String,
+  threadId: Schema.NullOr(Schema.String),
+  status: PipelineRunStatus,
+  input: Schema.String,
+  currentStageIndex: Schema.Int,
+  revisionCount: Schema.Int,
+  flagged: Schema.Boolean,
+  flagReasons: Schema.Array(Schema.String),
+  error: Schema.NullOr(Schema.String),
+  startedAt: Timestamp,
+  updatedAt: Timestamp,
+  finishedAt: Schema.NullOr(Timestamp),
+})
+export type PipelineRunSummary = typeof PipelineRunSummary.Type
+
+export const PipelineRunDetail = Schema.Struct({
+  ...PipelineRunSummary.fields,
+  pipelineName: Schema.String,
+  stageCount: Schema.Int,
+  proof: Schema.NullOr(ProofBundle),
+  stages: Schema.Array(PipelineStageRun),
+})
+export type PipelineRunDetail = typeof PipelineRunDetail.Type
+
+export const Pipeline = Schema.Struct({
+  id: Schema.String,
+  projectId: Schema.String,
+  name: Schema.String,
+  description: Schema.String,
+  workspace: RoutineWorkspace,
+  provider: ProviderId,
+  model: Schema.String,
+  effort: Schema.NullOr(Schema.String),
+  stages: Schema.Array(PipelineStage),
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+  lastRun: Schema.NullOr(PipelineRunSummary),
+})
+export type Pipeline = typeof Pipeline.Type
+
+export const PipelineInput = Schema.Struct({
+  projectId: Schema.String,
+  name: Schema.String,
+  description: Schema.String,
+  workspace: RoutineWorkspace,
+  provider: ProviderId,
+  model: Schema.String,
+  effort: Schema.NullOr(Schema.String),
+  stages: Schema.Array(PipelineStage),
+})
+export type PipelineInput = typeof PipelineInput.Type
+
+export const PipelineDecision = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("approve"), note: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({ action: Schema.Literal("revise"), note: Schema.String }),
+  Schema.Struct({ action: Schema.Literal("abort"), note: Schema.optionalKey(Schema.String) }),
+])
+export type PipelineDecision = typeof PipelineDecision.Type
+
+const PIPELINE_AUTHOR = "pipeline:"
+export const pipelineAuthor = (pipelineId: string) => `${PIPELINE_AUTHOR}${pipelineId}`
+export const pipelineIdOf = (createdBy: string) =>
+  createdBy.startsWith(PIPELINE_AUTHOR) ? createdBy.slice(PIPELINE_AUTHOR.length) : null
+
+export const isRunTerminal = (status: PipelineRunStatus) =>
+  status === "completed" || status === "failed" || status === "cancelled"
+
+export const isRunActive = (status: PipelineRunStatus) =>
+  status === "queued" || status === "running" || status === "waiting_limit"
+
+export const runNeedsAttention = (status: PipelineRunStatus) => status === "awaiting_decision"
+
+export const hasDownstreamCheckpoint = (stages: ReadonlyArray<PipelineStage>, afterIndex: number) =>
+  stages.slice(afterIndex + 1).some((stage) => stage.kind === "checkpoint")
+
+export const revisionTargetIndex = (stages: ReadonlyArray<PipelineStage>, checkpointIndex: number) => {
+  for (let index = checkpointIndex - 1; index >= 0; index -= 1) {
+    if (stages[index]?.kind === "agent") return index
+  }
+  return 0
+}
+
+export const shouldPauseAtCheckpoint = (policy: CheckpointPolicy, flagged: boolean) => policy === "always" || flagged
+
+export const truncateOutput = (text: string, maxBytes = MAX_OUTPUT_BYTES) => {
+  if (text.length <= maxBytes) return text
+  const marker = "... [truncated]\n"
+  const budget = Math.max(0, maxBytes - marker.length)
+  return `${marker}${text.slice(text.length - budget)}`
+}
+
+export const summarizeDiff = (
+  files: ReadonlyArray<{ readonly path: string; readonly status: ChangedFileStatus }>,
+): ProofDiffSummary => {
+  let added = 0
+  let modified = 0
+  let deleted = 0
+  for (const file of files) {
+    if (file.status === "added" || file.status === "untracked") added += 1
+    else if (file.status === "deleted") deleted += 1
+    else modified += 1
+  }
+  return {
+    fileCount: files.length,
+    added,
+    modified,
+    deleted,
+    files: files.slice(0, MAX_PROOF_FILES),
+    truncated: files.length > MAX_PROOF_FILES,
+  }
+}
+
+export const evaluateProofFlags = (
+  stage: ProofStage,
+  bundle: Pick<ProofBundle, "diff" | "gates" | "artifacts">,
+): ReadonlyArray<string> => {
+  const flags: Array<string> = []
+  if (stage.requirePassingGates && bundle.gates.some((gate) => !gate.passed)) {
+    const failed = bundle.gates.filter((gate) => !gate.passed).map((gate) => gate.stageName)
+    flags.push(`Deterministic gate failed: ${failed.join(", ")}`)
+  }
+  if (stage.requireDiff && bundle.diff.fileCount === 0) {
+    flags.push("No repository changes detected")
+  }
+  if (stage.requireArtifact && bundle.artifacts.length === 0) {
+    flags.push("Required proof artifact was not published")
+  }
+  if (stage.maxChangedFiles !== null && bundle.diff.fileCount > stage.maxChangedFiles) {
+    flags.push(`Changed ${bundle.diff.fileCount} files (limit ${stage.maxChangedFiles})`)
+  }
+  return flags
+}
+
+export const compileAgentStagePrompt = (input: {
+  readonly pipelineName: string
+  readonly stage: AgentStage
+  readonly stageNumber: number
+  readonly totalStages: number
+  readonly runInput: string
+  readonly revisionNote?: string | undefined
+  readonly failedGateSummary?: string | undefined
+}) => {
+  const sections: Array<string> = [
+    `[HinaCode Pipeline: ${input.pipelineName} — Stage ${input.stageNumber}/${input.totalStages}: ${input.stage.name}]`,
+  ]
+  if (input.runInput.trim() !== "") {
+    sections.push(`Task context:\n${input.runInput.trim()}`)
+  }
+  sections.push(`Objective:\n${input.stage.objective.trim()}`)
+  if (input.stage.doNot.trim() !== "") {
+    sections.push(`Constraints (do not):\n${input.stage.doNot.trim()}`)
+  }
+  if (input.stage.verifyHint.trim() !== "") {
+    sections.push(`Verification target:\n${input.stage.verifyHint.trim()}`)
+  }
+  if (input.failedGateSummary !== undefined && input.failedGateSummary.trim() !== "") {
+    sections.push(`Previous deterministic gate output:\n${input.failedGateSummary.trim()}`)
+  }
+  if (input.revisionNote !== undefined && input.revisionNote.trim() !== "") {
+    sections.push(`Operator revision request:\n${input.revisionNote.trim()}`)
+  }
+  return sections.join("\n\n")
+}
+
+export const validatePipelineStages = (stages: ReadonlyArray<PipelineStage>): string | null => {
+  if (stages.length === 0) return "A pipeline needs at least one stage"
+  if (stages.length > MAX_PIPELINE_STAGES) return `A pipeline can have at most ${MAX_PIPELINE_STAGES} stages`
+  const seen = new Set<string>()
+  for (const stage of stages) {
+    if (stage.id.trim() === "") return "Every stage needs an id"
+    if (seen.has(stage.id)) return `Duplicate stage id "${stage.id}"`
+    seen.add(stage.id)
+    if (stage.name.trim() === "") return "Every stage needs a name"
+    switch (stage.kind) {
+      case "agent":
+        if (stage.objective.trim() === "") return `Agent stage "${stage.name}" needs an objective`
+        break
+      case "gate":
+        if (stage.command.trim() === "") return `Gate stage "${stage.name}" needs a command`
+        if (stage.timeoutSeconds < 1 || stage.timeoutSeconds > 3600) {
+          return `Gate stage "${stage.name}" timeout must be between 1 and 3600 seconds`
+        }
+        break
+      case "proof":
+        if (stage.maxChangedFiles !== null && stage.maxChangedFiles < 1) {
+          return `Proof stage "${stage.name}" max changed files must be at least 1`
+        }
+        break
+      case "checkpoint":
+        if (stage.prompt.trim() === "") return `Checkpoint stage "${stage.name}" needs a decision prompt`
+        break
+      default: {
+        const _exhaustive: never = stage
+        return _exhaustive
+      }
+    }
+  }
+  return null
+}
+
+export interface PipelineTemplate {
+  readonly id: string
+  readonly workspace: RoutineWorkspace
+  readonly stages: ReadonlyArray<PipelineStage>
+}
+
+export const PIPELINE_TEMPLATES: ReadonlyArray<PipelineTemplate> = [
+  {
+    id: "bugfix-proof",
+    workspace: "worktree",
+    stages: [
+      {
+        id: "implement",
+        kind: "agent",
+        name: "Implement fix",
+        objective: "Reproduce the issue, implement the minimal root-cause fix, and add a focused regression test.",
+        doNot: "Do not refactor unrelated modules or weaken existing tests.",
+        verifyHint: "Ensure typecheck, lint, and the targeted test pass before finishing.",
+        provider: null,
+        model: null,
+        effort: null,
+      },
+      {
+        id: "verify-gate",
+        kind: "gate",
+        name: "Static & test gate",
+        command: "pnpm typecheck && pnpm lint && pnpm test",
+        timeoutSeconds: 600,
+        onFail: "checkpoint",
+      },
+      {
+        id: "proof-bundle",
+        kind: "proof",
+        name: "Collect proof bundle",
+        requirePassingGates: true,
+        requireDiff: true,
+        requireArtifact: false,
+        maxChangedFiles: 15,
+        captureCommand: "git diff --stat",
+      },
+      {
+        id: "decision",
+        kind: "checkpoint",
+        name: "Human sign-off",
+        prompt: "Review the diff summary and deterministic gate output before accepting this fix.",
+        policy: "if_flagged",
+      },
+    ],
+  },
+  {
+    id: "pr-hardening",
+    workspace: "worktree",
+    stages: [
+      {
+        id: "harden",
+        kind: "agent",
+        name: "Audit & tighten",
+        objective: "Inspect the branch changes, fix edge cases, and confirm every modified behavior is tested.",
+        doNot: "Do not expand feature scope or add speculative abstractions.",
+        verifyHint: "Leave a concise summary of verified edge cases and publish a proof document if visual.",
+        provider: null,
+        model: null,
+        effort: null,
+      },
+      {
+        id: "ci-gate",
+        kind: "gate",
+        name: "Build & check gate",
+        command: "pnpm typecheck && pnpm lint && pnpm build",
+        timeoutSeconds: 600,
+        onFail: "fail",
+      },
+      {
+        id: "proof",
+        kind: "proof",
+        name: "Evidence check",
+        requirePassingGates: true,
+        requireDiff: true,
+        requireArtifact: false,
+        maxChangedFiles: null,
+        captureCommand: null,
+      },
+      {
+        id: "release-checkpoint",
+        kind: "checkpoint",
+        name: "Ready to open PR",
+        prompt: "Confirm the evidence bundle looks ready to share for review.",
+        policy: "always",
+      },
+    ],
+  },
+  {
+    id: "audited-refactor",
+    workspace: "worktree",
+    stages: [
+      {
+        id: "refactor",
+        kind: "agent",
+        name: "Scoped refactor",
+        objective: "Perform the requested structural cleanup while keeping observable behavior identical.",
+        doNot: "Do not change external contracts or delete assertions to make tests pass.",
+        verifyHint: "Verify existing unit and integration tests stay green without altering expected behavior.",
+        provider: null,
+        model: null,
+        effort: null,
+      },
+      {
+        id: "test-gate",
+        kind: "gate",
+        name: "Regression gate",
+        command: "pnpm typecheck && pnpm test",
+        timeoutSeconds: 600,
+        onFail: "checkpoint",
+      },
+      {
+        id: "diff-proof",
+        kind: "proof",
+        name: "Diff & blast-radius proof",
+        requirePassingGates: true,
+        requireDiff: true,
+        requireArtifact: false,
+        maxChangedFiles: 25,
+        captureCommand: "git diff --shortstat",
+      },
+      {
+        id: "review-checkpoint",
+        kind: "checkpoint",
+        name: "Blast-radius review",
+        prompt: "Approve the refactor or send revision feedback back to the agent stage.",
+        policy: "if_flagged",
+      },
+    ],
+  },
+]

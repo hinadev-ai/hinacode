@@ -125,6 +125,44 @@ describe("SQLite PRAGMAs and hot query plans", () => {
         )
         assertNoTableScan(threadsByProject, "thread")
         expect(threadsByProject).toContain("thread_project_sort")
+
+        yield* sql`
+          INSERT INTO pipeline (id, project_id, name, description, workspace, provider, model, effort, stages, created_at, updated_at)
+          VALUES ('pipe-1', 'p-1', 'Verify', '', 'worktree', 'claude', 'claude-sonnet-5-5', NULL, '[]', ${now}, ${now})
+        `
+        yield* sql`
+          INSERT INTO pipeline_run (id, pipeline_id, project_id, thread_id, status, input, current_stage_index, revision_count, flagged, flag_reasons, proof, error, started_at, updated_at, finished_at)
+          VALUES ('prun-1', 'pipe-1', 'p-1', 't-1', 'awaiting_decision', 'Fix', 1, 0, 1, '[]', NULL, NULL, ${now}, ${now}, NULL)
+        `
+        yield* sql`
+          INSERT INTO pipeline_stage_run (id, run_id, stage_id, stage_index, stage_kind, stage_name, attempt, status, summary, output, exit_code, duration_ms, decision_note, started_at, finished_at)
+          VALUES ('pstage-1', 'prun-1', 's-1', 0, 'gate', 'Lint', 1, 'passed', 'ok', '', 0, 12, NULL, ${now}, ${now})
+        `
+        yield* sql`ANALYZE`
+
+        const awaitingRuns = planDetails(
+          yield* sql<{ readonly detail: string }>`
+            EXPLAIN QUERY PLAN SELECT * FROM pipeline_run WHERE status = 'awaiting_decision' ORDER BY updated_at DESC
+          `,
+        )
+        assertNoTableScan(awaitingRuns, "pipeline_run")
+        expect(awaitingRuns).toContain("pipeline_run_status_updated")
+
+        const runsByPipeline = planDetails(
+          yield* sql<{ readonly detail: string }>`
+            EXPLAIN QUERY PLAN SELECT * FROM pipeline_run WHERE pipeline_id = 'pipe-1' ORDER BY started_at DESC
+          `,
+        )
+        assertNoTableScan(runsByPipeline, "pipeline_run")
+        expect(runsByPipeline).toContain("pipeline_run_pipeline_started")
+
+        const stageRuns = planDetails(
+          yield* sql<{ readonly detail: string }>`
+            EXPLAIN QUERY PLAN SELECT * FROM pipeline_stage_run WHERE run_id = 'prun-1' ORDER BY stage_index, attempt
+          `,
+        )
+        assertNoTableScan(stageRuns, "pipeline_stage_run")
+        expect(stageRuns).toContain("pipeline_stage_run_run_order")
       }),
     ),
   )
