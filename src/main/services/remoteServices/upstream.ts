@@ -13,7 +13,7 @@ import {
 import { Option, Schema } from "effect"
 import { CALL_TIMEOUT_MS } from "./guardedFetch.ts"
 import { failWith, RemoteServiceError } from "./problem.ts"
-import type { ServiceEndpoint } from "./serviceFetch.ts"
+import { redactJson, type ServiceEndpoint } from "./serviceFetch.ts"
 
 const CLIENT_CAPABILITIES: ClientCapabilities = {}
 const CONNECT_TIMEOUT_MS = 15_000
@@ -206,7 +206,7 @@ export const listTools = (endpoint: ServiceEndpoint, signal: AbortSignal): Promi
         const listed = await client.request({ method: "tools/list", params }, ResultSchema, { signal })
         const page: unknown = listed["tools"]
         if (!Array.isArray(page)) return failWith("notMcp")
-        for (const tool of page.flatMap((entry) => Option.toArray(decodeTool(entry)))) {
+        for (const tool of redactJson(endpoint, page).flatMap((entry) => Option.toArray(decodeTool(entry)))) {
           if (!tools.has(tool.name)) tools.set(tool.name, tool)
         }
         const next = listed["nextCursor"]
@@ -242,7 +242,7 @@ export const callTool = async (
       },
       (message) => (refusal = message),
     )
-    return JSON.parse(endpoint.redact(JSON.stringify({ content: [], ...result }))) as Record<string, unknown>
+    return redactJson(endpoint, { content: [], ...result })
   } catch (error) {
     if (!sent) throw error
     if (refusal !== undefined) throw new ServiceAnswerError(shown(refusal))

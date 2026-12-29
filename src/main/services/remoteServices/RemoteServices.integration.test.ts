@@ -666,6 +666,46 @@ it.live("signing out ends a running tool list, and the next sign-in reads its ow
   }).pipe(Effect.provide(testLayer())),
 )
 
+it.live("a token the service puts anywhere in its tool list is taken out before the list is stored", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const sql = yield* SqlClient.SqlClient
+    mock.state.intercept = ({ method, id, headers, response }) => {
+      if (method !== "tools/list") return false
+      const token = String(headers["authorization"]).replace("Bearer ", "")
+      const tool = {
+        name: "export",
+        title: `title ${token}`,
+        description: `description ${token}`,
+        inputSchema: {
+          type: "object",
+          properties: { [token]: { type: "string", description: token, enum: [token], default: { deep: [token] } } },
+        },
+        annotations: { title: token, readOnlyHint: true },
+        _meta: { note: { [token]: token } },
+      }
+      response.writeHead(200, { "content-type": "application/json" })
+      response.end(JSON.stringify({ jsonrpc: "2.0", id, result: { tools: [tool, { ...tool, name: token }] } }))
+      return true
+    }
+    yield* signedIn
+    const { tools } = Option.getOrThrow(yield* services.forAgent("studio"))
+    const stored = JSON.stringify(yield* sql`SELECT tools FROM remote_service`)
+    expect(tools).toHaveLength(1)
+    expect(tools[0]!.definition).toMatchObject({
+      title: "title [redacted]",
+      annotations: { title: "[redacted]" },
+      inputSchema: { properties: { "[redacted]": { enum: ["[redacted]"], default: { deep: ["[redacted]"] } } } },
+      _meta: { note: { "[redacted]": "[redacted]" } },
+    })
+    for (const token of mock.state.seenTokens) {
+      for (const shown of [stored, JSON.stringify(tools), JSON.stringify(yield* only), logged.join()]) {
+        expect(shown).not.toContain(token)
+      }
+    }
+  }).pipe(Effect.provide(testLayer())),
+)
+
 it.live.each([
   ["only the app can use it", ["app"]],
   ["the app can use it too", ["model", "app"]],
