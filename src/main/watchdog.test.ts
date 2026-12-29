@@ -152,15 +152,17 @@ describe("watchdogLayer", () => {
     }),
   )
 
-  it.effect("suppresses the wakeup stall right after OS powerMonitor resume and resumes reporting afterward", () =>
+  it.effect("suppresses wakeup stalls across suspend and resume even when a check runs before resume fires", () =>
     Effect.gen(function* () {
+      let fireSuspend: (() => void) | undefined
       let fireResume: (() => void) | undefined
       const { saved } = yield* watched(
         (delays) =>
           Effect.gen(function* () {
-            delays.stall(12_000)
-            fireResume?.()
+            fireSuspend?.()
+            delays.stall(3_600_000)
             yield* TestClock.adjust("1 second")
+            fireResume?.()
             delays.stall(5_000)
             yield* TestClock.adjust("1 second")
             yield* TestClock.adjust("2 seconds")
@@ -168,6 +170,12 @@ describe("watchdogLayer", () => {
             yield* TestClock.adjust("1 second")
           }),
         {
+          onSuspend: (listener) => {
+            fireSuspend = listener
+            return () => {
+              fireSuspend = undefined
+            }
+          },
           onResume: (listener) => {
             fireResume = listener
             return () => {

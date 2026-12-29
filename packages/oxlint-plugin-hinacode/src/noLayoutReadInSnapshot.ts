@@ -92,7 +92,7 @@ export const noLayoutReadInSnapshot = defineRule({
       while (changed) {
         changed = false
         for (const { caller, callee } of localCalls) {
-          if (!snapshotFunctions.has(caller)) continue
+          if (!snapshotFunctions.has(caller) && !isInsideSnapshot(caller)) continue
           const target = resolveFunctionFromArg(context.sourceCode, callee)
           if (target && !snapshotFunctions.has(target)) {
             snapshotFunctions.add(target)

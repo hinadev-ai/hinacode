@@ -466,6 +466,10 @@ app.whenReady().then(async () => {
       updates: Updater.layer,
       toWindows: (event) => (event.type === "thread.reveal" ? sendToMainWindow(runtime, event) : sendToWindows(event)),
       artifactInspector: electronArtifactInspector,
+      onSuspend: (listener) => {
+        powerMonitor.on("suspend", listener)
+        return () => powerMonitor.off("suspend", listener)
+      },
       onResume: (listener) => {
         powerMonitor.on("resume", listener)
         return () => powerMonitor.off("resume", listener)

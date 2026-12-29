@@ -45,3 +45,32 @@ it.effect("serializes concurrent appends across the rotation boundary without lo
     expect(lines.map((line) => (JSON.parse(line) as { ms: number }).ms)).toStrictEqual([101, 102, 103, 104, 105])
   }),
 )
+
+it.effect("swallows failed writes without emitting an unhandled promise rejection", () =>
+  Effect.gen(function* () {
+    const rejections: Array<unknown> = []
+    const onRejection = (reason: unknown) => {
+      rejections.push(reason)
+    }
+    process.on("unhandledRejection", onRejection)
+    try {
+      const save = appendStall(join(dir, "missing-subdir", "stalls.ndjson"))
+      yield* save(stall(250))
+      yield* Effect.promise(
+        () =>
+          new Promise<void>((resolve) => {
+            const channel = new MessageChannel()
+            channel.port1.onmessage = () => {
+              channel.port1.close()
+              channel.port2.close()
+              resolve()
+            }
+            channel.port2.postMessage(null)
+          }),
+      )
+      expect(rejections).toStrictEqual([])
+    } finally {
+      process.off("unhandledRejection", onRejection)
+    }
+  }),
+)

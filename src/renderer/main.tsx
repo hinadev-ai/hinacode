@@ -49,9 +49,9 @@ import { useWorkspaceTabs } from "./stores/workspaceTabs.ts"
 import { useWorktrees } from "./stores/worktrees.ts"
 
 if (window.hinacode.liquidGlass) document.documentElement.dataset.glass = ""
-startLoafMonitor()
 
 const activeRouter = windowRole.kind === "pullRequest" ? pullRequestWindowRouter(windowRole.entry) : router
+startLoafMonitor(() => activeRouter.state.location.pathname)
 
 const setupNoticeMessage = {
   backgroundOutput: m.panel_setup_background_output,

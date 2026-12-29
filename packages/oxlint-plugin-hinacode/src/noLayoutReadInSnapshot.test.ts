@@ -50,6 +50,15 @@ ruleTester.run("no-layout-read-in-snapshot", noLayoutReadInSnapshot, {
       errors: [{ messageId: "snapshot" }],
     },
     {
+      code: `import { useSyncExternalStore } from "react"
+             const readWidth = (el: HTMLElement) => el.clientWidth
+             function Box({ items }: { items: HTMLElement[] }) {
+               const widths = useSyncExternalStore(() => () => {}, () => items.map((el) => readWidth(el)).join(","))
+               return <div>{widths}</div>
+             }`,
+      errors: [{ messageId: "snapshot" }],
+    },
+    {
       code: `function Box({ el }: { el: HTMLElement }) {
                const rect = el.getBoundingClientRect()
                return <div>{rect.width}</div>

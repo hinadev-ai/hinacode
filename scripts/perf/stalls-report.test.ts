@@ -67,7 +67,7 @@ describe("stalls-report", () => {
     assert.equal(report.rendererCount, 2)
     assert.equal(report.rendererMaxMs, 210)
     assert.equal(report.rendererLoafs[0]?.key, "index.js:onKeyDown")
-    assert.equal(report.rendererLoafs[1]?.key, "/thread/t-1 (keydown [role=combobox])")
+    assert.equal(report.rendererLoafs[1]?.key, "/thread/:id (keydown [role=combobox])")
 
     const md = formatMarkdown(report)
     assert.match(md, /Main-process stalls/)

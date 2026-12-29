@@ -107,6 +107,15 @@ const mainGroupKey = (record: MainStallRecord): string => {
   return top.detail ? `${top.name}: ${normalizeDetail(top.detail)}` : top.name
 }
 
+const normalizeRoute = (raw: string): string => {
+  const trimmed = raw.trim()
+  if (!trimmed) return ""
+  return trimmed
+    .replace(/^\/thread\/[^/?#]+/, "/thread/:id")
+    .replace(/^\/projects\/[^/?#]+/, "/projects/:id")
+    .replace(/^\/pull-requests\/[^/?#]+/, "/pull-requests/:id")
+}
+
 const loafGroupKey = (record: LoafRecord): string => {
   const top = record.scripts?.[0]
   if (top) {
@@ -116,7 +125,7 @@ const loafGroupKey = (record: LoafRecord): string => {
     if (top.sourceURL) return basename(top.sourceURL)
     if (top.invoker || top.invokerType) return top.invoker || top.invokerType
   }
-  const route = record.route?.trim() || ""
+  const route = normalizeRoute(record.route ?? "")
   const interaction = record.lastInteraction?.trim() || ""
   if (route && interaction) return `${route} (${interaction})`
   if (route) return route

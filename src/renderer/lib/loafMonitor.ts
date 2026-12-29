@@ -55,13 +55,6 @@ const describeTarget = (target: EventTarget | null): string => {
   return target.tagName.toLowerCase()
 }
 
-const currentRoute = (): string => {
-  if (typeof window === "undefined") return ""
-  const stored = window.localStorage?.getItem("hinacode.location")
-  if (stored) return stored
-  return window.location.hash || window.location.pathname
-}
-
 export const toRendererStall = (
   entry: LoafEntryLike,
   at: string,
@@ -86,7 +79,7 @@ export const toRendererStall = (
 export const createLoafReporter = (
   report: (entry: RendererStall) => void,
   now: () => number = Date.now,
-  readContext: () => LoafContext = () => ({ route: currentRoute(), lastInteraction: "" }),
+  readContext: (entry: LoafEntryLike) => LoafContext = () => ({ route: "", lastInteraction: "" }),
 ): ((entries: ReadonlyArray<LoafEntryLike>) => void) => {
   let windowStart = now()
   let reportedInWindow = 0
@@ -99,7 +92,7 @@ export const createLoafReporter = (
         reportedInWindow = 0
       }
       if (reportedInWindow >= LOAF_MAX_PER_WINDOW) return
-      const stall = toRendererStall(raw, new Date(current).toISOString(), readContext())
+      const stall = toRendererStall(raw, new Date(current).toISOString(), readContext(raw))
       if (stall === null) continue
       reportedInWindow++
       report(stall)
@@ -107,7 +100,7 @@ export const createLoafReporter = (
   }
 }
 
-export const startLoafMonitor = (): (() => void) => {
+export const startLoafMonitor = (getRoute: () => string = () => ""): (() => void) => {
   if (
     typeof PerformanceObserver === "undefined" ||
     !Array.isArray(PerformanceObserver.supportedEntryTypes) ||
@@ -117,11 +110,11 @@ export const startLoafMonitor = (): (() => void) => {
   }
 
   let interactionLabel = ""
-  let interactionAt = 0
+  let interactionAt = -INTERACTION_RECENCY_MS - 1
   const recordInteraction = (event: Event) => {
     const target = describeTarget(event.target)
     interactionLabel = target ? `${event.type} ${target}` : event.type
-    interactionAt = Date.now()
+    interactionAt = performance.now()
   }
 
   if (typeof window !== "undefined") {
@@ -133,10 +126,14 @@ export const startLoafMonitor = (): (() => void) => {
   const emit = createLoafReporter(
     (entry) => window.hinacode.reportStall?.(entry),
     Date.now,
-    () => ({
-      route: currentRoute(),
-      lastInteraction: Date.now() - interactionAt <= INTERACTION_RECENCY_MS ? interactionLabel : "",
-    }),
+    (entry) => {
+      const frameStart = entry.startTime ?? performance.now()
+      const delta = frameStart - interactionAt
+      return {
+        route: getRoute(),
+        lastInteraction: delta >= -50 && delta <= INTERACTION_RECENCY_MS ? interactionLabel : "",
+      }
+    },
   )
   const observer = new PerformanceObserver((list) => {
     emit(list.getEntries() as unknown as ReadonlyArray<LoafEntryLike>)

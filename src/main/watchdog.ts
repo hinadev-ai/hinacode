@@ -56,6 +56,7 @@ export interface EluDelta {
 
 export interface WatchdogOptions {
   readonly eluDelta?: () => EluDelta
+  readonly onSuspend?: (listener: () => void) => () => void
   readonly onResume?: (listener: () => void) => () => void
   readonly stormThresholds?: StormThresholds
 }
@@ -143,20 +144,30 @@ export const watchdogLayer = (
       const readEluDelta = options?.eluDelta ?? (usingRealHistogram ? createEluTracker() : undefined)
       const stormThresholds = options?.stormThresholds ?? STORM_THRESHOLDS
       const lastStormByMetric = new Map<string, number>()
+      let suspended = false
       let resumePending = false
       let resumedAtMs = -RESUME_GRACE_MS
 
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           histogram.enable()
-          return options?.onResume?.(() => {
+          const offSuspend = options?.onSuspend?.(() => {
+            suspended = true
+            histogram.reset()
+          })
+          const offResume = options?.onResume?.(() => {
+            suspended = false
             resumePending = true
             histogram.reset()
           })
+          return () => {
+            offSuspend?.()
+            offResume?.()
+          }
         }),
         (unsubscribe) =>
           Effect.sync(() => {
-            unsubscribe?.()
+            unsubscribe()
             histogram.disable()
           }),
       )
@@ -196,7 +207,7 @@ export const watchdogLayer = (
 
         if (stallMs < STALL_MS) return
         histogram.reset()
-        if (nowMs - resumedAtMs < RESUME_GRACE_MS) return
+        if (suspended || nowMs - resumedAtMs < RESUME_GRACE_MS) return
         if (isSleepByElu(elu, stallMs)) return
 
         const stall: Stall = {

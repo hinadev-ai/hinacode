@@ -86,4 +86,25 @@ describe("loafMonitor", () => {
     expect(sent).toHaveLength(6)
     expect(sent.at(-1)?.duration).toBe(200)
   })
+
+  test("preserves interaction attribution when a frame freezes longer than 1s", () => {
+    const sent: Array<RendererStall> = []
+    const interactionAt = 500
+    const emit = createLoafReporter(
+      (entry) => sent.push(entry),
+      () => 1_700_000_000_000,
+      (entry) => {
+        const delta = (entry.startTime ?? 0) - interactionAt
+        return {
+          route: "/thread/abc",
+          lastInteraction: delta >= -50 && delta <= 1000 ? "keydown [role=combobox]" : "",
+        }
+      },
+    )
+
+    emit([{ startTime: 520, duration: 1500 }])
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.lastInteraction).toBe("keydown [role=combobox]")
+    expect(sent[0]?.route).toBe("/thread/abc")
+  })
 })

@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - electron-builder.yml
+      - .size-limit.dist.ts
       - package.json
       - pnpm-lock.yaml
       - scripts/build-executable.ts
@@ -87,13 +88,17 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - if: github.ref_type == 'tag'
         run: npm pkg set version="${GITHUB_REF_NAME#v}"
-      - run: pnpm build && pnpm exec electron-builder --linux --win --publish ${{ github.ref_type == 'tag' && 'always' || 'never' }}
+      - if: github.ref_type != 'tag'
+        run: pnpm build && pnpm exec electron-builder --linux --win --publish never && pnpm exec size-limit --config .size-limit.dist.ts
         env:
-          GH_TOKEN: ${{ github.ref_type == 'tag' && secrets.GITHUB_TOKEN || '' }}
           # Actions mounts HOME at /github/home, which Wine refuses because root does not own it.
           WINEPREFIX: /root/.wine
-      - name: Check packaged artifact sizes
-        run: pnpm exec size-limit --config .size-limit.dist.ts
+      - if: github.ref_type == 'tag'
+        run: pnpm build && pnpm exec electron-builder --linux --publish never && pnpm exec size-limit --config .size-limit.dist.ts && pnpm exec electron-builder --linux --win --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Actions mounts HOME at /github/home, which Wine refuses because root does not own it.
+          WINEPREFIX: /root/.wine
 
   # `hinacode serve` as a Node single executable, for servers without Node. It embeds the Node that builds it,
   # so each target builds on its own runner.

@@ -19,9 +19,10 @@ const enqueue = (file: string, line: string): Promise<void> => {
   const previous = queues.get(file) ?? Promise.resolve()
   const next = previous.catch(() => undefined).then(() => append(file, line))
   queues.set(file, next)
-  void next.finally(() => {
+  const forget = () => {
     if (queues.get(file) === next) queues.delete(file)
-  })
+  }
+  void next.then(forget, forget)
   return next
 }
 
