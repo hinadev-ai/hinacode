@@ -105,7 +105,7 @@ export const layer = Layer.effect(
             : refuse(`HinaCode could not copy ${path}: ${cause instanceof Error ? cause.message : String(cause)}`),
       })
 
-    const openCopy = async (output: unknown) => {
+    const useCopy = async <A>(output: unknown, use: (file: SharedFile, handle: FileHandle) => Promise<A>) => {
       const file = sharedFileIn(outputText(output))
       if (file === null) return null
       const root = await realpath(dirname(attachments.folderOf("thread"))).catch(() => null)
@@ -114,35 +114,26 @@ export const layer = Layer.effect(
         return null
       const handle = await openChecked(real)
       if (handle === null) return null
-      if ((await handle.stat()).size === file.bytes) return { name: file.name, handle }
-      await handle.close()
-      return null
+      try {
+        return (await handle.stat()).size === file.bytes ? await use(file, handle) : null
+      } finally {
+        await handle.close()
+      }
     }
 
     const find = (output: unknown) =>
-      Effect.promise(async () => {
-        const copy = await openCopy(output)
-        if (copy === null) return null
-        try {
-          return { name: copy.name, bytes: (await copy.handle.stat()).size }
-        } finally {
-          await copy.handle.close()
-        }
-      })
+      Effect.promise(() => useCopy(output, async ({ name, bytes }) => ({ name, bytes })))
 
     const readChunk = (output: unknown, offset: number) =>
       Effect.tryPromise({
         try: async () => {
-          const copy = await openCopy(output)
-          if (copy === null) throw new SharedFileGoneError()
-          try {
-            const { size } = await copy.handle.stat()
-            const buffer = Buffer.alloc(Math.max(0, Math.min(SHARED_CHUNK_BYTES, size - offset)))
-            const { bytesRead } = await copy.handle.read(buffer, 0, buffer.length, offset)
-            return { data: buffer.toString("base64", 0, bytesRead), size }
-          } finally {
-            await copy.handle.close()
-          }
+          const chunk = await useCopy(output, async ({ bytes }, handle) => {
+            const buffer = Buffer.alloc(Math.max(0, Math.min(SHARED_CHUNK_BYTES, bytes - offset)))
+            const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset)
+            return { data: buffer.toString("base64", 0, bytesRead), size: bytes }
+          })
+          if (chunk === null) throw new SharedFileGoneError()
+          return chunk
         },
         catch: () => new SharedFileGoneError(),
       })
