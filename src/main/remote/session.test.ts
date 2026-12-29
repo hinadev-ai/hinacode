@@ -289,7 +289,43 @@ describe("high-volume remote event filtering", () => {
 })
 
 describe("socketChannel backpressure", () => {
-  it("drops offset-tracked terminal bursts above soft water mark without sealing, emits a gap sentinel on exit, allows single large frames on an empty queue, and accounts for seal overhead before sealing on non-empty queues", () => {
+  it("drops offset-tracked terminal bursts above soft water mark without sealing and emits an ordered gap sentinel before exit", () => {
+    const fake = makeFakeSocket(0)
+    let sealCalls = 0
+    const channel = socketChannel(
+      fake.socket,
+      (json) => {
+        sealCalls += 1
+        return json
+      },
+      { dropHighWaterBytes: 100, maxBufferedBytes: 500, recoveryIntervalMs: 5_000 },
+    )
+
+    channel.send({ type: "event", event: { type: "terminal.data", id: "t1", offset: 0, data: "ok" } })
+    expect(fake.sent).toHaveLength(1)
+    expect(sealCalls).toBe(1)
+
+    fake.setBuffered(200)
+    channel.send({ type: "event", event: { type: "terminal.data", id: "t1", offset: 2, data: "final-tail" } })
+    channel.send({ type: "event", event: { type: "worktree.setupLog", id: "w1", chunk: "drop" } })
+    expect(fake.sent).toHaveLength(1)
+    expect(sealCalls).toBe(1)
+
+    channel.send({ type: "event", event: { type: "terminal.exited", id: "t1", exitCode: 0 } })
+    expect(fake.sent).toHaveLength(3)
+    expect(JSON.parse(String(fake.sent[1]))).toStrictEqual({
+      type: "event",
+      event: { type: "terminal.data", id: "t1", offset: 12, data: "" },
+    })
+    expect(JSON.parse(String(fake.sent[2]))).toStrictEqual({
+      type: "event",
+      event: { type: "terminal.exited", id: "t1", exitCode: 0 },
+    })
+    expect(fake.terminated()).toBe(false)
+    channel.close(1000, "done")
+  })
+
+  it("allows a single oversized attachment response on an empty queue and keeps follow-up heartbeats alive while draining, while rejecting tag-overhead overshoots before sealing", () => {
     const fake = makeFakeSocket(0)
     let sealCalls = 0
     const channel = socketChannel(
@@ -301,31 +337,39 @@ describe("socketChannel backpressure", () => {
       { dropHighWaterBytes: 100, maxBufferedBytes: 500, recoveryIntervalMs: 5_000, sealOverheadBytes: 16 },
     )
 
-    channel.send({ type: "result", id: 0, envelope: { result: "a".repeat(600) } })
+    const attachmentFrame: typeof ServerFrame.Encoded = { type: "result", id: 1, envelope: { result: "a".repeat(600) } }
+    const attachmentWireBytes = Buffer.byteLength(JSON.stringify(attachmentFrame)) + 16
+    channel.send(attachmentFrame)
     expect(fake.sent).toHaveLength(1)
     expect(sealCalls).toBe(1)
 
-    channel.send({ type: "event", event: { type: "terminal.data", id: "t1", offset: 0, data: "ok" } })
+    fake.setBuffered(attachmentWireBytes)
+    channel.send({ type: "pong", at: 42 })
+    expect(fake.sent).toHaveLength(2)
+    expect(fake.terminated()).toBe(false)
+
+    channel.send({ type: "result", id: 2, envelope: { result: "b".repeat(520) } })
     expect(fake.sent).toHaveLength(2)
     expect(sealCalls).toBe(2)
-
-    fake.setBuffered(200)
-    channel.send({ type: "event", event: { type: "terminal.data", id: "t1", offset: 2, data: "final-tail" } })
-    channel.send({ type: "event", event: { type: "worktree.setupLog", id: "w1", chunk: "drop" } })
-    expect(fake.sent).toHaveLength(2)
-    expect(sealCalls).toBe(2)
-
-    channel.send({ type: "event", event: { type: "terminal.exited", id: "t1", exitCode: 0 } })
-    expect(fake.sent).toHaveLength(4)
-
-    const tightFrame: typeof ServerFrame.Encoded = { type: "result", id: 2, envelope: { result: "12345" } }
-    const plaintextBytes = Buffer.byteLength(JSON.stringify(tightFrame))
-    fake.setBuffered(500 - plaintextBytes - 8)
-    const beforeTagOvershootSeals = sealCalls
-    channel.send(tightFrame)
-    expect(fake.sent).toHaveLength(4)
-    expect(sealCalls).toBe(beforeTagOvershootSeals)
     expect(fake.terminated()).toBe(true)
+
+    const tagCheck = makeFakeSocket(0)
+    let tagSealCalls = 0
+    const tagChannel = socketChannel(
+      tagCheck.socket,
+      (json) => {
+        tagSealCalls += 1
+        return new Uint8Array(Buffer.byteLength(json) + 16)
+      },
+      { dropHighWaterBytes: 100, maxBufferedBytes: 500, recoveryIntervalMs: 5_000, sealOverheadBytes: 16 },
+    )
+    const tightFrame: typeof ServerFrame.Encoded = { type: "result", id: 3, envelope: { result: "12345" } }
+    const plaintextBytes = Buffer.byteLength(JSON.stringify(tightFrame))
+    tagCheck.setBuffered(500 - plaintextBytes - 8)
+    tagChannel.send(tightFrame)
+    expect(tagCheck.sent).toHaveLength(0)
+    expect(tagSealCalls).toBe(0)
+    expect(tagCheck.terminated()).toBe(true)
   })
 
   it.live("emits a coalesced gap sentinel once the socket drains even when an interactive shell stays open", () =>

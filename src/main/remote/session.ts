@@ -84,6 +84,7 @@ export const socketChannel = (
   const sealOverhead = options?.sealOverheadBytes ?? 0
   const droppedTerminalOffsets = new Map<string, number>()
   let recoveryTimer: ReturnType<typeof setTimeout> | undefined
+  let oversizedDrainBytes = 0
 
   const stopRecovery = () => {
     if (recoveryTimer !== undefined) {
@@ -92,29 +93,43 @@ export const socketChannel = (
     }
   }
 
+  const terminateStalled = () => {
+    stopRecovery()
+    droppedTerminalOffsets.clear()
+    oversizedDrainBytes = 0
+    socket.terminate()
+  }
+
+  const effectiveMaxBuffered = (buffered: number): number => {
+    if (oversizedDrainBytes === 0) return maxBuffered
+    if (buffered <= maxBuffered) {
+      oversizedDrainBytes = 0
+      return maxBuffered
+    }
+    oversizedDrainBytes = Math.min(oversizedDrainBytes, buffered)
+    return maxBuffered + oversizedDrainBytes
+  }
+
   const transmit = (frame: typeof ServerFrame.Encoded): boolean => {
     if (socket.readyState !== WebSocket.OPEN) return false
     const buffered = socket.bufferedAmount
-    if (buffered >= maxBuffered) {
-      stopRecovery()
-      droppedTerminalOffsets.clear()
-      socket.terminate()
+    const limit = effectiveMaxBuffered(buffered)
+    if (buffered >= limit) {
+      terminateStalled()
       return false
     }
     const json = JSON.stringify(frame)
-    if (buffered > 0 && buffered + Buffer.byteLength(json) + sealOverhead > maxBuffered) {
-      stopRecovery()
-      droppedTerminalOffsets.clear()
-      socket.terminate()
+    if (buffered > 0 && buffered + Buffer.byteLength(json) + sealOverhead > limit) {
+      terminateStalled()
       return false
     }
     const payload = seal(json)
-    if (buffered > 0 && buffered + byteLengthOf(payload) > maxBuffered) {
-      stopRecovery()
-      droppedTerminalOffsets.clear()
-      socket.terminate()
+    const wireBytes = byteLengthOf(payload)
+    if (buffered > 0 && buffered + wireBytes > limit) {
+      terminateStalled()
       return false
     }
+    if (buffered === 0 && wireBytes > maxBuffered) oversizedDrainBytes = wireBytes
     socket.send(payload)
     return true
   }
@@ -127,9 +142,8 @@ export const socketChannel = (
       return
     }
     const buffered = socket.bufferedAmount
-    if (buffered >= maxBuffered) {
-      droppedTerminalOffsets.clear()
-      socket.terminate()
+    if (buffered >= effectiveMaxBuffered(buffered)) {
+      terminateStalled()
       return
     }
     if (buffered >= dropHighWater) {
@@ -154,16 +168,15 @@ export const socketChannel = (
   socket.on("close", () => {
     stopRecovery()
     droppedTerminalOffsets.clear()
+    oversizedDrainBytes = 0
   })
 
   return {
     send: (frame) => {
       if (socket.readyState !== WebSocket.OPEN) return
       const buffered = socket.bufferedAmount
-      if (buffered >= maxBuffered) {
-        stopRecovery()
-        droppedTerminalOffsets.clear()
-        socket.terminate()
+      if (buffered >= effectiveMaxBuffered(buffered)) {
+        terminateStalled()
         return
       }
       if (buffered >= dropHighWater && isDroppableStreamFrame(frame)) {
@@ -196,13 +209,12 @@ export const socketChannel = (
     close: (code, reason) => {
       stopRecovery()
       droppedTerminalOffsets.clear()
+      oversizedDrainBytes = 0
       socket.close(code, reason)
     },
     ping: () => socket.ping(),
     terminate: () => {
-      stopRecovery()
-      droppedTerminalOffsets.clear()
-      socket.terminate()
+      terminateStalled()
     },
     onPong: (listener) => void socket.on("pong", listener),
     onClose: (listener) => void socket.on("close", listener),

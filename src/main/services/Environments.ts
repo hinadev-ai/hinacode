@@ -214,16 +214,29 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
   const socket = new WebSocket(url)
   let refused = false
   let localAddress: string | undefined
+  let oversizedDrainBytes = 0
+  const effectiveMaxBuffered = (buffered: number): number => {
+    if (oversizedDrainBytes === 0) return WS_MAX_BUFFERED_BYTES
+    if (buffered <= WS_MAX_BUFFERED_BYTES) {
+      oversizedDrainBytes = 0
+      return WS_MAX_BUFFERED_BYTES
+    }
+    oversizedDrainBytes = Math.min(oversizedDrainBytes, buffered)
+    return WS_MAX_BUFFERED_BYTES + oversizedDrainBytes
+  }
   const session = clientSession({
     ...credentials,
     send: (data) => {
       if (socket.readyState !== WebSocket.OPEN) return
       const buffered = socket.bufferedAmount
+      const limit = effectiveMaxBuffered(buffered)
       const payloadBytes = typeof data === "string" ? Buffer.byteLength(data) : data.byteLength
-      if (buffered >= WS_MAX_BUFFERED_BYTES || (buffered > 0 && buffered + payloadBytes > WS_MAX_BUFFERED_BYTES)) {
+      if (buffered >= limit || (buffered > 0 && buffered + payloadBytes > limit)) {
+        oversizedDrainBytes = 0
         socket.terminate()
         return
       }
+      if (buffered === 0 && payloadBytes > WS_MAX_BUFFERED_BYTES) oversizedDrainBytes = payloadBytes
       socket.send(data)
     },
   })
@@ -263,7 +276,10 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
     localAddress: () => localAddress,
     send: (frame) => {
       if (socket.readyState !== WebSocket.OPEN || !session.handshaken()) return
-      if (socket.bufferedAmount >= WS_MAX_BUFFERED_BYTES) {
+      const buffered = socket.bufferedAmount
+      const limit = effectiveMaxBuffered(buffered)
+      if (buffered >= limit || (buffered > 0 && buffered + Buffer.byteLength(JSON.stringify(frame)) + 16 > limit)) {
+        oversizedDrainBytes = 0
         socket.terminate()
         return
       }

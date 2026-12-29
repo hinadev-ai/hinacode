@@ -659,19 +659,22 @@ describe("fs.watch", () => {
 
             const originalMain = git(repo, "rev-parse", "refs/heads/main").trim()
             const featureTip = git(worktree, "rev-parse", "HEAD").trim()
+            git(repo, "update-ref", "refs/remotes/origin/main", originalMain)
+            yield* Files.use((files) => files.watch(worktree, []))
+            yield* Files.use((files) => files.watch(worktree, ["", "src"]))
             yield* Effect.sleep("150 millis")
             yield* Queue.clear(pushes)
             const beforeRefMove = byName(yield* list(worktree, "src"))["b.ts"]?.gitStatus
-            git(repo, "update-ref", "refs/heads/main", featureTip)
+            git(repo, "update-ref", "refs/remotes/origin/main", featureTip)
             yield* Effect.sleep("150 millis")
             const emittedAfterRefMove = yield* Queue.clear(pushes)
             const afterRefMove = byName(yield* list(worktree, "src"))["b.ts"]?.gitStatus
-            git(repo, "update-ref", "refs/heads/main", originalMain)
+            git(repo, "update-ref", "-d", "refs/remotes/origin/main")
 
             yield* Files.use((files) => files.watch(worktree, []))
             return { beforeStage, afterStage, emittedAfterStage, beforeRefMove, afterRefMove, emittedAfterRefMove }
           }),
-          undefined,
+          { rootPath: repo, worktree: { path: worktree, baseRef: "origin/main", status: "ready" } },
           pushes,
         )
         expect(result.beforeStage).toBe("untracked")

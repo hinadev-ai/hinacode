@@ -11,7 +11,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises"
-import { isAbsolute, join, resolve as resolvePath } from "node:path"
+import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path"
 import { Clock, Context, Deferred, Effect, Layer, Schema } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import {
@@ -652,23 +652,31 @@ const make = Effect.gen(function* () {
           }
     })
 
-  const resolveGitDirs = (root: string) =>
-    git.run(root, ["rev-parse", "--git-dir", "--git-common-dir"]).pipe(
-      Effect.map((raw) => {
-        const lines = raw
-          .split("\n")
-          .map((line) => line.trim())
-          .filter(Boolean)
-        const dirs = new Set<string>()
-        for (const line of lines) {
-          const resolved = resolvePath(root, line)
-          dirs.add(resolved)
-          dirs.add(join(resolved, "refs", "heads"))
-        }
-        return [...dirs]
-      }),
-      Effect.orElseSucceed(() => [] as Array<string>),
-    )
+  const resolveGitDirs = (root: string, baseRef: string | null) =>
+    Effect.gen(function* () {
+      const dirs = new Set<string>()
+      const rawDirs = yield* git
+        .run(root, ["rev-parse", "--git-dir", "--git-common-dir"])
+        .pipe(Effect.orElseSucceed(() => ""))
+      const resolvedDirs = rawDirs
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => resolvePath(root, line))
+      for (const dir of resolvedDirs) {
+        dirs.add(dir)
+        dirs.add(join(dir, "refs", "heads"))
+      }
+      const commonDir = resolvedDirs[1] ?? resolvedDirs[0]
+      if (commonDir !== undefined && baseRef !== null) {
+        const symbolic = yield* git
+          .run(root, ["rev-parse", "--symbolic-full-name", baseRef])
+          .pipe(Effect.orElseSucceed(() => ""))
+        const fullRef = symbolic.trim()
+        if (fullRef.startsWith("refs/")) dirs.add(dirname(join(commonDir, fullRef)))
+      }
+      return [...dirs]
+    })
 
   const watchDir = (root: string, path: string, dir: string) =>
     Effect.try(() => {
@@ -705,7 +713,7 @@ const make = Effect.gen(function* () {
       const epoch = ++nextWatchEpoch
       watchEpoch.set(root, epoch)
       const isStale = () => disposed || watchEpoch.get(root) !== epoch
-      yield* knownRoot(root).pipe(
+      const baseRef = yield* knownRoot(root).pipe(
         Effect.tapError(() =>
           Effect.sync(() => {
             if (watchEpoch.get(root) === epoch && !watchers.has(root)) watchEpoch.delete(root)
@@ -750,7 +758,7 @@ const make = Effect.gen(function* () {
         current.set(path, close.value)
       }
       if (!isStale() && !gitDirWatchers.has(root)) {
-        const gitDirs = yield* resolveGitDirs(root)
+        const gitDirs = yield* resolveGitDirs(root, baseRef)
         if (!isStale() && gitDirs.length > 0 && !gitDirWatchers.has(root)) {
           const close = yield* watchGitDirs(root, gitDirs)
           if (close !== null) {
