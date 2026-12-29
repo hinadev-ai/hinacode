@@ -654,4 +654,67 @@ describe("Artifacts", () => {
       ).pipe(Effect.provide(layer(root, { openStore, watchDir }).pipe(Layer.provide(events))))
     }),
   )
+
+  it.live("discards an invalidated full scan on retry exhaustion instead of resurrecting a deleted artifact", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-exhaust-retries-"))
+      const elsewhere = openArtifactStore(root)
+      const created = yield* Effect.promise(() => elsewhere.publish(page("Doomed", "<p>1</p>")))
+      let onWatchEvent: ((event: string, name: string | null) => void) | undefined
+      const fakeWatcher = Object.assign(new EventEmitter(), {
+        close: () => {},
+        ref: () => fakeWatcher,
+        unref: () => fakeWatcher,
+      }) as unknown as FSWatcher
+      const watchDir = ((_path: unknown, _opts: unknown, listener: (event: string, name: string | null) => void) => {
+        onWatchEvent = listener
+        return fakeWatcher
+      }) as typeof watch
+
+      let scanCount = 0
+      const finalScanPaused = Promise.withResolvers<void>()
+      const finalScanReached = Promise.withResolvers<void>()
+      const openStore: typeof openArtifactStore = (dir) => {
+        const inner = openArtifactStore(dir)
+        return {
+          ...inner,
+          list: async (threadId) => {
+            const items = await inner.list(threadId)
+            if (onWatchEvent !== undefined) {
+              scanCount += 1
+              if (scanCount <= 3) {
+                onWatchEvent("change", null)
+              } else if (scanCount === 4) {
+                finalScanReached.resolve()
+                await finalScanPaused.promise
+              }
+            }
+            return items
+          },
+        }
+      }
+
+      const pushes = yield* Queue.unbounded<PushEvent>()
+      const events = Layer.succeed(Events, { publish: (event) => Queue.offer(pushes, event).pipe(Effect.asVoid) })
+
+      yield* Artifacts.use((artifacts) =>
+        Effect.gen(function* () {
+          onWatchEvent?.("change", null)
+          const pendingList = Effect.runPromise(artifacts.list)
+          yield* Effect.promise(() => finalScanReached.promise)
+
+          yield* Effect.promise(() => elsewhere.remove(created.id))
+          onWatchEvent?.("rename", `${created.id}/artifact.json`)
+          expect(yield* Queue.take(pushes)).toEqual({ type: "artifact.removed", id: created.id })
+
+          onWatchEvent?.("change", null)
+          finalScanPaused.resolve()
+
+          const listed = yield* Effect.promise(() => pendingList)
+          expect(listed.some((item) => item.id === created.id)).toBe(false)
+          expect((yield* artifacts.list).some((item) => item.id === created.id)).toBe(false)
+        }),
+      ).pipe(Effect.provide(layer(root, { openStore, watchDir }).pipe(Layer.provide(events))))
+    }),
+  )
 })

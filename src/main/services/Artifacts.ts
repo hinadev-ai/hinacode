@@ -196,6 +196,7 @@ const make = (
     const forget = (id: string, expected?: { readonly full: number; readonly id: number }) => {
       if (expected !== undefined) {
         if (!versionMatches(id, expected)) return
+        bumpVersion(id)
         manifests.delete(id)
         dirtyIds.delete(id)
       } else {
@@ -631,8 +632,11 @@ const make = (
         const startFull = fullInvalidation
         const startVersions = new Map(versions)
         const items = await rawStore.list()
-        if (fullInvalidation !== startFull && attempt < MAX_RESCAN_RETRIES) continue
-        if (globalVersion === startGlobal && fullInvalidation === startFull) {
+        if (fullInvalidation !== startFull) {
+          if (attempt < MAX_RESCAN_RETRIES) continue
+          return [...manifests.values()].toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        }
+        if (globalVersion === startGlobal) {
           fullInvalidation += 1
           manifests.clear()
           dirtyIds.clear()
