@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { existsSync, lstatSync, realpathSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs"
 import { join } from "node:path"
 
 export const USAGE = `Usage:
@@ -26,6 +26,7 @@ export class DogfoodError extends Error {}
 
 const PROFILE_NAME = /^(?:main|pr-[1-9]\d*|local-[a-z0-9][a-z0-9-]*)$/
 export const PROFILE_FILE = "dogfood.json"
+const COMMIT = /^[0-9a-f]{40}$/
 
 const parseTarget = (word: string): Target | undefined => {
   if (word === "main" || word === "local") return { kind: word }
@@ -74,6 +75,13 @@ export const seedSettings = (profile: string) => {
         : 20_000 + 2 * (Number(pullRequest) % 5000)
   return { routines: { bindHost: "127.0.0.1", port }, remote: { enabled: false, port: port + 1 } }
 }
+
+export const foldersIn = (path: string) =>
+  existsSync(path)
+    ? readdirSync(path, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? [entry.name] : []))
+    : []
+
+export const buildsIn = (path: string) => foldersIn(path).filter((name) => COMMIT.test(name))
 
 export interface PullRequest {
   readonly number: number

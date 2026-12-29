@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { execFileSync, spawnSync } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
+import { once } from "node:events"
 import {
   copyFileSync,
   existsSync,
@@ -7,7 +8,9 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -70,6 +73,24 @@ const sandbox = (t: TestContext, pullRequest: object = PULL_REQUEST) => {
   }
 }
 
+const makeBuild = (builds: string, commit: string) => {
+  const path = join(builds, commit)
+  mkdirSync(path, { recursive: true })
+  writeFileSync(join(path, "work.txt"), "keep")
+  return path
+}
+
+const runFrom = async (t: TestContext, path: string) => {
+  const script = join(realpathSync(path), "app.cjs")
+  writeFileSync(script, 'process.stdin.resume(); console.log("up")')
+  const app = spawn(process.execPath, [script], { stdio: ["pipe", "pipe", "inherit"] })
+  t.after(async () => {
+    app.stdin.end()
+    await once(app, "exit")
+  })
+  await once(app.stdout, "data")
+}
+
 test("a fork is refused before anything is fetched or installed", (t) => {
   const { root, calls, dogfood } = sandbox(t, { ...PULL_REQUEST, isCrossRepository: true })
   const { status, output } = dogfood("7")
@@ -80,4 +101,34 @@ test("a fork is refused before anything is fetched or installed", (t) => {
     ["git remote", "gh pr"],
   )
   assert.equal(existsSync(join(root, "builds", COMMIT)), false)
+})
+
+for (const linked of ["home", "home/.hinacode-dogfood", "home/.hinacode-dogfood/builds"])
+  test(`clean keeps a running build when ${linked} is a symlink`, async (t) => {
+    const { folder, root, dogfood } = sandbox(t)
+    const running = makeBuild(join(root, "builds"), COMMIT)
+    const idle = makeBuild(join(root, "builds"), "b".repeat(40))
+    renameSync(join(folder, linked), join(folder, "elsewhere"))
+    symlinkSync(join(folder, "elsewhere"), join(folder, linked))
+    await runFrom(t, running)
+
+    const { status, output } = dogfood("clean")
+    assert.equal(status, 0, output)
+    assert.ok(existsSync(join(running, "work.txt")), output)
+    assert.equal(existsSync(idle), false)
+  })
+
+test("clean touches only real folders named after a commit", (t) => {
+  const { folder, root, dogfood } = sandbox(t)
+  const builds = join(root, "builds")
+  const outside = join(folder, "outside")
+  execFileSync("git", ["-C", join(folder, "checkout"), "worktree", "add", "-q", "--detach", outside])
+  writeFileSync(join(outside, "work.txt"), "keep")
+  const other = makeBuild(builds, "notes")
+  symlinkSync(outside, join(builds, COMMIT))
+
+  const { status, output } = dogfood("clean")
+  assert.equal(status, 0, output)
+  assert.ok(existsSync(join(outside, "work.txt")), output)
+  assert.ok(existsSync(join(other, "work.txt")), output)
 })

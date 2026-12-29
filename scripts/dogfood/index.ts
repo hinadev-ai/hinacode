@@ -6,8 +6,8 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
-  readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
@@ -15,8 +15,10 @@ import { createRequire } from "node:module"
 import { homedir, tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import {
+  buildsIn,
   cleanEnv,
   DogfoodError,
+  foldersIn,
   parseCommand,
   PROFILE_FILE,
   profileName,
@@ -34,9 +36,13 @@ interface Version {
 }
 
 const checkout = resolve(import.meta.dirname, "../..")
-const root = join(homedir(), ".hinacode-dogfood")
-const builds = join(root, "builds")
-const profiles = join(root, "profiles")
+const ownFolder = (path: string) => {
+  mkdirSync(path, { recursive: true, mode: 0o700 })
+  return realpathSync(path)
+}
+const root = ownFolder(join(homedir(), ".hinacode-dogfood"))
+const builds = ownFolder(join(root, "builds"))
+const profiles = ownFolder(join(root, "profiles"))
 const lock = join(root, "build.lock")
 const buildLog = join(root, "build.log")
 const BUILT_FILE = ".dogfood-built"
@@ -62,7 +68,6 @@ const short = (commit: string) => commit.slice(0, 7)
 const buildOf = (commit: string) => join(builds, commit)
 const isBuilt = (commit: string) => existsSync(join(buildOf(commit), BUILT_FILE))
 const chromiumOf = (profile: string) => join(profiles, profile, "chromium")
-const foldersIn = (path: string) => (existsSync(path) ? readdirSync(path) : [])
 
 const processes = () => execFileSync("ps", ["-axww", "-o", "command="], { encoding: "utf8" }).split("\n")
 const isBuildRunning = (commit: string) => processes().some((line) => line.includes(`${buildOf(commit)}/`))
@@ -149,7 +154,6 @@ const isAlive = (pid: number) => {
 }
 
 const withLock = (work: () => void) => {
-  mkdirSync(root, { recursive: true, mode: 0o700 })
   if (existsSync(lock)) {
     const pid = Number(readFileSync(lock, "utf8"))
     if (pid > 0 && isAlive(pid)) throw new DogfoodError(`Another pnpm dogfood is building or cleaning (pid ${pid}).`)
@@ -165,6 +169,7 @@ const withLock = (work: () => void) => {
 
 const removeBuild = (commit: string) => {
   const build = buildOf(commit)
+  if (!buildsIn(builds).includes(commit)) throw new DogfoodError(`${build} is not a build folder, so it stays.`)
   try {
     const repository = run("git", ["-C", build, "rev-parse", "--path-format=absolute", "--git-common-dir"])
     if (dirname(repository) !== build) run("git", ["--git-dir", repository, "worktree", "remove", "--force", build])
@@ -179,7 +184,6 @@ const build = ({ commit, label }: Version) =>
     if (isBuilt(commit)) return
     const path = buildOf(commit)
     if (existsSync(path)) removeBuild(commit)
-    mkdirSync(builds, { recursive: true })
     run("git", ["-c", "core.hooksPath=/dev/null", "worktree", "add", "--force", "--detach", path, commit])
     const log = openSync(buildLog, "w")
     try {
@@ -268,7 +272,7 @@ const size = (path: string) => {
 const list = () => {
   const versions = foldersIn(profiles).map((profile) => ({ profile, last: lastVersion(profile) }))
   console.log(`Builds in ${builds}`)
-  for (const commit of foldersIn(builds)) {
+  for (const commit of buildsIn(builds)) {
     const usedBy = versions.filter(({ last }) => last?.commit === commit).map(({ profile }) => profile)
     const state = isBuildRunning(commit) ? "running" : isBuilt(commit) ? "" : "unfinished"
     console.log(`  ${short(commit)}  ${size(buildOf(commit)).padStart(7)}  ${usedBy.join(", ") || "unused"}  ${state}`)
@@ -282,7 +286,7 @@ const list = () => {
 
 const clean = () =>
   withLock(() => {
-    for (const commit of foldersIn(builds)) {
+    for (const commit of buildsIn(builds)) {
       if (isBuildRunning(commit)) {
         console.log(`Kept ${short(commit)}, it is running`)
         continue
