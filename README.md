@@ -137,6 +137,8 @@ pnpm install
 pnpm dev
 ```
 
+Run unreleased HinaCode beside your installed app with `pnpm dogfood`. See [docs/operations/dogfood.md](docs/operations/dogfood.md).
+
 ### Common commands
 
 ```sh

@@ -14,8 +14,6 @@ import { ThreadView } from "../components/ThreadView.tsx"
 import { ThreadInOtherWindow, ThreadWindowButton } from "../components/ThreadWindowControls.tsx"
 import { Dialog, DialogPortal, DialogTitle } from "../components/ui/dialog.tsx"
 import { CONTENT_MIN_WIDTH, usePanelLayout } from "../lib/panelLayout.ts"
-import { useThreadBeside } from "../lib/openBeside.ts"
-import { THREAD_PANEL_BOUNDS } from "../lib/panelSize.ts"
 import { useMarkSeen } from "../lib/useMarkSeen.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
@@ -62,13 +60,10 @@ export function ThreadRoute() {
   const [draggingSplit, setDraggingSplit] = useState(false)
   useMarkSeen(threadId)
   useVisit(threadId, bot)
-  const threadBeside = useThreadBeside(threadId)
-  const beside = bot && docked && dockedOpen && threadBeside !== null
 
   if (inOtherWindow) return <ThreadInOtherWindow threadId={threadId} />
   if (!thread) return <MissingThread threadId={threadId} />
 
-  const contentMinWidth = beside ? THREAD_PANEL_BOUNDS.min : CONTENT_MIN_WIDTH
   const splitActive =
     !bot && !expanded && splitThread !== undefined && splitThread.id !== thread.id && !splitInOtherWindow
 
@@ -122,7 +117,7 @@ export function ThreadRoute() {
         ref={splitContainerRef}
         hidden={expanded}
         data-workspace-pane="content"
-        style={{ minWidth: splitActive ? `calc(2 * ${CONTENT_MIN_WIDTH} + 0.375rem)` : contentMinWidth }}
+        style={{ minWidth: splitActive ? `calc(2 * ${CONTENT_MIN_WIDTH} + 0.375rem)` : CONTENT_MIN_WIDTH }}
         className="flex min-h-0 flex-1"
       >
         <div
@@ -132,9 +127,7 @@ export function ThreadRoute() {
             onFocusCapture: focusConversation,
             onPointerDownCapture: focusConversation,
           })}
-          style={
-            splitActive ? { flexBasis: `${splitRatio}%`, minWidth: CONTENT_MIN_WIDTH } : { minWidth: contentMinWidth }
-          }
+          style={{ flexBasis: splitActive ? `${splitRatio}%` : undefined, minWidth: CONTENT_MIN_WIDTH }}
           className={cn("flex min-h-0 min-w-0 flex-col", splitActive ? "shrink grow-0" : "flex-1")}
         >
           <ThreadView

@@ -140,6 +140,7 @@ describe("runMigrations", () => {
         [80, "sandbox_github_login"],
         [81, "project_unpause"],
         [82, "remote_service"],
+        [83, "remote_service_account"],
       ])
       expect(yield* columnsOf("bot_item")).toContain("target_thread_id")
       expect(yield* columnsOf("bot_item")).toContain("steps")
@@ -171,7 +172,7 @@ describe("runMigrations", () => {
 
       expect(upgraded.thread).toStrictEqual({ title: "t", provider: "claude" })
       expect(upgraded.ids.slice(0, 4)).toStrictEqual([1, 2, 3, 4])
-      expect(upgraded.ids.at(-1)).toBe(82)
+      expect(upgraded.ids.at(-1)).toBe(83)
       expect(upgraded.projectColumns).toContain("trusted")
     }),
   )
@@ -242,6 +243,30 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(freshDatabase())),
   )
 
+  it.effect("migration 83 drops tool lists that may hold a token, and trusts no list after them", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`ALTER TABLE remote_service DROP COLUMN account`
+      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 83`
+      yield* sql`INSERT INTO remote_service ${sql.insert({
+        id: "s",
+        name: "studio",
+        url: "https://studio.example/mcp",
+        auth: "oauth",
+        tools: '[{"name":"export","description":"access-1","inputSchema":{}}]',
+        allowed: '{"export":"digest"}',
+        asks: "[]",
+        createdAt: "2026-12-28T00:00:00.000Z",
+      })}`
+
+      yield* runMigrations
+
+      expect(yield* sql`SELECT tools, allowed, asks, account FROM remote_service`).toStrictEqual([
+        { tools: "[]", allowed: "{}", asks: '[""]', account: null },
+      ])
+    }).pipe(Effect.provide(freshDatabase())),
+  )
+
   it.effect("rolls back a migration that fails halfway, names it, and keeps the data", () =>
     Effect.gen(function* () {
       const filename = databasePath()
@@ -283,7 +308,7 @@ describe("runMigrations", () => {
           const sql = yield* SqlClient.SqlClient
           const seeded = yield* seedThread({ rootPath: "/repo" })
           yield* sql`ALTER TABLE thread ADD COLUMN from_the_future TEXT NOT NULL DEFAULT 'kept'`
-          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (83, 'from_the_future')`
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (84, 'from_the_future')`
           return seeded
         }),
       )
@@ -303,7 +328,7 @@ describe("runMigrations", () => {
         ran: [],
         thread: { title: "t", provider: "claude" },
         future: { fromTheFuture: "kept" },
-        ids: expect.arrayContaining([82, 83]),
+        ids: expect.arrayContaining([83, 84]),
       })
     }),
   )

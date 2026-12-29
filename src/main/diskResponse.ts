@@ -1,5 +1,5 @@
 import { constants } from "node:fs"
-import { type FileHandle, open, realpath, stat } from "node:fs/promises"
+import { type FileHandle, open, readlink, realpath, stat } from "node:fs/promises"
 import { Readable } from "node:stream"
 import { rangedResponse } from "@hinacode/artifacts"
 
@@ -7,7 +7,9 @@ const READ_ONLY = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.
 
 const isStillAt = async (file: FileHandle, path: string) => {
   const opened = await file.stat({ bigint: true })
-  if (!opened.isFile() || (await realpath(path)) !== path) return false
+  if (!opened.isFile()) return false
+  if (process.platform === "linux") return (await readlink(`/proc/self/fd/${file.fd}`)) === path
+  if ((await realpath(path)) !== path) return false
   const current = await stat(path, { bigint: true })
   return current.dev === opened.dev && current.ino === opened.ino
 }

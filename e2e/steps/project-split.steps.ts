@@ -153,12 +153,6 @@ Then(
   },
 )
 
-Then("the two sides are about equally wide", async ({ activityApp: app }) => {
-  const left = await conversation(app.page).boundingBox()
-  const right = await panel(app.page).boundingBox()
-  expect(Math.abs((left?.width ?? 0) - (right?.width ?? 0))).toBeLessThan(4)
-})
-
 Then("the panel lists the threads {string} and {string}", async ({ activityApp: app }, a: string, b: string) => {
   await expect(pane(app.page)).toHaveCount(0)
   for (const name of [a, b]) await expect(panel(app.page).getByRole("link", { name, exact: true })).toBeVisible()
@@ -210,11 +204,7 @@ Then("the panel has no tab {string}", async ({ activityApp: app }, name: string)
 })
 
 Then("the panel has the width I gave it", async ({ activityApp: app }) => {
-  await expect.poll(() => widthOf(app.page)).toBe(632)
-})
-
-Then("the panel is narrow again", async ({ activityApp: app }) => {
-  await expect.poll(() => widthOf(app.page)).toBe(384)
+  await expect.poll(() => widthOf(app.page)).toBe(448)
 })
 
 When("I run the command {string} from the palette", async ({ activityApp: app }, name: string) => {

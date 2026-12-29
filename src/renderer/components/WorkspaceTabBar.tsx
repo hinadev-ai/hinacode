@@ -23,6 +23,7 @@ import { RiGitPullRequestLine, RiLayoutColumnFill, RiLayoutColumnLine } from "re
 import type { Project, PullRequestLink, Thread } from "../../shared/domain.ts"
 import type { RowState } from "../../shared/threadStatus.ts"
 import { keepSelectedTabInView } from "../lib/keepSelectedTabInView.ts"
+import { scrollSidewaysOnWheel } from "../lib/scrollSidewaysOnWheel.ts"
 import { projectName as projectLabel } from "../lib/projectName.ts"
 import { registry } from "../lib/registry.ts"
 import { rowDetail } from "../lib/rowDetail.ts"
@@ -352,7 +353,7 @@ export function WorkspaceTabBar() {
   const unpinnedTabs = tabs.filter((tab) => !tab.pinned)
 
   return (
-    <div className="relative flex h-titlebar shrink-0 items-end gap-1 bg-sidebar/40 px-1.5 select-none window-drag before:pointer-events-none before:absolute before:inset-x-0 before:bottom-0 before:h-px before:bg-border">
+    <div className="relative isolate flex h-titlebar shrink-0 gap-1 bg-sidebar pr-1.5 select-none window-drag after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:z-10 after:h-px after:bg-border">
       <DragDropProvider
         sensors={sensors}
         onDragEnd={(event) => {
@@ -378,11 +379,16 @@ export function WorkspaceTabBar() {
               <div
                 ref={(list) => {
                   listRef.current = list
-                  return keepSelectedTabInView(list)
+                  const stopKeepingInView = keepSelectedTabInView(list)
+                  const stopScrolling = scrollSidewaysOnWheel(list)
+                  return () => {
+                    stopKeepingInView?.()
+                    stopScrolling?.()
+                  }
                 }}
                 role="tablist"
                 aria-label={m.workspace_tabs_label()}
-                className="relative flex h-full min-w-0 flex-1 scrollbar-none items-end gap-0.5 overflow-x-auto pt-1.5"
+                className="relative flex min-w-0 flex-1 scrollbar-none overflow-x-auto overflow-y-hidden"
               />
             }
           >
@@ -452,7 +458,7 @@ export function WorkspaceTabBar() {
           )}
         </ContextMenu>
       </DragDropProvider>
-      <div className="mb-1 flex shrink-0 items-center gap-0.5">
+      <div className="flex shrink-0 items-center gap-0.5">
         <Tooltip>
           <TooltipTrigger
             render={
@@ -870,10 +876,7 @@ function TabShell({
         }
       }}
       onKeyDown={onKeyDown}
-      className={cn(
-        "relative flex h-full min-w-0 flex-1 items-center gap-1.5 pr-6.5 pl-2.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-        selected ? "rounded-t-lg" : "rounded-md",
-      )}
+      className="relative flex h-full min-w-0 flex-1 items-center gap-1.5 pr-6.5 pl-2.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
     >
       {leading !== null && <span className="flex size-3.5 shrink-0 items-center justify-center">{leading}</span>}
       {mark}
@@ -898,12 +901,12 @@ function TabShell({
       data-split={isSplit || undefined}
       data-dragging={isDragSource || undefined}
       className={cn(
-        "group relative flex min-w-0 shrink-0 items-center transition-[color,background-color,border-color,scale] duration-150 ease-out active:scale-97 motion-reduce:transition-none",
+        "group relative flex h-full min-w-0 shrink-0 items-center border-r border-border transition-[color,background-color] duration-150 ease-out motion-reduce:transition-none",
         tab.pinned ? "max-w-36" : "max-w-52 min-w-24",
         selected
-          ? "z-10 h-full rounded-t-lg border border-b-0 border-border bg-sidebar-row-selected text-sidebar-foreground"
+          ? "z-20 bg-background text-foreground before:absolute before:inset-x-0 before:top-0 before:h-0.5 before:bg-primary"
           : cn(
-              "mb-1 h-7 rounded-md text-sidebar-title-read hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+              "bg-sidebar text-sidebar-title-read hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
               isSplit && "text-sidebar-foreground",
             ),
         isDragSource && "opacity-75",

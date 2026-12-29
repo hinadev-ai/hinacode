@@ -1,8 +1,22 @@
 import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterAll, beforeAll, expect, test } from "vitest"
+import { afterAll, beforeAll, expect, test, vi } from "vitest"
 import { diskResponse } from "./diskResponse.ts"
+
+const race = vi.hoisted(() => ({ before: () => {}, after: () => {} }))
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof import("node:fs/promises")>()
+  return {
+    ...real,
+    realpath: async (path: string) => {
+      race.before()
+      const found = await real.realpath(path)
+      race.after()
+      return found
+    },
+  }
+})
 
 let dir = ""
 beforeAll(() => {
@@ -57,3 +71,26 @@ test("keeps serving the file it opened when the path changes under it", async ()
   symlinkSync(join(dir, "clip.mp4"), join(dir, "swap.mp4"))
   expect(await response.text()).toBe("2345")
 })
+
+test.runIf(process.platform === "linux")(
+  "refuses a file opened through a folder that was swapped only briefly",
+  async () => {
+    mkdirSync(join(dir, "mine"))
+    mkdirSync(join(dir, "theirs"))
+    writeFileSync(join(dir, "mine/take.mp4"), "mine")
+    writeFileSync(join(dir, "theirs/take.mp4"), "secret")
+    const swapIn = () => {
+      renameSync(join(dir, "mine"), join(dir, "mine-aside"))
+      symlinkSync(join(dir, "theirs"), join(dir, "mine"))
+    }
+    const swapOut = () => {
+      rmSync(join(dir, "mine"))
+      renameSync(join(dir, "mine-aside"), join(dir, "mine"))
+    }
+    swapIn()
+    Object.assign(race, { before: swapOut, after: swapIn })
+    const response = await ask("mine/take.mp4")
+    Object.assign(race, { before: () => {}, after: () => {} })
+    expect([response.status, await response.text()]).toEqual([404, ""])
+  },
+)

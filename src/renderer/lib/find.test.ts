@@ -140,3 +140,17 @@ test("finds a skill by the name its row shows", () => {
   ])
   expect(findMatches([message("m", [skill])], "create-pr", labels)).toEqual([])
 })
+
+test("skips the source of an interactive block only while the app draws it", () => {
+  const text = "Pick a seat\n\n```ui\n<text>seat map</text>\n```\n\nThen confirm the seat"
+  const messages = [
+    message("m1", [{ type: "text", text }]),
+    { ...message("m2", [{ type: "text", text }]), role: "user" as const },
+  ]
+  const counts = (interactive: boolean) =>
+    ["m1", "m2"].map(
+      (id) => findMatches(messages, "seat", new Map(), interactive).filter((match) => match.messageId === id).length,
+    )
+  expect(counts(true)).toEqual([2, 3])
+  expect(counts(false)).toEqual([3, 3])
+})

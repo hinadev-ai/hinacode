@@ -27,6 +27,7 @@ import {
   type FWorkbook,
   type FWorksheet,
   ErrorType,
+  SetActivateCellEditOperation,
   SetRangeValuesMutation,
   SheetsSelectionsService,
   UniverSheetsCorePreset,
@@ -78,6 +79,14 @@ const IGNORED_COMMANDS = new Set([
   "sheet.operation.set-zoom-ratio",
   "sheet.mutation.set-selections",
 ])
+
+const OWNS_FOCUS =
+  "input, textarea, select, [contenteditable], [role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox'], [role='tree'], iframe, webview, canvas"
+
+const isFocusOwnedOutside = (host: HTMLElement) => {
+  const focused = document.activeElement
+  return focused !== null && !host.contains(focused) && focused.closest(OWNS_FOCUS) !== null
+}
 
 const loadFailed = (message: string) => (
   <p role="alert" className="p-4 text-xs wrap-anywhere text-destructive">
@@ -400,6 +409,14 @@ function SheetWorkspace({
     const settling = trackSettling(commands, injector.get(LifecycleService), (cells) =>
       markCircular(univerAPI, book, cells),
     )
+    // FIXME: Univer focuses the grid when it activates a cell, even after the user moved elsewhere
+    const focusSub = commands.beforeCommandExecuted(({ id }) => {
+      const context = injector.get(IContextService)
+      if (id !== SetActivateCellEditOperation.id || context.getContextValue(DISABLE_AUTO_FOCUS_KEY)) return
+      if (!isFocusOwnedOutside(host)) return
+      context.setContextValue(DISABLE_AUTO_FOCUS_KEY, true)
+      queueMicrotask(() => context.setContextValue(DISABLE_AUTO_FOCUS_KEY, false))
+    })
     let left = false
     const grid = {
       isSettled: settling.isSettled,
@@ -459,6 +476,7 @@ function SheetWorkspace({
       void sync.close().finally(() => {
         stopSaving()
         commandSub.dispose()
+        focusSub.dispose()
         settling.dispose()
         sync.detach(grid)
         univer.dispose()
