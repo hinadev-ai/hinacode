@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "@effect/vitest"
@@ -1401,4 +1401,159 @@ describe("Pipelines durable orchestration", () => {
       expect(failed.stages.find((stage) => stage.stageId === "g1")?.status).toBe("running")
     }).pipe(Effect.provide(layer))
   })
+
+  it.live(
+    "ignores core.fsmonitor hooks, measures gate-generated local diffs, and rejects prototype capture keys",
+    () => {
+      const repo = makeGitRepo()
+      const dataDir = makeTempDir("hinacode-pipeline-proof-hardening-")
+      const pushes: Array<PushEvent> = []
+      const hookMarker = join(repo, ".fsmonitor-ran")
+      const hookScript = join(dataDir, "fsmonitor-hook.sh")
+      writeFileSync(hookScript, `#!/bin/sh\necho triggered >> "${hookMarker}"\nexit 0\n`)
+      chmodSync(hookScript, 0o755)
+      execFileSync("git", ["-C", repo, "config", "core.fsmonitor", hookScript])
+
+      const layer = makePipelineReplayLayer({
+        dataDir,
+        pushes,
+        turns: [
+          (input) =>
+            Effect.sync(() => {
+              writeFileSync(join(input.cwd, "app.ts"), "export const answer = 42\n")
+              return [{ type: "turn_completed" }]
+            }),
+          (input) =>
+            Effect.sync(() => {
+              writeFileSync(join(input.cwd, "app.ts"), "export const answer = 43\n")
+              return [{ type: "turn_completed" }]
+            }),
+        ],
+        onGate: (request) =>
+          Effect.sync(() => {
+            if (request.command === "generate-extra") {
+              for (let i = 0; i < 6; i += 1) {
+                writeFileSync(join(request.cwd, `generated-${i}.ts`), `export const g = ${i}\n`)
+              }
+            }
+            return { exitCode: 0, output: `ran ${request.command}`, durationMs: 5, timedOut: false }
+          }),
+      })
+
+      return Effect.gen(function* () {
+        const projects = yield* Projects
+        const pipelines = yield* Pipelines
+        const project = yield* projects.create({ name: "hardened", rootPath: repo, setupScript: null })
+
+        const fsmonitorPipeline = yield* pipelines.create({
+          projectId: project.id,
+          name: "Safe git stat capture",
+          description: "",
+          workspace: "local",
+          provider: "claude",
+          model: "claude-sonnet-5-5",
+          effort: null,
+          stages: [
+            {
+              id: "a1",
+              kind: "agent",
+              name: "Edit",
+              objective: "Edit app.ts",
+              doNot: "",
+              verifyHint: "",
+              provider: null,
+              model: null,
+              effort: null,
+            },
+            { id: "g1", kind: "gate", name: "Check", command: "ok", timeoutSeconds: 30, onFail: "fail" },
+            {
+              id: "p1",
+              kind: "proof",
+              name: "Proof",
+              requirePassingGates: true,
+              requireDiff: true,
+              requireArtifact: false,
+              maxChangedFiles: 5,
+              captureCommand: "git diff --stat",
+            },
+            { id: "c1", kind: "checkpoint", name: "Sign off", prompt: "Ok?", policy: "if_flagged" },
+          ],
+        })
+
+        const run1 = yield* pipelines.startRun(fsmonitorPipeline.id, "update")
+        const done1 = yield* waitUntilRun(run1.id, (run) => run.status === "completed")
+        expect(done1.proof?.captureOutput).toContain("app.ts")
+        expect(existsSync(hookMarker)).toBe(false)
+
+        const generatedDiffPipeline = yield* pipelines.create({
+          projectId: project.id,
+          name: "Gate generated files",
+          description: "",
+          workspace: "local",
+          provider: "claude",
+          model: "claude-sonnet-5-5",
+          effort: null,
+          stages: [
+            {
+              id: "a2",
+              kind: "agent",
+              name: "Edit",
+              objective: "Edit app.ts",
+              doNot: "",
+              verifyHint: "",
+              provider: null,
+              model: null,
+              effort: null,
+            },
+            { id: "g2", kind: "gate", name: "Generate", command: "generate-extra", timeoutSeconds: 30, onFail: "fail" },
+            {
+              id: "p2",
+              kind: "proof",
+              name: "Proof",
+              requirePassingGates: true,
+              requireDiff: true,
+              requireArtifact: false,
+              maxChangedFiles: 5,
+              captureCommand: null,
+            },
+            { id: "c2", kind: "checkpoint", name: "Sign off", prompt: "Review diff size", policy: "if_flagged" },
+          ],
+        })
+
+        const run2 = yield* pipelines.startRun(generatedDiffPipeline.id, "generate")
+        const paused2 = yield* waitUntilRun(run2.id, (run) => run.status === "awaiting_decision")
+        expect(paused2.proof?.diff.fileCount).toBe(7)
+        expect(paused2.proof?.flags).toContain("Changed 7 files (limit 5)")
+
+        const protoCapturePipeline = yield* pipelines.create({
+          projectId: project.id,
+          name: "Prototype key capture",
+          description: "",
+          workspace: "local",
+          provider: "claude",
+          model: "claude-sonnet-5-5",
+          effort: null,
+          stages: [
+            { id: "g3", kind: "gate", name: "Check", command: "ok", timeoutSeconds: 30, onFail: "fail" },
+            {
+              id: "p3",
+              kind: "proof",
+              name: "Proof",
+              requirePassingGates: true,
+              requireDiff: false,
+              requireArtifact: false,
+              maxChangedFiles: null,
+              captureCommand: "constructor",
+            },
+            { id: "c3", kind: "checkpoint", name: "Sign off", prompt: "Verify", policy: "if_flagged" },
+          ],
+        })
+
+        const run3 = yield* pipelines.startRun(protoCapturePipeline.id, "")
+        const paused3 = yield* waitUntilRun(run3.id, (run) => run.status === "awaiting_decision")
+        expect(paused3.flagged).toBe(true)
+        expect(paused3.proof?.flags).toContain("Custom post-gate capture command ran outside deterministic gates")
+      }).pipe(Effect.provide(layer))
+    },
+  )
 })

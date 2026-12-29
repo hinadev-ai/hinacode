@@ -10,7 +10,14 @@ const indexPathOf = (cwd: string) =>
     const cached = indexPaths.get(cwd)
     if (cached !== undefined) return cached
     const git = yield* Git
-    const path = (yield* git.run(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "index"])).trim()
+    const path = (yield* git.run(cwd, [
+      "-c",
+      "core.fsmonitor=false",
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-path",
+      "index",
+    ])).trim()
     indexPaths.set(cwd, path)
     return path
   })
@@ -32,8 +39,8 @@ export const snapshotWorkingTree = (cwd: string) =>
       }
     } else indexPaths.delete(cwd)
     const env = { GIT_INDEX_FILE: index }
-    yield* git.run(cwd, ["add", "-A"], { env })
-    return (yield* git.run(cwd, ["write-tree"], { env })).trim()
+    yield* git.run(cwd, ["-c", "core.fsmonitor=false", "add", "-A"], { env })
+    return (yield* git.run(cwd, ["-c", "core.fsmonitor=false", "write-tree"], { env })).trim()
   }).pipe(Effect.scoped)
 
 export const diffTrees = (cwd: string, from: string, to: string) =>
@@ -41,11 +48,14 @@ export const diffTrees = (cwd: string, from: string, to: string) =>
     const git = yield* Git
     const output = yield* git.run(cwd, [
       "-c",
+      "core.fsmonitor=false",
+      "-c",
       "core.quotePath=false",
       "diff",
       "--no-renames",
       "--no-color",
       "--no-ext-diff",
+      "--no-textconv",
       "--src-prefix=a/",
       "--dst-prefix=b/",
       ...RAW_WITH_PATCH_ARGS,
@@ -58,7 +68,16 @@ export const diffTrees = (cwd: string, from: string, to: string) =>
 export const changedPaths = (cwd: string, from: string, to: string) =>
   Effect.gen(function* () {
     const git = yield* Git
-    const output = yield* git.run(cwd, ["diff", "--no-renames", "--name-only", "-z", from, to])
+    const output = yield* git.run(cwd, [
+      "-c",
+      "core.fsmonitor=false",
+      "diff",
+      "--no-renames",
+      "--name-only",
+      "-z",
+      from,
+      to,
+    ])
     return output.split("\0").filter((path) => path !== "")
   })
 

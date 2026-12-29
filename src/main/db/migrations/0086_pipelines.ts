@@ -27,6 +27,7 @@ export default Effect.gen(function* () {
       pipeline_id TEXT NOT NULL REFERENCES pipeline(id) ON DELETE CASCADE,
       project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
       thread_id TEXT REFERENCES thread(id) ON DELETE SET NULL,
+      base_tree TEXT,
       definition TEXT NOT NULL,
       status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'awaiting_decision', 'waiting_limit', 'completed', 'failed', 'cancelled')),
       input TEXT NOT NULL DEFAULT '',

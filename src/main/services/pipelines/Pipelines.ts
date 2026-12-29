@@ -46,16 +46,16 @@ import { newThreadOptions } from "../newThread.ts"
 import { Projects } from "../Projects.ts"
 import { Settings } from "../Settings.ts"
 import { Threads } from "../Threads.ts"
-import { snapshotWorkingTree } from "../workingTree.ts"
+import { diffTrees, snapshotWorkingTree } from "../workingTree.ts"
 import { Worktrees } from "../Worktrees.ts"
 import { GateExecutor } from "./GateExecutor.ts"
 
 export const MAX_PIPELINES = 100
 const DEFAULT_RUN_LIMIT = 50
-const SAFE_GIT_CAPTURE_ARGS: Readonly<Record<string, ReadonlyArray<string>>> = {
-  "git diff --stat": ["diff", "--no-ext-diff", "--no-textconv", "--stat"],
-  "git diff --shortstat": ["diff", "--no-ext-diff", "--no-textconv", "--shortstat"],
-}
+const SAFE_GIT_CAPTURE_ARGS = new Map<string, ReadonlyArray<string>>([
+  ["git diff --stat", ["--stat"]],
+  ["git diff --shortstat", ["--shortstat"]],
+])
 
 export class PipelineError extends Schema.TaggedError<PipelineError>()("PipelineError", {
   reason: Schema.String,
@@ -115,6 +115,7 @@ const PipelineRunRow = Schema.Struct({
   pipelineId: Schema.String,
   projectId: Schema.String,
   threadId: Schema.NullOr(Schema.String),
+  baseTree: Schema.NullOr(Schema.String),
   definition: Schema.fromJsonString(PipelineDefinitionSnapshot),
   status: PipelineRunStatus,
   input: Schema.String,
@@ -485,10 +486,24 @@ const make = Effect.gen(function* () {
       return thread
     })
 
+  const captureBaseTree = (run: PipelineRunRow, cwd: string) =>
+    Effect.gen(function* () {
+      if (run.baseTree !== null) return run
+      const snapped = yield* snapshotWorkingTree(cwd).pipe(Effect.provideContext(snapshotContext), Effect.option)
+      if (Option.isNone(snapped)) return run
+      const baseTree = snapped.value
+      yield* sql`UPDATE pipeline_run SET base_tree = ${baseTree} WHERE id = ${run.id} AND base_tree IS NULL`.pipe(
+        Effect.mapError(persistence("pipelines.baseTree")),
+      )
+      return { ...run, baseTree }
+    })
+
   const ensureWorkspaceReady = (run: PipelineRunRow) =>
     Effect.gen(function* () {
-      if (run.definition.workspace !== "worktree") return run
       const project = yield* projects.get(run.projectId)
+      if (run.definition.workspace !== "worktree") {
+        return yield* captureBaseTree(run, project.rootPath)
+      }
       if (project.kind !== "folder") return run
       const thread = run.threadId === null ? yield* ensureRunThread(run) : yield* threads.get(run.threadId)
       let worktreeId = thread.worktreeId
@@ -524,7 +539,7 @@ const make = Effect.gen(function* () {
           reason: "Worktree setup script failed before pipeline stages could run.",
         })
       }
-      return { ...run, threadId: thread.id }
+      return yield* captureBaseTree({ ...run, threadId: thread.id }, worktree.path)
     })
 
   const cwdForRun = (run: PipelineRunRow) =>
@@ -977,7 +992,8 @@ const make = Effect.gen(function* () {
       const startedMs = yield* Clock.currentTimeMillis
       const { row: stageRun } = yield* startOrAdoptStageRun(run.id, stage, stageIndex)
       const refreshed = yield* getRunRow(run.id)
-      const beforeChanges = yield* collectChanges(refreshed.threadId)
+      const cwd = yield* cwdForRun(refreshed)
+      const takeSnapshot = snapshotWorkingTree(cwd).pipe(Effect.provideContext(snapshotContext), Effect.option)
       const stageHistory = yield* findStageRuns(run.id).pipe(Effect.mapError(persistence("pipelines.stageRuns")))
       const latestByIndex = latestStagePerIndex(stageHistory)
 
@@ -1012,11 +1028,39 @@ const make = Effect.gen(function* () {
         stage.captureCommand !== null && stage.captureCommand.trim() !== "" ? stage.captureCommand : null
       let captureOutput: string | null = null
       const captureFlags: Array<string> = []
+      let finalTree: Option.Option<string> = Option.none()
       if (captureCommand !== null) {
-        const cwd = yield* cwdForRun(refreshed)
-        const safeGitArgs = SAFE_GIT_CAPTURE_ARGS[captureCommand.trim()]
+        const safeGitArgs = SAFE_GIT_CAPTURE_ARGS.get(captureCommand.trim())
         if (safeGitArgs !== undefined) {
-          const captured = yield* git.run(cwd, safeGitArgs, { timeout: "120 seconds" }).pipe(
+          finalTree = yield* takeSnapshot
+          const diffArgs =
+            refreshed.baseTree !== null && Option.isSome(finalTree)
+              ? [
+                  "-c",
+                  "core.fsmonitor=false",
+                  "-c",
+                  "core.quotePath=false",
+                  "diff",
+                  "--no-renames",
+                  "--no-color",
+                  "--no-ext-diff",
+                  "--no-textconv",
+                  ...safeGitArgs,
+                  refreshed.baseTree,
+                  finalTree.value,
+                ]
+              : [
+                  "-c",
+                  "core.fsmonitor=false",
+                  "-c",
+                  "core.quotePath=false",
+                  "diff",
+                  "--no-color",
+                  "--no-ext-diff",
+                  "--no-textconv",
+                  ...safeGitArgs,
+                ]
+          const captured = yield* git.run(cwd, diffArgs, { timeout: "120 seconds" }).pipe(
             Effect.map((output) => ({ exitCode: 0, output: truncateOutput(output, MAX_OUTPUT_BYTES) })),
             Effect.catchTag("CommandError", (err) =>
               Effect.succeed({
@@ -1030,10 +1074,10 @@ const make = Effect.gen(function* () {
             captureFlags.push(`Proof capture command exited with code ${captured.exitCode}`)
           }
         } else {
-          const takeSnapshot = snapshotWorkingTree(cwd).pipe(Effect.provideContext(snapshotContext), Effect.option)
           const beforeTree = yield* takeSnapshot
           const captured = yield* gateExecutor.run({ command: captureCommand, cwd, timeoutSeconds: 120 })
           const afterTree = yield* takeSnapshot
+          finalTree = afterTree
           captureOutput = captured.output
           if (captured.exitCode !== 0) {
             captureFlags.push(`Proof capture command exited with code ${captured.exitCode}`)
@@ -1046,9 +1090,17 @@ const make = Effect.gen(function* () {
             captureFlags.push("Custom post-gate capture command ran outside deterministic gates")
           }
         }
+      } else {
+        finalTree = yield* takeSnapshot
       }
 
-      const afterChanges = captureCommand === null ? beforeChanges : yield* collectChanges(refreshed.threadId)
+      const afterChanges =
+        refreshed.baseTree !== null && Option.isSome(finalTree)
+          ? yield* diffTrees(cwd, refreshed.baseTree, finalTree.value).pipe(
+              Effect.provideContext(snapshotContext),
+              Effect.catch(() => collectChanges(refreshed.threadId)),
+            )
+          : yield* collectChanges(refreshed.threadId)
       const diff = summarizeDiff(afterChanges.files)
       const foundArtifacts = yield* collectArtifacts(refreshed.threadId)
 
@@ -1299,6 +1351,7 @@ const make = Effect.gen(function* () {
           pipelineId: pipeline.id,
           projectId: pipeline.projectId,
           threadId: null,
+          baseTree: null,
           definition,
           status: "queued",
           input: input.trim(),
