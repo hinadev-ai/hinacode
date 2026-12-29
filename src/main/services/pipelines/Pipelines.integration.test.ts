@@ -1716,4 +1716,178 @@ describe("Pipelines durable orchestration", () => {
       }).pipe(Effect.provide(layer))
     },
   )
+
+  it.live("locks failed initial baseline, flags non-UTF-8 paths, and snapshots file-directory transitions", () => {
+    const baselineRepo = makeGitRepo()
+    const nonUtf8Repo = makeGitRepo()
+    const transitionRepo = makeGitRepo()
+    const dataDir = makeTempDir("hinacode-pipeline-edge-snapshots-")
+    const pushes: Array<PushEvent> = []
+
+    const initialNested = join(baselineRepo, "preexisting-unborn")
+    mkdirSync(initialNested, { recursive: true })
+    execFileSync("git", ["init", "-q", "-b", "main", initialNested])
+
+    mkdirSync(join(transitionRepo, "config"), { recursive: true })
+    writeFileSync(join(transitionRepo, "config", "old.json"), "{}\n")
+    writeFileSync(join(transitionRepo, "item"), "old\n")
+    execFileSync("git", ["-C", transitionRepo, "add", "."])
+    execFileSync("git", [
+      "-C",
+      transitionRepo,
+      "-c",
+      "user.name=tester",
+      "-c",
+      "user.email=tester@example.com",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-q",
+      "-m",
+      "add transition fixtures",
+    ])
+
+    const layer = makePipelineReplayLayer({
+      dataDir,
+      pushes,
+      onGate: (request) =>
+        Effect.sync(() => {
+          if (request.command === "remove-nested-and-add-six") {
+            rmSync(join(request.cwd, "preexisting-unborn"), { recursive: true, force: true })
+            for (let i = 0; i < 6; i += 1) {
+              writeFileSync(join(request.cwd, `burst-${i}.ts`), `export const b = ${i}\n`)
+            }
+          }
+          if (request.command === "add-one-more") {
+            writeFileSync(join(request.cwd, "after.ts"), "export const after = 1\n")
+          }
+          if (request.command === "create-non-utf8") {
+            writeFileSync(
+              Buffer.concat([Buffer.from(`${request.cwd}/bad-`), Buffer.from([0xff]), Buffer.from(".ts")]),
+              "x\n",
+            )
+          }
+          if (request.command === "swap-file-dir") {
+            rmSync(join(request.cwd, "config"), { recursive: true, force: true })
+            writeFileSync(join(request.cwd, "config"), "now-a-file\n")
+            rmSync(join(request.cwd, "item"), { force: true })
+            mkdirSync(join(request.cwd, "item"), { recursive: true })
+            writeFileSync(join(request.cwd, "item", "new.json"), "{}\n")
+          }
+          return { exitCode: 0, output: "ok", durationMs: 4, timedOut: false }
+        }),
+    })
+
+    return Effect.gen(function* () {
+      const projects = yield* Projects
+      const pipelines = yield* Pipelines
+
+      const baselineProject = yield* projects.create({ name: "baseline", rootPath: baselineRepo, setupScript: null })
+      const baselinePipeline = yield* pipelines.create({
+        projectId: baselineProject.id,
+        name: "Locked initial baseline",
+        description: "",
+        workspace: "local",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          {
+            id: "g1",
+            kind: "gate",
+            name: "Clean and generate",
+            command: "remove-nested-and-add-six",
+            timeoutSeconds: 30,
+            onFail: "fail",
+          },
+          { id: "g2", kind: "gate", name: "Add one", command: "add-one-more", timeoutSeconds: 30, onFail: "fail" },
+          {
+            id: "p1",
+            kind: "proof",
+            name: "Proof",
+            requirePassingGates: true,
+            requireDiff: true,
+            requireArtifact: false,
+            maxChangedFiles: 5,
+            captureCommand: null,
+          },
+          { id: "c1", kind: "checkpoint", name: "Sign off", prompt: "Inspect", policy: "if_flagged" },
+        ],
+      })
+
+      const run1 = yield* pipelines.startRun(baselinePipeline.id, "")
+      const paused1 = yield* waitUntilRun(run1.id, (run) => run.status === "awaiting_decision")
+      expect(paused1.flagged).toBe(true)
+      expect(paused1.proof?.flags).toContain("Could not snapshot workspace to verify repository diff")
+
+      if (process.platform === "linux") {
+        const nonUtf8Project = yield* projects.create({ name: "nonutf8", rootPath: nonUtf8Repo, setupScript: null })
+        const nonUtf8Pipeline = yield* pipelines.create({
+          projectId: nonUtf8Project.id,
+          name: "Non UTF-8 filename",
+          description: "",
+          workspace: "local",
+          provider: "claude",
+          model: "claude-sonnet-5-5",
+          effort: null,
+          stages: [
+            {
+              id: "g1",
+              kind: "gate",
+              name: "Write bad path",
+              command: "create-non-utf8",
+              timeoutSeconds: 30,
+              onFail: "fail",
+            },
+            {
+              id: "p1",
+              kind: "proof",
+              name: "Proof",
+              requirePassingGates: true,
+              requireDiff: false,
+              requireArtifact: false,
+              maxChangedFiles: 5,
+              captureCommand: null,
+            },
+            { id: "c1", kind: "checkpoint", name: "Sign off", prompt: "Inspect", policy: "if_flagged" },
+          ],
+        })
+
+        const run2 = yield* pipelines.startRun(nonUtf8Pipeline.id, "")
+        const paused2 = yield* waitUntilRun(run2.id, (run) => run.status === "awaiting_decision")
+        expect(paused2.flagged).toBe(true)
+        expect(paused2.proof?.flags).toContain("Could not snapshot workspace to verify repository diff")
+      }
+
+      const transitionProject = yield* projects.create({ name: "swap", rootPath: transitionRepo, setupScript: null })
+      const transitionPipeline = yield* pipelines.create({
+        projectId: transitionProject.id,
+        name: "File dir swap",
+        description: "",
+        workspace: "local",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          { id: "g1", kind: "gate", name: "Swap", command: "swap-file-dir", timeoutSeconds: 30, onFail: "fail" },
+          {
+            id: "p1",
+            kind: "proof",
+            name: "Proof",
+            requirePassingGates: true,
+            requireDiff: true,
+            requireArtifact: false,
+            maxChangedFiles: 10,
+            captureCommand: "git diff --stat",
+          },
+          { id: "c1", kind: "checkpoint", name: "Sign off", prompt: "Ok?", policy: "if_flagged" },
+        ],
+      })
+
+      const run3 = yield* pipelines.startRun(transitionPipeline.id, "")
+      const done3 = yield* waitUntilRun(run3.id, (run) => run.status === "completed")
+      const changedPaths = done3.proof?.diff.files.map((file) => `${file.status}:${file.path}`).toSorted()
+      expect(changedPaths).toEqual(["added:config", "added:item/new.json", "deleted:config/old.json", "deleted:item"])
+    }).pipe(Effect.provide(layer))
+  })
 })

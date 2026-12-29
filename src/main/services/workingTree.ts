@@ -70,6 +70,9 @@ export const snapshotWorkingTreeNoFilters = (cwd: string) =>
     const cacheEntries: Array<{ readonly mode: string; readonly oid: string; readonly path: string }> = []
 
     for (const relPath of uniquePaths) {
+      if (relPath.includes("\uFFFD")) {
+        return yield* Effect.fail(new Error(`Cannot snapshot non-UTF-8 path: ${relPath}`))
+      }
       if (relPath.endsWith("/")) {
         return yield* Effect.fail(new Error(`Cannot snapshot nested Git repository at ${relPath}`))
       }
@@ -79,7 +82,10 @@ export const snapshotWorkingTreeNoFilters = (cwd: string) =>
         catch: (error) => error,
       }).pipe(
         Effect.catch((error) =>
-          typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
+          typeof error === "object" &&
+          error !== null &&
+          "code" in error &&
+          (error.code === "ENOENT" || error.code === "ENOTDIR")
             ? Effect.succeed(null)
             : Effect.fail(error),
         ),
@@ -93,6 +99,27 @@ export const snapshotWorkingTreeNoFilters = (cwd: string) =>
       } else if (stat.isFile()) {
         fileEntries.push({ path: relPath, mode: (stat.mode & 0o111) !== 0 ? "100755" : "100644" })
       } else if (stat.isDirectory()) {
+        const hasDotGit = yield* Effect.tryPromise({
+          try: () => lstat(join(fullPath, ".git")),
+          catch: (error) => error,
+        }).pipe(
+          Effect.map(() => true),
+          Effect.catch((error) =>
+            typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
+              ? Effect.succeed(false)
+              : Effect.fail(error),
+          ),
+        )
+        if (!hasDotGit) continue
+        const topLevel = (yield* git.run(fullPath, [
+          "-c",
+          "core.fsmonitor=false",
+          "rev-parse",
+          "--show-toplevel",
+        ])).trim()
+        if (topLevel !== fullPath) {
+          return yield* Effect.fail(new Error(`Nested directory at ${relPath} is not a Git repository root`))
+        }
         const sha = (yield* git.run(fullPath, ["-c", "core.fsmonitor=false", "rev-parse", "--verify", "HEAD"])).trim()
         cacheEntries.push({ mode: "160000", oid: sha, path: relPath })
       } else {

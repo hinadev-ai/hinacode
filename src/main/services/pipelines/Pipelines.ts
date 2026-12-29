@@ -52,6 +52,7 @@ import { GateExecutor } from "./GateExecutor.ts"
 
 export const MAX_PIPELINES = 100
 const DEFAULT_RUN_LIMIT = 50
+const BASE_TREE_UNAVAILABLE = "unavailable"
 const SAFE_GIT_CAPTURE_ARGS = new Map<string, ReadonlyArray<string>>([
   ["git diff --stat", ["--stat"]],
   ["git diff --shortstat", ["--shortstat"]],
@@ -489,12 +490,24 @@ const make = Effect.gen(function* () {
   const captureBaseTree = (run: PipelineRunRow, cwd: string) =>
     Effect.gen(function* () {
       if (run.baseTree !== null) return run
+      if (run.currentStageIndex > 0) {
+        yield* sql`UPDATE pipeline_run SET base_tree = ${BASE_TREE_UNAVAILABLE} WHERE id = ${run.id} AND base_tree IS NULL`.pipe(
+          Effect.mapError(persistence("pipelines.baseTree")),
+        )
+        return { ...run, baseTree: BASE_TREE_UNAVAILABLE }
+      }
+      const existingStages = yield* findStageRuns(run.id).pipe(Effect.mapError(persistence("pipelines.stageRuns")))
+      if (existingStages.length > 0) {
+        yield* sql`UPDATE pipeline_run SET base_tree = ${BASE_TREE_UNAVAILABLE} WHERE id = ${run.id} AND base_tree IS NULL`.pipe(
+          Effect.mapError(persistence("pipelines.baseTree")),
+        )
+        return { ...run, baseTree: BASE_TREE_UNAVAILABLE }
+      }
       const snapped = yield* snapshotWorkingTreeNoFilters(cwd).pipe(
         Effect.provideContext(snapshotContext),
         Effect.option,
       )
-      if (Option.isNone(snapped)) return run
-      const baseTree = snapped.value
+      const baseTree = Option.isSome(snapped) ? snapped.value : BASE_TREE_UNAVAILABLE
       yield* sql`UPDATE pipeline_run SET base_tree = ${baseTree} WHERE id = ${run.id} AND base_tree IS NULL`.pipe(
         Effect.mapError(persistence("pipelines.baseTree")),
       )
@@ -1009,6 +1022,8 @@ const make = Effect.gen(function* () {
         })
       }
 
+      const validBaseTree =
+        refreshed.baseTree !== null && refreshed.baseTree !== BASE_TREE_UNAVAILABLE ? refreshed.baseTree : null
       const captureCommand =
         stage.captureCommand !== null && stage.captureCommand.trim() !== "" ? stage.captureCommand : null
       let captureOutput: string | null = null
@@ -1018,7 +1033,7 @@ const make = Effect.gen(function* () {
         const safeGitArgs = SAFE_GIT_CAPTURE_ARGS.get(captureCommand.trim())
         if (safeGitArgs !== undefined) {
           finalTree = yield* takeSnapshot
-          if (refreshed.baseTree !== null && Option.isSome(finalTree)) {
+          if (validBaseTree !== null && Option.isSome(finalTree)) {
             const captured = yield* git
               .run(
                 cwd,
@@ -1033,7 +1048,7 @@ const make = Effect.gen(function* () {
                   "--no-ext-diff",
                   "--no-textconv",
                   ...safeGitArgs,
-                  refreshed.baseTree,
+                  validBaseTree,
                   finalTree.value,
                 ],
                 { timeout: "120 seconds" },
@@ -1083,8 +1098,8 @@ const make = Effect.gen(function* () {
         readonly patch: string
       } = { files: [], patch: "" }
       let diffVerified = false
-      if (refreshed.baseTree !== null && Option.isSome(finalTree)) {
-        const treeDiff = yield* diffTrees(cwd, refreshed.baseTree, finalTree.value).pipe(
+      if (validBaseTree !== null && Option.isSome(finalTree)) {
+        const treeDiff = yield* diffTrees(cwd, validBaseTree, finalTree.value).pipe(
           Effect.provideContext(snapshotContext),
           Effect.option,
         )
