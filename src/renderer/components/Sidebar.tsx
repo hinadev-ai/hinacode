@@ -33,7 +33,13 @@ import {
   pickProjectGroup,
   type ProjectGroup as Group,
 } from "../../shared/projectGroups.ts"
-import { activeBotProjectsAtom, botIdsAtom, type EnvironmentId, projectsAtom } from "../lib/rpc.ts"
+import {
+  activeBotProjectsAtom,
+  botIdsAtom,
+  type EnvironmentId,
+  pipelineAttentionCountAtom,
+  projectsAtom,
+} from "../lib/rpc.ts"
 import { arrangeRows, deleteGroup, moveGroup, renameGroup, setGroupCollapsed } from "../lib/sidebarGroups.ts"
 import { useSidebarGroups } from "../lib/useSidebarGroups.ts"
 import { type ProjectOverview, projectNeedsYou, useProjectOverviews } from "../lib/projectOverviews.ts"
@@ -81,6 +87,7 @@ import {
   CloudOffIcon,
   FilterFillIcon,
   FilterIcon,
+  FlowIcon,
   FolderAddIcon,
   FolderIcon,
   type IconComponent,
@@ -213,6 +220,7 @@ export function Sidebar({
               <SidebarTabTrigger value="threads" icon={ChatIcon} label={m.sidebar_tab_threads()} />
             </TabsList>
             <ProjectsLink ref={projectsLinkRef} />
+            <PipelinesLink />
             <Link to="/settings" search={{ page: "routines" }} className={cn(sidebarTabClass, "flex items-center")}>
               <BoltIcon aria-hidden className="size-4 shrink-0" />
               <span className="truncate">{m.settings_routines()}</span>
@@ -398,6 +406,24 @@ function ProjectsLink({ ref }: { ref: RefObject<HTMLAnchorElement | null> }) {
         <span title={m.projects_need_you()} className="ms-auto flex shrink-0 items-center pe-1">
           <span aria-hidden className="size-1.5 rounded-full bg-attention" />
           <span className="sr-only">{m.projects_need_you()}</span>
+        </span>
+      )}
+    </Link>
+  )
+}
+
+function PipelinesLink() {
+  const awaiting = useAtomValue(pipelineAttentionCountAtom)
+  return (
+    <Link to="/pipelines" className={cn(sidebarTabClass, "flex items-center")}>
+      <FlowIcon aria-hidden className="size-4 shrink-0" />
+      <span className="truncate">{m.pipelines_title()}</span>
+      {awaiting > 0 && (
+        <span
+          title={m.pipelines_attention_badge({ count: String(awaiting) })}
+          className="ms-auto flex shrink-0 items-center rounded-full bg-attention/15 px-1.5 py-0.5 text-[11px] font-medium text-attention tabular-nums"
+        >
+          {awaiting}
         </span>
       )}
     </Link>

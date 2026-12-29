@@ -1,0 +1,307 @@
+import { RegistryProvider } from "@effect/atom-react"
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router"
+import { Suspense } from "react"
+import { beforeEach, expect, test } from "vitest"
+import { page, userEvent } from "vitest/browser"
+import { render } from "vitest-browser-react"
+import type { HinacodeBridge } from "../../../shared/contract.ts"
+import { defaultSettings, type Project } from "../../../shared/domain.ts"
+import { PIPELINE_TEMPLATES, type Pipeline, type PipelineRunDetail } from "../../../shared/pipeline.ts"
+import "../../index.css"
+import { PipelinesPage } from "./PipelinesPage.tsx"
+
+const at = "2026-12-29T12:00:00.000Z"
+
+const folderProject: Project = {
+  id: "proj-1",
+  name: "hinacode",
+  rootPath: "/repo/hinacode",
+  setupScript: null,
+  createdAt: at,
+  updatedAt: at,
+  linearReview: false,
+  folderIds: [],
+  kind: "folder",
+  actions: [],
+}
+
+let currentPipelines: ReadonlyArray<Pipeline> = []
+let currentRuns: ReadonlyArray<PipelineRunDetail> = []
+let rpcCalls: Array<readonly [string, unknown]> = []
+
+const bridge: HinacodeBridge = {
+  rpc: async (method, payload) => {
+    rpcCalls.push([method, payload])
+    if (method === "projects.list") return { result: [folderProject] }
+    if (method === "environments.list") return { result: { clouds: [] } }
+    if (method === "settings.get") return { result: defaultSettings }
+    if (method === "agents.binaries") return { result: [] }
+    if (method === "pipelines.list") return { result: currentPipelines }
+    if (method === "pipelines.runs") return { result: currentRuns }
+    if (method === "pipelines.create") {
+      const input = payload as Omit<Pipeline, "id" | "createdAt" | "updatedAt" | "lastRun">
+      const created: Pipeline = {
+        ...input,
+        id: "pipe-created",
+        createdAt: at,
+        updatedAt: at,
+        lastRun: null,
+      }
+      currentPipelines = [...currentPipelines, created]
+      return { result: created }
+    }
+    if (method === "pipelines.decide") {
+      const { id } = payload as { readonly id: string }
+      const existing = currentRuns.find((run) => run.id === id)
+      const updated: PipelineRunDetail = {
+        ...existing!,
+        status: "completed",
+        finishedAt: at,
+      }
+      currentRuns = currentRuns.map((run) => (run.id === id ? updated : run))
+      return { result: updated }
+    }
+    return { error: { tag: "NotStubbed", message: method } }
+  },
+  onEvent: () => () => {},
+  pathForFile: () => "",
+  liquidGlass: false,
+  runtime: { kind: "desktop" },
+}
+
+Object.defineProperty(window, "hinacode", { value: bridge })
+
+beforeEach(() => {
+  rpcCalls = []
+  currentPipelines = []
+  currentRuns = []
+})
+
+const renderPage = async () => {
+  const rootRoute = createRootRoute()
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([
+      createRoute({ getParentRoute: () => rootRoute, path: "/pipelines", component: PipelinesPage }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/thread/$threadId",
+        component: () => <p>thread view</p>,
+      }),
+    ]),
+    history: createMemoryHistory({ initialEntries: ["/pipelines"] }),
+  })
+  await router.load()
+  await render(
+    <RegistryProvider>
+      <Suspense>
+        <RouterProvider router={router} />
+      </Suspense>
+    </RegistryProvider>,
+  )
+}
+
+test("creates a pipeline from a starter template", async () => {
+  await renderPage()
+
+  await expect.element(page.getByText("No pipelines yet")).toBeVisible()
+  await expect.element(page.getByText("Bugfix with Proof")).toBeVisible()
+
+  const useButtons = page.getByRole("button", { name: "Use template" })
+  await userEvent.click(useButtons.first())
+
+  await expect.element(page.getByRole("dialog")).toBeVisible()
+  await userEvent.click(page.getByRole("button", { name: "Create pipeline" }))
+
+  await expect.poll(() => rpcCalls.some(([method]) => method === "pipelines.create")).toBe(true)
+  const createCall = rpcCalls.find(([method]) => method === "pipelines.create")
+  expect(createCall?.[1]).toMatchObject({
+    projectId: "proj-1",
+    name: "Bugfix with Proof",
+    workspace: "worktree",
+  })
+})
+
+test("renders decision checkpoint proof bundle and sends revision or approval decisions", async () => {
+  const template = PIPELINE_TEMPLATES[0]!
+  currentPipelines = [
+    {
+      id: "pipe-1",
+      projectId: "proj-1",
+      name: "Bugfix with Proof",
+      description: "Scoped fix with deterministic checks",
+      workspace: "worktree",
+      provider: "claude",
+      model: "claude-sonnet-5-5",
+      effort: null,
+      stages: template.stages,
+      createdAt: at,
+      updatedAt: at,
+      lastRun: null,
+    },
+  ]
+  currentRuns = [
+    {
+      id: "run-1",
+      pipelineId: "pipe-1",
+      pipelineName: "Bugfix with Proof",
+      projectId: "proj-1",
+      threadId: "thread-1",
+      status: "awaiting_decision",
+      input: "Fix header overflow on narrow pane",
+      currentStageIndex: 3,
+      stageCount: 4,
+      revisionCount: 0,
+      flagged: true,
+      flagReasons: ['Gate "Static & test gate": Exited with code 1'],
+      error: null,
+      startedAt: at,
+      updatedAt: at,
+      finishedAt: null,
+      proof: {
+        capturedAt: at,
+        diff: {
+          fileCount: 2,
+          added: 1,
+          modified: 1,
+          deleted: 0,
+          files: [
+            { path: "src/header.tsx", status: "modified" },
+            { path: "src/header.test.tsx", status: "added" },
+          ],
+          truncated: false,
+        },
+        gates: [
+          {
+            stageId: "verify-gate",
+            stageName: "Static & test gate",
+            command: "pnpm test",
+            passed: false,
+            exitCode: 1,
+            durationMs: 420,
+            outputTail: "FAIL src/header.test.tsx: expected width <= 320",
+          },
+        ],
+        artifacts: [{ id: "art-1", title: "Before and after screenshot", kind: "document" }],
+        captureCommand: "git diff --stat",
+        captureOutput: " src/header.tsx | 12 ++++----",
+        flags: ["Deterministic gate failed: Static & test gate"],
+      },
+      stages: [
+        {
+          id: "sr-1",
+          runId: "run-1",
+          stageId: "decision",
+          stageIndex: 3,
+          stageKind: "checkpoint",
+          stageName: "Human sign-off",
+          attempt: 1,
+          status: "awaiting_decision",
+          summary: "Review the diff summary and deterministic gate output before accepting this fix.",
+          output: null,
+          exitCode: null,
+          durationMs: null,
+          decisionNote: null,
+          startedAt: at,
+          finishedAt: null,
+        },
+      ],
+    },
+  ]
+
+  await renderPage()
+
+  await expect.element(page.getByText("1 awaiting decision")).toBeVisible()
+  await expect.element(page.getByText("FAIL src/header.test.tsx: expected width <= 320")).toBeVisible()
+  await expect.element(page.getByText("Before and after screenshot")).toBeVisible()
+
+  await userEvent.click(page.getByRole("button", { name: "Request revision" }))
+  await userEvent.fill(
+    page.getByPlaceholder("Explain what the agent should fix before re-running gates"),
+    "Clamp container width to 320px",
+  )
+  await userEvent.click(page.getByRole("button", { name: "Send revision" }))
+
+  await expect.poll(() => rpcCalls.some(([method]) => method === "pipelines.decide")).toBe(true)
+  const decideCall = rpcCalls.find(([method]) => method === "pipelines.decide")
+  expect(decideCall?.[1]).toEqual({
+    id: "run-1",
+    decision: { action: "revise", note: "Clamp container width to 320px" },
+  })
+})
+
+test("keeps decision checkpoints quiet for auto-approved runs and reveals proof on expand", async () => {
+  currentRuns = [
+    {
+      id: "run-auto",
+      pipelineId: "pipe-1",
+      pipelineName: "Bugfix with Proof",
+      projectId: "proj-1",
+      threadId: "thread-auto",
+      status: "completed",
+      input: "Trim trailing whitespace in slug helper",
+      currentStageIndex: 4,
+      stageCount: 4,
+      revisionCount: 0,
+      flagged: false,
+      flagReasons: [],
+      error: null,
+      startedAt: at,
+      updatedAt: at,
+      finishedAt: at,
+      proof: {
+        capturedAt: at,
+        diff: {
+          fileCount: 1,
+          added: 0,
+          modified: 1,
+          deleted: 0,
+          files: [{ path: "src/slug.ts", status: "modified" }],
+          truncated: false,
+        },
+        gates: [
+          {
+            stageId: "verify-gate",
+            stageName: "Static & test gate",
+            command: "pnpm test",
+            passed: true,
+            exitCode: 0,
+            durationMs: 180,
+            outputTail: "All tests passed",
+          },
+        ],
+        artifacts: [],
+        captureCommand: null,
+        captureOutput: null,
+        flags: [],
+      },
+      stages: [
+        {
+          id: "sr-auto",
+          runId: "run-auto",
+          stageId: "decision",
+          stageIndex: 3,
+          stageKind: "checkpoint",
+          stageName: "Human sign-off",
+          attempt: 1,
+          status: "auto_approved",
+          summary: "All deterministic checks passed; skipped human interruption",
+          output: null,
+          exitCode: null,
+          durationMs: 0,
+          decisionNote: null,
+          startedAt: at,
+          finishedAt: at,
+        },
+      ],
+    },
+  ]
+
+  await renderPage()
+
+  await expect
+    .element(page.getByText("No checkpoints waiting. Verified low-risk runs finish on their own."))
+    .toBeVisible()
+  await userEvent.click(page.getByRole("button", { name: "Gate output" }))
+  await expect.element(page.getByText("Auto-approved")).toBeVisible()
+  await expect.element(page.getByText("1/1 gates passed")).toBeVisible()
+})

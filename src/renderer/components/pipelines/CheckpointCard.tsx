@@ -1,0 +1,151 @@
+import { ArrowUpRightIcon, CheckIcon, CloseIcon, ShieldUserIcon } from "@hinacode/icons"
+import { Link } from "@tanstack/react-router"
+import { startTransition, useState } from "react"
+import type { PipelineDecision, PipelineRunDetail } from "../../../shared/pipeline.ts"
+import { errorMessage } from "../../lib/errorMessage.ts"
+import { callPromise } from "../../lib/rpc.ts"
+import { m } from "../../paraglide/messages.js"
+import { Badge } from "../ui/badge.tsx"
+import { Button } from "../ui/button.tsx"
+import { FieldError } from "../ui/field.tsx"
+import { Textarea } from "../ui/textarea.tsx"
+import { ProofBundleView } from "./ProofBundleView.tsx"
+
+interface CheckpointCardProps {
+  readonly run: PipelineRunDetail
+  readonly projectName: string
+  readonly onUpdated: () => void
+}
+
+export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardProps) {
+  const [revising, setRevising] = useState(false)
+  const [note, setNote] = useState("")
+  const [error, setError] = useState<string | null>(null)
+  const waitingStage = run.stages.findLast((stage) => stage.status === "awaiting_decision")
+
+  const sendDecision = (decision: PipelineDecision) => {
+    setError(null)
+    return callPromise("pipelines.decide", { id: run.id, decision }).then(
+      () => {
+        startTransition(() => {
+          setRevising(false)
+          setNote("")
+          onUpdated()
+        })
+      },
+      (cause: unknown) => {
+        startTransition(() => setError(errorMessage(cause)))
+      },
+    )
+  }
+
+  const submitRevision = () => {
+    if (note.trim() === "") {
+      setError(m.pipelines_revision_required())
+      return
+    }
+    return sendDecision({ action: "revise", note: note.trim() })
+  }
+
+  return (
+    <article className="flex flex-col gap-3 rounded-xl border border-attention/35 bg-background p-4 shadow-xs">
+      <div className="flex flex-wrap items-start gap-2">
+        <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-attention/15 text-attention">
+          <ShieldUserIcon aria-hidden className="size-4" />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="truncate text-sm font-semibold">{run.pipelineName}</h3>
+            <Badge variant="outline">{projectName}</Badge>
+            {run.revisionCount > 0 && (
+              <Badge variant="secondary" className="tabular-nums">
+                {m.pipelines_revisions_count({ count: String(run.revisionCount) })}
+              </Badge>
+            )}
+          </div>
+          {run.input !== "" && <p className="text-xs text-pretty text-muted-foreground">{run.input}</p>}
+          {waitingStage?.summary && <p className="text-sm text-pretty text-foreground">{waitingStage.summary}</p>}
+        </div>
+        {run.threadId !== null && (
+          <Button
+            variant="ghost"
+            size="sm"
+            nativeButton={false}
+            render={<Link to="/thread/$threadId" params={{ threadId: run.threadId }} />}
+          >
+            {m.pipelines_open_thread()}
+            <ArrowUpRightIcon aria-hidden className="size-3.5" />
+          </Button>
+        )}
+      </div>
+
+      {run.proof !== null ? (
+        <ProofBundleView proof={run.proof} flagReasons={run.flagReasons} />
+      ) : (
+        run.flagReasons.length > 0 && (
+          <div className="flex flex-col gap-1 rounded-md border border-attention/30 bg-attention/10 px-2.5 py-2 text-xs text-attention">
+            <span className="font-medium">{m.pipelines_proof_flags()}</span>
+            <ul className="list-disc space-y-0.5 ps-4">
+              {run.flagReasons.map((flag) => (
+                <li key={flag}>{flag}</li>
+              ))}
+            </ul>
+          </div>
+        )
+      )}
+
+      {revising ? (
+        <div className="flex flex-col gap-2">
+          <Textarea
+            rows={3}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder={m.pipelines_revision_placeholder()}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" action={submitRevision}>
+              {m.pipelines_revision_submit()}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                startTransition(() => {
+                  setRevising(false)
+                  setError(null)
+                })
+              }
+            >
+              {m.pipelines_revision_cancel()}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" action={() => sendDecision({ action: "approve" })}>
+            <CheckIcon aria-hidden className="size-3.5" />
+            {m.pipelines_approve()}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              startTransition(() => {
+                setRevising(true)
+                setError(null)
+              })
+            }
+          >
+            {m.pipelines_revise()}
+          </Button>
+          <Button variant="destructive" size="sm" action={() => sendDecision({ action: "abort" })}>
+            <CloseIcon aria-hidden className="size-3.5" />
+            {m.pipelines_abort()}
+          </Button>
+        </div>
+      )}
+
+      {error !== null && <FieldError>{error}</FieldError>}
+    </article>
+  )
+}
