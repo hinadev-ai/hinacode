@@ -1,8 +1,13 @@
 import { create } from "zustand"
-import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
+import { persist, type PersistStorage } from "zustand/middleware"
 import type { Attachment, LineComment, RaceContender, RunsOn } from "../../shared/domain.ts"
 import { formatReplyQuote, type ReplyQuote } from "../lib/replyQuote.ts"
-import { storedEntries, storedThreadEntry, threadPartitionedStorage, withForeignEntries } from "../lib/threadStorage.ts"
+import {
+  debouncedThreadPersistStorage,
+  storedEntries,
+  storedThreadEntry,
+  withForeignEntries,
+} from "../lib/threadStorage.ts"
 import { windowRole } from "../lib/windowEntry.ts"
 import { ownsThread } from "./threadWindows.ts"
 
@@ -18,62 +23,28 @@ export interface Draft {
   readonly runOn?: RunsOn | undefined
 }
 
-const notStored: StateStorage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }
-
-const DRAFT_SAVE_DEBOUNCE_MS = 250
-
-function debouncedStorage(backing: StateStorage): StateStorage & { readonly flush: () => void } {
-  const pending = new Map<string, string | null>()
-  let timer: ReturnType<typeof setTimeout> | null = null
-
-  const flush = () => {
-    if (timer !== null) {
-      clearTimeout(timer)
-      timer = null
-    }
-    const entries = [...pending]
-    pending.clear()
-    for (const [key, value] of entries) {
-      try {
-        if (value === null) backing.removeItem(key)
-        else backing.setItem(key, value)
-      } catch {
-        continue
-      }
-    }
-  }
-
-  if (typeof window !== "undefined") {
-    window.addEventListener("pagehide", flush)
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "hidden") flush()
-      })
-    }
-  }
-
-  return {
-    flush,
-    getItem: (name) => (pending.has(name) ? (pending.get(name) ?? null) : backing.getItem(name)),
-    setItem: (name, value) => {
-      pending.set(name, value)
-      if (timer !== null) clearTimeout(timer)
-      timer = setTimeout(flush, DRAFT_SAVE_DEBOUNCE_MS)
-    },
-    removeItem: (name) => {
-      pending.set(name, null)
-      if (timer !== null) clearTimeout(timer)
-      timer = setTimeout(flush, DRAFT_SAVE_DEBOUNCE_MS)
-    },
-  }
+interface PersistedDrafts {
+  readonly byThreadId: Readonly<Record<string, Draft>>
 }
 
+const notStored: PersistStorage<PersistedDrafts> = {
+  getItem: () => null,
+  setItem: () => undefined,
+  removeItem: () => undefined,
+}
+
+const DRAFT_SAVE_DEBOUNCE_MS = 250
 const STORAGE_KEY = "hinacode.drafts"
 
 const storage =
   windowRole.kind === "pullRequest" || typeof window === "undefined"
     ? null
-    : debouncedStorage(threadPartitionedStorage(window.localStorage, "byThreadId", ownsThread))
+    : debouncedThreadPersistStorage<PersistedDrafts>(
+        window.localStorage,
+        "byThreadId",
+        ownsThread,
+        DRAFT_SAVE_DEBOUNCE_MS,
+      )
 
 export const flushDrafts = () => storage?.flush()
 
@@ -256,8 +227,8 @@ export const useDrafts = create<DraftsState>()(
     },
     {
       name: STORAGE_KEY,
-      storage: createJSONStorage(() => storage ?? notStored),
-      partialize: (state) => ({ byThreadId: withPlacing(state) }),
+      storage: storage ?? notStored,
+      partialize: (state): PersistedDrafts => ({ byThreadId: withPlacing(state) }),
       merge: (persisted, current) => ({ ...current, byThreadId: restoredDrafts(persisted) }),
     },
   ),

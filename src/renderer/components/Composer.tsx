@@ -18,6 +18,7 @@ import {
   useEffectEvent,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react"
 import { useShallow } from "zustand/react/shallow"
 import { cn } from "../lib/utils.ts"
@@ -343,6 +344,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   }
   const reviewing = useDrafts(
     useShallow((state) => {
+      if (pastedSecrets.length === 0) return NO_SECRETS
       const text = state.byThreadId[thread.id]?.text ?? ""
       return pastedSecrets.filter((secret) => text.includes(secret.match))
     }),
@@ -719,6 +721,32 @@ function SendButton({ mode, canSend, onStop }: { mode: SendGlyphMode; canSend: b
   )
 }
 
+const readDraftText = (threadId: string, _version: number) => useDrafts.getState().byThreadId[threadId]?.text ?? ""
+
+function createDraftSync() {
+  let version = 0
+  let echoing = false
+  return {
+    subscribe: (threadId: string, onChange: () => void) =>
+      useDrafts.subscribe((state, previous) => {
+        if (echoing) return
+        const next = state.byThreadId[threadId]?.text ?? ""
+        if (next === (previous.byThreadId[threadId]?.text ?? "")) return
+        version++
+        onChange()
+      }),
+    getVersion: () => version,
+    runEcho: (work: () => void) => {
+      echoing = true
+      try {
+        work()
+      } finally {
+        echoing = false
+      }
+    },
+  }
+}
+
 function DraftComposerInput({
   threadId,
   inputRef,
@@ -752,7 +780,10 @@ function DraftComposerInput({
   readonly onPaste: (event: ClipboardEvent) => void
   readonly focusOnMount: boolean
 }) {
-  const text = useDrafts((state) => state.byThreadId[threadId]?.text ?? "")
+  const [sync] = useState(createDraftSync)
+  const version = useSyncExternalStore((onChange) => sync.subscribe(threadId, onChange), sync.getVersion)
+  const text = readDraftText(threadId, version)
+  const handleValueChange = (next: string) => sync.runEcho(() => onValueChange(next))
   return (
     <Suspense fallback={<DraftPreview text={text} placeholder={placeholder} />}>
       <ComposerInput
@@ -761,7 +792,8 @@ function DraftComposerInput({
         aria-label={label}
         placeholder={placeholder}
         value={text}
-        onValueChange={onValueChange}
+        valueVersion={version}
+        onValueChange={handleValueChange}
         commands={commands}
         files={files}
         onMentionStart={onMentionStart}
