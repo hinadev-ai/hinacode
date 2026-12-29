@@ -1,5 +1,5 @@
 import type { LegendListRef } from "@legendapp/list/react"
-import { createContext, type RefObject, useEffect, useRef, useState } from "react"
+import { createContext, type RefObject, useEffect, useEffectEvent, useRef, useState } from "react"
 import type { Message } from "../../shared/domain.ts"
 
 const ANCHOR_OFFSET = 24
@@ -12,6 +12,7 @@ export function useFollowLatest(listRef: RefObject<LegendListRef | null>, messag
   const anchorId = messages[anchorIndex]?.id
   const [following, setFollowing] = useState(true)
   const [holds, setHolds] = useState(0)
+  const held = holds > 0
   const [atEnd, setAtEnd] = useState(true)
   const [followedAnchor, setFollowedAnchor] = useState(anchorId)
   if (anchorId !== followedAnchor) {
@@ -47,7 +48,7 @@ export function useFollowLatest(listRef: RefObject<LegendListRef | null>, messag
     const movedDown = state.scroll > lastScroll.current
     lastScroll.current = state.scroll
     setAtEnd(state.isAtEnd)
-    if (state.isAtEnd && movedDown) setFollowing(true)
+    if (state.isAtEnd && movedDown && !held) setFollowing(true)
   }
 
   const onAnchorReady = ({ anchorKey }: { anchorKey: string | undefined }) => {
@@ -70,10 +71,18 @@ export function useFollowLatest(listRef: RefObject<LegendListRef | null>, messag
     return () => setHolds((count) => count - 1)
   }
 
+  const catchUp = useEffectEvent(() => {
+    if (following) void listRef.current?.scrollToEnd({ animated: true })
+  })
+  useEffect(() => {
+    if (held) return () => catchUp()
+  }, [held])
+
   const lastMessage = messages.at(-1)
   const streaming = lastMessage?.role === "assistant" && lastMessage.completedAt === null
   const listProps = {
-    maintainScrollAtEnd: following && holds === 0 ? { animated: !streaming } : false,
+    initialScrollAtEnd: !held,
+    maintainScrollAtEnd: following && !held ? { animated: !streaming } : false,
     anchoredEndSpace:
       anchorIndex < 0 ? undefined : { anchorIndex, anchorOffset: ANCHOR_OFFSET, onReady: onAnchorReady },
     onScroll,
