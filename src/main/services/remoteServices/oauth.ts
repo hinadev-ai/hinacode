@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
 import {
   discoverAuthorizationServerMetadata,
   discoverOAuthProtectedResourceMetadata,
@@ -17,7 +17,7 @@ import type {
 } from "@modelcontextprotocol/sdk/shared/auth.js"
 import { checkResourceAllowed, resourceUrlFromServerUrl } from "@modelcontextprotocol/sdk/shared/auth-utils.js"
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js"
-import { Duration, Effect, Schema } from "effect"
+import { Duration, Effect, Option, Schema } from "effect"
 import type { RemoteServiceProblem } from "../../../shared/domain.ts"
 import { checkReachable } from "./guardedFetch.ts"
 import { failWith, RemoteServiceError } from "./problem.ts"
@@ -139,6 +139,28 @@ const withTokens = (authorization: Authorization, tokens: OAuthTokens): Authoriz
   refused: false,
 })
 
+const IdentityClaims = Schema.fromJsonString(
+  Schema.Struct({
+    iss: Schema.String,
+    sub: Schema.NonEmptyString,
+    aud: Schema.Union([Schema.String, Schema.Array(Schema.String)]),
+  }),
+)
+
+const accountOf = ({ id_token: idToken = "" }: OAuthTokens, issuer: string, clientId: string) => {
+  const payload = Buffer.from(idToken.split(".")[1] ?? "", "base64url").toString()
+  return Schema.decodeUnknownOption(IdentityClaims)(payload).pipe(
+    Option.filter(({ iss, aud }) => iss === issuer && [aud].flat().includes(clientId)),
+    Option.match({
+      onNone: () => randomUUID(),
+      onSome: ({ iss, sub }) =>
+        createHash("sha256")
+          .update(JSON.stringify([iss, sub]))
+          .digest("hex"),
+    }),
+  )
+}
+
 export const signIn = ({
   service,
   challenge,
@@ -211,7 +233,7 @@ export const signIn = ({
       (error) => (isRefusedClient(oauthCode(error)) ? "rejected" : "signInFailed"),
     )
     const revocationEndpoint = advertised(metadata, "revocation_endpoint")
-    return withTokens(
+    const authorization = withTokens(
       {
         issuer: metadata.issuer,
         tokenEndpoint: metadata.token_endpoint,
@@ -228,6 +250,7 @@ export const signIn = ({
       },
       tokens,
     )
+    return { authorization, account: accountOf(tokens, metadata.issuer, client.client_id) }
   }).pipe(Effect.scoped)
 
 const clientOf = ({

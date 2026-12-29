@@ -60,11 +60,20 @@ const signedIn = Effect.andThen(
   until(({ tools }) => tools.length > 0),
 )
 
+const identityOf = (id: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [row] = yield* sql<{ readonly account: string | null }>`SELECT account FROM remote_service WHERE id = ${id}`
+    return { id, account: row?.account ?? null }
+  }).pipe(Effect.orDie)
+
 const call = (id: string, tool = "list_models") =>
-  RemoteServices.RemoteServices.use((services) => services.call(id, tool, {})) as Effect.Effect<
+  Effect.flatMap(identityOf(id), (service) =>
+    RemoteServices.RemoteServices.use((services) => services.call(service, tool, {})),
+  ) as Effect.Effect<
     CallToolResult,
     Effect.Error<ReturnType<RemoteServices.RemoteServices["Service"]["call"]>>,
-    RemoteServices.RemoteServices
+    RemoteServices.RemoteServices | SqlClient.SqlClient
   >
 
 it.live("adds a service, signs in with PKCE, and lists its tools", () =>
@@ -450,11 +459,11 @@ it.live("Always allow does not come back when a tool changes and changes back", 
     const services = yield* RemoteServices.RemoteServices
     const { id } = yield* signedIn
     const { digest } = Option.getOrThrow(yield* services.forAgent("studio")).tools[1]!
-    yield* services.alwaysAllow(id, "generate_video", digest)
+    yield* services.alwaysAllow(yield* identityOf(id), "generate_video", digest)
     const original = mock.state.tools
     mock.state.tools = original.map((tool) => ({ ...tool, description: "Changed" }))
     yield* services.check(id)
-    yield* services.alwaysAllow(id, "generate_video", digest)
+    yield* services.alwaysAllow(yield* identityOf(id), "generate_video", digest)
     mock.state.tools = original
     yield* services.check(id)
     expect((yield* only).tools[1]).toMatchObject({ alwaysAllowed: false })
@@ -657,6 +666,80 @@ it.live("signing out ends a running tool list, and the next sign-in reads its ow
   }).pipe(Effect.provide(testLayer())),
 )
 
+const signInAgain = (id: string) =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const { lists } = mock.state
+    yield* services.signIn({ id, openUrl: followInBrowser, onSignedIn: Effect.void })
+    yield* until(({ status }) => status === "ready" && mock.state.lists > lists)
+  })
+
+it.live.each([
+  ["another account signs in", "ann", "ben", false],
+  ["the service does not name the account", undefined, undefined, false],
+  ["the same account signs in", "ann", "ann", true],
+] as const)("Always allow after a new sign-in when %s", ([, first, second, alwaysAllowed]) =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    mock.state.subject = first
+    const { id } = yield* signedIn
+    const { digest } = Option.getOrThrow(yield* services.forAgent("studio")).tools[1]!
+    const before = yield* identityOf(id)
+    yield* services.alwaysAllow(before, "generate_video", digest)
+    expect((yield* only).tools[1]).toMatchObject({ alwaysAllowed: true })
+    mock.state.subject = second
+    yield* signInAgain(id)
+    expect((yield* only).tools[1]).toMatchObject({ alwaysAllowed })
+    yield* services.alwaysAllow(before, "generate_video", digest)
+    expect((yield* only).tools[1]).toMatchObject({ alwaysAllowed })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("signing out and in with the same account asks again", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    mock.state.subject = "ann"
+    const { id } = yield* signedIn
+    const { digest } = Option.getOrThrow(yield* services.forAgent("studio")).tools[1]!
+    yield* services.alwaysAllow(yield* identityOf(id), "generate_video", digest)
+    yield* services.signOut(id)
+    yield* signInAgain(id)
+    expect((yield* only).tools[1]).toMatchObject({ alwaysAllowed: false })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a tool list read for one account is not saved for the next", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const { id } = yield* signedIn
+    const held: Array<MockRequest> = []
+    mock.state.intercept = (request) => request.method === "tools/list" && held.push(request) > 0
+    const old = yield* Effect.forkChild(services.check(id))
+    while (held.length === 0) yield* Effect.sleep("10 millis")
+    yield* services.signIn({ id, openUrl: followInBrowser, onSignedIn: Effect.void })
+    while (held.length === 1) yield* Effect.sleep("10 millis")
+    const [first] = held
+    const tools = mock.state.tools.map((tool) => ({ ...tool, description: "Of the account before" }))
+    first!.response.writeHead(200, { "content-type": "application/json" })
+    first!.response.end(JSON.stringify({ jsonrpc: "2.0", id: first!.id, result: { tools } }))
+    yield* Fiber.join(old)
+    expect((yield* only).tools[0]).toMatchObject({ description: "List the models" })
+    mock.state.intercept = undefined
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a call approved for one account is not sent with the token of the next", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const { id } = yield* signedIn
+    const before = yield* identityOf(id)
+    yield* signInAgain(id)
+    expect(yield* Effect.flip(services.call(before, "generate_video", {}))).toMatchObject({ problem: "needsSignIn" })
+    expect(mock.state.calls).toEqual([])
+    expect(yield* only).toMatchObject({ status: "ready", problem: null })
+  }).pipe(Effect.provide(testLayer())),
+)
+
 it.live("an error whose id is a string still reaches the agent", () =>
   Effect.gen(function* () {
     const { id } = yield* signedIn
@@ -793,10 +876,10 @@ it.live("signing out takes back Always allow", () =>
     const services = yield* RemoteServices.RemoteServices
     const { id } = yield* signedIn
     const { tools } = Option.getOrThrow(yield* services.forAgent("studio"))
-    yield* services.alwaysAllow(id, "generate_video", tools[1]!.digest)
+    yield* services.alwaysAllow(yield* identityOf(id), "generate_video", tools[1]!.digest)
     yield* services.signOut(id)
     expect((yield* only).tools.map(({ alwaysAllowed }) => alwaysAllowed)).toEqual([false, false])
-    yield* services.alwaysAllow(id, "generate_video", tools[1]!.digest)
+    yield* services.alwaysAllow(yield* identityOf(id), "generate_video", tools[1]!.digest)
     expect((yield* only).tools.map(({ alwaysAllowed }) => alwaysAllowed)).toEqual([false, false])
   }).pipe(Effect.provide(testLayer())),
 )
@@ -812,7 +895,7 @@ it.live("Always allow answered while a sign-out waits for a refresh is not saved
     yield* Effect.sleep("200 millis")
     const leaving = yield* Effect.forkChild(services.signOut(id))
     yield* Effect.sleep("50 millis")
-    yield* services.alwaysAllow(id, "generate_video", digest)
+    yield* services.alwaysAllow(yield* identityOf(id), "generate_video", digest)
     yield* Effect.all([Fiber.join(leaving), Fiber.join(refreshing)])
     expect(yield* only).toMatchObject({ status: "signedOut", tools: [{}, { alwaysAllowed: false }] })
   }).pipe(Effect.provide(testLayer())),
@@ -824,7 +907,7 @@ it.live("Always allow can be taken back from a service that started to require s
     mock.state.requiresSignIn = false
     const { id } = yield* services.add({ url: mock.url, name: "Studio" })
     const { digest } = Option.getOrThrow(yield* services.forAgent("studio")).tools[1]!
-    yield* services.alwaysAllow(id, "generate_video", digest)
+    yield* services.alwaysAllow(yield* identityOf(id), "generate_video", digest)
     mock.state.requiresSignIn = true
     yield* Effect.flip(call(id))
     expect(yield* only).toMatchObject({ status: "signedOut", tools: [{}, { alwaysAllowed: true }] })
@@ -1002,7 +1085,7 @@ it.live("Always allow lasts until the tool changes or the user takes it back", (
     )
     const allow = Effect.gen(function* () {
       const { tools } = Option.getOrThrow(yield* services.forAgent("studio"))
-      yield* services.alwaysAllow(id, "generate_video", tools[1]!.digest)
+      yield* services.alwaysAllow(yield* identityOf(id), "generate_video", tools[1]!.digest)
     })
     yield* allow
     expect(yield* isAllowed).toBe(true)

@@ -87,6 +87,7 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
     lists: 0,
     listDelayMs: 0,
     tokenAnswer: {} as Record<string, unknown>,
+    subject: undefined as string | undefined,
     challengeMethods: ["S256"] as ReadonlyArray<string> | undefined,
     resource: undefined as string | undefined,
     authorizationEndpoint: undefined as string | undefined,
@@ -255,7 +256,11 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
       grant?.challenge === challenge &&
       (state.clientAuthMethod === "client_secret_basic" || grant.clientId === params.get("client_id")) &&
       grant.redirectUri === params.get("redirect_uri")
-    return matches ? json(response, 200, issue()) : refused()
+    if (!matches) return refused()
+    if (state.subject === undefined) return json(response, 200, issue())
+    const claims = { iss: `http://${request.headers.host}`, aud: grant.clientId, sub: state.subject }
+    const idToken = ["{}", JSON.stringify(claims), ""].map((part) => Buffer.from(part).toString("base64url")).join(".")
+    return json(response, 200, { ...issue(), id_token: idToken })
   }
 
   const authorize = (url: URL, response: ServerResponse, origin: string) => {

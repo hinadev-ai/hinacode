@@ -4971,6 +4971,45 @@ layer(testLayer)("remote services", (it) => {
     ),
   )
 
+  it.effect("an answer given for one account does not run the tool as another", () =>
+    withService(({ id, mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const services = yield* RemoteServices
+        const signIn = Effect.gen(function* () {
+          const { lists } = mock.state
+          yield* services.signIn({
+            id,
+            openUrl: (url) => Effect.promise(async () => void (await (await fetch(url)).text())),
+            onSignedIn: Effect.void,
+          })
+          yield* until(Effect.sync(() => (mock.state.lists > lists ? Option.some(true) : Option.none())))
+        })
+        mock.state.requiresSignIn = true
+        yield* services.check(id)
+        yield* signIn
+        const caller = yield* threadWith("full")
+        for (const answer of ["allow_always", "allow"] as const) {
+          const { length } = mock.state.calls
+          const call = yield* Effect.forkChild(callService(caller, "generate_video"))
+          const first = yield* askedOn(caller)
+          yield* signIn
+          yield* answerAs(first.id, answer)
+          const second = yield* until(
+            Effect.map(approvalsOf(caller), (asked) =>
+              Option.fromNullishOr(asked.find((request) => request.id !== first.id)),
+            ),
+          )
+          expect(mock.state.calls).toHaveLength(length)
+          yield* answerAs(second.id, answer)
+          expect((yield* Fiber.join(call)).isError).toBe(false)
+          expect(mock.state.calls).toHaveLength(length + 1)
+          yield* signIn
+        }
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
+
   it.effect("a call that waits for an answer is not called running, and says it has not run", () =>
     withService(({ mock, callFrom: callService }) =>
       Effect.gen(function* () {

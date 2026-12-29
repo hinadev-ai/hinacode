@@ -38,7 +38,7 @@ const showArguments = (args: Record<string, unknown>) => {
 
 const unavailable = (service: string, name: string, { problem, status }: RemoteServiceError) => {
   if (problem === "needsSignIn") {
-    return `${service} signed the user out, so ${name} did not run. Ask the user to sign in again in HinaCode under Settings > Services.`
+    return `${service} signed the user out or the account changed, so ${name} did not run. Ask the user to check the sign-in in HinaCode under Settings > Services.`
   }
   return status === undefined
     ? `${service} did not answer, so ${name} did not run. It may be down. Continue without it, or try again later.`
@@ -80,20 +80,21 @@ const callServiceTool = (
     const runner = yield* AgentRunner
     const signedOut = text(`${serviceName} is not signed in, so ${name} did not run.`, true)
     let approved: { readonly definition: string; readonly always: boolean } | undefined
-    let serviceId: string
+    let sendTo: AgentService
     while (true) {
       const before = yield* services.forAgent(serviceName)
       if (Option.isNone(before)) return signedOut
-      const isCurrent = yield* services.refreshTools(before.value.id, MAX_LIST_AGE_MS)
+      const isRefreshed = yield* services.refreshTools(before.value.id, MAX_LIST_AGE_MS)
       const service = yield* services.forAgent(serviceName)
       if (Option.isNone(service)) return signedOut
-      const { id, host } = service.value
+      const { id, account, host } = service.value
+      const isCurrent = isRefreshed && before.value.account === account
       const tool = service.value.tools.find(({ definition }) => definition.name === name)
       if (tool === undefined) return text(`${serviceName} has no tool named ${name}, so it did not run.`, true)
-      serviceId = id
-      const definition = `${id} ${tool.digest}`
+      sendTo = service.value
+      const definition = JSON.stringify([id, account, tool.digest])
       if (approved?.definition === definition) {
-        if (approved.always) yield* services.alwaysAllow(id, name, tool.digest)
+        if (approved.always) yield* services.alwaysAllow(service.value, name, tool.digest)
         break
       }
       const { accessMode } = yield* Threads.use((threads) => threads.get(threadId))
@@ -121,7 +122,7 @@ const callServiceTool = (
       approved = { definition, always: answer.always }
     }
     progress.wasSent = true
-    const result = yield* services.call(serviceId, name, args)
+    const result = yield* services.call(sendTo, name, args)
     return yield* decodeResult(result).pipe(
       Effect.catch(() =>
         Effect.succeed(text(`${name} ran, but ${serviceName} answered in a form HinaCode cannot read.`, true)),
