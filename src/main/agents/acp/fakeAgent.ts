@@ -288,12 +288,44 @@ const prompt = async (message: Message) => {
     })
     return send({ id: message.id, result: { stopReason: "end_turn" } })
   }
+  if (text.startsWith("ask to call ")) {
+    const rawInput = { ServerName: "hinacode", ToolName: text.slice(12), Arguments: { command: "ls" } }
+    await ask("session/request_permission", {
+      sessionId,
+      toolCall: { toolCallId: "call_mcp", name: "call_mcp_tool", kind: "execute", title: "MCP Tool", rawInput },
+      options: [
+        { optionId: "allow", kind: "allow_once", name: "Allow" },
+        { optionId: "deny", kind: "reject_once", name: "Deny" },
+      ],
+    })
+    return send({ id: message.id, result: { stopReason: "end_turn" } })
+  }
+  if (text === "take a screenshot") {
+    const rawInput = { ServerName: "hinacode", ToolName: "vm_screenshot", Arguments: {} }
+    const tool = { toolCallId: "call_mcp", name: "call_mcp_tool", kind: "execute", title: "MCP Tool", rawInput }
+    update(sessionId, { sessionUpdate: "tool_call", ...tool, status: "in_progress" })
+    await ask("session/request_permission", {
+      sessionId,
+      toolCall: { ...tool, status: "pending" },
+      options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
+    })
+    const file = `/home/dev/brain/${sessionId}/.system_generated/steps/7/media_0.png`
+    const content = { type: "text", text: `[Resource offloaded to file://${file}]` }
+    update(sessionId, {
+      sessionUpdate: "tool_call_update",
+      ...tool,
+      status: "completed",
+      content: [{ type: "content", content }],
+    })
+    return send({ id: message.id, result: { stopReason: "end_turn" } })
+  }
   if (text === "ask after cancel") {
     update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "working" } })
     await new Promise<void>((resolve) => cancels.set(sessionId, resolve))
     await runTool(sessionId)
     return send({ id: message.id, result: { stopReason: "cancelled" } })
   }
+  if (text === "refuse") return send({ id: message.id, result: { stopReason: "refusal" } })
   if (text === "malformed") return send({ id: message.id, result: { stopReason: 42 } })
   if (text === "tmp") {
     const { TMPDIR, TMP, TEMP } = process.env

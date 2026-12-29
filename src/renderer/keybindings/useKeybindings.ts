@@ -4,11 +4,12 @@ import { useNavigate, useParams, useRouter } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import { useEffect, useEffectEvent } from "react"
 import { onPushEvent, projectsAtom, updateClientSettingsAtom } from "../lib/rpc.ts"
-import { useThreadEnvironment } from "../lib/environments.ts"
+import { useClouds, useThreadEnvironment } from "../lib/environments.ts"
 import { useClientSettings, useSettings } from "../lib/settings.ts"
 import { isInDeviceKeyboard } from "../lib/elementPicker.ts"
 import { isInTerminal } from "../lib/terminalScreens.ts"
 import type { ExperimentalSettings } from "../../shared/domain.ts"
+import { useProjectPanels } from "../stores/projectPanels.ts"
 import {
   type Command,
   type CommandContext,
@@ -36,15 +37,18 @@ const bindings = (keymap: Keymap, experimental: ExperimentalSettings) =>
 export const useCommandContext = (): CommandContext => {
   const navigate = useNavigate()
   const { history } = useRouter()
-  const { threadId = null } = useParams({ strict: false })
+  const { threadId: routeThreadId = null } = useParams({ strict: false })
+  const threadId = useProjectPanels((state) => state.focusedThreadId) ?? routeThreadId
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
+  const clouds = useClouds()
   const updateClientSettings = useAtomSet(updateClientSettingsAtom, { mode: "promise" })
   const { experimental } = useSettings(useThreadEnvironment(threadId))
-  return { navigate, history, threadId, projects, updateClientSettings, experimental }
+  return { navigate, history, threadId, routeThreadId, projects, clouds, updateClientSettings, experimental }
 }
 
 const runFromKeydown = (command: Command, event: KeyboardEvent, ctx: CommandContext) => {
   if (!whenHolds(command.when, { terminalFocus: isInTerminal(event.target) })) return false
+  if (command.applies?.(ctx) === false) return false
   event.preventDefault()
   if (!event.repeat) command.run(ctx)
   return true

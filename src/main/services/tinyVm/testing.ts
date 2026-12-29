@@ -1,10 +1,11 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { mkdtempSync, writeFileSync } from "node:fs"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import type { AddressInfo, Socket } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Context, Effect, Layer, Option, Schema } from "effect"
+import { VM_AUDIO_CHANNELS, VM_AUDIO_FRAME_MS, VM_AUDIO_PORT, VM_AUDIO_RATE } from "./audio.ts"
 import { SCREENSHOT_SCRIPT } from "./TinyVm.ts"
 
 export type RfbEvent =
@@ -107,6 +108,92 @@ const serveRfb = (socket: Socket, head: Buffer, onEvent: (event: RfbEvent) => vo
   step()
 }
 
+const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+const encodeWsFrame = (opcode: number, payload: Uint8Array): Buffer => {
+  const header =
+    payload.length < 126
+      ? Buffer.from([0x80 | opcode, payload.length])
+      : (() => {
+          const buf = Buffer.alloc(4)
+          buf[0] = 0x80 | opcode
+          buf[1] = 126
+          buf.writeUInt16BE(payload.length, 2)
+          return buf
+        })()
+  return Buffer.concat([header, payload])
+}
+
+const serveAudioWs = (
+  socket: Socket,
+  head: Buffer,
+  onReady: (encoding: "opus" | "pcm-s16le", send: (payload: Uint8Array) => void, close: () => void) => void,
+  onClose: () => void,
+) => {
+  let buf: Buffer = Buffer.from(head)
+  let upgraded = false
+  const cleanup = () => {
+    socket.off("data", onData)
+  }
+  const onData = (chunk: Buffer) => {
+    if (upgraded) return
+    buf = Buffer.concat([buf, chunk])
+    const end = buf.indexOf("\r\n\r\n")
+    if (end < 0) return
+    const lines = buf.subarray(0, end).toString("latin1").split("\r\n")
+    const target = lines[0]?.split(" ")[1] ?? "/audio"
+    const parsed = new URL(target, "http://127.0.0.1")
+    const headers = new Map<string, string>()
+    for (const line of lines.slice(1)) {
+      const colon = line.indexOf(":")
+      if (colon > 0) headers.set(line.slice(0, colon).trim().toLowerCase(), line.slice(colon + 1).trim())
+    }
+    const key = headers.get("sec-websocket-key") ?? ""
+    if (parsed.pathname !== "/audio" || key === "") {
+      cleanup()
+      socket.end("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+      return
+    }
+    const encoding: "opus" | "pcm-s16le" = parsed.searchParams.get("encoding") === "pcm" ? "pcm-s16le" : "opus"
+    const accept = createHash("sha1")
+      .update(key + WS_GUID)
+      .digest("base64")
+    upgraded = true
+    cleanup()
+    const hello = Buffer.from(
+      JSON.stringify({
+        type: "format",
+        encoding,
+        sampleRate: VM_AUDIO_RATE,
+        channels: VM_AUDIO_CHANNELS,
+        frameMs: VM_AUDIO_FRAME_MS,
+      }),
+      "utf8",
+    )
+    socket.write(
+      Buffer.concat([
+        Buffer.from(
+          `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+        ),
+        encodeWsFrame(0x1, hello),
+      ]),
+    )
+    socket.once("end", () => socket.destroy())
+    socket.once("close", onClose)
+    socket.resume()
+    onReady(
+      encoding,
+      (payload) => {
+        if (socket.writable) socket.write(encodeWsFrame(0x2, payload))
+      },
+      () => socket.destroy(),
+    )
+  }
+  socket.on("data", onData)
+  socket.on("error", () => {})
+  if (buf.length > 0) onData(Buffer.alloc(0))
+}
+
 export interface FakeSbx {
   readonly url: string
   readonly token: string
@@ -120,6 +207,16 @@ export interface FakeSbx {
   readonly seedFile: (sandboxId: string, path: string, bytes: Uint8Array) => void
   readonly fileAt: (sandboxId: string, path: string) => Buffer | undefined
   readonly inputs: Array<{ readonly sandboxId: string; readonly event: RfbEvent }>
+  readonly audioTunnels: Array<{
+    readonly sandboxId: string
+    readonly passive: boolean
+    readonly encoding: "opus" | "pcm-s16le"
+  }>
+  readonly pushAudio: (sandboxId: string, payload: Uint8Array) => void
+  readonly audioConnections: (sandboxId: string) => number
+  readonly whenAudioConnected: (sandboxId: string, count: number) => Promise<void>
+  readonly whenAudioClosed: (sandboxId: string) => Promise<void>
+  readonly disableAudio: () => void
   readonly expire: (id: string) => void
   readonly stallExecs: (scriptFragment: string) => void
   readonly whenRemoved: (id: string) => Promise<void>
@@ -151,6 +248,16 @@ export const startFakeSbx = Effect.acquireRelease(
     const createdEnvs: Array<Readonly<Record<string, string>>> = []
     const files = new Map<string, Buffer>()
     const sockets = new Set<Socket>()
+    const audioTunnels: Array<{
+      readonly sandboxId: string
+      readonly passive: boolean
+      readonly encoding: "opus" | "pcm-s16le"
+    }> = []
+    const audioClients = new Map<string, Set<(payload: Uint8Array) => void>>()
+    const queuedAudio = new Map<string, Array<Uint8Array>>()
+    const audioConnectWaiters = new Map<string, Array<{ readonly count: number; readonly resolve: () => void }>>()
+    const audioCloseWaiters = new Map<string, Array<() => void>>()
+    let audioEnabled = true
     const removals = new Map<string, PromiseWithResolvers<void>>()
     const removalOf = (id: string) => {
       let removal = removals.get(id)
@@ -252,7 +359,51 @@ export const startFakeSbx = Effect.acquireRelease(
       }
       if (request.headers.authorization !== `Bearer ${token}`) return refuse("401 Unauthorized", "unauthorized")
       if (id === undefined || !sandboxes.has(id)) return refuse("404 Not Found", `sandbox ${id} not found`)
-      if (url.searchParams.get("port") !== "5900") return refuse("502 Bad Gateway", "connection refused")
+      const port = url.searchParams.get("port")
+      if (port === String(VM_AUDIO_PORT)) {
+        if (!audioEnabled) return refuse("502 Bad Gateway", "nothing is listening on port 5901 inside the sandbox")
+        const passive = url.searchParams.get("passive") === "1"
+        socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+        let sender: ((payload: Uint8Array) => void) | undefined
+        serveAudioWs(
+          socket,
+          head,
+          (encoding, send) => {
+            audioTunnels.push({ sandboxId: id, passive, encoding })
+            sender = send
+            let set = audioClients.get(id)
+            if (set === undefined) audioClients.set(id, (set = new Set()))
+            set.add(send)
+            const pending = queuedAudio.get(id)
+            if (pending !== undefined) {
+              queuedAudio.delete(id)
+              pending.forEach(send)
+            }
+            const waiters = audioConnectWaiters.get(id)
+            if (waiters !== undefined) {
+              const remaining = waiters.filter((w) => {
+                if (set.size >= w.count) {
+                  w.resolve()
+                  return false
+                }
+                return true
+              })
+              if (remaining.length === 0) audioConnectWaiters.delete(id)
+              else audioConnectWaiters.set(id, remaining)
+            }
+          },
+          () => {
+            if (sender !== undefined) audioClients.get(id)?.delete(sender)
+            if ((audioClients.get(id)?.size ?? 0) === 0) {
+              const waiters = audioCloseWaiters.get(id)
+              audioCloseWaiters.delete(id)
+              waiters?.forEach((resolve) => resolve())
+            }
+          },
+        )
+        return
+      }
+      if (port !== "5900") return refuse("502 Bad Gateway", "connection refused")
       socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
       serveRfb(socket, head, (event) => inputs.push({ sandboxId: id, event }))
     })
@@ -276,6 +427,37 @@ export const startFakeSbx = Effect.acquireRelease(
             seedFile: (sandboxId, path, bytes) => void files.set(fileKey(sandboxId, path), Buffer.from(bytes)),
             fileAt: (sandboxId, path) => files.get(fileKey(sandboxId, path)),
             inputs,
+            audioTunnels,
+            pushAudio: (sandboxId, pcm) => {
+              const clients = audioClients.get(sandboxId)
+              if (clients && clients.size > 0) {
+                clients.forEach((send) => send(pcm))
+              } else {
+                const pending = queuedAudio.get(sandboxId) ?? []
+                pending.push(pcm)
+                queuedAudio.set(sandboxId, pending)
+              }
+            },
+            audioConnections: (sandboxId) => audioClients.get(sandboxId)?.size ?? 0,
+            whenAudioConnected: (sandboxId, count) => {
+              if ((audioClients.get(sandboxId)?.size ?? 0) >= count) return Promise.resolve()
+              return new Promise<void>((resolve) => {
+                const list = audioConnectWaiters.get(sandboxId) ?? []
+                list.push({ count, resolve })
+                audioConnectWaiters.set(sandboxId, list)
+              })
+            },
+            whenAudioClosed: (sandboxId) => {
+              if ((audioClients.get(sandboxId)?.size ?? 0) === 0) return Promise.resolve()
+              return new Promise<void>((resolve) => {
+                const list = audioCloseWaiters.get(sandboxId) ?? []
+                list.push(resolve)
+                audioCloseWaiters.set(sandboxId, list)
+              })
+            },
+            disableAudio: () => {
+              audioEnabled = false
+            },
             expire: (id) => void sandboxes.delete(id),
             stallExecs: (scriptFragment) => void stalledFragments.push(scriptFragment),
             whenRemoved: (id) => removalOf(id).promise,

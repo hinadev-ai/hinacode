@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { Toolkit } from "effect/ai"
 import { ProviderId } from "../../../shared/agent.ts"
 import {
@@ -7,11 +7,13 @@ import {
   type Routine,
   type RoutineSchedule,
   RoutineWorkspace,
+  worksIn,
 } from "../../../shared/domain.ts"
 import { threadMention } from "../../../shared/mentions.ts"
 import { Projects } from "../../services/Projects.ts"
 import { Routines } from "../../services/routines/Routines.ts"
 import { Threads } from "../../services/Threads.ts"
+import { agentMayNotStart } from "../../../shared/threadLifecycle.ts"
 import * as McpTool from "./tool.ts"
 
 const RoutineId = Schema.String.annotate({ description: "The routine's id, as `list_routines` returns it." })
@@ -21,7 +23,7 @@ const SaveRoutineParameters = Schema.Struct({
   project: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        "Only for a bot thread when creating a routine: id of a folder or chats project to attach the routine to. Leave out to create it on this bot.",
+        "Only in a project's conversation when creating a routine: id of one of its folders, where each run starts a thread. Leave out to send the runs to the conversation.",
     }),
   ),
   name: Schema.optionalKey(Schema.String.annotate({ description: "Short name shown in Settings and run titles." })),
@@ -66,25 +68,28 @@ type SaveInput = typeof SaveRoutineParameters.Type
 export const RoutineTools = Toolkit.make(
   McpTool.make("list_routines", {
     description:
-      "List routines: each one's id, name, prompt, schedule, model, whether it is enabled, its next run and how its last run went. Defaults to this project's routines. A bot thread can pass `all: true` or `project` to list routines across user projects.",
+      "List routines: each one's id, name, prompt, schedule, model, whether it is enabled, its next run and how its last run went. Defaults to this project's routines. A project's conversation can pass `all: true` or `project` to list the routines of its folders.",
     parameters: Schema.Struct({
       project: Schema.optionalKey(
-        Schema.String.annotate({ description: "Only for a bot thread: list routines for this project id." }),
+        Schema.String.annotate({
+          description: "Only in a project's conversation: list the routines of this folder id.",
+        }),
       ),
       all: Schema.optionalKey(
         Schema.Boolean.annotate({
-          description: "Only for a bot thread: include routines across this bot and all user projects.",
+          description: "Only in a project's conversation: include the routines of all its folders.",
         }),
       ),
     }),
   }),
   McpTool.make("save_routine", {
     description:
-      "Create or update a routine. A routine sends its prompt to a new thread (or to a bot's conversation) on a cron schedule, while HinaCode runs, long after this thread ends. Use it whenever the user wants something done on a schedule instead of cron, a loop, or your own scheduling tools. Leave out `id` to create one, which needs `name` and `prompt` and takes this thread's provider, model and effort unless you pass others. A bot thread can pass `project` when creating to schedule a routine on a folder project. Pass `id` to change only the fields you pass. The user sees and edits routines in Settings, Routines.",
+      "Create or update a routine. A routine sends its prompt to a new thread (or to a project's conversation) on a cron schedule, while HinaCode runs, long after this thread ends. Use it whenever the user wants something done on a schedule instead of cron, a loop, or your own scheduling tools. Leave out `id` to create one, which needs `name` and `prompt` and takes this thread's provider, model and effort unless you pass others. A project's conversation can pass `project` when creating to schedule a routine in one of its folders. Pass `id` to change only the fields you pass. The user sees and edits routines in Settings, Routines.",
     parameters: SaveRoutineParameters,
   }),
   McpTool.make("run_routine", {
-    description: "Run a routine once now, whether or not it is enabled, to try it. Returns the thread the run started.",
+    description:
+      "Run a routine once now, whether or not it is enabled, to try it. Returns the thread the run started. Refuses when the run would restart a conversation the user stopped.",
     parameters: Schema.Struct({ id: RoutineId }),
   }),
   McpTool.make("delete_routine", {
@@ -122,7 +127,7 @@ const modelFor = (input: SaveInput, base: Pick<Routine, "provider" | "model" | "
 }
 
 const listed = (
-  { projectId, createdAt: _created, updatedAt: _updated, lastRun, ...routine }: Routine,
+  { projectId, ownerProjectId: _owner, createdAt: _created, updatedAt: _updated, lastRun, ...routine }: Routine,
   projectName?: string,
 ) => ({
   ...routine,
@@ -160,37 +165,43 @@ export const routineToolsLayer = RoutineTools.toLayer(
       Effect.gen(function* () {
         const caller = yield* callingThread
         const byId = yield* projectsMap
-        const callerIsBot = byId.get(caller.projectId)?.kind === "bot"
+        const own = byId.get(caller.projectId)
         const routine = yield* routines.get(id).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(undefined)))
         if (routine === undefined) {
           return yield* Effect.fail({ message: `No routine ${id} in this project. Call list_routines for the ids.` })
         }
-        if (routine.projectId === caller.projectId) return routine
-        if (callerIsBot) {
-          const owner = byId.get(routine.projectId)
-          if (owner !== undefined && owner.kind !== "bot") return routine
-          return yield* Effect.fail({ message: `Routine ${id} belongs to another bot.` })
-        }
+        if (own !== undefined && worksIn(own, routine.projectId)) return routine
         return yield* Effect.fail({ message: `No routine ${id} in this project. Call list_routines for the ids.` })
+      })
+
+    const changeableRoutine = (id: string) =>
+      Effect.gen(function* () {
+        const routine = yield* manageableRoutine(id)
+        const caller = yield* callingThread
+        const own = yield* projects.get(caller.projectId)
+        const ownId = own.kind === "bot" ? own.id : (caller.ownerProjectId ?? null)
+        const owner = routine.ownerProjectId ?? null
+        if (owner !== null && owner !== ownId) {
+          return yield* Effect.fail({
+            message: `Routine ${id} belongs to another project, so only that project or the user can change, run or delete it.`,
+          })
+        }
+        return { routine, workerOf: own.kind === "bot" ? null : ownId }
       })
 
     const targetProjectForCreate = (callerProjectId: string, project: string | undefined) =>
       Effect.gen(function* () {
         if (project === undefined) return callerProjectId
-        const byId = yield* projectsMap
-        if (byId.get(callerProjectId)?.kind !== "bot") {
+        const own = (yield* projectsMap).get(callerProjectId)
+        if (own?.kind !== "bot") {
           return yield* Effect.fail({
-            message: "Only a bot thread can create a routine in another project. Leave out `project`.",
+            message: "Only a project's conversation can create a routine in another folder. Leave out `project`.",
           })
         }
-        const target = byId.get(project)
-        if (target === undefined) {
-          return yield* Effect.fail({ message: `No project has id ${project}.` })
+        if (!worksIn(own, project)) {
+          return yield* Effect.fail({ message: `This project has no folder ${project}.` })
         }
-        if (target.kind === "bot" && target.id !== callerProjectId) {
-          return yield* Effect.fail({ message: `Project ${project} belongs to another bot.` })
-        }
-        return target.id
+        return project
       })
 
     return RoutineTools.of({
@@ -198,29 +209,21 @@ export const routineToolsLayer = RoutineTools.toLayer(
         Effect.gen(function* () {
           const { projectId } = yield* callingThread
           const byId = yield* projectsMap
-          const isBot = byId.get(projectId)?.kind === "bot"
-          if ((project !== undefined || all) && !isBot) {
+          const own = yield* projects.get(projectId)
+          if ((project !== undefined || all) && own.kind !== "bot") {
             return yield* Effect.fail({
-              message: "Only a bot thread can list routines of other projects. Omit `project` and `all`.",
+              message: "Only a project's conversation can list routines of other folders. Omit `project` and `all`.",
             })
           }
-          if (project !== undefined) {
-            const target = byId.get(project)
-            if (target === undefined) return yield* Effect.fail({ message: `No project has id ${project}.` })
-            if (target.kind === "bot" && target.id !== projectId) {
-              return yield* Effect.fail({ message: `Project ${project} belongs to another bot.` })
-            }
+          if (project !== undefined && !worksIn(own, project)) {
+            return yield* Effect.fail({ message: `This project has no folder ${project}.` })
           }
           const allRoutines = yield* routines.list
           const filtered =
             project !== undefined
               ? allRoutines.filter((routine) => routine.projectId === project)
               : all
-                ? allRoutines.filter((routine) => {
-                    if (routine.projectId === projectId) return true
-                    const owner = byId.get(routine.projectId)
-                    return owner !== undefined && owner.kind !== "bot"
-                  })
+                ? allRoutines.filter((routine) => worksIn(own, routine.projectId))
                 : allRoutines.filter((routine) => routine.projectId === projectId)
           const annotateProject = project !== undefined || all
           return JSON.stringify(
@@ -237,20 +240,24 @@ export const routineToolsLayer = RoutineTools.toLayer(
             }
             const thread = yield* callingThread
             const targetProjectId = yield* targetProjectForCreate(thread.projectId, input.project)
+            const own = yield* projects.get(thread.projectId)
+            const base = targetProjectId === thread.projectId ? thread : (own.threadModel ?? thread)
             const created = yield* routines.create({
               projectId: targetProjectId,
+              ownerProjectId: targetProjectId === thread.projectId ? (thread.ownerProjectId ?? null) : thread.projectId,
               name: input.name,
               prompt: input.prompt,
               enabled: input.enabled ?? true,
               workspace: input.workspace ?? "local",
               schedule: (yield* scheduleFrom(input, null)) ?? null,
-              ...modelFor(input, thread),
+              ...modelFor(input, base),
             })
             return `Created routine "${created.name}" with id ${created.id}. ${whenItRuns(created)}`
           }
-          const current = yield* manageableRoutine(input.id)
+          const { routine: current, workerOf } = yield* changeableRoutine(input.id)
           const updated = yield* routines.update({
             id: current.id,
+            ownerProjectId: workerOf ?? undefined,
             name: input.name,
             prompt: input.prompt,
             enabled: input.enabled,
@@ -262,7 +269,16 @@ export const routineToolsLayer = RoutineTools.toLayer(
         }).pipe(Effect.mapError(message)),
       run_routine: ({ id }) =>
         Effect.gen(function* () {
-          yield* manageableRoutine(id)
+          const { projectId } = (yield* changeableRoutine(id)).routine
+          const project = yield* projects.get(projectId)
+          const chat = project.kind === "bot" ? Option.getOrNull(yield* threads.latestActive(projectId)) : null
+          const held = chat === null ? null : agentMayNotStart(chat)
+          if (held !== null) {
+            const why = held === "stopped" ? "The user stopped this conversation" : "This conversation keeps failing"
+            return yield* Effect.fail({
+              message: `${why}. Ask the user to press Run on the routine or to write there.`,
+            })
+          }
           const run = yield* routines.run(id, "manual", null)
           if (run.status === "failed") return yield* Effect.fail({ message: `The run failed: ${run.error}` })
           if (run.threadId === null) return `The run was ${run.status}: ${run.error}`
@@ -270,7 +286,7 @@ export const routineToolsLayer = RoutineTools.toLayer(
         }).pipe(Effect.mapError(message)),
       delete_routine: ({ id }) =>
         Effect.gen(function* () {
-          const routine = yield* manageableRoutine(id)
+          const { routine } = yield* changeableRoutine(id)
           yield* routines.remove(id)
           return `Deleted routine "${routine.name}".`
         }).pipe(Effect.mapError(message)),

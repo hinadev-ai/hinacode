@@ -313,7 +313,12 @@ const jobStatus = ({ status, allow_failure }: JobsJson[number]): CheckRunStatus 
 
 export const toCheckRuns = (jobs: JobsJson): ReadonlyArray<CheckRun> =>
   jobs
-    .map((job) => ({ name: job.name, status: jobStatus(job), url: job.web_url }))
+    .map((job) => ({
+      name: job.name,
+      status: jobStatus(job),
+      url: job.web_url,
+      ...(job.status === "canceled" && { cancelled: true }),
+    }))
     .toSorted((a, b) => CHECK_RUN_ORDER[a.status] - CHECK_RUN_ORDER[b.status])
 
 const noteLocation = (position: NotesJson[number]["position"]): PullRequestComment["location"] => {

@@ -19,30 +19,20 @@ import {
   SIDEBAR_DEFAULT_WIDTH,
   type SizeBounds,
 } from "../lib/panelSize.ts"
+import { hostOf, keepView, selectProjectPanel, showThreadView, useProjectPanels } from "./projectPanels.ts"
+import { isSidePanelViewId, type SidePanelViewId } from "./sidePanelViewIds.ts"
 import { ownsThread } from "./threadWindows.ts"
 
-const sidePanelViewIds = [
-  "details",
-  "files",
-  "changes",
-  "git",
-  "pullRequests",
-  "agents",
-  "browser",
-  "tinyVm",
-  "devices",
-  "sidechat",
-  "artifacts",
-  "bot",
-] as const
-export type SidePanelViewId = (typeof sidePanelViewIds)[number]
-
-const isSidePanelViewId = (value: unknown): value is SidePanelViewId => sidePanelViewIds.some((id) => id === value)
+export type { SidePanelViewId }
 
 const sidebarTabs = ["inbox", "threads"] as const
 export type SidebarTab = (typeof sidebarTabs)[number]
 
 type VmPlacement = "panel" | "floating"
+export interface VmSoundState {
+  readonly sandboxId: string
+  readonly unavailable: string | null
+}
 type DevicePlacement = "panel" | "floating"
 export type ComposerPicker = "model" | "effort"
 export type ThreadAction = "rename" | "regenerateTitle" | "fork" | "pin" | "settle" | "reopen" | "archive"
@@ -123,13 +113,14 @@ export interface UiState {
   readonly sidePanelWidth: number | null
   readonly sidePanelExpanded: boolean
   readonly viewFocusRequest: SidePanelViewId | null
-  readonly changesPath: string | null
   readonly changesScopes: Readonly<Record<string, ChangesScope>>
   readonly setChangesScope: (threadId: string, scope: ChangesScope) => void
   readonly vmPlacements: Readonly<Record<string, VmPlacement>>
   readonly vmFloatingWidth: number
+  readonly vmSounds: Readonly<Record<string, VmSoundState>>
   readonly setVmPlacement: (threadId: string, placement: VmPlacement) => void
   readonly setVmFloatingWidth: (width: number | null) => void
+  readonly setVmSound: (threadId: string, sound: VmSoundState | null) => void
   readonly devicePlacements: Readonly<Record<string, DevicePlacement>>
   readonly deviceFloatingWidth: number
   readonly setDevicePlacement: (threadId: string, placement: DevicePlacement) => void
@@ -139,16 +130,17 @@ export interface UiState {
   readonly gitGraphSplit: number
   readonly setGitGraphSplit: (split: number, persist?: boolean) => void
   readonly composerFocusRequest: number
-  readonly interruptRequest: number
   readonly threadActionRequest: { readonly threadId: string; readonly action: ThreadAction } | null
   readonly pickerRequest: { readonly picker: ComposerPicker; readonly inSidechat: boolean } | null
   readonly addProjectOpen: boolean
   readonly resourcesOpen: boolean
+  readonly updateOpen: boolean
   readonly usageOpen: boolean
   readonly shortcutsOpen: boolean
   readonly shortcutsOpenCount: number
   readonly snoozeThreadId: string | null
   readonly importSessionProjectId: string | null
+  readonly projectSettingsId: string | null
   readonly addProjectEnvironment: EnvironmentId
   readonly findThreadId: string | null
   readonly findQuery: string
@@ -173,17 +165,17 @@ export interface UiState {
   readonly toggleView: (threadId: string, view: SidePanelViewId, options?: { readonly focus?: boolean }) => void
   readonly clearViewFocusRequest: () => void
   readonly requestViewFocus: (view: SidePanelViewId) => void
-  readonly setChangesPath: (path: string | null) => void
   readonly requestComposerFocus: () => void
-  readonly requestInterrupt: () => void
   readonly requestThreadAction: (threadId: string, action: ThreadAction) => void
   readonly requestPicker: (picker: ComposerPicker) => void
   readonly setAddProjectOpen: (open: boolean, environment?: EnvironmentId) => void
   readonly setResourcesOpen: (open: boolean) => void
+  readonly setUpdateOpen: (open: boolean) => void
   readonly setUsageOpen: (open: boolean) => void
   readonly setShortcutsOpen: (open: boolean) => void
   readonly setSnoozeThreadId: (threadId: string | null) => void
   readonly setImportSessionProjectId: (projectId: string | null) => void
+  readonly setProjectSettingsId: (projectId: string | null) => void
   readonly openFind: (threadId: string, query?: string, messageId?: string) => void
   readonly closeFind: () => void
   readonly setFindQuery: (query: string) => void
@@ -251,12 +243,12 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
   sidePanelWidth: loadSize(SIDE_PANEL_WIDTH_KEY, SIDE_PANEL_BOUNDS),
   sidePanelExpanded: false,
   viewFocusRequest: null,
-  changesPath: null,
   changesScopes: {},
   setChangesScope: (threadId, scope) =>
     set((state) => ({ changesScopes: { ...state.changesScopes, [threadId]: scope } })),
   vmPlacements: {},
   vmFloatingWidth: loadSize(VM_FLOATING_WIDTH_KEY, VM_FLOATING_BOUNDS) ?? VM_FLOATING_DEFAULT_WIDTH,
+  vmSounds: {},
   setVmPlacement: (threadId, placement) =>
     set((state) => ({ vmPlacements: { ...state.vmPlacements, [threadId]: placement } })),
   setVmFloatingWidth: (width) => {
@@ -264,6 +256,15 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     saveSize(VM_FLOATING_WIDTH_KEY, clamped)
     set({ vmFloatingWidth: clamped ?? VM_FLOATING_DEFAULT_WIDTH })
   },
+  setVmSound: (threadId, sound) =>
+    set((state) => {
+      if (sound === null) {
+        if (!(threadId in state.vmSounds)) return state
+        const { [threadId]: _removed, ...rest } = state.vmSounds
+        return { vmSounds: rest }
+      }
+      return { vmSounds: { ...state.vmSounds, [threadId]: sound } }
+    }),
   devicePlacements: {},
   deviceFloatingWidth: loadSize(DEVICE_FLOATING_WIDTH_KEY, DEVICE_FLOATING_BOUNDS) ?? DEVICE_FLOATING_DEFAULT_WIDTH,
   setDevicePlacement: (threadId, placement) =>
@@ -284,17 +285,18 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     set({ gitGraphSplit })
   },
   composerFocusRequest: 0,
-  interruptRequest: 0,
   threadActionRequest: null,
   pickerRequest: null,
   addProjectOpen: false,
   resourcesOpen: false,
+  updateOpen: false,
   usageOpen: false,
   shortcutsOpen: false,
   shortcutsOpenCount: 0,
   addProjectEnvironment: null,
   snoozeThreadId: null,
   importSessionProjectId: null,
+  projectSettingsId: null,
   findThreadId: null,
   findQuery: "",
   findMessageId: null,
@@ -350,23 +352,30 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     localStorage.setItem(COLLAPSED_PULL_REQUEST_SECTIONS_KEY, JSON.stringify(collapsedPullRequestSections))
     set({ collapsedPullRequestSections })
   },
-  showView: (threadId, view, options) =>
+  showView: (threadId, view, options) => {
+    const panels = useProjectPanels.getState()
+    const hostId = hostOf(threadId, panels)
+    if (hostId !== null) panels.change(hostId, (panel) => showThreadView(panel, view))
+    else if (panels.hostId === threadId) panels.change(threadId, (panel) => keepView(panel, view))
     set((state) => ({
-      sidePanelViews: { ...state.sidePanelViews, [threadId]: view },
-      lastSidePanelView: view === "browser" || view === "bot" ? state.lastSidePanelView : view,
+      sidePanelViews: { ...state.sidePanelViews, [hostId ?? threadId]: hostId === null ? view : "bot" },
+      lastSidePanelView:
+        hostId !== null || view === "browser" || view === "bot" || view === "context" ? state.lastSidePanelView : view,
       viewFocusRequest: options?.focus ? view : null,
       ...showPanel(),
-    })),
+    }))
+  },
   toggleView: (threadId, view, options) => {
     const state = get()
-    if (selectSidePanelShown(state) && selectSidePanelView(threadId)(state) === view) set(hidePanel())
-    else state.showView(threadId, view, options)
+    const panels = useProjectPanels.getState()
+    const hostId = hostOf(threadId, panels)
+    if (!selectSidePanelShown(state) || shownPanelView(threadId) !== view) state.showView(threadId, view, options)
+    else if (hostId !== null) panels.change(hostId, (panel) => showThreadView(panel, null))
+    else set(hidePanel())
   },
   clearViewFocusRequest: () => set({ viewFocusRequest: null }),
   requestViewFocus: (view) => set({ viewFocusRequest: view }),
-  setChangesPath: (changesPath) => set({ changesPath }),
   requestComposerFocus: () => set((state) => ({ composerFocusRequest: state.composerFocusRequest + 1 })),
-  requestInterrupt: () => set((state) => ({ interruptRequest: state.interruptRequest + 1 })),
   requestThreadAction: (threadId, action) => set({ threadActionRequest: { threadId, action } }),
   requestPicker: (picker) => {
     rememberOpener()
@@ -377,6 +386,7 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     set({ addProjectOpen, addProjectEnvironment: environment })
   },
   setResourcesOpen: (resourcesOpen) => set({ resourcesOpen, ...(resourcesOpen && revealSidebar()) }),
+  setUpdateOpen: (updateOpen) => set({ updateOpen, ...(updateOpen && revealSidebar()) }),
   setUsageOpen: (usageOpen) => set({ usageOpen, ...(usageOpen && revealSidebar()) }),
   setShortcutsOpen: (shortcutsOpen) => {
     if (shortcutsOpen) rememberOpener()
@@ -390,6 +400,10 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     set({ snoozeThreadId })
   },
   setImportSessionProjectId: (importSessionProjectId) => set({ importSessionProjectId }),
+  setProjectSettingsId: (projectSettingsId) => {
+    if (projectSettingsId !== null) rememberOpener()
+    set({ projectSettingsId })
+  },
   openFind: (threadId, query, messageId) =>
     set((state) => ({
       findThreadId: threadId,
@@ -446,4 +460,12 @@ export const reloadThreadSidePanelView = (threadId: string) => {
     const { [threadId]: _previous, ...others } = state.sidePanelViews
     return { sidePanelViews: isSidePanelViewId(stored) ? { ...others, [threadId]: stored } : others }
   })
+}
+
+export const shownPanelView = (threadId: string): SidePanelViewId | null => {
+  const ui = useUi.getState()
+  const panels = useProjectPanels.getState()
+  const hostId = hostOf(threadId, panels)
+  if (hostId === null) return selectSidePanelView(threadId)(ui)
+  return (ui.sidePanelViews[hostId] ?? "bot") === "bot" ? selectProjectPanel(hostId)(panels).threadView : null
 }

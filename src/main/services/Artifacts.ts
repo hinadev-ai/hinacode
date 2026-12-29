@@ -131,23 +131,39 @@ const topLevelArtifactId = (name: string | null) => {
 
 const previewFileName = (version: number, scheme: "light" | "dark") => `.preview-v${version}-${scheme}.jpg`
 
-const make = (root: string) =>
+const make = (
+  root: string,
+  options: { readonly openStore?: typeof openArtifactStore; readonly watchDir?: typeof watch } = {},
+) =>
   Effect.gen(function* () {
     const events = yield* Events
-    const rawStore = openArtifactStore(root)
+    const rawStore = (options.openStore ?? openArtifactStore)(root)
+    const watchDir = options.watchDir ?? watch
     const manifests = new Map<string, Artifact>()
     const dirtyIds = new Set<string>()
+    const versions = new Map<string, number>()
+    let globalVersion = 0
+    let watcherHealthy = false
     let cacheValid = false
     const announced = new Map<string, string>()
     const timers = new Map<string, ReturnType<typeof setTimeout>>()
     const capturing = new Map<string, Promise<string | null>>()
 
+    const bumpVersion = (id: string) => {
+      globalVersion += 1
+      const next = (versions.get(id) ?? 0) + 1
+      versions.set(id, next)
+      return next
+    }
+
     const rememberManifest = (artifact: Artifact) => {
+      bumpVersion(artifact.id)
       manifests.set(artifact.id, artifact)
       dirtyIds.delete(artifact.id)
     }
 
     const forgetManifest = (id: string) => {
+      bumpVersion(id)
       manifests.delete(id)
       dirtyIds.delete(id)
     }
@@ -171,15 +187,24 @@ const make = (root: string) =>
       },
     }
 
-    const forget = (id: string) => {
-      forgetManifest(id)
+    const forget = (id: string, expectedVersion?: number) => {
+      if (expectedVersion !== undefined) {
+        if ((versions.get(id) ?? 0) !== expectedVersion) return
+        manifests.delete(id)
+        dirtyIds.delete(id)
+      } else {
+        forgetManifest(id)
+      }
       if (announced.delete(id)) Effect.runFork(events.publish({ type: "artifact.removed", id }))
     }
 
     const announce = async (id: string) => {
+      const version = versions.get(id) ?? 0
       const artifact = await rawStore.get(id)
-      if (artifact === null) return forget(id)
-      rememberManifest(artifact)
+      if ((versions.get(id) ?? 0) !== version) return
+      if (artifact === null) return forget(id, version)
+      manifests.set(artifact.id, artifact)
+      dirtyIds.delete(artifact.id)
       if (announced.get(id) === artifact.updatedAt) return
       announced.set(id, artifact.updatedAt)
       Effect.runFork(events.publish({ type: "artifact.updated", artifact }))
@@ -203,13 +228,15 @@ const make = (root: string) =>
         manifests.set(artifact.id, artifact)
         announced.set(artifact.id, artifact.updatedAt)
       }
-      const watcher = watch(root, { recursive: true }, (_event, name) => {
+      const watcher = watchDir(root, { recursive: true }, (_event, name) => {
         if (name === null) {
+          globalVersion += 1
           cacheValid = false
           return
         }
         const manifest = ownerOf(name, MANIFEST) ?? topLevelArtifactId(name)
         if (manifest !== undefined) {
+          bumpVersion(manifest)
           dirtyIds.add(manifest)
           schedule(manifest, () => void announce(manifest))
         }
@@ -225,9 +252,12 @@ const make = (root: string) =>
         }
       })
       watcher.on("error", (cause) => {
+        watcherHealthy = false
+        globalVersion += 1
         cacheValid = false
         Effect.runFork(Effect.logWarning("stopped watching artifacts", root, cause))
       })
+      watcherHealthy = true
       cacheValid = true
       return watcher
     })
@@ -586,18 +616,35 @@ const make = (root: string) =>
 
     const list = Effect.promise(async (): Promise<ReadonlyArray<Artifact>> => {
       if (!cacheValid) {
+        const startGlobal = globalVersion
+        const startVersions = new Map(versions)
         const items = await rawStore.list()
-        manifests.clear()
-        dirtyIds.clear()
-        for (const artifact of items) manifests.set(artifact.id, artifact)
-        cacheValid = watcher !== null
-        return items
+        if (globalVersion === startGlobal) {
+          manifests.clear()
+          dirtyIds.clear()
+          for (const artifact of items) manifests.set(artifact.id, artifact)
+          cacheValid = watcherHealthy
+          return items
+        }
+        const seen = new Set(items.map((item) => item.id))
+        for (const id of manifests.keys()) {
+          if (!seen.has(id) && (versions.get(id) ?? 0) === (startVersions.get(id) ?? 0)) manifests.delete(id)
+        }
+        for (const artifact of items) {
+          if ((versions.get(artifact.id) ?? 0) === (startVersions.get(artifact.id) ?? 0)) {
+            manifests.set(artifact.id, artifact)
+          }
+        }
+        return [...manifests.values()].toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       }
       if (dirtyIds.size > 0) {
-        const pending = [...dirtyIds]
+        const pending = [...dirtyIds].map((id) => [id, versions.get(id) ?? 0] as const)
         dirtyIds.clear()
-        const refreshed = await Promise.all(pending.map(async (id) => [id, await rawStore.get(id)] as const))
-        for (const [id, artifact] of refreshed) {
+        const refreshed = await Promise.all(
+          pending.map(async ([id, version]) => [id, version, await rawStore.get(id)] as const),
+        )
+        for (const [id, version, artifact] of refreshed) {
+          if ((versions.get(id) ?? 0) !== version) continue
           if (artifact === null) manifests.delete(id)
           else manifests.set(id, artifact)
         }
@@ -629,4 +676,7 @@ const make = (root: string) =>
     })
   })
 
-export const layer = (root: string) => Layer.effect(Artifacts, make(root))
+export const layer = (
+  root: string,
+  options?: { readonly openStore?: typeof openArtifactStore; readonly watchDir?: typeof watch },
+) => Layer.effect(Artifacts, make(root, options))

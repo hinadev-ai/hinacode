@@ -1,18 +1,21 @@
 import type { Page } from "@playwright/test"
-import { writeFileSync } from "node:fs"
+import { randomUUID } from "node:crypto"
+import { cpSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import {
   addProject,
   endClerkSession,
   openFile,
   openMachineResources,
   openSignedIn,
+  sendMessage,
   sidebar,
   signIn,
   startThread,
   stubClerk,
 } from "./support/app.ts"
-import { approveDevice } from "./support/stack.ts"
+import { approveDevice, repoRoot } from "./support/stack.ts"
 import { expect, test } from "./support/fixtures.ts"
 
 const browserCredential = (page: Page) =>
@@ -127,6 +130,50 @@ test("an image in the project previews through the service worker", async ({ pag
   expect((await served).headers()["content-security-policy"]).toBe("sandbox allow-scripts")
 })
 
+test("a voice sample in a reply plays and seeks, and web media stays blocked", async ({
+  page,
+  web,
+  repo,
+  uniqueName,
+}) => {
+  const project = uniqueName("voices")
+  cpSync(join(repoRoot, "packages/message-ui/examples/media"), join(repo, "media"), { recursive: true })
+  await openSignedIn(page, web)
+  await addProject(page, repo, project)
+  await startThread(page, web, project)
+  await sendMessage(page, "Show me the voice")
+  await expect(page.getByRole("article").last()).toBeVisible()
+  await page.evaluate(
+    (environment) => window.hinacode.rpc("settings.set", { experimental: { messageUi: true } } as never, environment),
+    web.machine.environmentId,
+  )
+  const db = new DatabaseSync(join(web.machine.userData, "hinacode.sqlite"))
+  const thread = db
+    .prepare("SELECT t.id FROM thread t JOIN project p ON p.id = t.project_id WHERE p.name = ?")
+    .get(project)
+  const block =
+    '```ui\n<audio label="Warm" src="media/voice-warm.mp3" />\n<video label="Clip" src="https://cdn.example.com/a.mp4" />\n```'
+  const at = "2099-01-01T00:00:00.000Z"
+  db.prepare(
+    "INSERT INTO message(id, thread_id, role, parts, created_at, completed_at) VALUES (?, ?, 'assistant', ?, ?, ?)",
+  ).run(randomUUID(), String(thread?.["id"]), JSON.stringify([{ type: "text", text: block }]), at, at)
+  db.close()
+  await page.reload()
+  const sample = page.getByRole("group", { name: "Warm", exact: true })
+  await sample.getByRole("button", { name: "Play", exact: true }).click()
+  const audio = sample.locator("audio")
+  await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.currentTime)).toBeGreaterThan(0)
+  await audio.evaluate((element: HTMLAudioElement) => {
+    element.pause()
+    element.currentTime = 7
+  })
+  await expect
+    .poll(() => audio.evaluate((element: HTMLAudioElement) => (element.seeking ? 0 : element.currentTime)))
+    .toBeGreaterThanOrEqual(7)
+  await expect(page.getByText("opens only in the desktop app")).toBeVisible()
+  await expect(page.getByRole("button", { name: "Load", exact: true })).toHaveCount(0)
+})
+
 test("an HTML preview stays sandboxed after it navigates", async ({ page, web, repo, uniqueName }) => {
   const project = uniqueName("html")
   const elsewhere = "https://elsewhere.example/"
@@ -157,6 +204,46 @@ test("the app shows when the machine drops and comes back", async ({ page, web }
   await web.machine.start()
   resources = await openMachineResources(page)
   await expect(resources.getByText(/^(Offline|Connecting)/)).toHaveCount(0, { timeout: 25_000 })
+})
+
+test("a message written while the machine is away survives a reload and arrives once from two tabs", async ({
+  page,
+  web,
+  repo,
+  uniqueName,
+}) => {
+  const project = uniqueName("shop")
+  await openSignedIn(page, web)
+  await addProject(page, repo, project)
+  await startThread(page, web, project)
+  await sendMessage(page, "First message")
+  const transcript = (tab: Page) => tab.getByRole("main")
+  await expect(transcript(page).getByText("First message", { exact: true })).toBeVisible()
+  const other = await page.context().newPage()
+  await other.goto(web.appUrl)
+  const openThread = (tab: Page) =>
+    sidebar(tab)
+      .getByRole("listitem")
+      .filter({ has: tab.getByRole("button", { name: `New thread in ${project}`, exact: true }) })
+      .locator('a[href^="/thread/"]')
+      .click()
+  await openThread(other)
+  await expect(transcript(other).getByText("First message", { exact: true })).toBeVisible()
+
+  await web.machine.stop()
+  const waiting = (tab: Page) => tab.getByRole("list", { name: "Messages waiting to be sent" })
+  await sendMessage(page, "Written while away")
+  await expect(waiting(page).getByText("Written while away")).toBeVisible({ timeout: 25_000 })
+  await expect(waiting(other).getByText("Written while away")).toBeVisible({ timeout: 25_000 })
+  await page.reload()
+
+  await web.machine.start()
+  await expect(sidebar(page)).toBeVisible({ timeout: 25_000 })
+  await openThread(page)
+  for (const tab of [page, other]) {
+    await expect(waiting(tab)).toHaveCount(0, { timeout: 25_000 })
+    await expect(transcript(tab).getByText("Written while away", { exact: true })).toHaveCount(1)
+  }
 })
 
 test("a browser the relay does not list joins once its code is entered on the machine, with no question after", async ({

@@ -3,6 +3,13 @@ import { cn } from "cn"
 import { createContext, Fragment, type ReactElement, type ReactNode, type RefObject, use, useRef } from "react"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Message, MessagePart } from "../../shared/domain.ts"
+import {
+  parseCoordinatorEvent,
+  type WorkerEvent,
+  type WorkerStop,
+  workerStopState,
+} from "../../shared/coordinatorEvents.ts"
+import type { PeerMessage } from "../../shared/peerMessage.ts"
 import { fenceCode, highlight, isUnorderedBullet, type KnownTokens, type Segment } from "../../shared/composerSyntax.ts"
 import { formatWorkDuration } from "../../shared/workDuration.ts"
 import {
@@ -12,8 +19,11 @@ import {
   type TranscriptBlock,
   transcriptBlocks,
 } from "../lib/assistantPresentation.ts"
-import { useFollowLatest } from "../lib/followLatest.ts"
+import { HoldTranscript, useFollowLatest } from "../lib/followLatest.ts"
 import { faviconOrigins, linkify } from "../lib/linkify.ts"
+import { MessageUiScope } from "../lib/messageUi.ts"
+import { useThreadEnvironment } from "../lib/environments.ts"
+import { useSettings } from "../lib/settings.ts"
 import { useThreadRepository } from "../lib/threadRepository.ts"
 import { skillLabelsOf } from "../lib/toolCall.ts"
 import { m } from "../paraglide/messages.js"
@@ -29,6 +39,7 @@ import { MentionThread } from "./MentionThread.ts"
 import { MessageActions } from "./MessageActions.tsx"
 import {
   ActivityGroup,
+  LowMemoryNotice,
   MessagePartView,
   PartMessage,
   RunningDuration,
@@ -36,12 +47,16 @@ import {
   useFindDisclosure,
   WorkingDots,
 } from "./MessagePart.tsx"
+import { PeerMessageRow } from "./PeerMessageRow.tsx"
 import { PostedQuestionsCard } from "./QuestionCard.tsx"
 import { ReplySelectionToolbar } from "./ReplySelectionToolbar.tsx"
 import { TurnChanges } from "./TurnChanges.tsx"
 import { TurnNavigator } from "./TurnNavigator.tsx"
 import { ArrowDownIcon, ChevronRightIcon } from "@hinacode/icons"
-import { turnsOf } from "../../shared/turns.ts"
+import { useThreads } from "../stores/threads.ts"
+import { ActivityTime } from "./SidebarThreadList.tsx"
+import { ThreadGlyph, ThreadPeekLink } from "./ThreadPeek.tsx"
+import { lowMemoryOf, turnsOf } from "../../shared/turns.ts"
 import { Button } from "./ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible.tsx"
 import { FaviconOrigins, PullRequestReference, WebLink } from "./WebLink.tsx"
@@ -99,7 +114,7 @@ export function MessageList({
   const ownRef = useRef<LegendListRef>(null)
   const ref = listRef ?? ownRef
   const viewportRef = useRef<HTMLDivElement>(null)
-  const { listProps, anchored, atEnd, jumpToLatest, release } = useFollowLatest(ref, messages)
+  const { listProps, anchored, atEnd, jumpToLatest, release, hold } = useFollowLatest(ref, messages)
   const skillLabels = skillLabelsOf(commands)
   const turns = turnsOf(messages)
   const showsTurnRail = turns.length > 1
@@ -114,21 +129,23 @@ export function MessageList({
             className="@container relative flex min-h-0 flex-1 flex-col"
           >
             <TranscriptStatus lastMessage={lastMessage} />
-            <LegendList
-              ref={ref}
-              data={messages}
-              keyExtractor={keyExtractor}
-              renderItem={renderItem}
-              estimatedItemSize={ESTIMATED_MESSAGE_SIZE}
-              getItemType={getItemType}
-              alignItemsAtEnd={alignItemsAtEnd && !anchored}
-              initialScrollAtEnd
-              maintainVisibleContentPosition
-              {...listProps}
-              ListHeaderComponent={header ?? edgeSpacer}
-              ListFooterComponent={endSpacer}
-              className="min-h-0 flex-1 scroll-fade scrollbar-gutter-stable"
-            />
+            <HoldTranscript value={hold}>
+              <LegendList
+                ref={ref}
+                data={messages}
+                keyExtractor={keyExtractor}
+                renderItem={renderItem}
+                estimatedItemSize={ESTIMATED_MESSAGE_SIZE}
+                getItemType={getItemType}
+                alignItemsAtEnd={alignItemsAtEnd && !anchored}
+                initialScrollAtEnd
+                maintainVisibleContentPosition
+                {...listProps}
+                ListHeaderComponent={header ?? edgeSpacer}
+                ListFooterComponent={endSpacer}
+                className="min-h-0 flex-1 scroll-fade scrollbar-gutter-stable"
+              />
+            </HoldTranscript>
             {onQuote !== undefined && <ReplySelectionToolbar viewportRef={viewportRef} onQuote={onQuote} />}
             {showsTurnRail && <TurnNavigator listRef={ref} messages={messages} turns={turns} onNavigate={release} />}
             <JumpToLatest lastMessage={lastMessage} atEnd={atEnd} onJump={jumpToLatest} />
@@ -161,7 +178,7 @@ function JumpToLatest({
 }) {
   const streaming = isStreaming(lastMessage)
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-[calc(var(--dock-height,0px)+0.75rem)] flex justify-center clear-overview">
+    <div className="pointer-events-none absolute inset-x-0 bottom-[calc(var(--dock-height,0px)+0.75rem)] flex clear-overview justify-center">
       <Button
         variant="outline"
         size={streaming ? "sm" : "icon"}
@@ -267,11 +284,97 @@ function SentText({ text, commands }: { text: string; commands: ReadonlyArray<Ag
   })
 }
 
+const workerStopLabels: Record<WorkerStop, () => string> = {
+  finished: m.bot_event_worker_finished,
+  waiting: m.bot_event_worker_waiting,
+  limited: m.bot_event_worker_limited,
+  failed: m.bot_event_worker_failed,
+  interrupted: m.bot_event_worker_interrupted,
+}
+
+const eventRow =
+  "mx-auto w-full max-w-3xl clear-overview px-4 py-1 text-sm text-muted-foreground in-data-turn-rail:clear-turn-rail"
+
+function WorkerEventRows({ message, workers }: { message: Message; workers: ReadonlyArray<WorkerEvent> }) {
+  return (
+    <article
+      aria-label={m.bot_event_worker_update()}
+      data-message-id={message.id}
+      data-coordinator-event="worker"
+      className={eventRow}
+    >
+      {workers.map((event) => (
+        <WorkerEventRow key={event.threadId} message={message} event={event} />
+      ))}
+    </article>
+  )
+}
+
+function WorkerEventRow({ message, event }: { message: Message; event: WorkerEvent }) {
+  const thread = useThreads((state) => state.byId[event.threadId])
+  const title = thread?.title ?? event.title
+  return (
+    <div className="flex min-h-7 min-w-0 items-center gap-2.5">
+      <ThreadGlyph state={workerStopState(event.stop)} settled={false} />
+      {thread === undefined ? (
+        <span className="min-w-0 truncate text-foreground">{title}</span>
+      ) : (
+        <ThreadPeekLink
+          thread={thread}
+          className="min-w-0 truncate rounded-sm text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {title}
+        </ThreadPeekLink>
+      )}
+      <span className="shrink-0 text-xs">{event.stop === null ? event.words : workerStopLabels[event.stop]()}</span>
+      {event.machine !== null && <span className="max-w-32 min-w-0 truncate text-xs">{event.machine}</span>}
+      <span className="ms-auto shrink-0 text-xs">
+        <ActivityTime updatedAt={message.createdAt} snoozedUntil={null} />
+      </span>
+    </div>
+  )
+}
+
+function PeerEventRow({
+  message,
+  peer,
+  commands,
+}: {
+  message: Message
+  peer: PeerMessage
+  commands: ReadonlyArray<AgentCommand>
+}) {
+  return (
+    <article
+      aria-label={m.bot_event_peer_message({ project: peer.fromProject })}
+      data-message-id={message.id}
+      data-coordinator-event="peer"
+      className={eventRow}
+    >
+      <PeerMessageRow
+        projectId={peer.fromProjectId}
+        label={
+          peer.question === null
+            ? m.bot_event_peer_message({ project: peer.fromProject })
+            : m.bot_event_peer_answer({ project: peer.fromProject })
+        }
+        body={peer.body}
+        note={peer.question === null ? null : m.bot_event_peer_question({ question: peer.question })}
+      >
+        <SentText text={peer.body} commands={commands} />
+      </PeerMessageRow>
+    </article>
+  )
+}
+
 function MessageBody({ message }: { message: Message }) {
   const { showElapsedTime, commands } = use(TranscriptContext)
   if (message.role === "user") {
     const text = message.parts.map((part) => (part.type === "text" ? part.text : "")).join("")
     const attachments = message.parts.flatMap((part) => (part.type === "attachment" ? [part.attachment] : []))
+    const event = attachments.length === 0 ? parseCoordinatorEvent(message.id, text) : null
+    if (event?.kind === "workers") return <WorkerEventRows message={message} workers={event.workers} />
+    if (event?.kind === "peer") return <PeerEventRow message={message} peer={event.peer} commands={commands} />
     return (
       <article
         aria-label={m.message_you()}
@@ -293,6 +396,17 @@ function MessageBody({ message }: { message: Message }) {
           </div>
         )}
         <MessageActions message={message} className="-mt-1" />
+      </article>
+    )
+  }
+  const lowMemory = lowMemoryOf(message)
+  if (lowMemory !== null) {
+    return (
+      <article
+        data-message-id={message.id}
+        className="mx-auto w-full max-w-3xl clear-overview px-4 py-2 in-data-turn-rail:clear-turn-rail"
+      >
+        <LowMemoryNotice availableBytes={lowMemory.availableBytes} />
       </article>
     )
   }
@@ -418,6 +532,7 @@ function AssistantParts({
   showElapsedTime: boolean
   writingIndex?: number
 }) {
+  const interactive = useSettings(useThreadEnvironment(message.threadId)).experimental.messageUi
   const { waitingOnUser } = use(TranscriptContext)
   const latest = use(LastMessageContext) === message.id
   return blocks.map((block, position) => {
@@ -440,7 +555,9 @@ function AssistantParts({
     return (
       <FindPartContext key={index} value={index}>
         {part.type === "text" ? (
-          <Markdown text={part.text} streaming={index === writingIndex} quotable />
+          <MessageUiScope value={interactive ? { part: `${message.id}:${index}`, threadId: message.threadId } : null}>
+            <Markdown text={part.text} streaming={index === writingIndex} quotable />
+          </MessageUiScope>
         ) : part.type === "questions" ? (
           <QuestionsPart message={message} part={part} />
         ) : (

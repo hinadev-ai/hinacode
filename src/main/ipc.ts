@@ -10,7 +10,7 @@ import { route } from "./environments/route.ts"
 import { APPLICATION_SUPPORT, importProfile, listProfiles } from "./browserProfiles.ts"
 import { askNotificationPermission, notificationPermission } from "./notificationPermission.ts"
 import type { AppServices, DesktopCalls } from "./rpc.ts"
-import { listOpeners, openWith } from "./openers.ts"
+import { listOpeners, openRemoteWith, openWith } from "./openers.ts"
 import { BROWSER_PARTITION, externalUrl, isTrustedSender } from "./security.ts"
 import { dispatchTouch, emulateTouch } from "./webviewTouch.ts"
 
@@ -39,7 +39,7 @@ export interface DesktopHooks {
     readonly items: ReadonlyArray<TrayThreadItem>
   }) => void
   readonly showNotification?: (request: NativeNotification) => boolean
-  readonly closeNotification?: (threadId: string) => void
+  readonly closeNotification?: (threadId: string, questionId?: string) => void
   readonly testNotification?: (title: string, body: string) => boolean
 }
 
@@ -92,6 +92,7 @@ const desktopCalls = (window: BrowserWindow | null, windows: SecondaryWindows, h
   },
   openers: listOpeners,
   openWith,
+  openRemoteWith,
   dragFile: (path) =>
     Effect.tryPromise({
       try: async () => {
@@ -119,7 +120,7 @@ const desktopCalls = (window: BrowserWindow | null, windows: SecondaryWindows, h
   notificationPermission,
   askNotificationPermission,
   showNotification: (request) => Effect.sync(() => hooks?.showNotification?.(request) ?? false),
-  closeNotification: (threadId) => Effect.sync(() => hooks?.closeNotification?.(threadId)),
+  closeNotification: (threadId, questionId) => Effect.sync(() => hooks?.closeNotification?.(threadId, questionId)),
   testNotification: (title, body) => Effect.sync(() => hooks?.testNotification?.(title, body) ?? false),
 })
 

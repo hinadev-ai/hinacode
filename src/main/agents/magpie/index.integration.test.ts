@@ -211,6 +211,7 @@ const turn = (overrides: Partial<RunTurnInput>): RunTurnInput => ({
   forkAt: null,
   home: null,
   mcpServer: { url: "http://127.0.0.1:1/mcp", headers: { authorization: "Bearer test" } },
+  services: [],
   instructions: "",
   unreadablePaths: [],
   ...overrides,

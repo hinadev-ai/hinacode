@@ -160,7 +160,7 @@ describe("toCheckRuns", () => {
     )
     expect(runs).toStrictEqual([
       { name: "lint", status: "failing", url: "https://gitlab.com/j/1" },
-      { name: "deploy", status: "failing", url: "https://gitlab.com/j/4" },
+      { name: "deploy", status: "failing", url: "https://gitlab.com/j/4", cancelled: true },
       { name: "unit", status: "pending", url: "https://gitlab.com/j/3" },
       { name: "snapcraft_build_edge", status: "passing", url: fixtures.jobs4335[0]?.web_url },
       { name: "sast", status: "skipped", url: "https://gitlab.com/j/2" },

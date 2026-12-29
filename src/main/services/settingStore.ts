@@ -71,9 +71,12 @@ export const makeSettingStore = <A extends Record<string, unknown>>(
     let cached: { readonly stamp: string; readonly value: A } | undefined
 
     const currentStamp = () =>
-      Effect.try({
-        try: () => watchedPaths.map(fileStamp).join("|"),
-        catch: persistence(`stat ${files}`),
+      Effect.sync(() => {
+        try {
+          return watchedPaths.map(fileStamp).join("|")
+        } catch {
+          return undefined
+        }
       })
 
     const decodes = (key: string, value: unknown) =>
@@ -81,7 +84,7 @@ export const makeSettingStore = <A extends Record<string, unknown>>(
 
     const get = Effect.gen(function* () {
       const stamp = yield* currentStamp()
-      if (cached !== undefined && cached.stamp === stamp) return cached.value
+      if (stamp !== undefined && cached !== undefined && cached.stamp === stamp) return cached.value
 
       const stored = yield* readObject(path).pipe(
         Effect.catch((error) => Effect.as(broken(error), {} as Record<string, unknown>)),
@@ -101,7 +104,7 @@ export const makeSettingStore = <A extends Record<string, unknown>>(
         }),
       ).pipe(Effect.map(Object.fromEntries))
       const decoded = yield* decode(merged).pipe(Effect.mapError(persistence(`decode ${files}`)))
-      cached = { stamp, value: decoded }
+      if (stamp !== undefined) cached = { stamp, value: decoded }
       return decoded
     })
 

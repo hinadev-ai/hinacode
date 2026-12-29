@@ -297,6 +297,40 @@ describe("Messages.closeInterrupted with open parts", () => {
   )
 })
 
+describe("Messages.closeInterrupted end time", () => {
+  it.effect("ends an open turn at its last tool call, not at the restart", () =>
+    withMessages(
+      Effect.gen(function* () {
+        const message = yield* openTurn([
+          text("working"),
+          { ...runningCall, startedAt: "2026-11-03T00:00:05.000Z" },
+          { ...runningCall, callId: "c2", startedAt: "2026-11-03T00:00:09.000Z" },
+        ])
+        const messages = yield* Messages.Messages
+
+        yield* messages.closeInterrupted
+
+        const [closed] = yield* messages.list(message.threadId)
+        expect(closed?.completedAt).toBe("2026-11-03T00:00:09.000Z")
+      }),
+    ),
+  )
+
+  it.effect("ends an open turn without tool calls at its start", () =>
+    withMessages(
+      Effect.gen(function* () {
+        const message = yield* openTurn([text("thinking")])
+        const messages = yield* Messages.Messages
+
+        yield* messages.closeInterrupted
+
+        const [closed] = yield* messages.list(message.threadId)
+        expect(closed?.completedAt).toBe(message.createdAt)
+      }),
+    ),
+  )
+})
+
 const todoWrite = (callId: string, todos: ReadonlyArray<{ content: string; status: string }>): MessagePart => ({
   type: "tool_call",
   callId,
@@ -465,6 +499,82 @@ describe("Messages.currentTodos", () => {
         expect(yield* messages.currentTodos(threadId, () => new Map([[open.id, liveUpdate]]))).toStrictEqual([
           { text: "Ship perf fixes", status: "completed" },
         ])
+      }),
+    ),
+  )
+
+  it.effect("reads unicode-escaped todo tool names and batches long incremental histories", () =>
+    withMessages(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const messages = yield* Messages.Messages
+        const { threadId: escapedThread } = yield* seedThread({ rootPath: `/repo/${crypto.randomUUID()}` })
+        yield* sql`INSERT INTO message ${sql.insert({
+          id: "m-escaped",
+          threadId: escapedThread,
+          role: "assistant",
+          parts:
+            '[{"type":"tool_call","callId":"c1","name":"\\u0054odoWrite","input":{"todos":[{"content":"Escaped task","status":"in_progress"}]},"status":"done"}]',
+          createdAt: "2026-11-03T00:00:01.000Z",
+          completedAt: "2026-11-03T00:00:02.000Z",
+        })}`
+        expect(yield* messages.currentTodos(escapedThread)).toStrictEqual([
+          { text: "Escaped task", status: "in_progress" },
+        ])
+
+        const { threadId: longThread } = yield* seedThread({ rootPath: `/repo/${crypto.randomUUID()}` })
+        yield* messages.insert({
+          id: "m-long-create",
+          threadId: longThread,
+          role: "assistant",
+          parts: [
+            {
+              type: "tool_call",
+              callId: "tc1",
+              name: "TaskCreate",
+              input: { subject: "Batched task" },
+              output: "Task #1 created",
+              status: "done",
+            },
+          ],
+          createdAt: "2026-11-03T00:00:00.000Z",
+          completedAt: "2026-11-03T00:00:00.000Z",
+          usage: null,
+          forkPoint: null,
+        })
+        for (let i = 1; i <= 20; i++) {
+          const at = new Date(Date.UTC(2026, 10, 3, 0, 0, i)).toISOString()
+          yield* messages.insert({
+            id: `m-long-mid-${i}`,
+            threadId: longThread,
+            role: "assistant",
+            parts: [text(`step ${i}`)],
+            createdAt: at,
+            completedAt: at,
+            usage: null,
+            forkPoint: null,
+          })
+        }
+        yield* messages.insert({
+          id: "m-long-update",
+          threadId: longThread,
+          role: "assistant",
+          parts: [
+            {
+              type: "tool_call",
+              callId: "tu1",
+              name: "TaskUpdate",
+              input: { taskId: "1", status: "completed" },
+              status: "done",
+            },
+          ],
+          createdAt: "2026-11-03T00:01:00.000Z",
+          completedAt: "2026-11-03T00:01:01.000Z",
+          usage: null,
+          forkPoint: null,
+        })
+
+        expect(yield* messages.currentTodos(longThread)).toStrictEqual([{ text: "Batched task", status: "completed" }])
       }),
     ),
   )

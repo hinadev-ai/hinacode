@@ -63,6 +63,21 @@ describe("runMigrations", () => {
       yield* sql`ALTER TABLE thread DROP COLUMN turn_ended_at`
       yield* sql`DROP TABLE app_connection`
       yield* sql`DROP TABLE remote_device`
+      yield* sql`DROP TABLE remote_service`
+      yield* sql`DROP TABLE delivered_message`
+      yield* sql`DROP TABLE project_folder`
+      yield* sql`ALTER TABLE project DROP COLUMN paused`
+      yield* sql`ALTER TABLE project DROP COLUMN placement`
+      yield* sql`ALTER TABLE project DROP COLUMN thread_model`
+      yield* sql`ALTER TABLE project DROP COLUMN archived_at`
+      yield* sql`ALTER TABLE project DROP COLUMN icon`
+      yield* sql`ALTER TABLE project DROP COLUMN peer_messages`
+      yield* sql`DROP TABLE project_peer_count`
+      yield* sql`ALTER TABLE thread DROP COLUMN owner_project_id`
+      yield* sql`ALTER TABLE thread DROP COLUMN project_brief`
+      yield* sql`ALTER TABLE thread DROP COLUMN last_stop`
+      yield* sql`DROP TABLE worker_report`
+      yield* sql`ALTER TABLE routine DROP COLUMN owner_project_id`
       yield* sql`DROP TABLE bot_event`
       yield* sql`DROP TABLE bot_request`
       yield* sql`DROP TABLE bot_conversation`
@@ -77,6 +92,7 @@ describe("runMigrations", () => {
       yield* sql`ALTER TABLE environment DROP COLUMN host_key`
       yield* sql`ALTER TABLE environment DROP COLUMN verified`
       yield* sql`ALTER TABLE worktree DROP COLUMN archived_head`
+      yield* sql`ALTER TABLE worktree DROP COLUMN external`
       for (const column of ["client_id", "client_name", "claimed_at", "thread_title"])
         yield* sql.unsafe(`ALTER TABLE thread_device DROP COLUMN ${column}`)
       yield* restoreAutomationTables
@@ -113,7 +129,19 @@ describe("runMigrations", () => {
         [68, "bot_item_remote_target"],
         [69, "sandbox_phase"],
         [70, "grok_provider"],
-        [71, "perf_indexes"],
+        [71, "project_folder"],
+        [72, "project_coordination"],
+        [73, "worktree_external"],
+        [74, "project_icon"],
+        [75, "thread_last_stop"],
+        [77, "project_peer_messages"],
+        [78, "delivered_message"],
+        [79, "worker_report"],
+        [80, "sandbox_github_login"],
+        [81, "project_unpause"],
+        [82, "remote_service"],
+        [83, "remote_service_account"],
+        [84, "perf_indexes"],
       ])
       expect(yield* columnsOf("bot_item")).toContain("target_thread_id")
       expect(yield* columnsOf("bot_item")).toContain("steps")
@@ -145,7 +173,7 @@ describe("runMigrations", () => {
 
       expect(upgraded.thread).toStrictEqual({ title: "t", provider: "claude" })
       expect(upgraded.ids.slice(0, 4)).toStrictEqual([1, 2, 3, 4])
-      expect(upgraded.ids.at(-1)).toBe(71)
+      expect(upgraded.ids.at(-1)).toBe(84)
       expect(upgraded.projectColumns).toContain("trusted")
     }),
   )
@@ -175,6 +203,21 @@ describe("runMigrations", () => {
   it.effect("migration 69 keeps each sandbox with its machine, as one that is ready", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
+      yield* sql`DROP TABLE remote_service`
+      yield* sql`DROP TABLE delivered_message`
+      yield* sql`DROP TABLE project_folder`
+      yield* sql`ALTER TABLE project DROP COLUMN paused`
+      yield* sql`ALTER TABLE project DROP COLUMN placement`
+      yield* sql`ALTER TABLE project DROP COLUMN thread_model`
+      yield* sql`ALTER TABLE project DROP COLUMN archived_at`
+      yield* sql`ALTER TABLE project DROP COLUMN icon`
+      yield* sql`ALTER TABLE project DROP COLUMN peer_messages`
+      yield* sql`DROP TABLE project_peer_count`
+      yield* sql`ALTER TABLE thread DROP COLUMN owner_project_id`
+      yield* sql`ALTER TABLE thread DROP COLUMN project_brief`
+      yield* sql`ALTER TABLE thread DROP COLUMN last_stop`
+      yield* sql`DROP TABLE worker_report`
+      yield* sql`ALTER TABLE routine DROP COLUMN owner_project_id`
       yield* sql`DROP TABLE sandbox_machine`
       yield* sql`DROP TABLE environment_answer`
       yield* sql`ALTER TABLE environment DROP COLUMN asleep`
@@ -186,6 +229,7 @@ describe("runMigrations", () => {
         yield* sql`INSERT INTO environment ${sql.insert({ id, name: id, host: "h", port: 443, createdAt: "2026-12-01T00:00:00.000Z" })}`
         yield* sql`INSERT INTO sandbox_machine ${sql.insert({ environmentId: id, provider: "boat", sandboxId: `sb-${id}`, use })}`
       }
+      yield* sql`ALTER TABLE worktree DROP COLUMN external`
       yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 69`
 
       yield* runMigrations
@@ -197,6 +241,30 @@ describe("runMigrations", () => {
         { id: "env-2", sandboxId: "sb-env-2", environmentId: "env-2", use: "machine", phase: "ready", kept: null },
       ])
       expect(yield* sql`SELECT asleep FROM environment`).toStrictEqual([{ asleep: 0 }, { asleep: 0 }])
+    }).pipe(Effect.provide(freshDatabase())),
+  )
+
+  it.effect("migration 83 drops tool lists that may hold a token, and trusts no list after them", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`ALTER TABLE remote_service DROP COLUMN account`
+      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 83`
+      yield* sql`INSERT INTO remote_service ${sql.insert({
+        id: "s",
+        name: "studio",
+        url: "https://studio.example/mcp",
+        auth: "oauth",
+        tools: '[{"name":"export","description":"access-1","inputSchema":{}}]',
+        allowed: '{"export":"digest"}',
+        asks: "[]",
+        createdAt: "2026-12-28T00:00:00.000Z",
+      })}`
+
+      yield* runMigrations
+
+      expect(yield* sql`SELECT tools, allowed, asks, account FROM remote_service`).toStrictEqual([
+        { tools: "[]", allowed: "{}", asks: '[""]', account: null },
+      ])
     }).pipe(Effect.provide(freshDatabase())),
   )
 
@@ -241,7 +309,7 @@ describe("runMigrations", () => {
           const sql = yield* SqlClient.SqlClient
           const seeded = yield* seedThread({ rootPath: "/repo" })
           yield* sql`ALTER TABLE thread ADD COLUMN from_the_future TEXT NOT NULL DEFAULT 'kept'`
-          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (72, 'from_the_future')`
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (85, 'from_the_future')`
           return seeded
         }),
       )
@@ -261,7 +329,7 @@ describe("runMigrations", () => {
         ran: [],
         thread: { title: "t", provider: "claude" },
         future: { fromTheFuture: "kept" },
-        ids: expect.arrayContaining([71, 72]),
+        ids: expect.arrayContaining([84, 85]),
       })
     }),
   )

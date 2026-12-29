@@ -35,6 +35,7 @@ const toolSubject = (input: unknown) => {
 const renderSaid = (part: MessagePart): string | null => {
   switch (part.type) {
     case "text":
+      return part.lowMemory === undefined ? part.text : null
     case "questions":
       return part.text
     case "attachment":

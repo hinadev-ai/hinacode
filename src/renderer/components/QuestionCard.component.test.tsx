@@ -104,3 +104,25 @@ test("Submit on the last step answers every question by id", async () => {
   await page.getByRole("button", { name: "Submit" }).click()
   await expect.poll(() => responded).toEqual({ branch: ["develop"], tests: ["Yes"], name: ["Spring"] })
 })
+
+test("a step of another height resizes the card gradually, without moving what is above it or beside Next", async () => {
+  await renderCard()
+  const box = (name: string) => page.getByRole("button", { name }).element().getBoundingClientRect()
+  const card = page.getByRole("region").element()
+  const height = () => card.getBoundingClientRect().height
+  const [tests, next, tall] = [box("Tests"), box("Next"), height()]
+  const slot = card.parentElement!
+  await expect.poll(() => slot.style.minHeight).not.toBe("")
+  const room = slot.getBoundingClientRect().height
+
+  await page.getByRole("textbox").fill("release/1.0")
+  await page.getByRole("button", { name: "3", exact: true }).click()
+  const running = card.getAnimations({ subtree: true }).filter((animation) => !(animation instanceof CSSTransition))
+  expect(running).toHaveLength(1)
+  expect(slot.getBoundingClientRect().height).toBe(room)
+  await Promise.all(running.map(({ finished }) => finished))
+  expect(height()).toBeLessThan(tall)
+  expect(slot.getBoundingClientRect().height).toBe(room)
+  expect(box("Tests").left).toBe(tests.left)
+  expect(box("Submit").left).toBe(next.left)
+})

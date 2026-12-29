@@ -3,7 +3,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { NodeServices } from "@effect/platform-node"
 import { Effect, Layer, Option } from "effect"
-import { TestClock } from "effect/testing"
 import { describe, expect, it } from "@effect/vitest"
 import type { Attachment, Project, SandboxSettings, Thread } from "../../../shared/domain.ts"
 import { Attachments } from "../Attachments.ts"
@@ -13,17 +12,21 @@ import { Secrets, threadSecretPrefix } from "../Secrets.ts"
 import * as Settings from "../Settings.ts"
 import { Threads } from "../Threads.ts"
 import { Worktrees } from "../Worktrees.ts"
-import { make, Placement } from "./Placement.ts"
+import { LOW_MEMORY_BYTES, make, Placement } from "./Placement.ts"
 import { type CloudDraftStart, SandboxMachineError, Sandboxes } from "./Sandboxes.ts"
 
 const GIB = 1024 ** 3
-const TOTAL = 32 * GIB
-const ENOUGH = 6.5 * GIB
+const LOW = LOW_MEMORY_BYTES - 1
+const HERE = { on: "here", lowMemory: null }
+const CLOUD = { on: "cloud" }
 
 const projects = [
-  { id: "app", kind: "folder", repository: "acme/app" },
-  { id: "notes", kind: "folder" },
-  { id: "bot", kind: "bot", repository: "acme/app" },
+  { id: "app", kind: "folder", rootPath: "/here/app", repository: "acme/app" },
+  { id: "notes", kind: "folder", rootPath: "/here/notes" },
+  { id: "bot", kind: "bot", rootPath: "/here/bot", repository: "acme/app" },
+  { id: "bot-cloud", kind: "bot", rootPath: "/here/bot-cloud", placement: "cloud" },
+  { id: "bot-local", kind: "bot", rootPath: "/here/bot-local", placement: "local" },
+  { id: "bot-default", kind: "bot", rootPath: "/here/bot-default", placement: null },
 ] as unknown as ReadonlyArray<Project & { repository?: string }>
 
 const draft = {
@@ -48,9 +51,11 @@ const image: Attachment = {
 
 interface World {
   available: number
+  draft: Thread
   boatFails: boolean
   readonly pushed: Set<string>
   commitsAhead: number
+  secret: string | null
   readonly drafts: Array<CloudDraftStart>
   readonly cleared: Array<string>
 }
@@ -62,19 +67,22 @@ const withPlacement = <A, E>(
   Effect.gen(function* () {
     const world: World = {
       available: 20 * GIB,
+      draft,
       boatFails: false,
       pushed: new Set(["feat/login"]),
       commitsAhead: 0,
+      secret: null,
       drafts: [],
       cleared: [],
     }
-    const memory = Effect.sync(() => ({ available: world.available, total: TOTAL }))
+    const memory = Effect.sync(() => world.available)
     const layer = Layer.effect(Placement, make(memory)).pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(Projects, {
             listWithRepositories: Effect.succeed(projects),
-            get: () => Effect.succeed({ rootPath: "/here/app" } as Project),
+            get: (id) =>
+              Effect.succeed((projects.find((project) => project.id === id) ?? { rootPath: "/here/app" }) as Project),
           }),
           Layer.mock(Git, {
             run: () => Effect.sync(() => `${world.commitsAhead}\n`),
@@ -87,10 +95,10 @@ const withPlacement = <A, E>(
           Layer.mock(Secrets, {
             backend: "none",
             namesUnder: () => Effect.succeed(["API_KEY"]),
-            get: (name) => Effect.succeed(Option.some(`value of ${name}`)),
+            get: (name) => Effect.sync(() => Option.some(world.secret ?? `value of ${name}`)),
             clearUnder: (prefix) => Effect.sync(() => void world.cleared.push(prefix)),
           }),
-          Layer.mock(Threads, { get: () => Effect.succeed(draft), whilePlacing: (_, effect) => effect }),
+          Layer.mock(Threads, { get: () => Effect.sync(() => world.draft), whilePlacing: (_, effect) => effect }),
           Layer.mock(Attachments, {
             folderOf: () => "",
             read: () => Effect.succeed({ dataUrl: "data:image/png;base64,AAAA" }),
@@ -124,7 +132,7 @@ describe("where a new thread runs", () => {
     withPlacement({}, (placement, world) =>
       Effect.gen(function* () {
         world.available = 0
-        expect(yield* placement.decide("app")).toBe("here")
+        expect(yield* placement.decide("app")).toEqual(HERE)
       }),
     ),
   )
@@ -132,7 +140,7 @@ describe("where a new thread runs", () => {
   it.effect("is the cloud for every thread when the user chose that", () =>
     withPlacement({ placement: "cloud" }, (placement) =>
       Effect.gen(function* () {
-        expect(yield* placement.decide("app")).toBe("cloud")
+        expect(yield* placement.decide("app")).toEqual(CLOUD)
       }),
     ),
   )
@@ -140,25 +148,24 @@ describe("where a new thread runs", () => {
   it.effect("is the cloud in automatic only while memory is short", () =>
     withPlacement({ placement: "auto" }, (placement, world) =>
       Effect.gen(function* () {
-        world.available = ENOUGH
-        expect(yield* placement.decide("app")).toBe("here")
-        yield* TestClock.adjust("3 minutes")
-        world.available = ENOUGH - 1
-        expect(yield* placement.decide("app")).toBe("cloud")
+        world.available = LOW_MEMORY_BYTES
+        expect(yield* placement.decide("app")).toEqual(HERE)
+        expect(yield* placement.decide("notes")).toEqual(HERE)
+        world.available = LOW
+        expect(yield* placement.decide("app")).toEqual(CLOUD)
       }),
     ),
   )
 
-  it.effect("counts threads that just started and have not taken their memory yet", () =>
+  it.effect("is this machine with a warning for a thread that cannot move while memory is short", () =>
     withPlacement({ placement: "auto" }, (placement, world) =>
       Effect.gen(function* () {
-        world.available = ENOUGH + 5 * GIB
-        const places = yield* Effect.forEach(Array.from({ length: 5 }), () => placement.decide("app"), {
-          concurrency: "unbounded",
+        world.available = LOW
+        expect(yield* placement.decide("notes")).toEqual({
+          on: "here",
+          lowMemory: { availableBytes: LOW, shortage: 1 },
         })
-        expect(places).toEqual(["here", "here", "here", "cloud", "cloud"])
-        yield* TestClock.adjust("3 minutes")
-        expect(yield* placement.decide("app")).toBe("here")
+        expect(yield* placement.decide("bot")).toEqual({ on: "here", lowMemory: { availableBytes: LOW, shortage: 1 } })
       }),
     ),
   )
@@ -166,8 +173,8 @@ describe("where a new thread runs", () => {
   it.effect("stays this machine for a project without a GitHub origin, and for a bot", () =>
     withPlacement({ placement: "cloud" }, (placement) =>
       Effect.gen(function* () {
-        expect(yield* placement.decide("notes")).toBe("here")
-        expect(yield* placement.decide("bot")).toBe("here")
+        expect(yield* placement.decide("notes")).toEqual(HERE)
+        expect(yield* placement.decide("bot")).toEqual(HERE)
       }),
     ),
   )
@@ -175,9 +182,37 @@ describe("where a new thread runs", () => {
   it.effect("is what the caller asked for", () =>
     withPlacement({ placement: "auto" }, (placement, world) =>
       Effect.gen(function* () {
-        expect(yield* placement.decide("app", "cloud")).toBe("cloud")
+        expect(yield* placement.decide("app", "cloud")).toEqual(CLOUD)
         world.available = 0
-        expect(yield* placement.decide("app", "here")).toBe("here")
+        expect(yield* placement.decide("app", "here")).toEqual(HERE)
+      }),
+    ),
+  )
+
+  it.effect("honors the owning project's placement override before global settings", () =>
+    withPlacement({ placement: "local" }, (placement, world) =>
+      Effect.gen(function* () {
+        expect(yield* placement.decide("app", undefined, "bot-cloud")).toEqual(CLOUD)
+        expect(yield* placement.decide("app", undefined, "bot-default")).toEqual(HERE)
+        expect(yield* placement.decide("notes", undefined, "bot-cloud")).toEqual(HERE)
+        world.available = 3 * GIB
+        expect(yield* placement.lowMemoryAtSend({ ...draft, ownerProjectId: "bot-cloud" })).toEqual({
+          availableBytes: 3 * GIB,
+          shortage: 1,
+        })
+        expect(yield* placement.lowMemoryHere("bot-cloud")).toEqual({ availableBytes: 3 * GIB, shortage: 1 })
+        expect(yield* placement.lowMemoryAtSend({ ...draft, ownerProjectId: "bot-local" })).toBeNull()
+        expect(yield* placement.lowMemoryHere("bot-local")).toBeNull()
+      }),
+    ),
+  )
+
+  it.effect("allows a local-only project to override global cloud placement", () =>
+    withPlacement({ placement: "cloud" }, (placement, world) =>
+      Effect.gen(function* () {
+        expect(yield* placement.decide("app", undefined, "bot-local")).toEqual(HERE)
+        world.available = 0
+        expect(yield* placement.lowMemoryAtSend({ ...draft, ownerProjectId: "bot-local" })).toBeNull()
       }),
     ),
   )
@@ -230,6 +265,17 @@ describe("a draft that is about to start", () => {
     ),
   )
 
+  it.effect("is refused before a sandbox starts when it holds a 1Password reference, which stays here", () =>
+    withPlacement({ placement: "cloud" }, (placement, world) =>
+      Effect.gen(function* () {
+        world.secret = "op://vault/item/field"
+        expect((yield* Effect.flip(place(placement))).message).toContain('"API_KEY" is a 1Password reference')
+        expect(world.drafts).toEqual([])
+        expect(world.cleared).toEqual([])
+      }),
+    ),
+  )
+
   it.effect("forks a worktree or a race from the branch on GitHub, which is the only one a fresh clone has", () =>
     withPlacement({ placement: "cloud" }, (placement, world) =>
       Effect.gen(function* () {
@@ -247,25 +293,13 @@ describe("a draft that is about to start", () => {
     ),
   )
 
-  it.effect("needs the memory of every thread in its race", () =>
-    withPlacement({ placement: "auto" }, (placement, world) =>
-      Effect.gen(function* () {
-        world.available = ENOUGH
-        const raced = yield* placement.place({ threadId: draft.id, attachments: [], count: 2 })
-        expect(raced.thread.id).toBe("cloud-1")
-        yield* placement.admitDraft(draft)
-        yield* TestClock.adjust("3 minutes")
-        expect((yield* Effect.flip(placement.admitDraft(draft, 2)))._tag).toBe("ShortOnMemoryError")
-      }),
-    ),
-  )
-
-  it.effect("stays when there is memory, and is then let through", () =>
+  it.effect("stays when there is memory, and warns only if it is short when the draft starts", () =>
     withPlacement({ placement: "auto" }, (placement, world) =>
       Effect.gen(function* () {
         expect((yield* place(placement)).thread.id).toBe(draft.id)
-        world.available = 0
-        yield* placement.admitDraft(draft)
+        expect(yield* placement.lowMemoryAtSend(draft)).toBeNull()
+        world.available = LOW
+        expect(yield* placement.lowMemoryAtSend(draft)).toEqual({ availableBytes: LOW, shortage: 1 })
       }),
     ),
   )
@@ -276,7 +310,7 @@ describe("a draft that is about to start", () => {
         world.available = 0
         const start = { threadId: draft.id, attachments: [] }
         expect((yield* placement.place({ ...start, runOn: "here" })).thread.id).toBe(draft.id)
-        yield* placement.admitDraft(draft)
+        expect(yield* placement.lowMemoryAtSend(draft)).toBeNull()
         expect((yield* placement.place({ ...start, runOn: "cloud" })).thread.id).toBe("cloud-1")
       }),
     ),
@@ -293,25 +327,44 @@ describe("a draft that is about to start", () => {
     ),
   )
 
-  it.effect("is refused with the numbers when a client starts it here while memory is short", () =>
+  it.effect("starts here with a warning when a client that cannot move it sends it while memory is short", () =>
+    Effect.forEach(["auto", "cloud"] as const, (setting) =>
+      withPlacement({ placement: setting }, (placement, world) =>
+        Effect.gen(function* () {
+          world.available = LOW_MEMORY_BYTES
+          expect(yield* placement.lowMemoryAtSend(draft)).toBeNull()
+          expect(yield* placement.lowMemoryHere()).toBeNull()
+          world.available = LOW
+          expect(yield* placement.lowMemoryAtSend(draft)).toEqual({ availableBytes: LOW, shortage: 1 })
+          expect(yield* placement.lowMemoryHere()).toEqual({ availableBytes: LOW, shortage: 1 })
+        }),
+      ),
+    ),
+  )
+
+  it.effect("counts a new shortage only after memory was enough again", () =>
     withPlacement({ placement: "auto" }, (placement, world) =>
       Effect.gen(function* () {
-        world.available = 3 * GIB
-        const error = yield* Effect.flip(placement.admitDraft(draft))
-        expect(error.message).toContain(
-          "3.0 GB of memory free, and HinaCode starts another thread here only with 6.5 GB free",
-        )
-        yield* placement.admitDraft({ ...draft, status: "idle" })
+        const shortages: Array<number | undefined> = []
+        for (const available of [LOW, 0, 20 * GIB, LOW, LOW]) {
+          world.available = available
+          shortages.push((yield* placement.lowMemoryHere())?.shortage)
+        }
+        expect(shortages).toEqual([1, 1, undefined, 2, 2])
       }),
     ),
   )
 
-  it.effect("is refused the same way when the user chose the cloud, but not for a project that cannot go there", () =>
-    withPlacement({ placement: "cloud" }, (placement, world) =>
+  it.effect("keeps the user's choice of this machine until the draft is placed another way", () =>
+    withPlacement({ placement: "auto" }, (placement, world) =>
       Effect.gen(function* () {
-        world.available = 3 * GIB
-        expect((yield* Effect.flip(placement.admitDraft(draft)))._tag).toBe("ShortOnMemoryError")
-        yield* placement.admitDraft({ ...draft, projectId: "notes" })
+        world.available = LOW
+        world.draft = { ...draft, projectId: "notes" }
+        yield* placement.place({ threadId: draft.id, attachments: [], runOn: "here" })
+        expect(yield* placement.lowMemoryAtSend(draft)).toBeNull()
+        expect(yield* placement.lowMemoryAtSend(draft)).toBeNull()
+        yield* place(placement)
+        expect(yield* placement.lowMemoryAtSend(draft)).toEqual({ availableBytes: LOW, shortage: 1 })
       }),
     ),
   )

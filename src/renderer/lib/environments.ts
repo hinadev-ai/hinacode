@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react"
-import { useParams, useSearch } from "@tanstack/react-router"
+import { useSearch } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import { type Environments, type EnvironmentStatus, isSwitchedOff, type Project } from "../../shared/domain.ts"
 import { linearReviewUrl } from "../../shared/github.ts"
@@ -7,6 +7,7 @@ import { REMOTE_PROTOCOL_VERSION } from "../../shared/remote.ts"
 import { m } from "../paraglide/messages.js"
 import { useLocale } from "../stores/locale.ts"
 import { selectThread, useThreads } from "../stores/threads.ts"
+import { useShownThreadId } from "./paneThread.ts"
 import { formatRelativeTime } from "./relativeTime.ts"
 import { type EnvironmentId, environmentsAtom, projectsAtom } from "./rpc.ts"
 import { useNow } from "./useNow.ts"
@@ -74,8 +75,7 @@ export function useSettingsEnvironment(): EnvironmentId {
 }
 
 export function useOpenThreadEnvironment(): EnvironmentId {
-  const { threadId } = useParams({ strict: false })
-  return useThreadEnvironment(threadId)
+  return useThreadEnvironment(useShownThreadId())
 }
 
 export const needsYou = (cloud: Pick<Cloud, "status">) =>

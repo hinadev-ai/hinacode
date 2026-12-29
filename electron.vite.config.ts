@@ -5,7 +5,7 @@ import { defineConfig, type UserConfig } from "electron-vite"
 import { withoutExcalidrawMermaid } from "./vite.excalidraw.ts"
 import { lazyLocales, paraglide } from "./vite.paraglide.ts"
 import { react } from "./vite.react.ts"
-import { withoutUniverHyphenation } from "./vite.univer.ts"
+import { withoutUniverHyphenation, withoutUniverScrollbarReset } from "./vite.univer.ts"
 
 // FIXME: Electron 44 downloads its binary on the first require("electron"), which electron-vite 5 never calls
 process.env.ELECTRON_EXEC_PATH ??= createRequire(import.meta.url)("electron")
@@ -43,6 +43,7 @@ const config: UserConfig = {
       lazyLocales(),
       withoutExcalidrawMermaid(),
       withoutUniverHyphenation(),
+      withoutUniverScrollbarReset(),
     ],
   },
 }

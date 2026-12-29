@@ -1,16 +1,29 @@
-import { Clock, Duration, Effect, Schema } from "effect"
+import { join } from "node:path"
+import { Clock, Duration, Effect, FileSystem, Schema } from "effect"
 import { Toolkit } from "effect/ai"
 import { ApprovalDecision, ProviderId, QuestionAnswers } from "../../../shared/agent.ts"
-import { AccessMode, isThreadBusy, RunsOn, type Project, type Thread } from "../../../shared/domain.ts"
+import {
+  AccessMode,
+  INSTRUCTIONS_FILE,
+  isThreadBusy,
+  MEMORY_FILE,
+  RunsOn,
+  type Project,
+  type ProjectBrief,
+  type Thread,
+  threadAuthor,
+  worksIn,
+} from "../../../shared/domain.ts"
 import { threadMention } from "../../../shared/mentions.ts"
 import { RemoteAccess } from "../../remote/access.ts"
 import { Peers } from "../../remote/peers.ts"
 import { AgentAccounts } from "../../services/AgentAccounts.ts"
 import { AgentRunner } from "../../services/AgentRunner.ts"
 import { Events } from "../../services/Events.ts"
+import { Messages } from "../../services/Messages.ts"
 import { Projects } from "../../services/Projects.ts"
 import { PullRequests } from "../../services/PullRequests.ts"
-import { Placement } from "../../services/sandboxes/Placement.ts"
+import { lowMemoryAtFirstTurn, Placement } from "../../services/sandboxes/Placement.ts"
 import { NO_GITHUB_ORIGIN, Sandboxes } from "../../services/sandboxes/Sandboxes.ts"
 import { Search } from "../../services/Search.ts"
 import { Settle } from "../../services/Settle.ts"
@@ -40,17 +53,38 @@ import {
   ThreadListScope,
   ThreadListStatus,
 } from "./threadViews.ts"
+import {
+  agentMayNotStart,
+  askedBy,
+  FAILURE_LIMIT,
+  isStopping,
+  userWroteAfterStop,
+} from "../../../shared/threadLifecycle.ts"
 import * as McpTool from "./tool.ts"
+
+const UserAsked = Schema.Boolean.annotate({
+  description:
+    "Set to true only when the user asked in this conversation to start this very thread again. Needed for a thread the user stopped, and for one that failed or was interrupted several times in a row. Refused unless the user wrote here after the thread stopped. A message about something else is not a request.",
+})
+
+const whyNotRestart = (thread: Thread) => {
+  const held = agentMayNotStart(thread)
+  if (held === "stopped")
+    return `The user stopped thread ${thread.id}. Do not start it again on your own. Pass \`userAsked: true\` only when the user asked for it.`
+  if (held === "failing")
+    return `Thread ${thread.id} failed or was interrupted ${FAILURE_LIMIT} times in a row, so only the user can start it again. Tell them what went wrong. Pass \`userAsked: true\` once they ask for it.`
+  return null
+}
 
 export const WAIT_LIMIT = Duration.minutes(4)
 
 const TargetThreadId = Schema.String.annotate({
   description:
-    "Id of a thread in this project, on this machine or on another of the user's machines, a thread created by this thread, or (for a bot thread) any non-bot thread on any of the user's machines.",
+    "Id of a thread in this project, on this machine or on another of the user's machines, a thread created by this thread, or, in a project's conversation, a thread in one of its folders.",
 })
 const AnyThreadId = Schema.String.annotate({
   description:
-    "Id of a thread in any project on this machine, or in this project on another of the user's machines. A bot thread can pass any non-bot thread on any machine.",
+    "Id of a thread in any project on this machine, or in this project on another of the user's machines. A project's conversation can also pass a thread of one of its folders on another machine.",
 })
 
 const RunOn = RunsOn.annotate({
@@ -90,7 +124,7 @@ const RespondKind = Schema.Literals(["approval", "question"]).annotate({
 export const ThreadTools = Toolkit.make(
   McpTool.make("create_thread", {
     description:
-      "Start another thread in this project and send it a first prompt. It appears in the user's sidebar at once and runs on its own; this call returns its id without waiting for it. Defaults to this thread's provider and model, and the model's default effort. It shows nested under this thread in the sidebar unless `nested` is false. Pass `worktree` to run it in a new git worktree, `machine` to run it on another of the user's machines, and `runOn: \"cloud\"` to run it on a new cloud sandbox. A bot thread passes `project` to start a worker in one of the user's folder projects. Follow up with wait_for_thread to get its reply, send_to_thread to steer it, and stop_thread to interrupt it.",
+      "Start another thread in this project and send it a first prompt. It appears in the user's sidebar at once and runs on its own; this call returns its id without waiting for it. Defaults to this thread's provider and model, and the model's default effort. It shows nested under this thread in the sidebar unless `nested` is false. Pass `worktree` to run it in a new git worktree, `machine` to run it on another of the user's machines, and `runOn: \"cloud\"` to run it on a new cloud sandbox. A project's conversation passes `project` with the id of the folder to start it in. Follow up with wait_for_thread to get its reply, send_to_thread to steer it, and stop_thread to interrupt it.",
     parameters: Schema.Struct({
       title: Schema.String.annotate({ description: "Shown in the sidebar." }),
       prompt: Schema.String.annotate({ description: "The new thread's first user message." }),
@@ -107,7 +141,7 @@ export const ThreadTools = Toolkit.make(
       project: Schema.optionalKey(
         Schema.String.annotate({
           description:
-            "Only for a bot thread: id of the user's folder project to start the worker in, from the projects listed in your <bot> instructions. Runs on this machine, or on a cloud sandbox with `runOn`, so it cannot be combined with `machine`. Defaults to this project.",
+            'Only in a project\'s conversation: id of the folder to start the thread in, from the folders listed in your <project> instructions. Combine with `runOn: "cloud"` for a boat.dev sandbox or `machine` for a paired machine. Defaults to this project.',
         }),
       ),
       runOn: Schema.optionalKey(RunOn),
@@ -121,15 +155,25 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("list_machines", {
     description:
-      "List the user's machines that HinaCode connects: id, name, and whether each has a project for this GitHub repository, which create_thread needs to run a thread there. `self` marks this machine. When a machine has no such project, ask the user to add it there.",
+      "List the user's machines that HinaCode connects: id, name, and whether each has a project for this GitHub repository, which create_thread needs to run a thread there. `self` marks this machine. In a project's conversation, pass `project` with one of your folder ids to check machines for that folder's repository. When a machine has no such project, ask the user to add it there.",
+    parameters: Schema.Struct({
+      project: Schema.optionalKey(
+        Schema.String.annotate({
+          description:
+            "Optional folder id from your <project> instructions to check which machines hold its repository.",
+        }),
+      ),
+    }),
   }),
   McpTool.make("list_threads", {
     description:
-      "List threads and their status. Defaults to non-archived threads in this project plus workers started by this thread (or bot) and same-repository remote threads. Bot threads can pass `scope: 'all'` or `project` to inspect threads across all user projects and machines, `status: 'attention'` to find threads waiting on approval/questions, quota-limited, or interrupted, `limit` to cap results, and `summary: true` to get compact counts by status and project plus the attention list for large workspaces (100+ threads).",
+      "List threads and their status. Defaults to non-archived threads in this project plus threads this one started and same-repository remote threads. A project's conversation can pass `scope: 'all'` or `project` to see every thread in its folders, `status: 'attention'` to find threads waiting on approval/questions, quota-limited, or interrupted, `limit` to cap results, and `summary: true` to get compact counts by status and project plus the attention list for large workspaces (100+ threads). Returns JSON `{ projects, threads }`. A thread's `project` is a key of `projects`; that entry has the `id` to pass to other tools and the folder `path`, or the `machine` it is on and, when known, its `power`. An absent `project` means this thread's own, `branch` no worktree (null: branch unknown), `createdBy` the user, and any other field no or none.",
     parameters: Schema.Struct({
       scope: Schema.optionalKey(ThreadListScope),
       project: Schema.optionalKey(
-        Schema.String.annotate({ description: "Only for a bot thread: filter to threads in this project id." }),
+        Schema.String.annotate({
+          description: "Only in a project's conversation: list the threads of this folder id.",
+        }),
       ),
       status: Schema.optionalKey(ThreadListStatus),
       includeSettled: Schema.optionalKey(
@@ -161,7 +205,7 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("read_thread", {
     description:
-      "Read another thread, of any project on this machine or of this project on another of the user's machines: its status, agent, model, account, usage limit, scheduled messages, active todos, workspace, linked pull requests, pending approvals/questions/secrets (with request_id and question_id), and latest messages.",
+      "Read another thread, of any project on this machine or of this project on another of the user's machines: its status, agent, model, account, usage limit, scheduled messages, active todos, workspace, linked pull requests, pending approvals/questions/secrets (with request_id and question_id), and latest messages. Consecutive tool calls share one line that marks only the ones not done, and edited files are relative to its workspace.",
     parameters: Schema.Struct({
       threadId: AnyThreadId,
       limit: Schema.optionalKey(ReadLimit),
@@ -177,7 +221,7 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("send_to_thread", {
     description:
-      "Send, queue, or schedule a message on another thread in this project, on another of the user's machines, or (for a bot thread) any non-bot thread on any machine. With `mode: 'steer'` (default), a running thread gets it as steering input and an idle one starts a new turn. With `mode: 'queue'`, it waits behind the current turn. With `sendAt` (ISO-8601 timestamp), HinaCode sends it at that time. `effort` applies from this message on. `model` can only change before the thread's first turn starts.",
+      "Send, queue, or schedule a message on another thread in this project, on another of the user's machines, or, in a project's conversation, in one of its folders. With `mode: 'steer'` (default), a running thread gets it as steering input and an idle one starts a new turn. With `mode: 'queue'`, it waits behind the current turn. With `sendAt` (ISO-8601 timestamp), HinaCode sends it at that time. `effort` applies from this message on. `model` can only change before the thread's first turn starts.",
     parameters: Schema.Struct({
       threadId: TargetThreadId,
       prompt: Schema.String.annotate({ description: "The user message to send." }),
@@ -189,16 +233,17 @@ export const ThreadTools = Toolkit.make(
       ),
       model: Schema.optionalKey(Schema.String.annotate({ description: "Model id for the thread's provider." })),
       effort: Schema.optionalKey(Effort),
+      userAsked: Schema.optionalKey(UserAsked),
     }),
   }),
   McpTool.make("stop_thread", {
     description:
-      "Interrupt the running turn of another thread in this project, on another of the user's machines, or (for a bot thread) any non-bot thread on any machine. Does nothing if it is idle.",
+      "Interrupt the running turn of another thread in this project, on another of the user's machines, or, in a project's conversation, in one of its folders. Does nothing if it is idle.",
     parameters: Schema.Struct({ threadId: TargetThreadId }),
   }),
   McpTool.make("manage_thread", {
     description:
-      "Perform a human-level lifecycle or recovery action on another thread (or any non-bot thread on any machine from a bot): settle, reopen (unsettle/unarchive), archive, snooze/unsnooze, pin/unpin, rename, continue an interrupted turn, enable/disable auto-resume at quota reset, switch account (to recover from quota limits), switch provider/model/effort/accessMode, or cancel a scheduled message.",
+      "Perform a human-level lifecycle or recovery action on another thread: settle, reopen (unsettle/unarchive), archive, snooze/unsnooze, pin/unpin, rename, continue an interrupted turn, enable/disable auto-resume at quota reset, switch account (to recover from quota limits), switch provider/model/effort/accessMode, or cancel a scheduled message.",
     parameters: Schema.Struct({
       threadId: TargetThreadId,
       action: ManageThreadAction,
@@ -241,11 +286,12 @@ export const ThreadTools = Toolkit.make(
           description: "For `cancel_scheduled`: id of the scheduled message from `read_thread`.",
         }),
       ),
+      userAsked: Schema.optionalKey(UserAsked),
     }),
   }),
   McpTool.make("respond_to_thread", {
     description:
-      "Answer a pending approval or question on another thread (or any non-bot thread on any machine from a bot). Call `read_thread` first to inspect the exact `request_id`, approval details, or question `question_id` and options. Cannot answer secret requests: escalate those to the user instead.",
+      "Answer a pending approval or question on another thread. Call `read_thread` first to inspect the exact `request_id`, approval details, or question `question_id` and options. Cannot answer secret requests, or approvals marked `user_only`: escalate those to the user instead.",
     parameters: Schema.Struct({
       threadId: TargetThreadId,
       kind: RespondKind,
@@ -293,6 +339,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
     const runner = yield* AgentRunner
     const accounts = yield* AgentAccounts
     const threads = yield* Threads
+    const messages = yield* Messages
     const events = yield* Events
     const worktrees = yield* Worktrees
     const pullRequests = yield* PullRequests
@@ -302,9 +349,59 @@ export const threadToolsLayer = ThreadTools.toLayer(
     const peers = yield* Peers
     const sandboxes = yield* Sandboxes
     const placement = yield* Placement
+    const startServices = yield* Effect.context<Placement | Threads>()
+    const fs = yield* FileSystem.FileSystem
     const { identity } = yield* RemoteAccess
 
     const { startedBy, repositoryOf, elsewhere } = yield* threadReach
+
+    const BRIEF_MAX_CHARS = 16_000
+    const capText = (value: string | null) =>
+      value === null || value.length <= BRIEF_MAX_CHARS ? value : `${value.slice(0, BRIEF_MAX_CHARS)}\n[truncated]`
+
+    const readBrief = (project: Pick<Project, "name" | "rootPath">): Effect.Effect<ProjectBrief> =>
+      Effect.all(
+        {
+          name: Effect.succeed(project.name),
+          instructions: fs.readFileString(join(project.rootPath, INSTRUCTIONS_FILE)).pipe(
+            Effect.map(capText),
+            Effect.orElseSucceed(() => null),
+          ),
+          memory: fs.readFileString(join(project.rootPath, MEMORY_FILE)).pipe(
+            Effect.map(capText),
+            Effect.orElseSucceed(() => null),
+          ),
+        },
+        { concurrency: "unbounded" },
+      )
+
+    const fallbackBriefPrefix = (brief: ProjectBrief) => {
+      const parts = [brief.instructions?.trim(), brief.memory?.trim()].filter(
+        (part): part is string => part !== undefined && part !== "",
+      )
+      return parts.length === 0
+        ? ""
+        : `<project-brief name="${brief.name.replace(/"/g, "'")}">\n${parts.join("\n\n")}\n</project-brief>\n\n`
+    }
+
+    const resolveOwnership = (caller: Thread) =>
+      Effect.gen(function* () {
+        const own = yield* projects.get(caller.projectId)
+        if (own.kind === "bot") {
+          return { ownerProjectId: own.id, projectBrief: yield* readBrief(own) }
+        }
+        const explicitOwner = caller.ownerProjectId ?? null
+        if (explicitOwner !== null) {
+          const owner = yield* projects
+            .get(explicitOwner)
+            .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+          if (owner !== null && owner.kind === "bot") {
+            return { ownerProjectId: owner.id, projectBrief: yield* readBrief(owner) }
+          }
+          return { ownerProjectId: explicitOwner, projectBrief: caller.projectBrief ?? null }
+        }
+        return { ownerProjectId: null, projectBrief: caller.projectBrief ?? null }
+      })
 
     const publishThread = (thread: Thread) => events.publish({ type: "thread.updated", thread })
 
@@ -321,9 +418,8 @@ export const threadToolsLayer = ThreadTools.toLayer(
         const isBot = callerProject.kind === "bot"
         if ((yield* startedBy(caller, isBot))(target)) return target
         if (isBot) {
-          const targetProject = yield* projects.get(target.projectId)
-          if (targetProject.kind !== "bot") return target
-          return yield* Effect.fail({ message: `Thread ${targetId} belongs to another bot.` })
+          if (worksIn(callerProject, target.projectId)) return target
+          return yield* Effect.fail({ message: `Thread ${targetId} is not in a folder of this project.` })
         }
         return yield* Effect.fail({ message: `Thread ${targetId} is not in this project.` })
       })
@@ -339,25 +435,19 @@ export const threadToolsLayer = ThreadTools.toLayer(
 
     const workerProject = (caller: Thread, projectId: string) =>
       Effect.gen(function* () {
-        if ((yield* projects.get(caller.projectId)).kind !== "bot") {
+        const own = yield* projects.get(caller.projectId)
+        if (own.kind !== "bot") {
           return yield* Effect.fail({
             message:
-              "Only a bot thread can start a thread in another project. Leave out `project` to start it in this one.",
+              "Only a project's conversation can start a thread in another folder. Leave out `project` to start it in this one.",
           })
         }
-        const target = yield* projects.get(projectId).pipe(
-          Effect.catchTag("NotFoundError", () =>
-            Effect.fail({
-              message: `No project has id ${projectId}. Use an id from the projects listed in your <bot> instructions.`,
-            }),
-          ),
-        )
-        if (target.kind !== "folder") {
+        if (!own.folderIds.includes(projectId)) {
           return yield* Effect.fail({
-            message: `Project ${projectId} is not a folder project. Pass the id of one of the user's folder projects from your <bot> instructions.`,
+            message: `This project has no folder ${projectId}. Use an id from the folders listed in your <project> instructions, or add the folder with add_project_folders.`,
           })
         }
-        return target.id
+        return projectId
       })
 
     const otherMachines = (repository: string | undefined) =>
@@ -398,7 +488,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
           })),
         )).find(({ thread }) => thread.id === targetId)
         if (found === undefined) return yield* Effect.fail(gone)
-        const place: Place = { here: false, machine: found.machine }
+        const place: Place = { here: false, machine: found.machine, power: found.power }
         return { thread: found.thread, place }
       })
 
@@ -409,16 +499,46 @@ export const threadToolsLayer = ThreadTools.toLayer(
           : locate(targetId, "manageable"),
       )
 
+    const mayRestart = (target: Thread, here: boolean, userAsked: boolean) =>
+      Effect.gen(function* () {
+        const caller = yield* threads.get(yield* McpTool.CallingThread)
+        const by = `thread:${caller.id}`
+        const wroteAt = userAsked ? yield* messages.userWroteAt(caller.id) : null
+        if (wroteAt !== null && userWroteAfterStop(target, wroteAt)) {
+          if (here) {
+            yield* pullRequests.resetCi(target.id)
+            yield* threads.forgetFailures(target.id)
+          }
+          return { by: askedBy(caller.id, wroteAt) }
+        }
+        const refusal = whyNotRestart(target)
+        const isForeign = target.status === "interrupted" && target.ownerProjectId !== caller.projectId
+        const isHeld = refusal !== null || (isForeign && (yield* projects.get(caller.projectId)).kind === "bot")
+        if (!isHeld) return { by }
+        if (userAsked && isStopping(target)) {
+          return yield* Effect.fail({
+            message: `Thread ${target.id} is still stopping. Try again when it has stopped.`,
+          })
+        }
+        return yield* Effect.fail({
+          message: userAsked
+            ? `The user has not written in this conversation since thread ${target.id} stopped. Ask them whether to start it again.`
+            : (refusal ??
+              `Thread ${target.id} was interrupted and is not one of this project's threads. Pass \`userAsked: true\` only when the user asked you to continue it.`),
+        })
+      })
+
     const readThread = (targetId: string, limit: number | undefined) =>
       Effect.gen(function* () {
         const { thread: target, place } = yield* locate(targetId, "anyProject")
         if (!place.here) return yield* readRemoteThread(peers, target, place, limit)
         const { worktreeId } = target
-        const [transcript, worktree, links] = yield* Effect.all([
+        const [transcript, worktree, project, links] = yield* Effect.all([
           runner.transcript(targetId),
           worktreeId === null
             ? Effect.succeed(null)
             : worktrees.get(worktreeId).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null))),
+          projects.get(target.projectId),
           pullRequests.list(targetId),
         ])
         return renderThread({
@@ -426,6 +546,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
           place,
           transcript,
           worktree,
+          project,
           pullRequestUrls: links.map((link) => link.url),
           limit,
         })
@@ -436,30 +557,39 @@ export const threadToolsLayer = ThreadTools.toLayer(
         Effect.gen(function* () {
           const threadId = yield* McpTool.CallingThread
           const caller = yield* threads.get(threadId)
-          const sameProvider = provider === undefined || provider === caller.provider
+          const callerProject = yield* projects.get(caller.projectId)
+          const chosen = callerProject.kind === "bot" ? (callerProject.threadModel ?? null) : null
+          const base = chosen ?? { provider: caller.provider, model: caller.model, effort: undefined }
+          const sameProvider = provider === undefined || provider === base.provider
           if (model === undefined && !sameProvider) {
-            return yield* Effect.fail({ message: "Pass `model` when `provider` differs from this thread's." })
+            return yield* Effect.fail({
+              message: "Pass `model` when `provider` differs from the default for new threads.",
+            })
           }
+          const { ownerProjectId, projectBrief } = yield* resolveOwnership(caller)
           const options = {
             title,
-            provider: provider ?? caller.provider,
-            model: model ?? caller.model,
-            effort,
+            provider: provider ?? base.provider,
+            model: model ?? base.model,
+            effort:
+              effort ?? (sameProvider && (model ?? base.model) === base.model ? (base.effort ?? undefined) : undefined),
             accessMode: caller.accessMode,
             worktree,
-            createdBy: `thread:${threadId}`,
-          }
-          if (project !== undefined && machine !== undefined) {
-            return yield* Effect.fail({
-              message:
-                "A worker in another project runs on this machine. Pass either `project` or `machine`, not both.",
-            })
+            createdBy: threadAuthor(threadId),
+            ownerProjectId,
+            projectBrief,
           }
           if (machine !== undefined && runOn !== undefined) {
             return yield* Effect.fail({ message: "Pass either `machine` or `runOn`, not both." })
           }
+          if (project === undefined && callerProject.kind === "bot") {
+            return yield* Effect.fail({
+              message: "Pass `project` with the id of the folder this work is for, from your <project> instructions.",
+            })
+          }
+          const projectId = project === undefined ? caller.projectId : yield* workerProject(caller, project)
           if (machine !== undefined && machine !== identity.id) {
-            const repository = yield* repositoryOf(caller.projectId)
+            const repository = yield* repositoryOf(projectId)
             if (repository === undefined) {
               return yield* Effect.fail({ message: NO_GITHUB_ORIGIN })
             }
@@ -469,32 +599,37 @@ export const threadToolsLayer = ThreadTools.toLayer(
             if (target === undefined) {
               return yield* Effect.fail({ message: `No machine has id ${machine}. Call list_machines for the ids.` })
             }
-            const projectId = target.projectIds[0]
-            if (projectId === undefined) {
+            const targetProjectId = target.projectIds[0]
+            if (targetProjectId === undefined) {
               return yield* Effect.fail({
                 message: `${target.name} has no project for ${repository}. Ask the user to add ${repository} as a project on ${target.name}, then try again.`,
               })
             }
-            const thread = yield* peers.ask("threads.create", { projectId, ...options })
+            const thread = yield* peers.ask("threads.create", { projectId: targetProjectId, ...options })
             if (worktree !== undefined && thread.worktreeId === null) {
               return yield* Effect.fail({
                 message: `${target.name} runs an older HinaCode that ignores \`worktree\`, so thread ${thread.id} was created there without one and not started. Ask the user to update HinaCode on ${target.name}.`,
               })
             }
-            yield* peers.ask("threads.steer", { threadId: thread.id, text: prompt }).pipe(
-              Effect.mapError((error) => ({
-                message: `Created thread ${thread.id} on ${target.name} but could not start its first turn: ${error.message}`,
-              })),
-            )
+            const deliveredPrompt =
+              options.projectBrief !== null && (thread.ownerProjectId ?? null) === null
+                ? `${fallbackBriefPrefix(options.projectBrief)}${prompt}`
+                : prompt
+            yield* peers
+              .ask("threads.steer", {
+                threadId: thread.id,
+                text: deliveredPrompt,
+                by: `thread:${threadId}`,
+              })
+              .pipe(
+                Effect.mapError((error) => ({
+                  message: `Created thread ${thread.id} on ${target.name} but could not start its first turn: ${error.message}`,
+                })),
+              )
             return `Created thread ${thread.id} "${thread.title}" on ${target.name} and sent it the prompt.`
           }
-          if (project === undefined && (yield* projects.get(caller.projectId)).kind === "bot") {
-            return yield* Effect.fail({
-              message: "Pass `project` with the id of the project this work is for, from your <bot> instructions.",
-            })
-          }
-          const projectId = project === undefined ? caller.projectId : yield* workerProject(caller, project)
-          if ((yield* placement.decide(projectId, machine === undefined ? runOn : "here")) === "cloud") {
+          const place = yield* placement.decide(projectId, machine === undefined ? runOn : "here", ownerProjectId)
+          if (place.on === "cloud") {
             const { thread, machine: sandbox } = yield* sandboxes.startThread({ projectId, options, prompt }).pipe(
               Effect.mapError((error) => ({
                 message:
@@ -508,20 +643,22 @@ export const threadToolsLayer = ThreadTools.toLayer(
           const thread = yield* threads.create({
             projectId,
             ...options,
+            projectBrief: null,
             parentId: nested ? threadId : undefined,
           })
           yield* events.publish({ type: "thread.updated", thread })
-          yield* runner.send(thread.id, prompt, []).pipe(
+          yield* runner.send(thread.id, prompt, [], { lowMemory: Effect.succeed(place.lowMemory) }).pipe(
             Effect.mapError((error) => ({
               message: `Created thread ${thread.id} but could not start its first turn: ${error.message}`,
             })),
           )
           return `Created thread ${thread.id} "${thread.title}" and sent it the prompt.`
         }),
-      list_machines: () =>
+      list_machines: ({ project }) =>
         Effect.gen(function* () {
           const caller = yield* threads.get(yield* McpTool.CallingThread)
-          const repository = yield* repositoryOf(caller.projectId)
+          const targetProjectId = project === undefined ? caller.projectId : yield* workerProject(caller, project)
+          const repository = yield* repositoryOf(targetProjectId)
           const others = yield* otherMachines(repository).pipe(Effect.catch(() => Effect.succeed([])))
           return JSON.stringify([
             { id: identity.id, name: identity.name, self: true, hasProject: true },
@@ -537,19 +674,13 @@ export const threadToolsLayer = ThreadTools.toLayer(
           const callerProject = projectsById.get(caller.projectId)
           const isBot = callerProject?.kind === "bot"
 
-          if ((scope === "all" || project !== undefined) && !isBot) {
+          if ((scope === "all" || project !== undefined) && (callerProject === undefined || !isBot)) {
             return yield* Effect.fail({
-              message: "Only a bot thread can list threads across other projects. Omit `scope` and `project`.",
+              message: "Only a project's conversation can list threads of other folders. Omit `scope` and `project`.",
             })
           }
-          if (project !== undefined) {
-            const targetProject = projectsById.get(project)
-            if (targetProject === undefined) {
-              return yield* Effect.fail({ message: `No project has id ${project}.` })
-            }
-            if (targetProject.kind === "bot" && targetProject.id !== caller.projectId) {
-              return yield* Effect.fail({ message: `Project ${project} belongs to another bot.` })
-            }
+          if (project !== undefined && callerProject !== undefined && !worksIn(callerProject, project)) {
+            return yield* Effect.fail({ message: `This project has no folder ${project}.` })
           }
 
           const nowMs = yield* Clock.currentTimeMillis
@@ -566,16 +697,12 @@ export const threadToolsLayer = ThreadTools.toLayer(
             effectiveScope === "all"
               ? all.filter((thread) => {
                   if (project !== undefined) return thread.projectId === project
-                  const ownerProject = projectsById.get(thread.projectId)
                   return (
-                    thread.projectId === caller.projectId ||
-                    startedHere(thread) ||
-                    (ownerProject !== undefined && ownerProject.kind !== "bot")
+                    startedHere(thread) || (callerProject !== undefined && worksIn(callerProject, thread.projectId))
                   )
                 })
               : all.filter((thread) => thread.projectId === caller.projectId || startedHere(thread))
 
-          const labels = new Map(allProjects.map((entry) => [entry.id, `${entry.name} (${entry.rootPath})`]))
           const reachable = yield* elsewhere(caller).pipe(Effect.catch(() => Effect.succeed([])))
           const scopedRepository = project === undefined ? undefined : yield* repositoryOf(project)
           const isListed = (entry: (typeof reachable)[number]) => {
@@ -585,12 +712,21 @@ export const threadToolsLayer = ThreadTools.toLayer(
           }
           const others = reachable.filter(isListed)
           const otherProjects = new Map(others.map((entry) => [entry.project.id, entry]))
-          const labelOf = (projectId: string) => {
+          const describeProject = (projectId: string) => {
+            const own = projectsById.get(projectId)
+            if (own !== undefined) return { id: projectId, name: own.name, path: own.rootPath }
             const other = otherProjects.get(projectId)
-            return (
-              labels.get(projectId) ??
-              (other === undefined ? projectId : `${other.project.name} on ${other.machine?.name ?? "another machine"}`)
-            )
+            return {
+              id: projectId,
+              name: other?.project.name,
+              machine: other?.machine ?? "another machine",
+              power: other?.power,
+            }
+          }
+          const projectTable = (projectIds: ReadonlyArray<string>) => {
+            const keys = new Map([...new Set(projectIds)].map((id, index) => [id, `p${index + 1}`]))
+            const table = Object.fromEntries([...keys].map(([id, key]) => [key, describeProject(id)]))
+            return { keys, table }
           }
           const otherBranches = new Map(
             others.length === 0
@@ -601,36 +737,28 @@ export const threadToolsLayer = ThreadTools.toLayer(
           )
           const localIds = new Set(all.map((thread) => thread.id))
 
-          const combined: Array<{ readonly thread: Thread; readonly place: Place }> = [
-            ...local.map((thread): { readonly thread: Thread; readonly place: Place } => ({
-              thread,
-              place:
-                thread.projectId === caller.projectId ? HERE : { here: true, project: labels.get(thread.projectId) },
-            })),
+          const combined = [
+            ...local.map((thread) => ({ thread, branches })),
             ...others
               .filter(({ thread }) => !localIds.has(thread.id))
-              .map(({ thread, machine }): { readonly thread: Thread; readonly place: Place } => ({
-                thread,
-                place: { here: false, machine },
-              })),
+              .map(({ thread }) => ({ thread, branches: otherBranches })),
           ].filter(({ thread }) => thread.status !== "draft")
 
-          const formatEntry = ({ thread, place }: { readonly thread: Thread; readonly place: Place }) => ({
-            ...listedThread(
+          const formatEntry = (entry: (typeof combined)[number], keys: ReadonlyMap<string, string>) => {
+            const { thread } = entry
+            const { branch, createdBy, ...listed } = listedThread(
               thread,
-              thread.worktreeId && (place.here ? branches : otherBranches).get(thread.worktreeId),
+              thread.worktreeId && entry.branches.get(thread.worktreeId),
               nowMs,
-            ),
-            ...(thread.id === threadId ? { self: true } : {}),
-            ...(place.here
-              ? place.project === undefined
-                ? {}
-                : { projectId: thread.projectId, project: place.project }
-              : {
-                  machine: place.machine ?? "another machine",
-                  ...(isBot ? { project: labelOf(thread.projectId) } : {}),
-                }),
-          })
+            )
+            return {
+              ...listed,
+              ...(thread.projectId === caller.projectId ? {} : { project: keys.get(thread.projectId) }),
+              ...(thread.worktreeId === null ? {} : { branch }),
+              ...(createdBy === "user" ? {} : { createdBy }),
+              ...(thread.id === threadId ? { self: true } : {}),
+            }
+          }
 
           if (summary) {
             const counts = {
@@ -645,7 +773,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
             }
             const byProjectMap = new Map<
               string,
-              { projectId: string; project: string; active: number; running: number; attention: number }
+              { projectId: string; active: number; running: number; attention: number }
             >()
             for (const { thread } of combined) {
               if (thread.status === "archived") {
@@ -663,7 +791,6 @@ export const threadToolsLayer = ThreadTools.toLayer(
               if (thread.settledAt === null) {
                 const entry = byProjectMap.get(thread.projectId) ?? {
                   projectId: thread.projectId,
-                  project: labelOf(thread.projectId),
                   active: 0,
                   running: 0,
                   attention: 0,
@@ -678,14 +805,20 @@ export const threadToolsLayer = ThreadTools.toLayer(
               combined.filter(({ thread }) => isThreadAttention(thread) && thread.id !== threadId),
             )
             const cap = limit ?? DEFAULT_LIST_LIMIT
+            const attention = attentionEntries.slice(0, cap)
+            const { keys, table } = projectTable([
+              ...byProjectMap.keys(),
+              ...attention.map(({ thread }) => thread.projectId),
+            ])
             return JSON.stringify({
+              projects: table,
               total: combined.filter(({ thread }) => thread.status !== "archived").length,
               counts,
-              byProject: [...byProjectMap.values()].toSorted(
-                (a, b) => b.attention - a.attention || b.running - a.running || b.active - a.active,
-              ),
+              byProject: [...byProjectMap.values()]
+                .toSorted((a, b) => b.attention - a.attention || b.running - a.running || b.active - a.active)
+                .map(({ projectId, ...counted }) => ({ project: keys.get(projectId), ...counted })),
               attentionTotal: attentionEntries.length,
-              attention: attentionEntries.slice(0, cap).map(formatEntry),
+              attention: attention.map((entry) => formatEntry(entry, keys)),
             })
           }
 
@@ -709,13 +842,33 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 ? ordered.slice(0, DEFAULT_LIST_LIMIT)
                 : ordered
 
-          return JSON.stringify(capped.map(formatEntry))
+          const { keys, table } = projectTable(
+            capped.flatMap(({ thread }) => (thread.projectId === caller.projectId ? [] : [thread.projectId])),
+          )
+          return JSON.stringify({ projects: table, threads: capped.map((entry) => formatEntry(entry, keys)) })
         }),
       search_threads: ({ query, limit }) =>
         Effect.gen(function* () {
           const self = yield* McpTool.CallingThread
-          const [all, labels] = yield* Effect.all([threads.list, projectLabels(projects)])
-          return yield* searchThreads({ threads: all, labels, search }, query, { limit, self })
+          const [caller, all, labels, everyProject] = yield* Effect.all([
+            threads.get(self),
+            threads.list,
+            projectLabels(projects),
+            projects.list,
+          ])
+          const coordinators = new Map(
+            everyProject.flatMap((project) =>
+              project.kind === "bot" ? [[project.id, project.peerMessages === true]] : [],
+            ),
+          )
+          const ownId = coordinators.has(caller.projectId) ? caller.projectId : (caller.ownerProjectId ?? null)
+          const visible = all.filter(({ projectId, ownerProjectId = null }) => {
+            const isConversation = coordinators.has(projectId)
+            const belongsTo = isConversation ? projectId : ownerProjectId
+            if (belongsTo === null || belongsTo === ownId) return true
+            return coordinators.get(belongsTo) === true && !(isConversation && ownId !== null)
+          })
+          return yield* searchThreads({ threads: visible, labels, search }, query, { limit, self })
         }).pipe(Effect.mapError(failMessage)),
       read_thread: ({ threadId: targetId, limit }) => readThread(targetId, limit),
       wait_for_thread: ({ threadId: targetId, limit }) =>
@@ -744,7 +897,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
             read: readThread(targetId, limit),
           })
         }),
-      send_to_thread: ({ threadId: targetId, prompt, mode = "steer", sendAt, model, effort }) =>
+      send_to_thread: ({ threadId: targetId, prompt, mode = "steer", sendAt, model, effort, userAsked = false }) =>
         Effect.gen(function* () {
           const {
             thread: target,
@@ -755,6 +908,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
               message: `Thread ${targetId} has started, so its model stays ${target.model}. Pass only \`effort\`.`,
             })
           }
+          const sender = yield* mayRestart(target, here, userAsked)
           if (sendAt !== undefined) {
             if (!here) {
               return yield* Effect.fail({
@@ -767,7 +921,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 message: `"${sendAt}" is not a valid ISO-8601 timestamp for \`sendAt\`.`,
               })
             }
-            yield* runner.schedule({ threadId: targetId, text: prompt, attachments: [], sendAt })
+            yield* runner.schedule({ threadId: targetId, text: prompt, attachments: [], sendAt, ...sender })
             return `Scheduled message on thread ${targetId} for ${sendAt}.`
           }
           if (model !== undefined || effort !== undefined) {
@@ -776,15 +930,24 @@ export const threadToolsLayer = ThreadTools.toLayer(
               ? threads.update(patch).pipe(Effect.tap((thread) => events.publish({ type: "thread.updated", thread })))
               : peers.ask("threads.update", patch)
           }
+          const lowMemory = yield* Effect.provide(lowMemoryAtFirstTurn(targetId), startServices)
           if (mode === "queue") {
             yield* here
-              ? runner.queue(targetId, prompt, [])
-              : peers.ask("threads.queue", { threadId: targetId, text: prompt })
+              ? runner.queue(targetId, prompt, [], { fromUser: true, lowMemory })
+              : peers.ask("threads.queue", {
+                  threadId: targetId,
+                  text: prompt,
+                  ...sender,
+                })
             return `Queued message on thread ${targetId}.`
           }
           yield* here
-            ? runner.steer(targetId, prompt, [])
-            : peers.ask("threads.steer", { threadId: targetId, text: prompt })
+            ? runner.steer(targetId, prompt, [], { lowMemory })
+            : peers.ask("threads.steer", {
+                threadId: targetId,
+                text: prompt,
+                ...sender,
+              })
           return isThreadBusy(target.status)
             ? `Steered the running turn of thread ${targetId}.`
             : `Started a new turn on thread ${targetId}.`
@@ -794,7 +957,8 @@ export const threadToolsLayer = ThreadTools.toLayer(
           const {
             place: { here },
           } = yield* peerThread(targetId)
-          yield* here ? runner.interrupt(targetId) : peers.ask("threads.interrupt", { threadId: targetId })
+          const by = `thread:${yield* McpTool.CallingThread}`
+          yield* here ? runner.interrupt(targetId, by) : peers.ask("threads.interrupt", { threadId: targetId, by })
           return `Interrupted thread ${targetId}.`
         }),
       manage_thread: ({
@@ -811,6 +975,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
         effort,
         accessMode,
         scheduledId,
+        userAsked = false,
       }) =>
         Effect.gen(function* () {
           const {
@@ -888,17 +1053,20 @@ export const threadToolsLayer = ThreadTools.toLayer(
               return `Renamed thread ${updated.id} to "${updated.title}".`
             }
             case "continue": {
-              yield* requireLocal("continue")
               if (target.status !== "interrupted") {
                 return yield* Effect.fail({
                   message: `Thread ${targetId} is ${target.status}, not interrupted. Use send_to_thread to send a prompt instead.`,
                 })
               }
-              yield* runner.continueInterrupted(targetId)
+              const sender = yield* mayRestart(target, here, userAsked)
+              yield* here
+                ? runner.continueInterrupted(targetId)
+                : peers.ask("threads.continue", { threadId: targetId, ...sender })
               return `Continued interrupted thread ${targetId}.`
             }
             case "resume_at_reset": {
               yield* requireLocal("resume_at_reset")
+              if (enabled) yield* mayRestart(target, here, userAsked)
               const updated = yield* runner.resumeAtReset(targetId, enabled)
               const at = updated.usageLimit?.reset?.at
               return enabled
@@ -913,6 +1081,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 })
               }
               const shouldResend = resend ?? target.status === "limited"
+              if (shouldResend) yield* mayRestart(target, here, userAsked)
               const updated = yield* runner.switchAccount(targetId, accountId, { resend: shouldResend })
               return `Switched thread ${updated.id} to account ${accountId ?? "default"}${shouldResend ? " and resent the last prompt" : ""}.`
             }
@@ -993,6 +1162,11 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 message: `No pending approval ${requestId} on thread ${targetId}. Call read_thread to inspect current pending requests.`,
               })
             }
+            if (pending.userOnly) {
+              return yield* Effect.fail({
+                message: `Only the user can answer "${pending.title}". Tell them it is waiting in ${threadMention(targetId)}.`,
+              })
+            }
             yield* here
               ? runner.respondApproval(requestId, decision, note)
               : peers.ask("approvals.respond", { requestId, decision, ...(note !== undefined && { note }) })
@@ -1005,15 +1179,16 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 "Pass `answers` (mapping each `question_id` to an array of strings, or `{}` to skip) when `kind` is `question`.",
             })
           }
-          const pending = transcript.questions.find((request) => request.id === requestId)
-          if (pending === undefined) {
-            return yield* Effect.fail({
-              message: `No pending question request ${requestId} on thread ${targetId}. Call read_thread to inspect current pending requests.`,
-            })
-          }
-          yield* here
+          const stale = Effect.fail({
+            message: `No pending question request ${requestId} on thread ${targetId}. Call read_thread to inspect current pending requests.`,
+          })
+          if (!transcript.questions.some((request) => request.id === requestId)) return yield* stale
+          const delivered = yield* here
             ? runner.respondQuestion(requestId, answers)
-            : peers.ask("questions.respond", { requestId, answers })
+            : peers
+                .ask("questions.respond", { requestId, answers, by: `thread:${yield* McpTool.CallingThread}` })
+                .pipe(Effect.map((answer) => answer !== "stale"))
+          if (!delivered) return yield* stale
           return `Answered question request ${requestId} on thread ${targetId}.`
         }).pipe(Effect.mapError(failMessage)),
       list_accounts: () =>

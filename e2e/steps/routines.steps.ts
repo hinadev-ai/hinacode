@@ -33,7 +33,7 @@ When(
     await page.getByRole("button", { name: "New routine", exact: true }).click()
     const dialog = page.getByRole("dialog")
     await dialog.getByLabel("Name", { exact: true }).fill(names.of(name))
-    await dialog.getByLabel("Project", { exact: true }).click()
+    await dialog.getByLabel("Folder or project", { exact: true }).click()
     await page.getByRole("option", { name: names.of(project), exact: true }).click()
     await dialog.getByRole("tab", { name: "Daily", exact: true }).click()
     await dialog.getByLabel("Time", { exact: true }).fill(time)

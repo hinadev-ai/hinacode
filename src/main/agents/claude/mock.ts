@@ -477,7 +477,7 @@ export const usageLimitLayer = (defaultScenario: MockScenario = "usage-limit", r
           reply(approvalReplies, id, note === undefined ? { decision } : { decision, note }).pipe(
             Effect.as(decision === "deny" && note !== undefined),
           ),
-        respondQuestion: (id) => reply(questionReplies, id, undefined).pipe(Effect.asVoid),
+        respondQuestion: (id) => reply(questionReplies, id, undefined),
         setAccessMode: () => Effect.void,
       })
     }),

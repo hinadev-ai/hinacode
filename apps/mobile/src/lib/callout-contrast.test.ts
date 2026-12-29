@@ -1,6 +1,6 @@
 import { CALLOUT_TONES } from "@shared/documentCallout.ts"
 import { describe, expect, it, vi } from "vitest"
-import { CalloutColors, Colors } from "@/constants/theme"
+import { CalloutColors, Colors, HomeColors, HomeStatusColors } from "@/constants/theme"
 
 vi.mock("react-native", () => ({ Platform: { select: () => "monospace" } }))
 
@@ -25,4 +25,13 @@ describe("callout colors", () => {
         expect(contrast(label, tint)).toBeGreaterThanOrEqual(4.5)
         expect(contrast(Colors[scheme].text, tint)).toBeGreaterThanOrEqual(4.5)
       })
+})
+
+describe("home colors", () => {
+  for (const scheme of ["light", "dark"] as const)
+    it(`keeps ${scheme} titles and status words at AA on a resting and a pressed row`, () => {
+      const { text, textResting, textMuted, background, card, surface } = HomeColors[scheme]
+      for (const ink of [text, textResting, textMuted, ...Object.values(HomeStatusColors[scheme])])
+        for (const ground of [background, card, surface]) expect(contrast(ink, ground)).toBeGreaterThanOrEqual(4.5)
+    })
 })

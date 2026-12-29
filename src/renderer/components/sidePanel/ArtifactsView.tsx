@@ -252,15 +252,16 @@ function ExportMenu({ artifact }: { artifact: Artifact }) {
   }
   const saveSheet = async (format: "sheet-xlsx" | "sheet-csv") => {
     const open = liveSheet(liveSheetKey(artifact.environmentId, artifact.id))
+    const openTabId = open?.activeTabId()
     const loaded =
       open === undefined
         ? await callPromise("artifacts.readSheet", { id: artifact.id }, { environment: artifact.environmentId }).catch(
             (cause: unknown) => void toast.error(m.artifacts_export_failed({ message: errorMessage(cause) })),
           )
         : undefined
-    const workbook = open?.workbook() ?? loaded?.workbook
+    const workbook = (await open?.workbook()) ?? loaded?.workbook
     if (workbook === undefined) return
-    const tabId = open?.activeTabId() ?? workbook.activeTab
+    const tabId = openTabId ?? workbook.activeTab
     return exportArtifact(
       format === "sheet-xlsx"
         ? { format, title: artifact.title, workbook }

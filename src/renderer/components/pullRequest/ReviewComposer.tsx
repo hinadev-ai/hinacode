@@ -123,7 +123,7 @@ export function ReviewComposer({
           {drafts > 0 && (
             <span
               aria-hidden
-              className="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-2xs font-medium text-primary-foreground tabular-nums"
+              className="absolute -inset-e-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-2xs font-medium text-primary-foreground tabular-nums"
             >
               {drafts}
             </span>
@@ -199,6 +199,7 @@ function CommentComposer({ pullRequest, onSent }: { pullRequest: PullRequestDeta
         value={body}
         onChange={(event) => updatePullRequestView(url, { comment: event.target.value })}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return
           const submitting =
             event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey
           if (submitting && (!empty || drafts.length > 0) && !pending) submit()

@@ -24,8 +24,12 @@ export const highlighterFor = (theme: string | undefined, scheme: "dark" | "ligh
   return loaded
 }
 
-export function codeRuns(loaded: Loaded, code: string, language: string): Array<Run> {
-  const { tokens } = loaded.highlighter.codeToTokens(code, { lang: language, theme: loaded.theme })
+export function codeRuns(loaded: Loaded, code: string, language: string, lineTimeLimitMs = 500): Array<Run> {
+  const { tokens } = loaded.highlighter.codeToTokens(code, {
+    lang: language,
+    theme: loaded.theme,
+    tokenizeTimeLimit: lineTimeLimitMs,
+  })
   return tokens.flatMap((line, index): Array<Run> => [
     ...(index === 0 ? [] : [{ text: "\n" }]),
     ...line.map((token) => ({ text: token.content, color: token.color })),

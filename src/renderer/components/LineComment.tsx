@@ -1,4 +1,4 @@
-import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState, useTransition } from "react"
+import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState, useTransition } from "react"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { lineRange } from "../lib/lineComments.ts"
 import { cn } from "../lib/utils.ts"
@@ -8,14 +8,24 @@ import { Button } from "./ui/button.tsx"
 import { Textarea } from "./ui/textarea.tsx"
 import { ChatIcon, CloseIcon, PencilIcon, TrashIcon } from "@hinacode/icons"
 
-const location = (comment: Pick<LineComment, "path" | "startLine" | "endLine">) =>
-  `${comment.path}:${lineRange(comment)}`
+export type CommentPlace = Pick<LineComment, "path" | "startLine" | "endLine" | "side" | "partlyRemoved">
+
+export const commentLocation = (place: CommentPlace) => {
+  const location = `${place.path}:${lineRange(place)}`
+  if (place.side !== "LEFT") return location
+  return place.partlyRemoved
+    ? m.comment_location_partly_removed({ location })
+    : m.comment_location_removed({ location })
+}
+
+const ON_MOUNT = {}
 
 interface LineCommentFormProps {
-  readonly path: string
-  readonly startLine: number
-  readonly endLine: number
+  readonly place: CommentPlace
+  readonly showsPlace?: boolean
   readonly initialBody?: string
+  readonly onBodyChange?: (body: string) => void
+  readonly focusRequest?: object | null
   readonly submitLabel?: string
   readonly placeholder?: string
   readonly onSubmit: (body: string) => void | Promise<void>
@@ -25,10 +35,11 @@ interface LineCommentFormProps {
 }
 
 export function LineCommentForm({
-  path,
-  startLine,
-  endLine,
+  place,
+  showsPlace = true,
   initialBody = "",
+  onBodyChange,
+  focusRequest = ON_MOUNT,
   submitLabel,
   placeholder = m.comment_placeholder(),
   onSubmit,
@@ -40,21 +51,23 @@ export function LineCommentForm({
   const [body, setBody] = useState(initialBody)
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
+  const textareaId = useId()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const canSubmit = body.trim() !== "" && !pending
 
   // FIXME: @pierre/diffs lays out annotations after React mounts them, and focus only sticks once the box has a size
   useEffect(() => {
     const textarea = textareaRef.current
-    if (!textarea) return
+    if (!textarea || focusRequest === null) return
     const observer = new ResizeObserver(() => {
+      if (textarea.offsetHeight === 0) return
       textarea.focus()
       textarea.setSelectionRange(textarea.value.length, textarea.value.length)
       observer.disconnect()
     })
     observer.observe(textarea)
     return () => observer.disconnect()
-  }, [])
+  }, [focusRequest])
 
   const send = (submitBody: (body: string) => void | Promise<void>) =>
     startTransition(async () => {
@@ -73,6 +86,7 @@ export function LineCommentForm({
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     event.stopPropagation()
+    if (event.nativeEvent.isComposing) return
     if (event.key === "Escape") onCancel()
     else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) submit(event)
   }
@@ -85,12 +99,21 @@ export function LineCommentForm({
         className,
       )}
     >
+      <label
+        htmlFor={textareaId}
+        className={cn("px-1 text-xs wrap-anywhere text-muted-foreground", !showsPlace && "sr-only")}
+      >
+        {m.comment_label({ location: commentLocation(place) })}
+      </label>
       <Textarea
         ref={textareaRef}
-        aria-label={m.comment_label({ location: location({ path, startLine, endLine }) })}
+        id={textareaId}
         placeholder={placeholder}
         value={body}
-        onChange={(event) => setBody(event.target.value)}
+        onChange={(event) => {
+          setBody(event.target.value)
+          onBodyChange?.(event.target.value)
+        }}
         onKeyDown={onKeyDown}
         rows={2}
         className="min-h-14 rounded-md text-xs"
@@ -134,7 +157,7 @@ export function LineCommentCard({
 }) {
   return (
     <article
-      aria-label={m.comment_label({ location: location(comment) })}
+      aria-label={m.comment_label({ location: commentLocation(comment) })}
       className="m-2 flex max-w-xl items-start gap-2 rounded-lg border border-border bg-background py-1.5 pr-1.5 pl-2.5 font-sans text-xs"
     >
       <ChatIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
@@ -164,7 +187,7 @@ export function PendingLineComment({ comment, onRemove }: { comment: LineComment
       >
         <span className="flex min-w-0 items-center gap-1.5">
           <ChatIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="truncate font-mono font-medium">{location(comment)}</span>
+          <span className="truncate font-mono font-medium">{commentLocation(comment)}</span>
         </span>
         <span className="truncate text-muted-foreground">{comment.body}</span>
       </span>
@@ -173,7 +196,7 @@ export function PendingLineComment({ comment, onRemove }: { comment: LineComment
         size="icon-xs"
         variant="secondary"
         onClick={onRemove}
-        aria-label={m.comment_remove({ location: location(comment) })}
+        aria-label={m.comment_remove({ location: commentLocation(comment) })}
         className="absolute -top-1.5 -right-1.5 rounded-full border border-border"
       >
         <CloseIcon aria-hidden />

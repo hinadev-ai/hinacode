@@ -6,11 +6,11 @@ import { rpc } from "../support/rpc.ts"
 import { sidebar } from "../support/ui.ts"
 
 const addProjectDialog = async (page: Page, rootPath: string, name: string) => {
-  await page.getByRole("button", { name: "Add project", exact: true }).first().click()
+  await page.getByRole("button", { name: "Add folder", exact: true }).first().click()
   const dialog = page.getByRole("dialog")
   await dialog.getByLabel("Folder or GitHub repository", { exact: true }).fill(rootPath)
   await dialog.getByLabel("Name", { exact: true }).fill(name)
-  await dialog.getByRole("button", { name: "Add project", exact: true }).click()
+  await dialog.getByRole("button", { name: "Add folder", exact: true }).click()
   return dialog
 }
 

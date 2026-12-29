@@ -1,4 +1,5 @@
-import { mkdtempSync } from "node:fs"
+import { EventEmitter } from "node:events"
+import { mkdtempSync, type FSWatcher, type watch } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -448,6 +449,89 @@ describe("Artifacts", () => {
           }),
         ),
       )
+    }),
+  )
+
+  it.live("keeps rescanning on artifacts.list after a watcher error", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-watcher-err-"))
+      const elsewhere = openArtifactStore(root)
+      const created = yield* Effect.promise(() => elsewhere.publish(page("Before", "<p>1</p>")))
+      const fakeWatcher = Object.assign(new EventEmitter(), {
+        close: () => {},
+        ref: () => fakeWatcher,
+        unref: () => fakeWatcher,
+      }) as unknown as FSWatcher
+      const watchDir = ((_path: unknown, _opts: unknown, _listener: unknown) => fakeWatcher) as typeof watch
+
+      const pushes = yield* Queue.unbounded<PushEvent>()
+      const events = Layer.succeed(Events, { publish: (event) => Queue.offer(pushes, event).pipe(Effect.asVoid) })
+
+      yield* Artifacts.use((artifacts) =>
+        Effect.gen(function* () {
+          expect((yield* artifacts.list).map((item) => item.title)).toEqual(["Before"])
+          fakeWatcher.emit("error", new Error("ENOSPC"))
+          yield* Effect.promise(() => elsewhere.rename(created.id, "After first error"))
+          expect((yield* artifacts.list).map((item) => item.title)).toEqual(["After first error"])
+          yield* Effect.promise(() => elsewhere.rename(created.id, "After second edit"))
+          expect((yield* artifacts.list).map((item) => item.title)).toEqual(["After second edit"])
+        }),
+      ).pipe(Effect.provide(layer(root, { watchDir }).pipe(Layer.provide(events))))
+    }),
+  )
+
+  it.live("discards a stale in-flight refresh that resolves after a newer rename", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-stale-refresh-"))
+      const base = openArtifactStore(root)
+      const created = yield* Effect.promise(() => base.publish(page("Old Title", "<p>1</p>")))
+      let onWatchEvent: ((event: string, name: string | null) => void) | undefined
+      const fakeWatcher = Object.assign(new EventEmitter(), {
+        close: () => {},
+        ref: () => fakeWatcher,
+        unref: () => fakeWatcher,
+      }) as unknown as FSWatcher
+      const watchDir = ((_path: unknown, _opts: unknown, listener: (event: string, name: string | null) => void) => {
+        onWatchEvent = listener
+        return fakeWatcher
+      }) as typeof watch
+
+      const paused = Promise.withResolvers<void>()
+      const reached = Promise.withResolvers<void>()
+      let pauseNextGet = false
+      const openStore: typeof openArtifactStore = (dir) => {
+        const inner = openArtifactStore(dir)
+        return {
+          ...inner,
+          get: async (id) => {
+            const value = await inner.get(id)
+            if (pauseNextGet && id === created.id) {
+              pauseNextGet = false
+              reached.resolve()
+              await paused.promise
+            }
+            return value
+          },
+        }
+      }
+
+      const pushes = yield* Queue.unbounded<PushEvent>()
+      const events = Layer.succeed(Events, { publish: (event) => Queue.offer(pushes, event).pipe(Effect.asVoid) })
+
+      yield* Artifacts.use((artifacts) =>
+        Effect.gen(function* () {
+          pauseNextGet = true
+          onWatchEvent?.("change", `${created.id}/artifact.json`)
+          const firstList = Effect.runPromise(artifacts.list)
+          yield* Effect.promise(() => reached.promise)
+
+          yield* artifacts.rename(created.id, "New Title")
+          paused.resolve()
+          yield* Effect.promise(() => firstList)
+
+          expect((yield* artifacts.list).find((item) => item.id === created.id)?.title).toBe("New Title")
+        }),
+      ).pipe(Effect.provide(layer(root, { openStore, watchDir }).pipe(Layer.provide(events))))
     }),
   )
 })

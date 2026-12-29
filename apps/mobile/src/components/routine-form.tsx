@@ -28,7 +28,7 @@ import { useTheme } from "@/hooks/use-theme"
 import { call, request } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
-import { projectKindIcon } from "@/lib/projects"
+import { projectIcon } from "@/lib/projects"
 import { beforeFirstHandshake, familyOf, reportFailure } from "@/lib/remote"
 import { deviceTimeZone } from "@/lib/routines"
 
@@ -160,7 +160,7 @@ export function RoutineForm({
         />
         <SettingsGroup>
           <SettingsRow
-            icon={projectKindIcon[project?.kind ?? "folder"]}
+            icon={project === undefined ? "Folder" : projectIcon(project)}
             label={copy("routines_project_label")}
             value={project?.name ?? ""}
             onPress={routine === undefined ? () => startTransition(() => setPickingProject(true)) : undefined}
@@ -226,7 +226,7 @@ export function RoutineForm({
             <OptionRow
               key={candidate.id}
               label={candidate.name}
-              icon={projectKindIcon[candidate.kind]}
+              icon={projectIcon(candidate)}
               selected={candidate.id === draft.projectId}
               onPress={() => {
                 startTransition(() => {

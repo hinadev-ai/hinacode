@@ -3,9 +3,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
-import { defaultClientSettings, defaultSettings } from "../../shared/domain.ts"
+import { defaultClientSettings, defaultSettings, ClientSettings as ClientSettingsSchema } from "../../shared/domain.ts"
 import * as ClientSettings from "./ClientSettings.ts"
 import * as Settings from "./Settings.ts"
+import { makeSettingStore } from "./settingStore.ts"
 
 const withDataDir = <A, E>(
   run: (dir: string) => Effect.Effect<A, E, Settings.Settings | ClientSettings.ClientSettings>,
@@ -196,5 +197,22 @@ describe("setting files", () => {
         expect(reloadedClient.keybindings).toEqual({ "thread.new": "mod+n" })
       }),
     ),
+  )
+
+  it.effect("falls back to defaults when stat fails on an own file without failing unrelated settings", () =>
+    Effect.gen(function* () {
+      const dir = mkdtempSync(join(tmpdir(), "kk-settings-stat-fail-"))
+      const mainPath = join(dir, "client-settings.json")
+      const blocker = join(dir, "not-a-dir")
+      writeFileSync(mainPath, JSON.stringify({ locale: "ja" }))
+      writeFileSync(blocker, "file")
+
+      const store = yield* makeSettingStore(ClientSettingsSchema, defaultClientSettings, {
+        path: mainPath,
+        own: { keybindings: join(blocker, "keybindings.json") },
+      })
+
+      expect(yield* store.get).toEqual({ ...defaultClientSettings, locale: "ja" })
+    }),
   )
 })

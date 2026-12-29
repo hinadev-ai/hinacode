@@ -44,10 +44,6 @@ When("I apply the saved pull request view {string}", async ({ app }, name: strin
   await app.page.getByRole("menuitemradio", { name, exact: true }).click()
 })
 
-Then("the pull requests page is open", async ({ app }) => {
-  await expect(pageHeading(app.page)).toBeVisible()
-})
-
 Then("the pull request search field is focused", async ({ app }) => {
   await expect(app.page.getByRole("searchbox", { name: "Search pull requests", exact: true })).toBeFocused()
 })

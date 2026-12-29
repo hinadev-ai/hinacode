@@ -84,6 +84,7 @@ export class Files extends Context.Service<
       root: string,
       path: string,
       offset: number,
+      length?: number,
     ) => Effect.Effect<
       { readonly data: string; readonly size: number },
       FsAccessError | FolderMissingError | PersistenceError
@@ -365,7 +366,7 @@ const make = Effect.gen(function* () {
       return { dataUrl: `data:${mimeOf(path)};base64,${data.toString("base64")}` }
     })
 
-  const readChunk = (root: string, path: string, offset: number) =>
+  const readChunk = (root: string, path: string, offset: number, length = CHUNK_BYTES) =>
     Effect.gen(function* () {
       const file = yield* resolve(root, path)
       return yield* Effect.tryPromise({
@@ -373,7 +374,7 @@ const make = Effect.gen(function* () {
           const handle = await open(file, "r")
           try {
             const { size } = await handle.stat()
-            const buffer = Buffer.alloc(Math.max(0, Math.min(CHUNK_BYTES, size - offset)))
+            const buffer = Buffer.alloc(Math.max(0, Math.min(length, CHUNK_BYTES, size - offset)))
             const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset)
             return { data: buffer.subarray(0, bytesRead).toString("base64"), size }
           } finally {

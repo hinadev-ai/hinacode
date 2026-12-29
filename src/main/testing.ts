@@ -39,23 +39,28 @@ import * as SandboxRecords from "./services/sandboxes/records.ts"
 import * as SandboxKeeper from "./services/sandboxes/SandboxKeeper.ts"
 import * as Placement from "./services/sandboxes/Placement.ts"
 import * as Sandboxes from "./services/sandboxes/Sandboxes.ts"
+import * as Deliveries from "./services/Deliveries.ts"
 import * as Environments from "./services/Environments.ts"
 import { type Events, makeEventsLayer, type PushBroadcast, type WindowPush } from "./services/Events.ts"
 import * as Favicons from "./services/Favicons.ts"
+import * as FileReceiver from "./services/FileReceiver.ts"
+import * as FileSender from "./services/FileSender.ts"
 import * as Files from "./services/Files.ts"
 import * as Git from "./services/Git.ts"
 import * as GitHub from "./services/GitHub.ts"
 import * as SourceControl from "./services/SourceControl.ts"
 import * as Linear from "./services/Linear.ts"
+import * as MediaSources from "./services/MediaSources.ts"
 import * as Messages from "./services/Messages.ts"
 import * as Ports from "./services/Ports.ts"
 import * as SystemResources from "./services/SystemResources.ts"
 import * as BotConnectors from "./services/BotConnectors.ts"
-import * as BotItems from "./services/BotItems.ts"
+import * as ProjectWorkers from "./services/ProjectWorkers.ts"
 import * as Bots from "./services/Bots.ts"
 import * as Projects from "./services/Projects.ts"
 import * as PullRequestGuides from "./services/PullRequestGuides.ts"
 import * as RelayAccount from "./services/RelayAccount.ts"
+import * as RemoteServices from "./services/remoteServices/RemoteServices.ts"
 import * as Scratch from "./services/Scratch.ts"
 import * as Search from "./services/Search.ts"
 import * as Secrets from "./services/Secrets.ts"
@@ -88,13 +93,14 @@ interface TestAppOptions {
   readonly events?: Layer.Layer<Events | PushBroadcast | WindowPush>
   readonly relay?: Relay.RelayOptions
   readonly bots?: BotConnectors.BotConnectorsOptions
+  readonly machines?: Layer.Layer<Environments.Environments>
 }
 
 export const makeTestAppLayer = (
   dbPath: string,
-  { providers, events = makeEventsLayer(sendToWindows), relay: relayOptions = {}, bots = {} }: TestAppOptions,
+  { providers, events = makeEventsLayer(sendToWindows), relay: relayOptions = {}, bots = {}, machines }: TestAppOptions,
 ) => {
-  const domain = Layer.mergeAll(
+  const store = Layer.mergeAll(
     Threads.layer.pipe(
       Layer.provideMerge(Scratch.layer(join(dirname(dbPath), "scratch"), { tmpRoot: join(dirname(dbPath), "tmp") })),
       Layer.provideMerge(Bots.layer(join(dirname(dbPath), "bots"))),
@@ -105,10 +111,14 @@ export const makeTestAppLayer = (
       Layer.provideMerge(AgentAccounts.layer),
       Layer.provideMerge(Settings.layer(dirname(dbPath))),
     ),
-    ClientSettings.layer(dirname(dbPath)),
     Messages.layer,
     Attachments.layer(join(dirname(dbPath), "attachments"), { artifactsRoot: join(dirname(dbPath), "artifacts") }),
     Artifacts.layer(join(dirname(dbPath), "artifacts")),
+  )
+  const domain = Layer.mergeAll(
+    store,
+    MediaSources.layer.pipe(Layer.provide(store)),
+    ClientSettings.layer(dirname(dbPath)),
     ArtifactInspector.unavailable,
     Search.layer,
     Files.layer,
@@ -124,8 +134,18 @@ export const makeTestAppLayer = (
     Layer.provideMerge(Environments.layer),
     Layer.provide(Layer.mergeAll(remoteAccess, Secrets.layer)),
   )
+  const transfers = FileSender.layer.pipe(
+    Layer.provideMerge(
+      FileReceiver.layer.pipe(
+        Layer.provide(Layer.succeed(FileReceiver.DownloadsFolder, () => join(dirname(dbPath), "Downloads"))),
+      ),
+    ),
+    Layer.provide(Layer.mergeAll(peers, remoteAccess)),
+  )
   const features = Layer.mergeAll(
+    transfers,
     Mcp.credentialsLayer,
+    RemoteServices.layer.pipe(Layer.provide(Secrets.layer)),
     Ports.layer,
     Browser.layer,
     SystemResources.layer,
@@ -137,7 +157,11 @@ export const makeTestAppLayer = (
     peers,
     unavailableDevicesLayer,
   ).pipe(Layer.provide(domain))
-  const agents = Layer.mergeAll(BotItems.layer, BotConnectors.layer(bots)).pipe(
+  const agents = Layer.mergeAll(
+    machines === undefined ? ProjectWorkers.layer : ProjectWorkers.layer.pipe(Layer.provide(machines)),
+    BotConnectors.layer(bots),
+    Deliveries.layer,
+  ).pipe(
     Layer.provideMerge(
       AgentRunner.layer.pipe(
         Layer.provide(providers),

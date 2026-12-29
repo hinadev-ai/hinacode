@@ -8,6 +8,11 @@ import { describeCause, SandboxGoneError, type ExecInput, type ExecResult } from
 
 export const BOAT_API_KEY_SECRET = "boat.apiKey"
 
+export const xdgRuntimeDirPreamble = (runUserBase = "/run/user") =>
+  `if [ -z "\${XDG_RUNTIME_DIR:-}" ] && [ -d "${runUserBase}/$(id -u)" ]; then export XDG_RUNTIME_DIR="${runUserBase}/$(id -u)"; fi`
+
+export const XDG_RUNTIME_DIR_PREAMBLE = xdgRuntimeDirPreamble()
+
 export class BoatError extends Schema.TaggedError<BoatError>()("BoatError", { message: Schema.String }) {}
 
 export class BoatNotConfiguredError extends Schema.TaggedError<BoatNotConfiguredError>()("BoatNotConfiguredError", {}) {
@@ -33,6 +38,7 @@ interface BoatSandbox {
   readonly type: string
   readonly subdomain: string
   readonly holdsCreatorLogins: boolean | null
+  readonly setupStatus: string | null
 }
 
 export interface BoatCreateOptions {
@@ -72,6 +78,7 @@ const FILES_TIMEOUT_SECONDS = 300
 const WAIT_READY_POLL_SECONDS = 2
 const WAIT_READY_MAX_ATTEMPTS = 120
 const SAVE_SNAPSHOT_MAX_ATTEMPTS = 300
+const SETUP_SCRIPT_MAX_ATTEMPTS = 300
 const DESKTOP_MAX_ATTEMPTS = 5
 const DEFAULT_TTL_SECONDS = 7200
 const SIGNED_URL_TTL_SECONDS = 900
@@ -89,11 +96,25 @@ const SandboxObject = Schema.Struct({
   type: Schema.optional(Schema.NullOr(Schema.String)),
   subdomain: Schema.optional(Schema.NullOr(Schema.String)),
   holdsCreatorLogins: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  setupStatus: Schema.optional(Schema.NullOr(Schema.String)),
 })
 
 const EnvironmentsResponse = Schema.Struct({
-  environments: Schema.Array(Schema.Struct({ name: Schema.String, isDefault: Schema.optional(Schema.Boolean) })),
+  environments: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      isDefault: Schema.optional(Schema.Boolean),
+      safeForThirdParties: Schema.optional(Schema.Boolean),
+      passGithub: Schema.optional(Schema.Boolean),
+      passSecrets: Schema.optional(Schema.Boolean),
+      envContents: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
+  ),
 })
+
+const GITHUB_TOKEN_LINE = /^\s*(?:export\s+)?(?:GH_TOKEN|GITHUB_TOKEN)=\S/m
+
+const GitHubAccessResponse = Schema.Struct({ user: Schema.Struct({ githubAccess: Schema.Boolean }) })
 
 const SavedSnapshotsResponse = Schema.Struct({
   snapshots: Schema.Array(Schema.Struct({ name: Schema.String, status: Schema.String })),
@@ -161,6 +182,13 @@ const DesktopResponse = Schema.Struct({
 })
 
 const HostResponse = Schema.Struct({ url: Schema.String })
+
+const SshKeyResponse = Schema.Struct({
+  sshUser: Schema.String,
+  machineIp: Schema.String,
+  sshEndpoint: Schema.NullOr(Schema.String),
+  hostKey: Schema.String,
+})
 
 const LimitsResponse = Schema.Struct({
   canStart: Schema.Boolean,
@@ -247,6 +275,7 @@ const toBoatSandbox = (value: typeof SandboxObject.Type): BoatSandbox => ({
   type: value.type ?? "",
   subdomain: value.subdomain ?? "",
   holdsCreatorLogins: value.holdsCreatorLogins ?? null,
+  setupStatus: value.setupStatus ?? null,
 })
 
 const clampTimeout = (seconds: number) => Math.min(600, Math.max(1, Math.round(seconds)))
@@ -431,6 +460,16 @@ export const boatClient = (input: {
       })
     return poll(1)
   }
+
+  const waitForSetupScript = (id: string) =>
+    Effect.gen(function* () {
+      for (let attempt = 1; attempt <= SETUP_SCRIPT_MAX_ATTEMPTS; attempt += 1) {
+        const { setupStatus } = yield* getSandbox(id)
+        if (setupStatus !== "pending" && setupStatus !== "running") return setupStatus
+        yield* Effect.sleep(`${pollSeconds} seconds`)
+      }
+      return "running"
+    })
 
   const rawCommand = (id: string, command: string, timeoutSeconds = 120) =>
     jsonRequest(CommandResponse, "POST /sandboxes/{id}/commands", "POST", sandboxPath(id, "/commands"), {
@@ -619,7 +658,10 @@ export const boatClient = (input: {
   const execDetached = (id: string, execInput: ExecInput) =>
     jsonRequest(CommandStartedResponse, "POST /sandboxes/{id}/commands", "POST", sandboxPath(id, "/commands"), {
       sandboxId: id,
-      body: { command: `DISPLAY=:0 bash -lc ${shellQuote(execInput.script)}`, detached: true },
+      body: {
+        command: `${XDG_RUNTIME_DIR_PREAMBLE}; DISPLAY=:0 bash -lc ${shellQuote(execInput.script)}`,
+        detached: true,
+      },
     }).pipe(
       within(REQUEST_TIMEOUT_SECONDS),
       Effect.flatMap((response) => {
@@ -643,7 +685,7 @@ export const boatClient = (input: {
     const outPath = `/tmp/.hinacode-${token}.out`
     const errPath = `/tmp/.hinacode-${token}.err`
     const reportSizes = reportOutputSizes(outPath, errPath)
-    const command = `DISPLAY=:0 bash -lc ${shellQuote(execInput.script)} >${shellQuote(outPath)} 2>${shellQuote(errPath)}; rc=$?; ${reportSizes}; exit $rc`
+    const command = `${XDG_RUNTIME_DIR_PREAMBLE}; DISPLAY=:0 bash -lc ${shellQuote(execInput.script)} >${shellQuote(outPath)} 2>${shellQuote(errPath)}; rc=$?; ${reportSizes}; exit $rc`
     const measureAgain = rawCommand(id, reportSizes, REQUEST_TIMEOUT_SECONDS).pipe(
       Effect.flatMap((result) => {
         const sizes = parseOutputSizes(result.stdout)
@@ -755,6 +797,18 @@ export const boatClient = (input: {
       Effect.map(({ url }) => url),
     )
 
+  const authorizeSsh = (id: string, publicKey: string) =>
+    jsonRequest(SshKeyResponse, "POST /sandboxes/{id}/sshkey", "POST", sandboxPath(id, "/sshkey"), {
+      sandboxId: id,
+      body: { key: publicKey },
+    }).pipe(
+      within(REQUEST_TIMEOUT_SECONDS),
+      Effect.map(({ sshUser, machineIp, sshEndpoint, hostKey }) => {
+        const [host = machineIp, port = "22"] = sshEndpoint?.split(":") ?? []
+        return { user: sshUser, host, port: Number(port), hostKey: hostKey.trim() }
+      }),
+    )
+
   const limits = () =>
     jsonRequest(LimitsResponse, "GET /limits", "GET", "/limits").pipe(
       within(REQUEST_TIMEOUT_SECONDS),
@@ -767,7 +821,18 @@ export const boatClient = (input: {
   const environments = () =>
     jsonRequest(EnvironmentsResponse, "GET /environments", "GET", "/environments").pipe(
       within(REQUEST_TIMEOUT_SECONDS),
-      Effect.map((response) => response.environments),
+      Effect.map(({ environments: listed }) =>
+        listed.map(({ envContents, passSecrets, ...environment }) => ({
+          ...environment,
+          bringsGitHubToken: passSecrets !== false && GITHUB_TOKEN_LINE.test(envContents ?? ""),
+        })),
+      ),
+    )
+
+  const hasGitHubAccess = () =>
+    jsonRequest(GitHubAccessResponse, "GET /me", "GET", "/me?include=githubAccess").pipe(
+      within(REQUEST_TIMEOUT_SECONDS),
+      Effect.map(({ user }) => user.githubAccess),
     )
 
   const savedSnapshots = () =>
@@ -845,13 +910,16 @@ export const boatClient = (input: {
     listAll,
     writeFileBytes,
     hostPort,
+    authorizeSsh,
     limits,
     environments,
+    hasGitHubAccess,
     savedSnapshots,
     readySnapshots,
     saveSnapshot,
     getSandbox,
     waitReady,
+    waitForSetupScript,
   }
 }
 

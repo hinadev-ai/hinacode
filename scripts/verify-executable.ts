@@ -28,6 +28,8 @@ const rpc = async (method: string, payload: unknown) => JSON.parse(await cli("rp
 assert.equal((await cli("--version")).trim(), `hinacode v${version}`, "--version output")
 assert.ok((await cli("--help")).includes("hinacode <subcommand>"), "--help output")
 
+await assert.rejects(cli("secret-command"), /usage: secret --env/, "secret-command without arguments")
+
 await run("git", ["init", "--quiet", repo])
 await run("git", [
   "-C",

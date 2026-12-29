@@ -296,7 +296,7 @@ function DiskReading({ disk, named }: { disk: DiskUsage; named: boolean }) {
         </span>
         <span className={cn("w-9 font-medium", hot && "text-attention")}>{percent(share)}</span>
       </span>
-      <span className="block truncate text-2xs text-muted-foreground" title={disk.path}>
+      <span className="block text-2xs wrap-anywhere text-muted-foreground">
         {named ? m.resources_disk_free_on({ free, path: disk.path }) : m.resources_disk_free({ free })}
       </span>
     </span>

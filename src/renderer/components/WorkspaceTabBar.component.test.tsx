@@ -194,26 +194,11 @@ test("cancelling the new tab palette does not change how the next click opens", 
 
   await page.getByRole("button", { name: "New tab" }).click()
   await expect.poll(() => usePalette.getState().open).toBe(true)
+  expect(usePalette.getState().query).toBe(NEW_THREAD_PREFIX)
   usePalette.getState().hide()
   await router.navigate({ to: "/thread/$threadId", params: { threadId: "t3" } })
   await expect.element(tabByName("Clean up logs")).toHaveAttribute("aria-selected", "true")
   expect(tabIds()).toStrictEqual(["thread:t3"])
-})
-
-test("navigating to a bot thread leaves the tabs alone", async () => {
-  const router = makeRouter("/thread/t1")
-  await render(<RouterProvider router={router} />)
-  await expect.element(tabByName("Fix auth flow")).toBeVisible()
-  const seen = new Set<string>()
-  const unsubscribe = useWorkspaceTabs.subscribe((state) => state.tabs.forEach((tab) => seen.add(tab.id)))
-
-  await router.navigate({ to: "/thread/$threadId", params: { threadId: "bot1" } })
-  await expect.element(page.getByTestId("route")).toHaveTextContent("thread:bot1")
-  await router.navigate({ to: "/thread/$threadId", params: { threadId: "t2" } })
-  await expect.element(tabByName("Add workspace tabs")).toHaveAttribute("aria-selected", "true")
-  unsubscribe()
-  expect(seen.has("thread:bot1")).toBe(false)
-  expect(tabIds()).toStrictEqual(["thread:t2"])
 })
 
 test("mod-click on a sidebar thread opens and activates another tab", async () => {
@@ -238,7 +223,7 @@ test("mod-click on a sidebar thread opens and activates another tab", async () =
   await page.getByRole("link", { name: "Ask the helper" }).click()
   await userEvent.keyboard("{/Meta}")
   await expect.element(page.getByTestId("route")).toHaveTextContent("thread:bot1")
-  expect(tabIds()).toStrictEqual(["thread:t1", "thread:t3"])
+  expect(tabIds()).toStrictEqual(["thread:t1", "thread:t3", "thread:bot1"])
 })
 
 test("following a worker thread reveals its conversation instead of leaving the work drawer over it", async () => {
@@ -349,15 +334,6 @@ test("context menu pins tabs, preserves pinned tabs on close others, and reopens
   await expect.element(page.getByTestId("route")).toHaveTextContent("thread:t2")
 })
 
-test("clicking the new tab button opens the new-thread palette", async () => {
-  const router = makeRouter("/thread/t1")
-  await render(<RouterProvider router={router} />)
-
-  await page.getByRole("button", { name: "New tab" }).click()
-  await expect.poll(() => usePalette.getState().open).toBe(true)
-  expect(usePalette.getState().query).toBe(NEW_THREAD_PREFIX)
-})
-
 test("removing a thread closes its tab and navigates to the neighbor", async () => {
   useWorkspaceTabs.setState({
     tabs: [threadTab("t1"), threadTab("t2")],
@@ -411,4 +387,38 @@ test("all open tabs dropdown jumps to open tabs and reopens recently closed tabs
   await page.getByRole("menuitem", { name: /Clean up logs/ }).click()
   await expect.element(page.getByTestId("route")).toHaveTextContent("thread:t3")
   await expect.element(tabByName("Clean up logs")).toHaveAttribute("aria-selected", "true")
+})
+
+const openManyTabs = async () => {
+  const threads = Array.from({ length: 25 }, (_, index) => makeThread(`many${index}`, `Long running task ${index}`))
+  useThreads.setState({ byId: Object.fromEntries(threads.map((thread) => [thread.id, thread])) })
+  useWorkspaceTabs.setState({
+    tabs: threads.map((thread) => threadTab(thread.id)),
+    activeId: "thread:many0",
+    closed: [],
+  })
+  await render(<RouterProvider router={makeRouter("/thread/many0")} />)
+  await expect.element(page.getByRole("tab", { name: "Long running task 0" })).toBeVisible()
+  const list = page.getByRole("tablist", { name: "Thread tabs" }).element() as HTMLElement
+  expect(list.scrollWidth).toBeGreaterThan(list.clientWidth)
+  return list
+}
+
+test("tabs that overflow keep their scrollbar hidden after a spreadsheet has loaded", async () => {
+  const list = await openManyTabs()
+  await import("./sheet/SheetView.tsx")
+  expect(getComputedStyle(list).scrollbarWidth).toBe("none")
+})
+
+test("a vertical wheel scrolls tabs that overflow sideways, and the selected tab comes back into view", async () => {
+  const list = await openManyTabs()
+  await userEvent.wheel(list, { delta: { y: 400 } })
+  await expect.poll(() => list.scrollLeft).toBe(400)
+
+  tabByName("Long running task 5").element().focus()
+  await userEvent.keyboard("{End}")
+  await expect.element(tabByName("Long running task 24")).toHaveFocus()
+  await expect.element(tabByName("Long running task 24")).toBeInViewport({ ratio: 1 })
+  await userEvent.keyboard("{Home}")
+  await expect.poll(() => list.scrollLeft).toBe(0)
 })

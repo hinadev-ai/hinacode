@@ -36,6 +36,7 @@ import { BindHostSelect } from "../BindHostSelect.tsx"
 import { settingsGroupClass, SettingsPageAction, SettingsSection, settingsSurfaceClass } from "../SettingsSection.tsx"
 import { RoutineDetails } from "./RoutineDetails.tsx"
 import { RoutineDialog, type RoutineDialogState } from "./RoutineForm.tsx"
+import { BotMark } from "../../ProjectMark.tsx"
 import { projectNameOf } from "../../../lib/projectName.ts"
 import { formatTime, RunStatusBadge, scheduleLabel } from "./shared.tsx"
 import { ChevronDownIcon, MoreIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon } from "@hinacode/icons"
@@ -188,6 +189,7 @@ function RoutineList({ projects, onEdit }: RoutineListProps) {
                       environment={environment}
                       machine={machine}
                       projectName={projectNameOf(projects, routine.projectId) ?? ""}
+                      project={projects.find(({ id }) => id === routine.projectId)}
                       onEdit={() => onEdit(routine)}
                     />
                   ))}
@@ -214,10 +216,11 @@ interface RoutineRowProps {
   readonly environment: EnvironmentId
   readonly machine: string
   readonly projectName: string
+  readonly project: Project | undefined
   readonly onEdit: () => void
 }
 
-function RoutineRow({ routine, environment, machine, projectName, onEdit }: RoutineRowProps) {
+function RoutineRow({ routine, environment, machine, projectName, project, onEdit }: RoutineRowProps) {
   const refreshList = useAtomRefresh(routinesAtom)
   const [expanded, setExpanded] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -269,7 +272,12 @@ function RoutineRow({ routine, environment, machine, projectName, onEdit }: Rout
               {routine.name}
             </span>
             <span className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-              {projectName && <span className="truncate">{projectName}</span>}
+              {projectName && (
+                <span className="flex min-w-0 items-center gap-1">
+                  <BotMark project={project} className="size-3.5" />
+                  <span className="truncate">{projectName}</span>
+                </span>
+              )}
               <span>{routine.schedule ? scheduleLabel(routine.schedule) : m.routines_no_schedule()}</span>
               {routine.nextRunAt && (
                 <span className="tabular-nums">{m.routines_next_run({ time: formatTime(routine.nextRunAt) })}</span>

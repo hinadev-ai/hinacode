@@ -18,6 +18,7 @@ import type {
 } from "../../shared/artifact.ts"
 import { artifactFeedbackPrompt, feedbackTargets } from "../../shared/artifactFeedback.ts"
 import type { Attachment, Thread } from "../../shared/domain.ts"
+import { isUserMessageId } from "../../shared/userMessageId.ts"
 import { AgentRunner } from "./AgentRunner.ts"
 import { Artifacts } from "./Artifacts.ts"
 import { Attachments } from "./Attachments.ts"
@@ -91,7 +92,10 @@ type Undelivered = {
   readonly message: CommentMessage
 }
 
-const deliveryId = (message: CommentMessage, threadId: string) => `${message.id}-${threadId}`
+const deliveryId = (message: CommentMessage, threadId: string) => {
+  const id = `${message.id}-${threadId}`
+  return isUserMessageId(id) ? `comment-${id}` : id
+}
 
 const undeliveredIn = (artifact: ListedArtifact, feedback: Feedback): ReadonlyArray<Undelivered> =>
   feedback.comments.flatMap((comment) =>
@@ -149,8 +153,12 @@ const make = Effect.gen(function* () {
       Effect.andThen(Effect.forEach(attachments, (attachment) => attachmentFiles.copyInto(threadId, attachment))),
       Effect.flatMap((owned) =>
         runner
-          .steerWhen({ threadId, text: prompt, attachments: owned, messageId, when })
-          .pipe(Effect.catchTag("AgentError", () => runner.queue(threadId, prompt, owned, { messageId, when }))),
+          .steerWhen({ threadId, text: prompt, attachments: owned, messageId, when, fromUser: true })
+          .pipe(
+            Effect.catchTag("AgentError", () =>
+              runner.queue(threadId, prompt, owned, { messageId, when, fromUser: true }),
+            ),
+          ),
       ),
       Effect.as(true),
       Effect.catchTag("NotFoundError", (error) =>

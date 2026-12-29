@@ -1,6 +1,6 @@
 import type { AgentCommand } from "@shared/agent.ts"
 import { describe, expect, it } from "vitest"
-import { composerDecorations, composerSpans, formatSelection, keepMentionsWhole, keepSkillWhole } from "./composer-text"
+import { composerDecorations, composerSpans, draftPreview, formatSelection, keepMentionsWhole, keepSkillWhole } from "./composer-text"
 
 const commands: AgentCommand[] = [
   { trigger: "/", name: "triage-issue", description: "", argumentHint: "", scope: "project" },
@@ -136,5 +136,16 @@ describe("formatSelection", () => {
       text: "read [the docs]()",
       selection: { start: 16, end: 16 },
     })
+  })
+})
+
+describe("draftPreview", () => {
+  it("puts a draft of several lines on one", () => {
+    expect(draftPreview("Check the tax\n\n  - and the total\n", [])).toBe("Check the tax - and the total")
+  })
+
+  it("shows a mention by the name the editor shows", () => {
+    const mention = { kind: "mention", start: 13, end: 25, icon: "thread", label: "Fix the cart" } as const
+    expect(draftPreview("Compare with @thread:cart first", [mention])).toBe("Compare with Fix the cart first")
   })
 })
