@@ -6,7 +6,7 @@ import react from "@vitejs/plugin-react"
 import { defineConfig } from "vitest/config"
 import { withoutExcalidrawMermaid } from "./vite.excalidraw.ts"
 import { lazyLocales, paraglide } from "./vite.paraglide.ts"
-import { withoutUniverHyphenation } from "./vite.univer.ts"
+import { withoutUniverHyphenation, withoutUniverScrollbarReset } from "./vite.univer.ts"
 
 const MAX_WORKERS = 4
 
@@ -48,6 +48,7 @@ export default defineConfig({
           lazyLocales(),
           withoutExcalidrawMermaid(),
           withoutUniverHyphenation(),
+          withoutUniverScrollbarReset(),
         ],
         // FIXME: Vite finds lazily imported dependencies only when a test loads them, then re-optimizes and reloads mid-run
         optimizeDeps: {
