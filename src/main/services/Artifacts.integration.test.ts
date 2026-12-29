@@ -655,7 +655,7 @@ describe("Artifacts", () => {
     }),
   )
 
-  it.live("discards an invalidated full scan on retry exhaustion instead of resurrecting a deleted artifact", () =>
+  it.live("keeps a watcher-confirmed deletion absent when a concurrent full scan merges", () =>
     Effect.gen(function* () {
       const root = mkdtempSync(join(tmpdir(), "kk-artifacts-exhaust-retries-"))
       const elsewhere = openArtifactStore(root)
@@ -683,6 +683,7 @@ describe("Artifacts", () => {
             if (onWatchEvent !== undefined) {
               scanCount += 1
               if (scanCount <= 3) {
+                if (scanCount === 3) onWatchEvent("change", `${created.id}/artifact.json`)
                 onWatchEvent("change", null)
               } else if (scanCount === 4) {
                 finalScanReached.resolve()
@@ -704,15 +705,75 @@ describe("Artifacts", () => {
           yield* Effect.promise(() => finalScanReached.promise)
 
           yield* Effect.promise(() => elsewhere.remove(created.id))
-          onWatchEvent?.("rename", `${created.id}/artifact.json`)
           expect(yield* Queue.take(pushes)).toEqual({ type: "artifact.removed", id: created.id })
 
-          onWatchEvent?.("change", null)
           finalScanPaused.resolve()
 
           const listed = yield* Effect.promise(() => pendingList)
           expect(listed.some((item) => item.id === created.id)).toBe(false)
           expect((yield* artifacts.list).some((item) => item.id === created.id)).toBe(false)
+        }),
+      ).pipe(Effect.provide(layer(root, { openStore, watchDir }).pipe(Layer.provide(events))))
+    }),
+  )
+
+  it.live("reschedules announce instead of swallowing an update when a full rescan completes mid-read", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-announce-reschedule-"))
+      const elsewhere = openArtifactStore(root)
+      const created = yield* Effect.promise(() => elsewhere.publish(page("Before", "<p>1</p>")))
+      let onWatchEvent: ((event: string, name: string | null) => void) | undefined
+      const fakeWatcher = Object.assign(new EventEmitter(), {
+        close: () => {},
+        ref: () => fakeWatcher,
+        unref: () => fakeWatcher,
+      }) as unknown as FSWatcher
+      const watchDir = ((_path: unknown, _opts: unknown, listener: (event: string, name: string | null) => void) => {
+        onWatchEvent = listener
+        return fakeWatcher
+      }) as typeof watch
+
+      const paused = Promise.withResolvers<void>()
+      const reached = Promise.withResolvers<void>()
+      let pauseNextGet = false
+      const openStore: typeof openArtifactStore = (dir) => {
+        const inner = openArtifactStore(dir)
+        return {
+          ...inner,
+          get: async (id) => {
+            const value = await inner.get(id)
+            if (pauseNextGet && id === created.id) {
+              pauseNextGet = false
+              reached.resolve()
+              await paused.promise
+            }
+            return value
+          },
+        }
+      }
+
+      const pushes = yield* Queue.unbounded<PushEvent>()
+      const events = Layer.succeed(Events, { publish: (event) => Queue.offer(pushes, event).pipe(Effect.asVoid) })
+
+      yield* Artifacts.use((artifacts) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() => elsewhere.rename(created.id, "After"))
+          pauseNextGet = true
+          onWatchEvent?.("change", `${created.id}/artifact.json`)
+          yield* Effect.promise(() => reached.promise)
+
+          onWatchEvent?.("change", null)
+          expect((yield* artifacts.list).find((item) => item.id === created.id)?.title).toBe("After")
+
+          paused.resolve()
+          const pushed = yield* Queue.take(pushes).pipe(Effect.timeoutOption("500 millis"))
+          expect(pushed._tag).toBe("Some")
+          if (pushed._tag === "Some") {
+            expect(pushed.value).toMatchObject({
+              type: "artifact.updated",
+              artifact: { id: created.id, title: "After" },
+            })
+          }
         }),
       ).pipe(Effect.provide(layer(root, { openStore, watchDir }).pipe(Layer.provide(events))))
     }),

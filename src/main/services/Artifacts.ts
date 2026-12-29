@@ -208,7 +208,10 @@ const make = (
     const announce = async (id: string) => {
       const expected = snapshotVersion(id)
       const artifact = await rawStore.get(id)
-      if (!versionMatches(id, expected)) return
+      if (!versionMatches(id, expected)) {
+        if ((versions.get(id) ?? 0) === expected.id) schedule(id, () => void announce(id))
+        return
+      }
       if (artifact === null) return forget(id, expected)
       manifests.set(artifact.id, artifact)
       dirtyIds.delete(artifact.id)
@@ -632,11 +635,8 @@ const make = (
         const startFull = fullInvalidation
         const startVersions = new Map(versions)
         const items = await rawStore.list()
-        if (fullInvalidation !== startFull) {
-          if (attempt < MAX_RESCAN_RETRIES) continue
-          return [...manifests.values()].toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-        }
-        if (globalVersion === startGlobal) {
+        if (fullInvalidation !== startFull && attempt < MAX_RESCAN_RETRIES) continue
+        if (globalVersion === startGlobal && fullInvalidation === startFull) {
           fullInvalidation += 1
           manifests.clear()
           dirtyIds.clear()
