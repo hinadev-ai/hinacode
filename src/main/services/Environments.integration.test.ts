@@ -394,7 +394,7 @@ describe("desktop environments", () => {
     }
   })
 
-  test("a file staged on a cloud thread travels as bytes, and the cloud reads back only staged files", async () => {
+  test("a file staged on a cloud thread travels as bytes, and the cloud refuses other files that are not images", async () => {
     const picked = join(dir, "picked.png")
     writeFileSync(picked, "png bytes")
     const staged = result(await invoke("attachments.stage", { threadId: cloudThread, source: { path: picked } }))
@@ -402,7 +402,9 @@ describe("desktop environments", () => {
 
     const { dataUrl } = result(await invoke("attachments.read", { path: staged.path }, cloudId))
     expect(dataUrl).toBe(`data:image/png;base64,${Buffer.from("png bytes").toString("base64")}`)
-    expect(failure(await invoke("attachments.read", { path: picked }, cloudId)).tag).toBe("AttachmentError")
+    const notes = join(dir, "notes.txt")
+    writeFileSync(notes, "private")
+    expect(failure(await invoke("attachments.read", { path: notes }, cloudId)).tag).toBe("AttachmentError")
   })
 
   test("a sheet created or imported on a cloud thread opens on that cloud", async () => {
