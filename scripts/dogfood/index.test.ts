@@ -24,7 +24,7 @@ const FAKE_PNPM = `[ "$1" = install ] || exit 0
 mkdir -p node_modules/electron
 printf '#!/bin/sh\\nexit 0\\n' > node_modules/electron/electron
 chmod +x node_modules/electron/electron
-echo 'module.exports = require("node:path").join(__dirname, "electron")' > node_modules/electron/index.js`
+echo 'module.exports = process.env.ELECTRON_OVERRIDE_DIST_PATH || require("node:path").join(__dirname, "electron")' > node_modules/electron/index.js`
 
 const sandbox = (t: TestContext, pullRequest: object = PULL_REQUEST) => {
   const folder = realpathSync(mkdtempSync(join(tmpdir(), "kk-dogfood-test-")))
@@ -48,7 +48,7 @@ const sandbox = (t: TestContext, pullRequest: object = PULL_REQUEST) => {
   command("gh", `echo '${JSON.stringify(pullRequest)}'`)
   command("pnpm", FAKE_PNPM)
 
-  const env = {
+  const env: Record<string, string> = {
     PATH: `${bin}${delimiter}${process.env["PATH"]}`,
     HOME: home,
     GIT_CONFIG_GLOBAL: "/dev/null",
@@ -63,6 +63,7 @@ const sandbox = (t: TestContext, pullRequest: object = PULL_REQUEST) => {
 
   return {
     folder,
+    env,
     root: join(home, ".hinacode-dogfood"),
     calls: () => readFileSync(calls, "utf8").trim().split("\n"),
     dogfood: (...args: ReadonlyArray<string>) => {
@@ -80,10 +81,10 @@ const makeBuild = (builds: string, commit: string) => {
   return path
 }
 
-const runFrom = async (t: TestContext, path: string) => {
+const runFrom = async (t: TestContext, path: string, ...args: ReadonlyArray<string>) => {
   const script = join(realpathSync(path), "app.cjs")
   writeFileSync(script, 'process.stdin.resume(); console.log("up")')
-  const app = spawn(process.execPath, [script], { stdio: ["pipe", "pipe", "inherit"] })
+  const app = spawn(process.execPath, [script, ...args], { stdio: ["pipe", "pipe", "inherit"] })
   t.after(async () => {
     app.stdin.end()
     await once(app, "exit")
@@ -180,6 +181,24 @@ for (const linked of ["home", "home/.hinacode-dogfood", "home/.hinacode-dogfood/
     assert.ok(existsSync(join(running, "work.txt")), output)
     assert.equal(existsSync(idle), false)
   })
+
+test("the build's own Electron opens, whatever the caller's environment names", (t) => {
+  const { folder, env, dogfood } = sandbox(t)
+  const [other, opened] = [join(folder, "other-electron"), join(folder, "opened")]
+  writeFileSync(other, `#!/bin/sh\ntouch '${opened}'\n`, { mode: 0o755 })
+  env["ELECTRON_OVERRIDE_DIST_PATH"] = other
+  const { status, output } = dogfood()
+  assert.equal(status, 0, output)
+  assert.equal(existsSync(opened), false)
+})
+
+test("clean keeps a build that another program was started with", async (t) => {
+  const { folder, root, dogfood } = sandbox(t)
+  const build = makeBuild(join(root, "builds"), COMMIT)
+  await runFrom(t, folder, build)
+  const { output } = dogfood("clean")
+  assert.ok(existsSync(join(build, "work.txt")), output)
+})
 
 test("clean touches only real folders named after a commit", (t) => {
   const { folder, root, dogfood } = sandbox(t)

@@ -51,6 +51,7 @@ const START_TIMEOUT_MS = 60_000
 const LOG_TAIL_LINES = 25
 
 const env = cleanEnv(process.env)
+for (const name of Object.keys(process.env)) if (!(name in env)) delete process.env[name]
 
 const run = (command: string, args: ReadonlyArray<string>, extra: Record<string, string> = {}) =>
   execFileSync(command, args, {
@@ -71,7 +72,7 @@ const isBuilt = (commit: string) => existsSync(join(buildOf(commit), BUILT_FILE)
 const chromiumOf = (profile: string) => join(profiles, profile, "chromium")
 
 const processes = () => execFileSync("ps", ["-axww", "-o", "command="], { encoding: "utf8" }).split("\n")
-const isBuildRunning = (commit: string) => processes().some((line) => line.includes(`${buildOf(commit)}/`))
+const isBuildRunning = (commit: string) => processes().some((line) => line.includes(buildOf(commit)))
 const isProfileRunning = (profile: string) =>
   processes().some((line) => `${line} `.includes(`--user-data-dir=${chromiumOf(profile)} `))
 
