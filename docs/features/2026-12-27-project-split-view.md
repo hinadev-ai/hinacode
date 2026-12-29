@@ -9,10 +9,10 @@ A [project](2026-12-24-projects.md) starts threads and reports on them in its co
 ## User flow
 
 1. Open a project. Its conversation is on the left. The side panel always has the tabs **Threads**, **Context** and **Agents**, and **+** opens Browser and Artifacts. Agents shows how many are running.
-2. Click a thread in the Threads tab, or a thread in the project's messages. It opens inside the Threads tab, and the panel grows to half the page. It is the whole thread: transcript, approvals, questions, composer, Stop, terminal and menu.
+2. Click a thread in the Threads tab, or a thread in the project's messages. It opens inside the Threads tab, and the panel keeps its width. It is the whole thread: transcript, approvals, questions, composer, Stop, terminal and menu.
 3. The arrow in the thread's header goes back to the list, at the scroll position it had. **Open as full page** opens the thread as a page. Ctrl or Cmd click opens it in a new workspace tab, and a middle click opens that tab in the background.
 4. With a thread open, **+** also lists its own views, such as Changes and Files, under its title. They open as tabs that carry the thread's title, for example "Changes Migrate invoices". The thread's message box stays under Changes, so a comment on a line can be sent from there, and an approval or a question can be answered.
-5. Drag the divider to resize. This width is remembered apart from the width of the list. Double-click makes the two sides equal again.
+5. Drag the divider to resize. The side panel has one width, shared by every tab, project and thread. Opening a thread or switching tabs does not change it. Double-click brings back the default.
 6. The project remembers its open thread and tabs when the developer leaves the page or restarts HinaCode.
 
 Keyboard: opening a thread moves the focus to its composer, and going back moves it to the thread's row. Stop, find, close tab, the terminal and the view shortcuts act on the side that has the focus. Selecting one of the thread's tabs gives the thread's side the focus, so Stop then stops the thread and not the project. The close tab shortcut closes the thread's view first, then the thread. `Ctrl+\` shows or closes the thread beside the project. Back and forward move between pages, not between threads in the panel.
@@ -29,7 +29,7 @@ The count on the Threads tab is the number of threads that need the developer. A
 - A draft can get a new thread id while it is placed in the cloud or moved to a new sandbox. The panel follows it on any tab, unless the developer opened a different thread in the meantime.
 - `showView(threadId, view)` opens a tab in the project's panel when that thread is open there. Every link that shows a file, a diff or a pull request therefore works in both places without knowing where it is.
 - A stored thread is not always on screen: the panel can be hidden and the window can be too narrow. `shownBeside` in `lib/openBeside.ts` answers that, and everything that closes the thread asks it first.
-- The split needs the wide layout and 360px for each side. Below that, a link opens the thread as a page, and the panel over the page shows the list. The stored thread comes back when the window is wide enough.
+- The split needs the wide layout and 720px for the two sides. Below that, a link opens the thread as a page, and the panel over the page shows the list. The stored thread comes back when the window is wide enough.
 - The workspace split and the project's panel would be two ways to show a second thread, so a project uses only its panel. **Open to the side**, the split button and **Swap split panes** open the thread in the panel when the main side is a project. Other threads keep the workspace split.
 - An archived or settled thread stays open and shows its state. A deleted one closes, and the list comes back. A thread that is open in another window says so.
 - A transcript on screen in the panel counts as seen under the same rules as a page, and its notifications are dismissed. Under Changes a finished reply stays unseen and still notifies. An approval or a question does not notify there, because it is on screen. If the thread's messages have not loaded, it does notify. A failed load shows its error and Retry in place of the message box.

@@ -163,6 +163,33 @@ const run = (id: CommandId) =>
     .find((command) => command.id === id)
     ?.run({ threadId: panels().focusedThreadId ?? chat.id, routeThreadId: chat.id } as CommandContext)
 
+const panelWidth = () => page.getByRole("complementary").element().getBoundingClientRect().width
+
+for (const width of [null, 300, 520])
+  test(`the panel stays ${width === null ? "at its default width" : `${width}px wide`} when a thread opens, on every tab, and when it closes`, async () => {
+    useUi.setState({ sidePanelWidth: width })
+    onTestFinished(() => void useUi.setState({ sidePanelWidth: null }))
+    await openPanel(worker.id, false, false)
+    await expect.element(tab("Threads")).toBeVisible()
+    const before = panelWidth()
+
+    panels().openThread(chat.id, worker.id)
+    await expect.element(composer()).toBeVisible()
+    expect(panelWidth()).toBe(before)
+
+    await openTab("Changes")
+    for (const name of ["Context", /^Changes of/, "Threads"]) {
+      await tab(name).click()
+      await expect.element(tab(name)).toHaveAttribute("aria-selected", "true")
+      expect(panelWidth()).toBe(before)
+    }
+
+    await tab("Threads").click()
+    await expect.poll(openThreadId).toBeNull()
+    await expect.element(composer()).not.toBeInTheDocument()
+    expect(panelWidth()).toBe(before)
+  })
+
 const interrupted = () => calls.filter(({ method }) => method === "threads.interrupt").map(({ payload }) => payload)
 
 for (const view of ["Changes", "Files"])
