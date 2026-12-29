@@ -243,11 +243,19 @@ export const revisionTargetIndex = (stages: ReadonlyArray<PipelineStage>, checkp
 
 export const shouldPauseAtCheckpoint = (policy: CheckpointPolicy, flagged: boolean) => policy === "always" || flagged
 
+const utf8Encoder = new TextEncoder()
+const utf8Decoder = new TextDecoder()
+
 export const truncateOutput = (text: string, maxBytes = MAX_OUTPUT_BYTES) => {
-  if (text.length <= maxBytes) return text
+  const bytes = utf8Encoder.encode(text)
+  if (bytes.byteLength <= maxBytes) return text
   const marker = "... [truncated]\n"
-  const budget = Math.max(0, maxBytes - marker.length)
-  return `${marker}${text.slice(text.length - budget)}`
+  const markerBytes = utf8Encoder.encode(marker)
+  if (maxBytes <= markerBytes.byteLength) return utf8Decoder.decode(markerBytes.subarray(0, maxBytes))
+  const budget = maxBytes - markerBytes.byteLength
+  let start = bytes.byteLength - budget
+  while (start < bytes.byteLength && (bytes[start]! & 0xc0) === 0x80) start += 1
+  return `${marker}${utf8Decoder.decode(bytes.subarray(start))}`
 }
 
 export const summarizeDiff = (

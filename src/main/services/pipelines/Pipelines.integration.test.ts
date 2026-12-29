@@ -731,9 +731,35 @@ describe("Pipelines durable orchestration", () => {
       const done = yield* waitUntilRun(run.id, (current) => current.status === "completed")
       const output = done.stages[0]?.output ?? ""
       expect(done.stages[0]?.exitCode).toBe(0)
-      expect(output.length).toBeLessThanOrEqual(MAX_OUTPUT_BYTES)
+      expect(Buffer.byteLength(output, "utf8")).toBeLessThanOrEqual(MAX_OUTPUT_BYTES)
       expect(output.startsWith("... [truncated]\n")).toBe(true)
       expect(output.endsWith("TAIL_MARKER")).toBe(true)
+
+      const multibytePipeline = yield* pipelines.create({
+        projectId: project.id,
+        name: "Multibyte live gate",
+        description: "",
+        workspace: "local",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          {
+            id: "cjk-gate",
+            kind: "gate",
+            name: "Emit multibyte UTF-8",
+            command: `node -e 'process.stdout.write("漢".repeat(16384) + "END")'`,
+            timeoutSeconds: 30,
+            onFail: "fail",
+          },
+        ],
+      })
+      const cjkRun = yield* pipelines.startRun(multibytePipeline.id, "")
+      const cjkDone = yield* waitUntilRun(cjkRun.id, (current) => current.status === "completed")
+      const cjkOutput = cjkDone.stages[0]?.output ?? ""
+      expect(Buffer.byteLength(cjkOutput, "utf8")).toBeLessThanOrEqual(MAX_OUTPUT_BYTES)
+      expect(cjkOutput.startsWith("... [truncated]\n")).toBe(true)
+      expect(cjkOutput.endsWith("END")).toBe(true)
     }).pipe(Effect.provide(layer))
   })
 
@@ -920,6 +946,312 @@ describe("Pipelines durable orchestration", () => {
       })
       expect(aborted.status).toBe("cancelled")
       expect(aborted.error).toBe("Superseded")
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live("pauses if_flagged checkpoint when an agent runs after proof or capture modifies files", () => {
+    const repo = makeGitRepo()
+    const dataDir = makeTempDir("hinacode-pipeline-post-proof-")
+    const pushes: Array<PushEvent> = []
+    let editCounter = 0
+
+    const layer = makePipelineReplayLayer({
+      dataDir,
+      pushes,
+      onTurn: (input) =>
+        Effect.sync(() => {
+          editCounter += 1
+          writeFileSync(join(input.cwd, "app.ts"), `export const answer = ${editCounter}\n`)
+          return [{ type: "turn_completed" }]
+        }),
+      onGate: (request) =>
+        Effect.sync(() => {
+          if (request.command === "mutate-file") {
+            writeFileSync(join(request.cwd, "mutated.txt"), "changed after gate\n")
+          }
+          return { exitCode: 0, output: "ok", durationMs: 4, timedOut: false }
+        }),
+    })
+
+    return Effect.gen(function* () {
+      const projects = yield* Projects
+      const pipelines = yield* Pipelines
+      const project = yield* projects.create({ name: "post-proof", rootPath: repo, setupScript: null })
+
+      const editAfterProof = yield* pipelines.create({
+        projectId: project.id,
+        name: "Edit after proof",
+        description: "",
+        workspace: "worktree",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          {
+            id: "a0",
+            kind: "agent",
+            name: "First",
+            objective: "Edit",
+            doNot: "",
+            verifyHint: "",
+            provider: null,
+            model: null,
+            effort: null,
+          },
+          { id: "g1", kind: "gate", name: "Check", command: "ok", timeoutSeconds: 30, onFail: "fail" },
+          {
+            id: "p2",
+            kind: "proof",
+            name: "Proof",
+            requirePassingGates: true,
+            requireDiff: true,
+            requireArtifact: false,
+            maxChangedFiles: null,
+            captureCommand: null,
+          },
+          {
+            id: "a3",
+            kind: "agent",
+            name: "Late edit",
+            objective: "Edit again",
+            doNot: "",
+            verifyHint: "",
+            provider: null,
+            model: null,
+            effort: null,
+          },
+          { id: "c4", kind: "checkpoint", name: "Sign off", prompt: "Verify", policy: "if_flagged" },
+        ],
+      })
+
+      const run1 = yield* pipelines.startRun(editAfterProof.id, "")
+      const paused1 = yield* waitUntilRun(run1.id, (run) => run.status === "awaiting_decision")
+      expect(paused1.flagged).toBe(true)
+      expect(paused1.flagReasons).toContain("Workspace was edited after the latest gate or proof stage")
+
+      const mutatingCapture = yield* pipelines.create({
+        projectId: project.id,
+        name: "Mutating capture",
+        description: "",
+        workspace: "worktree",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          {
+            id: "a0",
+            kind: "agent",
+            name: "First",
+            objective: "Edit",
+            doNot: "",
+            verifyHint: "",
+            provider: null,
+            model: null,
+            effort: null,
+          },
+          { id: "g1", kind: "gate", name: "Check", command: "ok", timeoutSeconds: 30, onFail: "fail" },
+          {
+            id: "p2",
+            kind: "proof",
+            name: "Proof",
+            requirePassingGates: true,
+            requireDiff: true,
+            requireArtifact: false,
+            maxChangedFiles: null,
+            captureCommand: "mutate-file",
+          },
+          { id: "c3", kind: "checkpoint", name: "Sign off", prompt: "Verify", policy: "if_flagged" },
+        ],
+      })
+
+      const run2 = yield* pipelines.startRun(mutatingCapture.id, "")
+      const paused2 = yield* waitUntilRun(run2.id, (run) => run.status === "awaiting_decision")
+      expect(paused2.flagged).toBe(true)
+      expect(paused2.proof?.flags).toContain("Proof capture command modified workspace files after gates ran")
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live("waits for worktree setup script before running a leading gate and fails if setup fails", () => {
+    const repo = makeGitRepo()
+    const badRepo = makeGitRepo()
+    const dataDir = makeTempDir("hinacode-pipeline-setup-")
+    const pushes: Array<PushEvent> = []
+
+    const layer = makePipelineReplayLayer({
+      dataDir,
+      pushes,
+    })
+
+    return Effect.gen(function* () {
+      const projects = yield* Projects
+      const pipelines = yield* Pipelines
+
+      const okProject = yield* projects.create({
+        name: "with-setup",
+        rootPath: repo,
+        setupScript: "sleep 0.15 && echo ready > setup-marker.txt",
+      })
+      const okPipeline = yield* pipelines.create({
+        projectId: okProject.id,
+        name: "Setup then gate",
+        description: "",
+        workspace: "worktree",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          {
+            id: "g1",
+            kind: "gate",
+            name: "Check marker",
+            command: "cat setup-marker.txt",
+            timeoutSeconds: 30,
+            onFail: "fail",
+          },
+        ],
+      })
+      const okRun = yield* pipelines.startRun(okPipeline.id, "")
+      const okDone = yield* waitUntilRun(okRun.id, (run) => run.status === "completed")
+      expect(okDone.stages[0]?.output?.trim()).toBe("ready")
+
+      const badProject = yield* projects.create({
+        name: "bad-setup",
+        rootPath: badRepo,
+        setupScript: "exit 1",
+      })
+      const badPipeline = yield* pipelines.create({
+        projectId: badProject.id,
+        name: "Failing setup",
+        description: "",
+        workspace: "worktree",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          { id: "g1", kind: "gate", name: "Should not run", command: "echo nope", timeoutSeconds: 30, onFail: "fail" },
+        ],
+      })
+      const badRun = yield* pipelines.startRun(badPipeline.id, "")
+      const badDone = yield* waitUntilRun(badRun.id, (run) => run.status === "failed")
+      expect(badDone.error).toContain("Worktree setup script failed")
+      expect(badDone.stages).toHaveLength(0)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live("preserves provider override and limited state when resuming a worktree run", () => {
+    const repo = makeGitRepo()
+    const dataDir = makeTempDir("hinacode-pipeline-override-limit-")
+    const pushes: Array<PushEvent> = []
+    let turnCount = 0
+
+    const layer = makePipelineReplayLayer({
+      dataDir,
+      pushes,
+      turns: [
+        () =>
+          Effect.sync(() => {
+            turnCount += 1
+            return [
+              { type: "text_delta", text: "Partial work before limit" },
+              {
+                type: "turn_limited",
+                limit: { kind: "usage", message: "Limit hit on codex", reset: null },
+              },
+            ]
+          }),
+        (input) =>
+          Effect.sync(() => {
+            turnCount += 1
+            writeFileSync(join(input.cwd, "app.ts"), "export const answer = 42\n")
+            return [{ type: "turn_completed" }]
+          }),
+      ],
+    })
+
+    return Effect.gen(function* () {
+      const projects = yield* Projects
+      const pipelines = yield* Pipelines
+      const project = yield* projects.create({ name: "override", rootPath: repo, setupScript: null })
+      const pipeline = yield* pipelines.create({
+        projectId: project.id,
+        name: "Cross-provider stage",
+        description: "",
+        workspace: "worktree",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          {
+            id: "codex-stage",
+            kind: "agent",
+            name: "Codex fix",
+            objective: "Update answer",
+            doNot: "",
+            verifyHint: "",
+            provider: "codex",
+            model: "gpt-6.2-sol",
+            effort: null,
+          },
+        ],
+      })
+
+      const started = yield* pipelines.startRun(pipeline.id, "")
+      const limited = yield* waitUntilRun(started.id, (run) => run.status === "waiting_limit")
+      expect(turnCount).toBe(1)
+
+      yield* pipelines.resumeRun(limited.id)
+      const completed = yield* waitUntilRun(limited.id, (run) => run.status === "completed")
+      expect(turnCount).toBe(2)
+      expect(completed.stages[0]?.status).toBe("passed")
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live("rolls back stage completion when the run cursor update fails mid-transaction", () => {
+    const repo = makeGitRepo()
+    const dataDir = makeTempDir("hinacode-pipeline-tx-")
+    const pushes: Array<PushEvent> = []
+
+    const layer = makePipelineReplayLayer({
+      dataDir,
+      pushes,
+      onGate: () => Effect.succeed({ exitCode: 0, output: "ok", durationMs: 3, timedOut: false }),
+    })
+
+    return Effect.gen(function* () {
+      const projects = yield* Projects
+      const pipelines = yield* Pipelines
+      const sql = yield* SqlClient.SqlClient
+      const project = yield* projects.create({ name: "tx", rootPath: repo, setupScript: null })
+      const pipeline = yield* pipelines.create({
+        projectId: project.id,
+        name: "Atomic stage",
+        description: "",
+        workspace: "local",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          { id: "cp0", kind: "checkpoint", name: "Start", prompt: "Go", policy: "always" },
+          { id: "g1", kind: "gate", name: "Gate", command: "ok", timeoutSeconds: 30, onFail: "fail" },
+        ],
+      })
+
+      const started = yield* pipelines.startRun(pipeline.id, "")
+      const waiting = yield* waitUntilRun(started.id, (run) => run.status === "awaiting_decision")
+
+      yield* sql`
+        CREATE TRIGGER fail_stage_advance
+        BEFORE UPDATE OF current_stage_index ON pipeline_run
+        WHEN NEW.current_stage_index = 2
+        BEGIN
+          SELECT RAISE(ABORT, 'simulated crash before cursor advance');
+        END
+      `
+
+      yield* pipelines.decide(waiting.id, waitingStageIdOf(waiting), { action: "approve" })
+      const failed = yield* waitUntilRun(waiting.id, (run) => run.status === "failed")
+      expect(failed.currentStageIndex).toBe(1)
+      expect(failed.stages.find((stage) => stage.stageId === "g1")?.status).toBe("running")
     }).pipe(Effect.provide(layer))
   })
 })

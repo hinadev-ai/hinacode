@@ -160,12 +160,18 @@ describe("pipeline domain helpers", () => {
     expect(prompt).toContain("Keep backwards compatibility for v1 payloads.")
   })
 
-  it("truncates long output from the head so the tail stays intact", () => {
+  it("truncates long output from the head by UTF-8 bytes so multibyte text never exceeds the cap", () => {
     const output = "x".repeat(200) + "FINAL_ERROR"
     const truncated = truncateOutput(output, 40)
-    expect(truncated.length).toBeLessThanOrEqual(40)
+    expect(Buffer.byteLength(truncated, "utf8")).toBeLessThanOrEqual(40)
     expect(truncated.startsWith("... [truncated]\n")).toBe(true)
     expect(truncated.endsWith("FINAL_ERROR")).toBe(true)
+
+    const multibyte = `${"漢".repeat(100)}終わり`
+    const capped = truncateOutput(multibyte, 64)
+    expect(Buffer.byteLength(capped, "utf8")).toBeLessThanOrEqual(64)
+    expect(capped.startsWith("... [truncated]\n")).toBe(true)
+    expect(capped.endsWith("終わり")).toBe(true)
   })
 
   it("round-trips pipeline thread authors", () => {
