@@ -388,3 +388,37 @@ test("all open tabs dropdown jumps to open tabs and reopens recently closed tabs
   await expect.element(page.getByTestId("route")).toHaveTextContent("thread:t3")
   await expect.element(tabByName("Clean up logs")).toHaveAttribute("aria-selected", "true")
 })
+
+const openManyTabs = async () => {
+  const threads = Array.from({ length: 25 }, (_, index) => makeThread(`many${index}`, `Long running task ${index}`))
+  useThreads.setState({ byId: Object.fromEntries(threads.map((thread) => [thread.id, thread])) })
+  useWorkspaceTabs.setState({
+    tabs: threads.map((thread) => threadTab(thread.id)),
+    activeId: "thread:many0",
+    closed: [],
+  })
+  await render(<RouterProvider router={makeRouter("/thread/many0")} />)
+  await expect.element(page.getByRole("tab", { name: "Long running task 0" })).toBeVisible()
+  const list = page.getByRole("tablist", { name: "Thread tabs" }).element() as HTMLElement
+  expect(list.scrollWidth).toBeGreaterThan(list.clientWidth)
+  return list
+}
+
+test("tabs that overflow keep their scrollbar hidden after a spreadsheet has loaded", async () => {
+  const list = await openManyTabs()
+  await import("./sheet/SheetView.tsx")
+  expect(getComputedStyle(list).scrollbarWidth).toBe("none")
+})
+
+test("a vertical wheel scrolls tabs that overflow sideways, and the selected tab comes back into view", async () => {
+  const list = await openManyTabs()
+  await userEvent.wheel(list, { delta: { y: 400 } })
+  await expect.poll(() => list.scrollLeft).toBe(400)
+
+  tabByName("Long running task 5").element().focus()
+  await userEvent.keyboard("{End}")
+  await expect.element(tabByName("Long running task 24")).toHaveFocus()
+  await expect.element(tabByName("Long running task 24")).toBeInViewport({ ratio: 1 })
+  await userEvent.keyboard("{Home}")
+  await expect.poll(() => list.scrollLeft).toBe(0)
+})
