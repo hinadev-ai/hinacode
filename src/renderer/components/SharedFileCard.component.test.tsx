@@ -185,7 +185,12 @@ test("a call that failed or gave no file stays an ordinary tool row", async () =
     output: "still running",
     status: "done",
   }
-  await show([refused, { ...refused, callId: "c-2", status: "error" }, { type: "text", text: "Ready." }])
+  await show([
+    refused,
+    { ...refused, callId: "c-2", status: "error" },
+    { ...refused, callId: "c-3", status: "error", input: { path: { toString: null } } },
+    { type: "text", text: "Ready." },
+  ])
   await expect.element(page.getByText("Ready.")).toBeVisible()
   expect(document.querySelector("[data-slot=shared-file]")).toBe(null)
 })

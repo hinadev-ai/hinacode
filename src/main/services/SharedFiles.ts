@@ -113,7 +113,10 @@ export const layer = Layer.effect(
       if (root === null || real === null || !isInside(root, real) || !basename(real).startsWith(COPY_PREFIX))
         return null
       const handle = await openChecked(real)
-      return handle === null ? null : { name: file.name, handle }
+      if (handle === null) return null
+      if ((await handle.stat()).size === file.bytes) return { name: file.name, handle }
+      await handle.close()
+      return null
     }
 
     const find = (output: unknown) =>

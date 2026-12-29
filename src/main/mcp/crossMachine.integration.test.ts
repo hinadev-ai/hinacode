@@ -712,9 +712,11 @@ describe("share_file", () => {
     const { file: real } = await share(cloud, cloudThread, source("real.txt", "shared"))
     const quoted = await reply(cloud, cloudThread, "Bash", sharedFileResult(real))
     const { file, ref } = await share(cloud, cloudThread, source("swapped.txt", "shared"))
+    const { file: replaced, ref: replacedRef } = await share(cloud, cloudThread, source("replaced.txt", "shared"))
+    writeFileSync(replaced.path, "other contents")
     rmSync(file.path)
     symlinkSync(outside, file.path)
-    for (const each of [forged, unshared, quoted, ref]) {
+    for (const each of [forged, unshared, quoted, replacedRef, ref]) {
       expect(result(await invoke("sharedFiles.find", each))).toBe(null)
       expect(await invoke("sharedFiles.readChunk", { ...each, offset: 0 })).toMatchObject({
         error: { tag: "SharedFileGoneError" },

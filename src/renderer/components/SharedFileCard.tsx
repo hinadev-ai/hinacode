@@ -20,11 +20,11 @@ type ToolCall = Extract<MessagePart, { type: "tool_call" }>
 export const sharedFileOf = (part: MessagePart): SharedFile | null =>
   part.type === "tool_call" && sharesFile(part) ? sharedFileIn(formatOutput(part.output)) : null
 
-export const isTooLargeShare = (call: ToolCall) =>
-  isShareFileTool(call.name) &&
-  call.status === "error" &&
-  call.output !== undefined &&
-  formatOutput(call.output).includes(tooLargeToShare(String(toolArgument(call.input, "path")), SHARED_FILE_LIMIT))
+export const isTooLargeShare = (call: ToolCall) => {
+  if (!isShareFileTool(call.name) || call.status !== "error" || call.output === undefined) return false
+  const path = toolArgument(call.input, "path")
+  return typeof path === "string" && formatOutput(call.output).includes(tooLargeToShare(path, SHARED_FILE_LIMIT))
+}
 
 const nameOf = (call: ToolCall, fileName: string) => {
   const given = toolArgument(call.input, "name")
