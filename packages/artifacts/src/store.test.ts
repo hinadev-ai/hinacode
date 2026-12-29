@@ -719,4 +719,18 @@ describe("whiteboard", () => {
     await expect(save(2, "d")).rejects.toBeInstanceOf(ArtifactConflictError)
     expect((await scene(store, board.id)).elements).toEqual([{ id: "c" }])
   })
+
+  test("refreshes cached manifests when another store instance updates or removes an artifact", async () => {
+    const store = openTemporaryStore()
+    const elsewhere = openArtifactStore(store.root, { now: minutes() })
+    const first = await store.publish({ title: "Original", files: [page("v1")] })
+
+    expect((await store.list()).map((item) => [item.id, item.title])).toEqual([[first.id, "Original"]])
+
+    await elsewhere.rename(first.id, "Updated elsewhere")
+    expect((await store.list()).map((item) => [item.id, item.title])).toEqual([[first.id, "Updated elsewhere"]])
+
+    await elsewhere.remove(first.id)
+    expect(await store.list()).toEqual([])
+  })
 })

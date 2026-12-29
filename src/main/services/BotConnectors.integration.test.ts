@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterAll, expect, layer } from "@effect/vitest"
+import { afterAll, describe, expect, it, layer } from "@effect/vitest"
 import { Fiber, Deferred, Effect, Layer, Option, Schedule, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { WebSocketServer } from "ws"
@@ -21,15 +21,20 @@ import type { AgentProvider } from "../agents/provider.ts"
 import { seedThread } from "../db/testing.ts"
 import { makeTestAppLayer } from "../testing.ts"
 import { AgentRunner } from "./AgentRunner.ts"
-import { BotConnectors } from "./BotConnectors.ts"
+import { BotConnectors, layer as botConnectorsLayer } from "./BotConnectors.ts"
 import type { GitHubApi } from "./botConnectors/github.ts"
 import type { LinearGraphQL } from "./botConnectors/linear.ts"
 import { Events, makeEventsLayer } from "./Events.ts"
+import { GitHub } from "./GitHub.ts"
+import { Linear } from "./Linear.ts"
 import { Messages } from "./Messages.ts"
 import { Projects } from "./Projects.ts"
 import { Secrets } from "./Secrets.ts"
+import { Settings } from "./Settings.ts"
 import { Threads } from "./Threads.ts"
 import { CommandError } from "./Git.ts"
+import * as Db from "../db/client.ts"
+import { defaultSettings, type Thread } from "../../shared/domain.ts"
 
 const base = mkdtempSync(join(tmpdir(), "kk-bot-connectors-"))
 
@@ -917,6 +922,124 @@ layer(
       expect(yield* connectors.list(projectId)).toStrictEqual([])
       expect(yield* secrets.has(`bot.${connector.id}.token`)).toBe(false)
       yield* eventually(() => telegram.waiting.get(token) === 0)
+    }),
+  )
+})
+
+describe("BotConnectors.postReply short-circuit", () => {
+  it.live("skips loading messages on running-to-idle transitions when no pending bot_request exists", () =>
+    Effect.gen(function* () {
+      let listCalls = 0
+      const stubMessages = Layer.succeed(
+        Messages,
+        Messages.of({
+          list: () =>
+            Effect.sync(() => {
+              listCalls += 1
+              return []
+            }),
+          currentTodos: () => Effect.succeed([]),
+          userWroteAt: () => Effect.succeed(null),
+          userAnswered: () => Effect.void,
+          has: () => Effect.succeed(false),
+          hasUpTo: () => Effect.succeed(false),
+          findInProject: () => Effect.succeed(Option.none()),
+          toolCall: () => Effect.succeed(Option.none()),
+          insert: () => Effect.void,
+          update: () => Effect.succeed({ bytes: 0 }),
+          remove: () => Effect.void,
+          closeInterrupted: Effect.void,
+        }),
+      )
+      const stubDeps = Layer.mergeAll(
+        Db.layer(":memory:"),
+        makeEventsLayer(() => {}),
+        stubMessages,
+        Layer.succeed(
+          Secrets,
+          Secrets.of({
+            backend: "none",
+            get: () => Effect.succeed(Option.none()),
+            has: () => Effect.succeed(false),
+            namesUnder: () => Effect.succeed([]),
+            set: () => Effect.void,
+            clear: () => Effect.void,
+            clearUnder: () => Effect.void,
+          }),
+        ),
+        Layer.succeed(Projects, {} as Projects["Service"]),
+        Layer.succeed(Threads, {} as Threads["Service"]),
+        Layer.succeed(AgentRunner, { turnEnded: () => Effect.void } as unknown as AgentRunner["Service"]),
+        Layer.succeed(Settings, {
+          get: Effect.succeed(defaultSettings),
+          set: () => Effect.succeed(defaultSettings),
+          changes: Effect.succeed(Stream.empty),
+        }),
+        Layer.succeed(GitHub, {} as GitHub["Service"]),
+        Layer.succeed(Linear, Linear.of({ client: Effect.succeed(Option.none()), assignedIssues: Effect.succeed([]) })),
+      )
+      const testLayer = botConnectorsLayer({ github: { api: githubApi } }).pipe(Layer.provideMerge(stubDeps))
+
+      yield* Effect.gen(function* () {
+        yield* BotConnectors
+        const sql = yield* SqlClient.SqlClient
+        const events = yield* Events
+        const { threadId, projectId } = yield* seedThread({ rootPath: "/tmp/kk-bot-short-circuit" })
+        const snapshot = (status: Thread["status"]): Thread => ({
+          id: threadId,
+          projectId,
+          worktreeId: null,
+          title: "t",
+          provider: "claude",
+          model: "m",
+          effort: null,
+          fastMode: false,
+          accessMode: "supervised",
+          accountId: null,
+          providerSessionId: null,
+          forkedFrom: null,
+          sideOf: null,
+          parentId: null,
+          status,
+          usageLimit: null,
+          sortIndex: 0,
+          pinnedAt: null,
+          snoozedUntil: null,
+          settledAt: null,
+          turnEndedAt: null,
+          queue: [],
+          scheduled: [],
+          createdBy: "user",
+          createdAt: "2026-12-29T00:00:00.000Z",
+          updatedAt: "2026-12-29T00:00:00.000Z",
+        })
+
+        yield* events.publish({ type: "thread.updated", thread: snapshot("running") })
+        yield* events.publish({ type: "thread.updated", thread: snapshot("idle") })
+        yield* Effect.sleep("50 millis")
+        expect(listCalls).toBe(0)
+
+        yield* sql`INSERT INTO bot_connector ${sql.insert({
+          id: "conn-1",
+          projectId,
+          kind: "telegram",
+          config: JSON.stringify({ kind: "telegram", username: "bot" }),
+          createdAt: "2026-12-29T00:00:00.000Z",
+          updatedAt: "2026-12-29T00:00:00.000Z",
+        })}`
+        yield* sql`INSERT INTO bot_request ${sql.insert({
+          messageId: "msg-1",
+          connectorId: "conn-1",
+          threadId,
+          replyTo: "chat:1",
+          createdAt: "2026-12-29T00:00:00.000Z",
+        })}`
+
+        yield* events.publish({ type: "thread.updated", thread: snapshot("running") })
+        yield* events.publish({ type: "thread.updated", thread: snapshot("idle") })
+        yield* eventually(() => listCalls === 1)
+        expect(listCalls).toBe(1)
+      }).pipe(Effect.provide(testLayer))
     }),
   )
 })

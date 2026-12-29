@@ -455,8 +455,8 @@ function SheetWorkspace({
       sync.changed(live, options?.["fromFormula"] !== true && options?.[MARKS_CIRCLE] !== true)
     })
 
-    const stopEvents = onPushEvent((event) => {
-      if (event.type === "artifact.updated" && event.artifact.id === artifact.id) {
+    const stopEvents = onPushEvent("artifact.updated", (event) => {
+      if (event.artifact.id === artifact.id) {
         sync.published(event.artifact.revision)
       }
     })

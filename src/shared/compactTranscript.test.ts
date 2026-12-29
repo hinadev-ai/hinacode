@@ -12,6 +12,7 @@ import {
   TRANSCRIPT_PAGE_BYTES,
   toolSummary,
   transcriptPage,
+  utf8ByteLength,
 } from "./compactTranscript.ts"
 import { OUTLINE_MAX_BLOCKS } from "./documentOutline.ts"
 import { foldEvent } from "./foldEvent.ts"
@@ -514,5 +515,22 @@ describe("a publish call when compact", () => {
       { type: "tool_call", callId: "s1", name: "Skill", input: { skill: "electron" }, status: "done" },
       { type: "tool_call", callId: "s2", name: "read_skill", input: { name: "create-pr" }, status: "done" },
     ])
+  })
+})
+
+describe("utf8ByteLength", () => {
+  test("counts UTF-8 bytes via Buffer and matches TextEncoder when Buffer is unavailable", () => {
+    const samples = ["", "plain ascii", "漢".repeat(5000), "hello 😀 世界"]
+    const expected = samples.map((sample) => new TextEncoder().encode(sample).length)
+
+    expect(samples.map(utf8ByteLength)).toStrictEqual(expected)
+
+    const originalBuffer = globalThis.Buffer
+    Object.defineProperty(globalThis, "Buffer", { value: undefined, configurable: true, writable: true })
+    try {
+      expect(samples.map(utf8ByteLength)).toStrictEqual(expected)
+    } finally {
+      Object.defineProperty(globalThis, "Buffer", { value: originalBuffer, configurable: true, writable: true })
+    }
   })
 })
