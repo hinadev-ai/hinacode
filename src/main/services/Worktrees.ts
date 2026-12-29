@@ -455,10 +455,11 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
 
   const whenPrepared = (id: string) =>
     Effect.gen(function* () {
-      const running = setups.get(id)
-      if (running !== undefined) {
+      while (true) {
+        const running = setups.get(id)
+        if (running === undefined) break
         yield* Fiber.await(running)
-        setups.delete(id)
+        if (setups.get(id) === running) setups.delete(id)
       }
       return yield* get(id)
     })

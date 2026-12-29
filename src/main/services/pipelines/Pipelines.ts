@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { Cause, Clock, Context, Duration, Effect, FiberMap, Layer, Option, Schema, Semaphore } from "effect"
+import { Cause, Clock, Context, Duration, Effect, FiberMap, FileSystem, Layer, Option, Schema, Semaphore } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import { ProviderId } from "../../../shared/agent.ts"
 import { RoutineWorkspace, Timestamp, type WorkspaceChoice } from "../../../shared/domain.ts"
@@ -40,11 +40,13 @@ import { Artifacts } from "../Artifacts.ts"
 import { nowIso } from "../clock.ts"
 import { NotFoundError, type PersistenceError, persistence } from "../errors.ts"
 import { Events } from "../Events.ts"
+import { Git } from "../Git.ts"
 import { Messages } from "../Messages.ts"
 import { newThreadOptions } from "../newThread.ts"
 import { Projects } from "../Projects.ts"
 import { Settings } from "../Settings.ts"
 import { Threads } from "../Threads.ts"
+import { snapshotWorkingTree } from "../workingTree.ts"
 import { Worktrees } from "../Worktrees.ts"
 import { GateExecutor } from "./GateExecutor.ts"
 
@@ -224,9 +226,12 @@ const make = Effect.gen(function* () {
   const settings = yield* Settings
   const runner = yield* AgentRunner
   const events = yield* Events
+  const git = yield* Git
+  const fs = yield* FileSystem.FileSystem
   const gateExecutor = yield* GateExecutor
   const activeRuns = yield* FiberMap.make<string>()
   const lifecycleLock = Semaphore.makeUnsafe(1)
+  const snapshotContext = Context.make(Git, git).pipe(Context.add(FileSystem.FileSystem, fs))
 
   const encodePipeline = Schema.encodeEffect(PipelineRow)
   const encodeDefinition = Schema.encodeSync(Schema.fromJsonString(PipelineDefinitionSnapshot))
@@ -272,20 +277,17 @@ const make = Effect.gen(function* () {
     `,
   })
 
-  const findAllRunsForPipeline = SqlSchema.findAll({
-    Request: Schema.String,
-    Result: Schema.Struct({ id: Schema.String }),
-    execute: (pipelineId) => sql`SELECT id FROM pipeline_run WHERE pipeline_id = ${pipelineId}`,
-  })
-
-  const findThreadIdsForPipeline = SqlSchema.findAll({
-    Request: Schema.String,
-    Result: Schema.Struct({ threadId: Schema.String }),
-    execute: (pipelineId) => sql`
-      SELECT DISTINCT thread_id FROM pipeline_run
-      WHERE pipeline_id = ${pipelineId} AND thread_id IS NOT NULL
-    `,
-  })
+  const findThreadIdsForRuns = (runIds: ReadonlyArray<string>) =>
+    runIds.length === 0
+      ? Effect.succeed([] as ReadonlyArray<{ readonly threadId: string }>)
+      : SqlSchema.findAll({
+          Request: Schema.Array(Schema.String),
+          Result: Schema.Struct({ threadId: Schema.String }),
+          execute: (ids) => sql`
+            SELECT DISTINCT thread_id FROM pipeline_run
+            WHERE ${sql.in("id", [...ids])} AND thread_id IS NOT NULL
+          `,
+        })(runIds)
 
   const findRecentRuns = SqlSchema.findAll({
     Request: Schema.Int,
@@ -499,15 +501,21 @@ const make = Effect.gen(function* () {
           reason: "The isolated worktree for this pipeline run could not be provisioned.",
         })
       }
-      const worktree = yield* worktrees
+      let worktree = yield* worktrees
         .whenPrepared(worktreeId)
         .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+      while (worktree !== null && worktree.status === "preparing") {
+        yield* Effect.sleep("25 millis")
+        worktree = yield* worktrees
+          .whenPrepared(worktreeId)
+          .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+      }
       if (worktree === null || worktree.status === "removed") {
         return yield* new PipelineError({
           reason: "The isolated worktree for this pipeline run is no longer available.",
         })
       }
-      if (worktree.status === "failed") {
+      if (worktree.status !== "ready") {
         return yield* new PipelineError({
           reason: "Worktree setup script failed before pipeline stages could run.",
         })
@@ -993,28 +1001,28 @@ const make = Effect.gen(function* () {
         })
       }
 
-      let captureOutput: string | null = null
-      const captureFlags: Array<string> = []
       const captureCommand =
         stage.captureCommand !== null && stage.captureCommand.trim() !== "" ? stage.captureCommand : null
+      let captureOutput: string | null = null
+      const captureFlags: Array<string> = []
       if (captureCommand !== null) {
         const cwd = yield* cwdForRun(refreshed)
+        const takeSnapshot = snapshotWorkingTree(cwd).pipe(Effect.provideContext(snapshotContext), Effect.option)
+        const beforeTree = yield* takeSnapshot
         const captured = yield* gateExecutor.run({ command: captureCommand, cwd, timeoutSeconds: 120 })
+        const afterTree = yield* takeSnapshot
         captureOutput = captured.output
         if (captured.exitCode !== 0) {
           captureFlags.push(`Proof capture command exited with code ${captured.exitCode}`)
         }
+        if (Option.isNone(beforeTree) || Option.isNone(afterTree)) {
+          captureFlags.push("Could not verify whether proof capture command modified workspace files")
+        } else if (beforeTree.value !== afterTree.value) {
+          captureFlags.push("Proof capture command modified workspace files after gates ran")
+        }
       }
 
       const afterChanges = captureCommand === null ? beforeChanges : yield* collectChanges(refreshed.threadId)
-      if (
-        captureCommand !== null &&
-        (afterChanges.patch !== beforeChanges.patch ||
-          afterChanges.files.map((file) => `${file.status}:${file.path}`).join("\n") !==
-            beforeChanges.files.map((file) => `${file.status}:${file.path}`).join("\n"))
-      ) {
-        captureFlags.push("Proof capture command modified workspace files after gates ran")
-      }
       const diff = summarizeDiff(afterChanges.files)
       const foundArtifacts = yield* collectArtifacts(refreshed.threadId)
 
@@ -1228,14 +1236,17 @@ const make = Effect.gen(function* () {
       lifecycleLock,
       Effect.gen(function* () {
         const now = yield* nowIso
-        yield* sql`
+        const cancelledRuns = yield* sql<{ readonly id: string }>`
           UPDATE pipeline_run
           SET status = 'cancelled', error = 'Pipeline deleted', updated_at = ${now}, finished_at = ${now}
           WHERE pipeline_id = ${id} AND status NOT IN ('completed', 'failed', 'cancelled')
+          RETURNING id
         `.pipe(Effect.mapError(persistence("pipelines.delete")))
-        const runs = yield* findAllRunsForPipeline(id).pipe(Effect.mapError(persistence("pipelines.delete")))
-        yield* Effect.forEach(runs, (run) => FiberMap.remove(activeRuns, run.id), { discard: true })
-        const threadRows = yield* findThreadIdsForPipeline(id).pipe(Effect.mapError(persistence("pipelines.delete")))
+        const cancelledIds = cancelledRuns.map((row) => row.id)
+        yield* Effect.forEach(cancelledIds, (runId) => FiberMap.remove(activeRuns, runId), { discard: true })
+        const threadRows = yield* findThreadIdsForRuns(cancelledIds).pipe(
+          Effect.mapError(persistence("pipelines.delete")),
+        )
         yield* Effect.forEach(
           threadRows,
           ({ threadId }) =>

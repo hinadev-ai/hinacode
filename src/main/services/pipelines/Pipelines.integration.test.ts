@@ -878,6 +878,68 @@ describe("Pipelines durable orchestration", () => {
     }).pipe(Effect.provide(layer))
   })
 
+  it.live("does not stop a user follow-up turn on a completed run thread when deleting a pipeline", () => {
+    const repo = makeGitRepo()
+    const dataDir = makeTempDir("hinacode-pipeline-delete-followup-")
+    const pushes: Array<PushEvent> = []
+    const followUpStarted = Deferred.makeUnsafe<void>()
+
+    const layer = makePipelineReplayLayer({
+      dataDir,
+      pushes,
+      turns: [
+        () => Effect.succeed([{ type: "turn_completed" }]),
+        () =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(followUpStarted, undefined)
+            yield* Effect.never
+            return []
+          }),
+      ],
+    })
+
+    return Effect.gen(function* () {
+      const projects = yield* Projects
+      const pipelines = yield* Pipelines
+      const runner = yield* AgentRunner
+      const project = yield* projects.create({ name: "followup", rootPath: repo, setupScript: null })
+      const pipeline = yield* pipelines.create({
+        projectId: project.id,
+        name: "Completed run",
+        description: "",
+        workspace: "local",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          {
+            id: "a1",
+            kind: "agent",
+            name: "Quick work",
+            objective: "Finish quickly",
+            doNot: "",
+            verifyHint: "",
+            provider: null,
+            model: null,
+            effort: null,
+          },
+        ],
+      })
+
+      const started = yield* pipelines.startRun(pipeline.id, "")
+      const completed = yield* waitUntilRun(started.id, (run) => run.status === "completed")
+      expect(completed.threadId).not.toBeNull()
+
+      yield* runner.send(completed.threadId!, "User follow-up question", [])
+      yield* Deferred.await(followUpStarted)
+      expect(yield* runner.isBusy(completed.threadId!)).toBe(true)
+
+      yield* pipelines.remove(pipeline.id)
+      expect(yield* runner.isBusy(completed.threadId!)).toBe(true)
+      yield* runner.stop(completed.threadId!)
+    }).pipe(Effect.provide(layer))
+  })
+
   it.live("pauses on usage limits without spinning and resumes cleanly after manual resume", () => {
     const repo = makeGitRepo()
     const dataDir = makeTempDir("hinacode-pipeline-limit-")
@@ -1068,6 +1130,35 @@ describe("Pipelines durable orchestration", () => {
       const paused2 = yield* waitUntilRun(run2.id, (run) => run.status === "awaiting_decision")
       expect(paused2.flagged).toBe(true)
       expect(paused2.proof?.flags).toContain("Proof capture command modified workspace files after gates ran")
+
+      const localMutatingCapture = yield* pipelines.create({
+        projectId: project.id,
+        name: "Local mutating capture",
+        description: "",
+        workspace: "local",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          { id: "g1", kind: "gate", name: "Check", command: "ok", timeoutSeconds: 30, onFail: "fail" },
+          {
+            id: "p2",
+            kind: "proof",
+            name: "Proof",
+            requirePassingGates: true,
+            requireDiff: false,
+            requireArtifact: false,
+            maxChangedFiles: null,
+            captureCommand: "mutate-file",
+          },
+          { id: "c3", kind: "checkpoint", name: "Sign off", prompt: "Verify local capture", policy: "if_flagged" },
+        ],
+      })
+
+      const run3 = yield* pipelines.startRun(localMutatingCapture.id, "")
+      const paused3 = yield* waitUntilRun(run3.id, (run) => run.status === "awaiting_decision")
+      expect(paused3.flagged).toBe(true)
+      expect(paused3.proof?.flags).toContain("Proof capture command modified workspace files after gates ran")
     }).pipe(Effect.provide(layer))
   })
 
