@@ -1104,7 +1104,7 @@ const make = Effect.gen(function* () {
         case "set_status":
           return Effect.andThen(
             isThreadBusy(effect.status) ? Effect.void : Effect.andThen(Effect.uninterruptible(persist), recordTurnEnd),
-            effect.status === "limited" && effect.usageLimit?.reset != null && pipelineRunId !== null
+            effect.status === "limited" && pipelineRunId !== null
               ? persistPipelineLimitedStatus(thread.id, pipelineRunId, effect.stop, effect.usageLimit)
               : updateThread({
                   id: thread.id,
@@ -1983,7 +1983,7 @@ const make = Effect.gen(function* () {
     threadId: string,
     pipelineRunId: string,
     stop: Parameters<typeof threads.update>[0]["stop"],
-    usageLimit: NonNullable<Parameters<typeof threads.update>[0]["usageLimit"]>,
+    usageLimit: Parameters<typeof threads.update>[0]["usageLimit"],
   ) =>
     Effect.gen(function* () {
       const now = yield* nowIso
@@ -1996,7 +1996,7 @@ const make = Effect.gen(function* () {
             const runStatus = rows[0]?.status ?? null
             const stillActive = runStatus === "queued" || runStatus === "running" || runStatus === "waiting_limit"
             const sanitizedLimit =
-              usageLimit.reset === null
+              usageLimit == null || usageLimit.reset === null
                 ? usageLimit
                 : stillActive
                   ? { ...usageLimit, reset: { ...usageLimit.reset, autoResume: false } }
@@ -2005,7 +2005,7 @@ const make = Effect.gen(function* () {
               id: threadId,
               status: "limited",
               stop,
-              usageLimit: sanitizedLimit,
+              ...(sanitizedLimit !== undefined && { usageLimit: sanitizedLimit }),
             })
             if (runStatus === "running" || runStatus === "waiting_limit") {
               yield* sql`

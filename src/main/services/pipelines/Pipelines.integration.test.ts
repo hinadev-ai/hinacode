@@ -2327,14 +2327,21 @@ describe("Pipelines durable orchestration", () => {
     const repo = makeGitRepo()
     const dataDir = makeTempDir("hinacode-pipeline-missing-evidence-")
     const pushes: Array<PushEvent> = []
+    let version = 1
 
     const layer = makePipelineReplayLayer({
       dataDir,
       pushes,
       onTurn: (input) =>
         Effect.sync(() => {
-          writeFileSync(join(input.cwd, "app.ts"), "export const v = 2\n")
+          version += 1
+          writeFileSync(join(input.cwd, "app.ts"), `export const v = ${version}\n`)
           return [{ type: "text_delta", text: "Updated app.ts." }, { type: "turn_completed" }]
+        }),
+      onGate: (request) =>
+        Effect.sync(() => {
+          writeFileSync(join(request.cwd, "generated.ts"), "export const extra = true\n")
+          return { exitCode: 0, output: "Generated file", durationMs: 5, timedOut: false }
         }),
     })
 
@@ -2372,6 +2379,46 @@ describe("Pipelines durable orchestration", () => {
       expect(paused.flagged).toBe(true)
       expect(paused.flagReasons).toContain("No fresh passing gate ran before checkpoint")
       expect(paused.flagReasons).toContain("No clean proof bundle ran before checkpoint")
+
+      const gateAfterProof = yield* pipelines.create({
+        projectId: project.id,
+        name: "Gate after proof",
+        description: "",
+        workspace: "local",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          {
+            id: "a1",
+            kind: "agent",
+            name: "Edit",
+            objective: "Edit app.ts",
+            doNot: "",
+            verifyHint: "",
+            provider: null,
+            model: null,
+            effort: null,
+          },
+          {
+            id: "p1",
+            kind: "proof",
+            name: "Early proof",
+            requirePassingGates: false,
+            requireDiff: true,
+            requireArtifact: false,
+            maxChangedFiles: 1,
+            captureCommand: null,
+          },
+          { id: "g1", kind: "gate", name: "Post-proof gate", command: "ok", timeoutSeconds: 30, onFail: "fail" },
+          { id: "c1", kind: "checkpoint", name: "Sign off", prompt: "Verify", policy: "if_flagged" },
+        ],
+      })
+
+      const started2 = yield* pipelines.startRun(gateAfterProof.id, "update")
+      const paused2 = yield* waitUntilRun(started2.id, (run) => run.status === "awaiting_decision")
+      expect(paused2.flagged).toBe(true)
+      expect(paused2.flagReasons).toContain("No clean proof bundle ran before checkpoint")
     }).pipe(Effect.provide(layer))
   })
 })

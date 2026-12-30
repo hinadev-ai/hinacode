@@ -1037,28 +1037,25 @@ const make = Effect.gen(function* () {
 
   const interrupt = (threadId: string) =>
     Effect.suspend(() => {
+      const stopCurrent = () => {
+        const currentRun = runs.get(threadId)
+        return currentRun === undefined ? Effect.void : Deferred.succeed(currentRun.stop, undefined)
+      }
       const run = runs.get(threadId)
-      const stop = run === undefined ? Effect.void : Deferred.succeed(run.stop, undefined)
       if (run?.turnId && run.entry && run.sessionId) {
         const { entry, sessionId, turnId } = run
         return interruptTurn(entry.host, sessionId, turnId).pipe(
-          Effect.catch(() => (run.fromWake && !run.ended && entry.host.isAlive() ? Effect.void : stop)),
+          Effect.catch(() => (run.fromWake && !run.ended && entry.host.isAlive() ? Effect.void : stopCurrent())),
         )
       }
       const sessionId = threadSessions.get(threadId)
       const pendingWake = sessionId === undefined ? undefined : wakeTurns.get(sessionId)
       if (sessionId !== undefined && pendingWake !== undefined) {
         return interruptTurn(pendingWake.entry.host, sessionId, pendingWake.turnId).pipe(
-          Effect.tap(() => Effect.sync(() => wakeTurns.get(sessionId) === pendingWake && wakeTurns.delete(sessionId))),
-          Effect.tap(() => stop),
-          Effect.catch(() => {
-            const live = !pendingWake.ended && pendingWake.entry.host.isAlive()
-            if (!live && wakeTurns.get(sessionId) === pendingWake) wakeTurns.delete(sessionId)
-            return live ? Effect.void : stop
-          }),
+          Effect.catch(() => (!pendingWake.ended && pendingWake.entry.host.isAlive() ? Effect.void : stopCurrent())),
         )
       }
-      return stop
+      return stopCurrent()
     }).pipe(Effect.asVoid)
 
   const closeSession = (threadId: string) =>

@@ -891,6 +891,17 @@ const make = Effect.gen(function* () {
         yield* runner.send(thread.id, prompt, [], workspace === undefined ? undefined : { workspace })
       })
 
+      const continueFromLimit = Effect.gen(function* () {
+        yield* runner.turnEnded(thread.id)
+        const latestRun = yield* getRunRow(run.id)
+        if (isRunTerminal(latestRun.status) || latestRun.status !== "running") return false
+        const refreshedThread = yield* threads.get(thread.id)
+        if (refreshedThread.status !== "limited") return true
+        yield* runner.send(thread.id, "Continue from where you hit the usage limit.", [])
+        yield* runner.turnEnded(thread.id)
+        return true
+      })
+
       if (adopted) {
         if (current.status === "running" || current.status === "awaiting_approval") {
           yield* runner.turnEnded(thread.id)
@@ -899,8 +910,7 @@ const make = Effect.gen(function* () {
           yield* runner.turnEnded(thread.id)
         } else if (current.status === "limited") {
           if (runStatus === "running") {
-            yield* runner.send(thread.id, "Continue from where you hit the usage limit.", [])
-            yield* runner.turnEnded(thread.id)
+            if (!(yield* continueFromLimit)) return "stop" as const
           } else {
             const canContinue = yield* waitForLimitReset(
               run.id,
@@ -911,8 +921,7 @@ const make = Effect.gen(function* () {
             )
             if (!canContinue) return "stop" as const
             autoResumedLimit = true
-            yield* runner.send(thread.id, "Continue from where you hit the usage limit.", [])
-            yield* runner.turnEnded(thread.id)
+            if (!(yield* continueFromLimit)) return "stop" as const
           }
         } else if (
           !(
@@ -947,8 +956,7 @@ const make = Effect.gen(function* () {
           )
           if (!canContinue) return "stop" as const
           autoResumedLimit = true
-          yield* runner.send(thread.id, "Continue from where you hit the usage limit.", [])
-          yield* runner.turnEnded(thread.id)
+          if (!(yield* continueFromLimit)) return "stop" as const
           continue
         }
         const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedMs)
@@ -1280,6 +1288,7 @@ const make = Effect.gen(function* () {
       const hasFreshCleanProof =
         lastProof !== -1 &&
         (lastAgent === -1 || lastProof > lastAgent) &&
+        lastProof > lastGate &&
         refreshed.proof !== null &&
         refreshed.proof.flags.length === 0 &&
         latestRunAt(lastProof)?.status === "passed"
