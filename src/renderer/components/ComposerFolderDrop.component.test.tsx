@@ -207,6 +207,22 @@ test("a new thread switched to a cloud sandbox refuses a folder, and takes it on
   await expect.element(page.getByText(ELSEWHERE)).not.toBeInTheDocument()
 })
 
+test("a new thread whose cloud sandbox is starting refuses a folder", async () => {
+  const id = "starting"
+  await open(threadWith(id, draftOnGitHub), "Fix login")
+  useDrafts.getState().setRunOn(id, "cloud")
+  const started = Promise.withResolvers<void>()
+  const sent = useDrafts.getState().take(id)
+  const placed = useDrafts.getState().place(id, sent, () => started.promise)
+  drag("dragover", { folders: ["app"] })
+  await expect.element(page.getByText("Drop files to attach", { exact: true })).toBeVisible()
+  drag("drop", { folders: ["app"] })
+  await expect.element(page.getByText(ELSEWHERE)).toBeVisible()
+  expect(draft(id)?.text ?? "").toBe("")
+  started.resolve()
+  await placed
+})
+
 test("a new thread that may move to the cloud takes the folder and warns", async () => {
   await open(threadWith("may-move", { ...draftOnGitHub, ownerProjectId: "auto-owner" }))
   drag("drop", { folders: ["app"] })
