@@ -587,11 +587,22 @@ const make = Effect.gen(function* () {
   const failRun = (runId: string, error: string) =>
     Effect.gen(function* () {
       const now = yield* nowIso
-      yield* sql`
-        UPDATE pipeline_run
-        SET status = 'failed', error = ${error}, updated_at = ${now}, finished_at = ${now}
-        WHERE id = ${runId} AND status NOT IN ('completed', 'failed', 'cancelled')
-      `
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const claimed = yield* sql<{ readonly id: string }>`
+            UPDATE pipeline_run
+            SET status = 'failed', error = ${error}, updated_at = ${now}, finished_at = ${now}
+            WHERE id = ${runId} AND status NOT IN ('completed', 'failed', 'cancelled')
+            RETURNING id
+          `
+          if (claimed.length === 0) return
+          yield* sql`
+            UPDATE pipeline_stage_run
+            SET status = 'failed', finished_at = ${now}
+            WHERE run_id = ${runId} AND status IN ('running', 'awaiting_decision')
+          `
+        }),
+      )
       yield* publishRun(runId)
     })
 
@@ -773,7 +784,7 @@ const make = Effect.gen(function* () {
       const nowStr = new Date(now).toISOString()
       const claimedLimit = yield* sql<{ readonly id: string }>`
         UPDATE pipeline_run SET status = 'waiting_limit', updated_at = ${nowStr}
-        WHERE id = ${runId} AND status = 'running'
+        WHERE id = ${runId} AND status IN ('running', 'waiting_limit')
         RETURNING id
       `
       if (claimedLimit.length === 0) return false
@@ -1333,13 +1344,27 @@ const make = Effect.gen(function* () {
       lifecycleLock,
       Effect.gen(function* () {
         const now = yield* nowIso
-        const cancelledRuns = yield* sql<{ readonly id: string }>`
-          UPDATE pipeline_run
-          SET status = 'cancelled', error = 'Pipeline deleted', updated_at = ${now}, finished_at = ${now}
-          WHERE pipeline_id = ${id} AND status NOT IN ('completed', 'failed', 'cancelled')
-          RETURNING id
-        `.pipe(Effect.mapError(persistence("pipelines.delete")))
-        const cancelledIds = cancelledRuns.map((row) => row.id)
+        const cancelledIds = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const cancelledRuns = yield* sql<{ readonly id: string }>`
+                UPDATE pipeline_run
+                SET status = 'cancelled', error = 'Pipeline deleted', updated_at = ${now}, finished_at = ${now}
+                WHERE pipeline_id = ${id} AND status NOT IN ('completed', 'failed', 'cancelled')
+                RETURNING id
+              `
+              const ids = cancelledRuns.map((row) => row.id)
+              if (ids.length > 0) {
+                yield* sql`
+                  UPDATE pipeline_stage_run
+                  SET status = 'skipped', finished_at = ${now}
+                  WHERE ${sql.in("run_id", ids)} AND status IN ('running', 'awaiting_decision')
+                `
+              }
+              return ids
+            }),
+          )
+          .pipe(Effect.mapError(persistence("pipelines.delete")))
         yield* Effect.forEach(cancelledIds, (runId) => FiberMap.remove(activeRuns, runId), { discard: true })
         const threadRows = yield* findThreadIdsForRuns(cancelledIds).pipe(
           Effect.mapError(persistence("pipelines.delete")),
@@ -1510,12 +1535,26 @@ const make = Effect.gen(function* () {
       const run = yield* getRunRow(runId)
       if (isRunTerminal(run.status)) return yield* buildRunDetail(run)
       const now = yield* nowIso
-      const claimed = yield* sql<{ readonly id: string }>`
-        UPDATE pipeline_run
-        SET status = 'cancelled', error = 'Cancelled by user', updated_at = ${now}, finished_at = ${now}
-        WHERE id = ${runId} AND status NOT IN ('completed', 'failed', 'cancelled')
-        RETURNING id
-      `.pipe(Effect.mapError(persistence("pipelines.cancelRun")))
+      const claimed = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* sql<{ readonly id: string }>`
+              UPDATE pipeline_run
+              SET status = 'cancelled', error = 'Cancelled by user', updated_at = ${now}, finished_at = ${now}
+              WHERE id = ${runId} AND status NOT IN ('completed', 'failed', 'cancelled')
+              RETURNING id
+            `
+            if (rows.length > 0) {
+              yield* sql`
+                UPDATE pipeline_stage_run
+                SET status = 'skipped', finished_at = ${now}
+                WHERE run_id = ${runId} AND status IN ('running', 'awaiting_decision')
+              `
+            }
+            return rows
+          }),
+        )
+        .pipe(Effect.mapError(persistence("pipelines.cancelRun")))
       if (claimed.length === 0) return yield* getRun(runId)
       yield* FiberMap.remove(activeRuns, runId)
       if (run.threadId !== null && (yield* runner.isBusy(run.threadId))) {

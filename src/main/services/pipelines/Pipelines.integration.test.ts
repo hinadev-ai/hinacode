@@ -3,9 +3,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "@effect/vitest"
-import { Deferred, Effect, Exit } from "effect"
+import { Clock, Deferred, Effect, Exit } from "effect"
 import { SqlClient } from "effect/sql"
 import type { PushEvent } from "../../../shared/contract.ts"
+import { resumeGraceMs } from "../../../shared/limits.ts"
 import { MAX_OUTPUT_BYTES, type PipelineRunDetail, type PipelineStage } from "../../../shared/pipeline.ts"
 import { AgentRunner } from "../AgentRunner.ts"
 import { Artifacts } from "../Artifacts.ts"
@@ -1398,7 +1399,7 @@ describe("Pipelines durable orchestration", () => {
       yield* pipelines.decide(waiting.id, waitingStageIdOf(waiting), { action: "approve" })
       const failed = yield* waitUntilRun(waiting.id, (run) => run.status === "failed")
       expect(failed.currentStageIndex).toBe(1)
-      expect(failed.stages.find((stage) => stage.stageId === "g1")?.status).toBe("running")
+      expect(failed.stages.find((stage) => stage.stageId === "g1")?.status).toBe("failed")
     }).pipe(Effect.provide(layer))
   })
 
@@ -2037,4 +2038,121 @@ describe("Pipelines durable orchestration", () => {
       }).pipe(Effect.provide(layer))
     },
   )
+
+  it.live("closes open stage rows on cancellation and rearms waiting_limit timer after restart", () => {
+    const repo = makeGitRepo()
+    const dataDir = makeTempDir("hinacode-pipeline-cancel-limit-")
+    const dbPath = join(dataDir, "hinacode.sqlite")
+    const pushesFirst: Array<PushEvent> = []
+    const pushesSecond: Array<PushEvent> = []
+
+    const gateStarted = Deferred.makeUnsafe<void>()
+    const gateRelease = Deferred.makeUnsafe<void>()
+
+    const firstLayer = makePipelineReplayLayer({
+      dataDir,
+      dbPath,
+      pushes: pushesFirst,
+      turns: [
+        () =>
+          Clock.currentTimeMillis.pipe(
+            Effect.map((now) => [
+              {
+                type: "turn_limited" as const,
+                limit: {
+                  kind: "usage" as const,
+                  message: "Quota hit",
+                  reset: { at: new Date(now - resumeGraceMs + 250).toISOString(), autoResume: true },
+                },
+              },
+            ]),
+          ),
+      ],
+      onGate: (request) =>
+        request.command === "hold-gate"
+          ? Effect.gen(function* () {
+              yield* Deferred.succeed(gateStarted, undefined)
+              yield* Deferred.await(gateRelease)
+              return { exitCode: 0, output: "done", durationMs: 10, timedOut: false }
+            })
+          : Effect.succeed({ exitCode: 0, output: "ok", durationMs: 4, timedOut: false }),
+    })
+
+    const secondLayer = makePipelineReplayLayer({
+      dataDir,
+      dbPath,
+      pushes: pushesSecond,
+      turns: [
+        (input) =>
+          Effect.sync(() => {
+            writeFileSync(join(input.cwd, "app.ts"), "export const answer = 42\n")
+            return [{ type: "turn_completed" }]
+          }),
+      ],
+    })
+
+    return Effect.gen(function* () {
+      const { limitedRunId } = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const projects = yield* Projects
+          const pipelines = yield* Pipelines
+          const project = yield* projects.create({ name: "cancel-limit", rootPath: repo, setupScript: null })
+
+          const cancelPipeline = yield* pipelines.create({
+            projectId: project.id,
+            name: "Cancel active gate",
+            description: "",
+            workspace: "local",
+            provider: "claude",
+            model: "claude-sonnet-5-5",
+            effort: null,
+            stages: [
+              { id: "g1", kind: "gate", name: "Slow gate", command: "hold-gate", timeoutSeconds: 30, onFail: "fail" },
+            ],
+          })
+
+          const running = yield* pipelines.startRun(cancelPipeline.id, "")
+          yield* Deferred.await(gateStarted)
+          const cancelled = yield* pipelines.cancelRun(running.id)
+          yield* Deferred.succeed(gateRelease, undefined)
+          expect(cancelled.status).toBe("cancelled")
+          expect(cancelled.stages.some((stage) => stage.status === "running")).toBe(false)
+          expect(cancelled.stages[0]?.status).toBe("skipped")
+
+          const limitPipeline = yield* pipelines.create({
+            projectId: project.id,
+            name: "Limit restart recovery",
+            description: "",
+            workspace: "local",
+            provider: "claude",
+            model: "claude-sonnet-5-5",
+            effort: null,
+            stages: [
+              {
+                id: "a1",
+                kind: "agent",
+                name: "Edit",
+                objective: "Edit app.ts",
+                doNot: "",
+                verifyHint: "",
+                provider: null,
+                model: null,
+                effort: null,
+              },
+            ],
+          })
+
+          const limitedStart = yield* pipelines.startRun(limitPipeline.id, "recover limit")
+          const waiting = yield* waitUntilRun(limitedStart.id, (run) => run.status === "waiting_limit")
+          return { limitedRunId: waiting.id }
+        }).pipe(Effect.provide(firstLayer)),
+      )
+
+      const recovered = yield* Effect.scoped(
+        waitUntilRun(limitedRunId, (run) => run.status === "completed", 200).pipe(Effect.provide(secondLayer)),
+      )
+      expect(recovered.status).toBe("completed")
+      expect(recovered.stages[0]?.status).toBe("passed")
+    })
+  })
 })
