@@ -238,6 +238,20 @@ sqlite3 -readonly ~/.hinacode/hinacode.sqlite ".backup /tmp/kk-perf-real/hinacod
 node scripts/perf/partsMigration.ts /tmp/kk-perf-real/hinacode.sqlite
 ```
 
+## Project switching
+
+`project-switch.ts` clicks project rows and threads of other folders in the sidebar. It times the first frame with the
+new header and the frame where the transcript is complete, and records the main process's event loop gaps, long
+tasks, commits, RPC calls and queries of each switch. `STALLS` also blocks the main process for that many milliseconds
+just before the click, which shows what a switch waits for when SQLite or a process start holds that thread.
+
+```sh
+pnpm build
+node scripts/perf/project-switch.ts seed . /tmp/kk-switch                       # a 1.2 GB profile, set ARCHIVED_MB for less
+STALLS=1000 node scripts/perf/project-switch.ts run . /tmp/kk-switch before     # ROUNDS launches, default 5
+node scripts/perf/project-switch.ts report before
+```
+
 ## Runtime budget
 
 `budget.ts` launches two builds, such as a pull request and its base, in turn on the same seeded profile and

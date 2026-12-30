@@ -68,10 +68,22 @@ export const connect = async (port: number, deadline: number) => {
   return { send, evaluate, waitFor, close: () => ws.close() }
 }
 
-export const launch = (checkout: string, data: string, port: number, env: Record<string, string> = {}) =>
+export const launch = (
+  checkout: string,
+  data: string,
+  port: number,
+  env: Record<string, string> = {},
+  flags: ReadonlyArray<string> = [],
+) =>
   spawn(
     createRequire(join(checkout, "package.json"))("electron") as string,
-    ["--no-sandbox", "--disable-gpu", `--remote-debugging-port=${port}`, join(checkout, "out", "main", "index.js")],
+    [
+      "--no-sandbox",
+      "--disable-gpu",
+      `--remote-debugging-port=${port}`,
+      ...flags,
+      join(checkout, "out", "main", "index.js"),
+    ],
     {
       cwd: checkout,
       detached: true,
