@@ -422,3 +422,22 @@ test("a vertical wheel scrolls tabs that overflow sideways, and the selected tab
   await userEvent.keyboard("{Home}")
   await expect.poll(() => list.scrollLeft).toBe(0)
 })
+
+test("switching tabs starts no transition on the tabs or the sidebar rows", async () => {
+  useWorkspaceTabs.setState({ tabs: [threadTab("t3"), threadTab("bot1")], activeId: "thread:t3", closed: [] })
+  await render(<RouterProvider router={makeRouter("/thread/t3", { sidebar: true })} />)
+  await expect.element(tabByName("Clean up logs")).toHaveAttribute("aria-selected", "true")
+  await userEvent.hover(page.getByTestId("route"))
+  await Promise.all(document.getAnimations().map((animation) => animation.finished))
+
+  const started: Array<string> = []
+  const record = (event: TransitionEvent) => started.push(`${(event.target as Element).tagName} ${event.propertyName}`)
+  document.addEventListener("transitionrun", record)
+  ;(tabByName("Helper").element() as HTMLElement).click()
+  await expect.element(tabByName("Helper")).toHaveAttribute("aria-selected", "true")
+  await expect.element(page.getByTestId("route")).toHaveTextContent("thread:bot1")
+  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  document.removeEventListener("transitionrun", record)
+
+  expect(started).toStrictEqual([])
+})
