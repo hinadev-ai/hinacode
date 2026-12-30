@@ -827,12 +827,13 @@ const make = (objectStoreRoot?: string) =>
         return committed
       })
 
-    const revisionContextFor = (runId: string) =>
+    const revisionContextFor = (runId: string, stageIndex: number, stages: ReadonlyArray<PipelineStage>) =>
       Effect.gen(function* () {
         const history = yield* findStageRuns(runId).pipe(Effect.mapError(persistence("pipelines.stageRuns")))
         let lastRevision: PipelineStageRun | undefined
         for (const item of history) {
           if (item.status !== "revision_requested") continue
+          if (revisionTargetIndex(stages, item.stageIndex) !== stageIndex) continue
           const itemTime = item.finishedAt ?? item.startedAt ?? ""
           const bestTime = lastRevision === undefined ? "" : (lastRevision.finishedAt ?? lastRevision.startedAt ?? "")
           if (
@@ -843,10 +844,14 @@ const make = (objectStoreRoot?: string) =>
             lastRevision = item
           }
         }
+        if (lastRevision === undefined) {
+          return { revisionNote: undefined, failedGateSummary: undefined }
+        }
         const latest = [...latestStagePerIndex(history).values()].toSorted((a, b) => a.stageIndex - b.stageIndex)
         const failedGate = latest.findLast(
           (item) =>
             item.stageKind === "gate" &&
+            item.stageIndex <= lastRevision.stageIndex &&
             (item.status === "failed" || item.status === "flagged" || item.status === "revision_requested"),
         )
         const failedGateSummary =
@@ -854,7 +859,7 @@ const make = (objectStoreRoot?: string) =>
             ? undefined
             : `${failedGate.stageName} (exit ${failedGate.exitCode ?? "unknown"}):\n${failedGate.output ?? failedGate.summary ?? ""}`
         return {
-          revisionNote: lastRevision?.decisionNote ?? undefined,
+          revisionNote: lastRevision.decisionNote ?? undefined,
           failedGateSummary,
         }
       })
@@ -973,7 +978,7 @@ const make = (objectStoreRoot?: string) =>
 
         const sendStagePrompt = Effect.gen(function* () {
           const workspace = yield* workspaceChoiceFor(run.projectId, run.definition.workspace)
-          const revision = yield* revisionContextFor(run.id)
+          const revision = yield* revisionContextFor(run.id, stageIndex, run.definition.stages)
           const prompt = compileAgentStagePrompt({
             pipelineName: run.definition.name,
             stage,
@@ -1831,7 +1836,7 @@ const make = (objectStoreRoot?: string) =>
                   const history = yield* findStageRuns(runId)
                   const keptFlags = preservedFlagsBefore(history, targetIndex)
                   const clearsProof = run.definition.stages.some(
-                    (stage, index) => index >= targetIndex && stage.kind === "proof",
+                    (stage, index) => index >= targetIndex && index <= run.currentStageIndex && stage.kind === "proof",
                   )
                   const claimedRun = yield* sql<{ readonly id: string }>`
                 UPDATE pipeline_run

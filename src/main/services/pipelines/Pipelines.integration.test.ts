@@ -123,6 +123,12 @@ const waitForDead = (pid: number) =>
     return false
   })
 
+const currentTurnPrompt = (prompt: string) => {
+  const marker = "</conversation_handoff>"
+  const end = prompt.lastIndexOf(marker)
+  return end === -1 ? prompt : prompt.slice(end + marker.length)
+}
+
 describe("Pipelines durable orchestration", () => {
   it.live("completes low-risk verified runs autonomously without interrupting the user", () => {
     const repo = makeGitRepo()
@@ -3107,6 +3113,150 @@ describe("Pipelines durable orchestration", () => {
       const failed = yield* waitUntilRun(timedOutRun.id, (run) => run.status === "failed", 200)
       expect(failed.stages[0]?.exitCode).toBe(124)
       expect(yield* waitForDead(timeoutGrandchildPid)).toBe(true)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live("scopes revision notes and gate failures to the revised checkpoint and target agent", () => {
+    const repo = makeGitRepo()
+    const dataDir = makeTempDir("hinacode-pipeline-two-cp-")
+    const prompts: Array<string> = []
+    let gate1Runs = 0
+    let gate3Runs = 0
+
+    const layer = makePipelineReplayLayer({
+      dataDir,
+      pushes: [],
+      turns: [
+        (input) =>
+          Effect.sync(() => {
+            prompts.push(input.prompt)
+            return [{ type: "text_delta", text: "Attempt 1" }, { type: "turn_completed" }]
+          }),
+        (input) =>
+          Effect.sync(() => {
+            prompts.push(input.prompt)
+            return [{ type: "text_delta", text: "Attempt 2" }, { type: "turn_completed" }]
+          }),
+        (input) =>
+          Effect.sync(() => {
+            prompts.push(input.prompt)
+            return [{ type: "text_delta", text: "Attempt 3" }, { type: "turn_completed" }]
+          }),
+        (input) =>
+          Effect.sync(() => {
+            prompts.push(input.prompt)
+            return [{ type: "text_delta", text: "Final agent" }, { type: "turn_completed" }]
+          }),
+      ],
+      onGate: (request) => {
+        if (request.command === "gate-one") {
+          gate1Runs += 1
+          return gate1Runs === 2
+            ? Effect.succeed({ exitCode: 1, output: "GATE_ONE_ATTEMPT_2_FAIL", durationMs: 5, timedOut: false })
+            : Effect.succeed({ exitCode: 0, output: "gate-one ok", durationMs: 5, timedOut: false })
+        }
+        gate3Runs += 1
+        return gate3Runs === 1
+          ? Effect.succeed({ exitCode: 1, output: "GATE_THREE_ATTEMPT_1_FAIL", durationMs: 5, timedOut: false })
+          : Effect.succeed({ exitCode: 0, output: "gate-three ok", durationMs: 5, timedOut: false })
+      },
+    })
+
+    return Effect.gen(function* () {
+      const projects = yield* Projects
+      const pipelines = yield* Pipelines
+      const project = yield* projects.create({ name: "two-cp", rootPath: repo, setupScript: null })
+      const pipeline = yield* pipelines.create({
+        projectId: project.id,
+        name: "Two checkpoint revision scope",
+        description: "",
+        workspace: "local",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          {
+            id: "a0",
+            kind: "agent",
+            name: "First agent",
+            objective: "Do initial work",
+            doNot: "",
+            verifyHint: "",
+            provider: null,
+            model: null,
+            effort: null,
+          },
+          { id: "g1", kind: "gate", name: "Gate one", command: "gate-one", timeoutSeconds: 30, onFail: "checkpoint" },
+          { id: "cp2", kind: "checkpoint", name: "First checkpoint", prompt: "Check 1", policy: "always" },
+          {
+            id: "g3",
+            kind: "gate",
+            name: "Gate three",
+            command: "gate-three",
+            timeoutSeconds: 30,
+            onFail: "checkpoint",
+          },
+          { id: "cp4", kind: "checkpoint", name: "Second checkpoint", prompt: "Check 2", policy: "always" },
+          {
+            id: "a5",
+            kind: "agent",
+            name: "Later agent",
+            objective: "Finish up",
+            doNot: "",
+            verifyHint: "",
+            provider: null,
+            model: null,
+            effort: null,
+          },
+        ],
+      })
+
+      const started = yield* pipelines.startRun(pipeline.id, "Two-checkpoint task")
+      const atCp2First = yield* waitUntilRun(
+        started.id,
+        (run) => run.status === "awaiting_decision" && run.currentStageIndex === 2,
+      )
+      const cp2Stage1 = atCp2First.stages.findLast((stage) => stage.status === "awaiting_decision")!
+      yield* pipelines.decide(started.id, cp2Stage1.id, { action: "approve" })
+
+      const atCp4 = yield* waitUntilRun(
+        started.id,
+        (run) => run.status === "awaiting_decision" && run.currentStageIndex === 4,
+      )
+      const cp4Stage = atCp4.stages.findLast((stage) => stage.status === "awaiting_decision")!
+      yield* pipelines.decide(started.id, cp4Stage.id, { action: "revise", note: "Fix gate three" })
+
+      const atCp2Second = yield* waitUntilRun(
+        started.id,
+        (run) => run.status === "awaiting_decision" && run.currentStageIndex === 2 && run.revisionCount === 1,
+      )
+      const cp2Stage2 = atCp2Second.stages.findLast((stage) => stage.status === "awaiting_decision")!
+      yield* pipelines.decide(started.id, cp2Stage2.id, { action: "revise", note: "Fix gate one" })
+
+      const atCp2Third = yield* waitUntilRun(
+        started.id,
+        (run) => run.status === "awaiting_decision" && run.currentStageIndex === 2 && run.revisionCount === 2,
+      )
+      expect(currentTurnPrompt(prompts[1] ?? "")).toContain("Fix gate three")
+      expect(currentTurnPrompt(prompts[1] ?? "")).toContain("GATE_THREE_ATTEMPT_1_FAIL")
+      expect(currentTurnPrompt(prompts[2] ?? "")).toContain("Fix gate one")
+      expect(currentTurnPrompt(prompts[2] ?? "")).toContain("GATE_ONE_ATTEMPT_2_FAIL")
+      expect(currentTurnPrompt(prompts[2] ?? "")).not.toContain("GATE_THREE_ATTEMPT_1_FAIL")
+
+      const cp2Stage3 = atCp2Third.stages.findLast((stage) => stage.status === "awaiting_decision")!
+      yield* pipelines.decide(started.id, cp2Stage3.id, { action: "approve" })
+      const atCp4Second = yield* waitUntilRun(
+        started.id,
+        (run) => run.status === "awaiting_decision" && run.currentStageIndex === 4 && run.revisionCount === 2,
+      )
+      const cp4Stage2 = atCp4Second.stages.findLast((stage) => stage.status === "awaiting_decision")!
+      yield* pipelines.decide(started.id, cp4Stage2.id, { action: "approve" })
+
+      const completed = yield* waitUntilRun(started.id, (run) => run.status === "completed")
+      expect(completed.status).toBe("completed")
+      expect(prompts).toHaveLength(4)
+      expect(currentTurnPrompt(prompts[3] ?? "")).not.toContain("Fix gate one")
+      expect(currentTurnPrompt(prompts[3] ?? "")).not.toContain("GATE_ONE_ATTEMPT_2_FAIL")
     }).pipe(Effect.provide(layer))
   })
 })
