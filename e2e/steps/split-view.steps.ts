@@ -153,17 +153,28 @@ When("I expand the side panel", async ({ approvalApp: app }) => {
   await expect(composer(onPage(app.page))).toBeHidden()
 })
 
+When("the window is too narrow to keep the side panel beside the page", async ({ approvalApp: app }) => {
+  await app.page.setViewportSize({ width: 1000, height: 900 })
+})
+
+When("I open the side panel over the page", async ({ approvalApp: app }) => {
+  await app.page.getByRole("button", { name: "Show thread details", exact: true }).click()
+  await expect(app.page.getByRole("dialog")).toBeVisible()
+})
+
 When("{string} is revealed", async ({ approvalApp: app }, name: string) => {
   const threads = await rpc(app.page, "threads.list", undefined)
   await rpc(app.page, "threads.reveal", { threadId: threads.find((thread) => thread.title === name)!.id })
 })
 
 Then("the thread {string} is in view on the page", async ({ approvalApp: app }, name: string) => {
+  await expect(app.page.getByRole("dialog")).toHaveCount(0)
   await expect(title(onPage(app.page), name)).toBeVisible()
   await expect(composer(onPage(app.page))).toBeVisible()
 })
 
 When("I click the link to {string} in that window", async ({ approvalApp: app }, name: string) => {
+  await app.page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur())
   await windows
     .get(app)!
     .getByRole("link", { name: `@${name}` })
@@ -213,8 +224,8 @@ Then("the main window still has {string} on its page", async ({ approvalApp: app
   await expect(app.page.getByRole("tab", { name, selected: true })).toBeVisible()
 })
 
-Then("the main window has the focus and shows {string}", async ({ approvalApp: app }, name: string) => {
-  await expect.poll(() => app.page.evaluate(() => document.hasFocus())).toBe(true)
+Then("the main window shows and focuses {string}", async ({ approvalApp: app }, name: string) => {
   await expect(title(app.page.getByRole("main"), name)).toBeVisible()
+  await expect(composer(app.page.getByRole("main"))).toBeFocused()
   expect(app.page.context().pages()).toHaveLength(2)
 })

@@ -1,11 +1,12 @@
 import type { LegendListRef } from "@legendapp/list/react"
-import { createRef, Suspense } from "react"
+import { createRef, type ReactElement, Suspense } from "react"
 import { beforeEach, expect, test, vi } from "vitest"
 import { type Locator, page } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import type { HinacodeBridge } from "../../shared/contract.ts"
 import { defaultClientSettings, defaultSettings, type Message } from "../../shared/domain.ts"
 import "../index.css"
+import { ComposerDock } from "../lib/composerDock.ts"
 import { MessageList } from "./MessageList.tsx"
 
 vi.mock("../lib/settings.ts", async (original) => ({
@@ -138,6 +139,30 @@ test("a confirmation does not bring back following after the reader scrolled up"
   await frames(12)
   const top = scroller().scrollTop
   await writeLines(8)
+  expect(scroller().scrollTop).toBeCloseTo(top, 0)
+  expect(belowView()).toBeGreaterThan(100)
+})
+
+test("the wheel up over the composer stops following", async () => {
+  const dock = createRef<HTMLDivElement>()
+  const withDock = (list: ReactElement) => (
+    <>
+      <div ref={dock} />
+      <ComposerDock value={dock}>{list}</ComposerDock>
+    </>
+  )
+  const reply = LINE.repeat(40)
+  view = await render(withDock(transcript(reply)))
+  await expect.element(page.getByRole("article").last()).toBeVisible()
+  await expect.poll(belowView).toBeLessThan(5)
+  await frames(12)
+  dock.current!.dispatchEvent(new WheelEvent("wheel", { deltaY: -20, bubbles: true, cancelable: true }))
+  await frames(6)
+  const top = scroller().scrollTop
+  for (let lines = 1; lines <= 8; lines += 1) {
+    await view.rerender(withDock(transcript(reply + LINE.repeat(lines))))
+    await frames(6)
+  }
   expect(scroller().scrollTop).toBeCloseTo(top, 0)
   expect(belowView()).toBeGreaterThan(100)
 })

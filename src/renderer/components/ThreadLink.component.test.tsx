@@ -78,4 +78,5 @@ test.each(["sidePanelOverlayOpen", "sidebarOverlayOpen"])("a link opens as the p
   await click("second")
   await expect.poll(() => router.state.location.href).toBe("/thread/second")
   expect(useUi.getState().threadFocusRequest).toBeNull()
+  expect(useUi.getState().sidePanelOverlayOpen).toBe(false)
 })

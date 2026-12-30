@@ -54,16 +54,22 @@ Feature: Two threads side by side
     When I move the page's thread to its own window
     And I open "Fix webhooks" from the sidebar
     And I click the link to "Fix webhooks" in that window
-    Then the main window has the focus and shows "Fix webhooks"
+    Then the main window shows and focuses "Fix webhooks"
 
   Scenario: A thread hidden behind its expanded side panel comes back into view
     When I move the page's thread to its own window
     And I open "Fix webhooks" from the sidebar
     And I expand the side panel
     And I click the link to "Fix webhooks" in that window
-    Then the main window has the focus and shows "Fix webhooks"
+    Then the thread "Fix webhooks" is in view on the page
 
   Scenario: Another thread revealed over an expanded side panel comes into view
     When I expand the side panel
     And "Audit exports" is revealed
     Then the thread "Audit exports" is in view on the page
+
+  Scenario: A thread revealed under the open side panel comes into view
+    When the window is too narrow to keep the side panel beside the page
+    And I open the side panel over the page
+    And "Import invoices" is revealed
+    Then the thread "Import invoices" is in view on the page

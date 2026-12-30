@@ -8,6 +8,7 @@ import { focusShownThread } from "../lib/shownThreads.ts"
 import { useBotName } from "../lib/useIsChat.ts"
 import { useThreadTabActions } from "../lib/useThreadTabActions.ts"
 import { windowRole } from "../lib/windowEntry.ts"
+import { useUi } from "../stores/ui.ts"
 
 interface ThreadLinkProps extends Omit<ComponentProps<"a">, "href"> {
   readonly thread: Thread
@@ -25,6 +26,7 @@ export function ThreadLink({ thread, onClick, ...props }: ThreadLinkProps) {
     if (hasTabs) tabActions.onClick(event)
     if (event.defaultPrevented || isModifiedClick(event)) return
     if (focusShownThread(thread.id)) return event.preventDefault()
+    if (hasTabs) useUi.getState().setSidePanelOverlayOpen(false)
     if (inSplitPane && thread.id !== pageId) {
       event.preventDefault()
       return openInSplit(thread.id)

@@ -18,10 +18,15 @@ import { registry } from "./lib/registry.ts"
 import { artifactsAtom, callPromise, clientSettingsAtom, onPushEvent, projectsAtom, settingsAtom } from "./lib/rpc.ts"
 import { terminalExited, writeTerminal } from "./lib/terminalScreens.ts"
 import { useClientSettings } from "./lib/settings.ts"
-import { clearShownThreads, focusShownThread } from "./lib/shownThreads.ts"
+import { clearShownThreads } from "./lib/shownThreads.ts"
 import { windowRole } from "./lib/windowEntry.ts"
 import { inBrowser } from "./lib/runtime.ts"
-import { notifyPullRequestAlert, notifyThreadEvent, recordUnseenOutcome } from "./lib/threadNotifications.ts"
+import {
+  notifyPullRequestAlert,
+  notifyThreadEvent,
+  openThread,
+  recordUnseenOutcome,
+} from "./lib/threadNotifications.ts"
 import { notifyDevicesChanged } from "./lib/deviceNotifications.ts"
 import { m } from "./paraglide/messages.js"
 import { router } from "./router.tsx"
@@ -44,7 +49,7 @@ import { openSidechat } from "./lib/sidechat.ts"
 import { useDeviceActivity } from "./stores/deviceActivity.ts"
 import { selectThread, useThreads } from "./stores/threads.ts"
 import { reloadProjectPanel, useProjectPanels } from "./stores/projectPanels.ts"
-import { reloadThreadSidePanelView, useUi } from "./stores/ui.ts"
+import { reloadThreadSidePanelView } from "./stores/ui.ts"
 import { useUnseen } from "./stores/unseen.ts"
 import { useWorkspaceTabs } from "./stores/workspaceTabs.ts"
 import { useWorktrees } from "./stores/worktrees.ts"
@@ -162,10 +167,7 @@ onPushEvent((event) => {
     case "thread.reveal":
       if (windowRole.kind !== "main") return
       if (!ownsThread(event.threadId)) return void callPromise("windows.openThread", { threadId: event.threadId })
-      if (!focusShownThread(event.threadId)) {
-        useUi.setState({ sidePanelExpanded: false })
-        void router.navigate({ to: "/thread/$threadId", params: { threadId: event.threadId } })
-      }
+      openThread(event.threadId)
       return void callPromise("app.focus", undefined)
     case "artifact.opened":
       return void revealArtifact(event.threadId, event.id)
