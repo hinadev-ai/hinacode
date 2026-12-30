@@ -1949,7 +1949,15 @@ const make = (objectStoreRoot?: string) =>
       yield* Effect.forEach(
         entries,
         (entry) =>
-          liveIds.has(entry) ? Effect.void : fs.remove(join(objectStoreRoot, entry), { recursive: true, force: true }),
+          liveIds.has(entry)
+            ? Effect.void
+            : fs
+                .remove(join(objectStoreRoot, entry), { recursive: true, force: true })
+                .pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning("could not remove orphan pipeline snapshot directory", { entry, error }),
+                  ),
+                ),
         { discard: true },
       )
     })

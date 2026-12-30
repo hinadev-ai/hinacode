@@ -277,7 +277,10 @@ function PipelineForm({
       workspace: draft.workspace,
       provider,
       model: draft.model.trim(),
-      effort: null,
+      effort:
+        editing && state.pipeline.provider === provider && state.pipeline.model === draft.model.trim()
+          ? state.pipeline.effort
+          : null,
       stages: draft.stages,
     }
     const request = editing

@@ -64,11 +64,29 @@ const decodeTail = (state: TailBuffer): string => {
   return `${TRUNCATION_MARKER}${Buffer.from(state.bytes.subarray(start)).toString("utf8")}`
 }
 
-const signalChildTree = (pid: number | undefined, signal: NodeJS.Signals) => {
-  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return
+const killWindowsTree = (pid: number) => {
+  const fallbackKill = () => {
+    try {
+      process.kill(pid, "SIGKILL")
+    } catch {
+      return
+    }
+  }
   try {
-    if (process.platform !== "win32") process.kill(-pid, signal)
-    else process.kill(pid, signal)
+    const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
+      stdio: "ignore",
+      windowsHide: true,
+    })
+    killer.on("error", fallbackKill)
+    killer.unref()
+  } catch {
+    fallbackKill()
+  }
+}
+
+const signalPosixGroup = (pid: number, signal: NodeJS.Signals) => {
+  try {
+    process.kill(-pid, signal)
   } catch {
     return
   }
@@ -104,9 +122,14 @@ const run = (request: GateCommandRequest): Effect.Effect<GateCommandResult> =>
         if (closed || stopped) return
         stopped = true
         const pid = child.pid
-        signalChildTree(pid, "SIGTERM")
+        if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return
+        if (process.platform === "win32") {
+          killWindowsTree(pid)
+          return
+        }
+        signalPosixGroup(pid, "SIGTERM")
         const forceKillTimer = setTimeout(() => {
-          signalChildTree(pid, "SIGKILL")
+          signalPosixGroup(pid, "SIGKILL")
         }, FORCE_KILL_AFTER_MS)
         forceKillTimer.unref?.()
       }

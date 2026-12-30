@@ -1035,16 +1035,50 @@ const make = Effect.gen(function* () {
       }),
     )
 
+  const scheduleWakeStopFallback = (
+    entry: HostEntry,
+    sessionId: string,
+    turnId: string,
+    isEnded: () => boolean,
+    fallbackStop: () => Effect.Effect<void>,
+  ) =>
+    Effect.sleep("5 seconds").pipe(
+      Effect.andThen(
+        Effect.suspend(() => {
+          if (isEnded()) return Effect.void
+          const retry = entry.host.isAlive()
+            ? interruptTurn(entry.host, sessionId, turnId).pipe(Effect.ignore)
+            : Effect.void
+          return Effect.andThen(
+            retry,
+            Effect.suspend(() => (isEnded() ? Effect.void : fallbackStop())),
+          )
+        }),
+      ),
+      Effect.forkIn(providerScope),
+      Effect.asVoid,
+    )
+
   const interrupt = (threadId: string) =>
     Effect.suspend(() => {
       const run = runs.get(threadId)
-      const stop = run === undefined ? Effect.void : Deferred.succeed(run.stop, undefined)
+      const stop = run === undefined ? Effect.void : Deferred.succeed(run.stop, undefined).pipe(Effect.asVoid)
       if (run?.turnId && run.entry && run.sessionId) {
         const { entry, sessionId, turnId } = run
         return interruptTurn(entry.host, sessionId, turnId).pipe(
           Effect.catch((error) =>
             run.fromWake && !run.ended && entry.host.isAlive()
-              ? Effect.logWarning("muse wake turn/interrupt failed", { threadId, sessionId, turnId, error })
+              ? Effect.logWarning("muse wake turn/interrupt failed", { threadId, sessionId, turnId, error }).pipe(
+                  Effect.andThen(
+                    scheduleWakeStopFallback(
+                      entry,
+                      sessionId,
+                      turnId,
+                      () => run.ended,
+                      () => stop,
+                    ),
+                  ),
+                )
               : stop,
           ),
         )
@@ -1053,16 +1087,20 @@ const make = Effect.gen(function* () {
       const pendingWake = sessionId === undefined ? undefined : wakeTurns.get(sessionId)
       if (sessionId !== undefined && pendingWake !== undefined) {
         const stopOrdinaryRun = run !== undefined && !run.fromWake ? stop : Effect.void
-        const stopWake = () => {
+        const stopWake = (): Effect.Effect<void> => {
           const currentRun = runs.get(threadId)
-          if (currentRun === undefined || !currentRun.fromWake) return Effect.void
-          const matches =
-            currentRun.turnId === undefined
-              ? wakeTurns.get(sessionId) === pendingWake
-              : currentRun.entry === pendingWake.entry &&
-                currentRun.sessionId === sessionId &&
-                currentRun.turnId === pendingWake.turnId
-          return matches ? Deferred.succeed(currentRun.stop, undefined) : Effect.void
+          if (currentRun !== undefined && currentRun.fromWake) {
+            const matches =
+              currentRun.turnId === undefined
+                ? wakeTurns.get(sessionId) === pendingWake
+                : currentRun.entry === pendingWake.entry &&
+                  currentRun.sessionId === sessionId &&
+                  currentRun.turnId === pendingWake.turnId
+            return matches ? Deferred.succeed(currentRun.stop, undefined).pipe(Effect.asVoid) : Effect.void
+          }
+          return Effect.sync(() => {
+            if (wakeTurns.get(sessionId) === pendingWake) wakeTurns.delete(sessionId)
+          })
         }
         return Effect.andThen(
           stopOrdinaryRun,
@@ -1074,7 +1112,17 @@ const make = Effect.gen(function* () {
                     sessionId,
                     turnId: pendingWake.turnId,
                     error,
-                  })
+                  }).pipe(
+                    Effect.andThen(
+                      scheduleWakeStopFallback(
+                        pendingWake.entry,
+                        sessionId,
+                        pendingWake.turnId,
+                        () => pendingWake.ended,
+                        stopWake,
+                      ),
+                    ),
+                  )
                 : stopWake(),
             ),
           ),
