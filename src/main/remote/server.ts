@@ -180,7 +180,8 @@ const make = Effect.fnUntraced(function* (features: ReadonlyArray<RemoteFeature>
         socket.send(message)
         const channel = socketChannel(socket, (json) => cipher.encrypt(utf8ToBytes(json)), { sealOverheadBytes: 16 })
         phase = { step: "handshaken", cipher, channel, key: encodeKey(responder.remoteStatic) }
-      } catch {
+      } catch (error) {
+        runFork(Effect.logWarning("remote handshake failed", describeError(error)))
         close(CLOSE_HANDSHAKE_FAILED, "handshake failed")
       }
     }

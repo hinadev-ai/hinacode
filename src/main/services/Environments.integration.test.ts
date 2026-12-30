@@ -100,6 +100,19 @@ vi.mock("electron", () => ({
   safeStorage: { isEncryptionAvailable: () => false },
 }))
 
+const localCrypto = vi.hoisted(() => ({ failure: null as Error | null }))
+
+vi.mock("../../shared/noise.ts", async (importActual) => {
+  const actual = await importActual<typeof import("../../shared/noise.ts")>()
+  return {
+    ...actual,
+    initiate: (...input: Parameters<typeof actual.initiate>) => {
+      if (localCrypto.failure !== null) throw localCrypto.failure
+      return actual.initiate(...input)
+    },
+  }
+})
+
 const appUrl = "file:///opt/hinacode/out/renderer/index.html"
 
 const provider = (id: AgentProvider["id"]): AgentProvider => ({
@@ -1536,6 +1549,30 @@ describe("desktop environments over a flaky link", () => {
       await expect(add(scripted.pairingUrl)).rejects.toThrow("did not accept this device")
     } finally {
       await remove("rekeyed")
+      scripted.stop()
+    }
+  })
+
+  test("a handshake this device cannot start leaves the machine offline, then connects once it can", async () => {
+    const scripted = await pair("local-failure")
+    try {
+      localCrypto.failure = new Error("Unknown cipher")
+      const handshakes = scripted.handshakes()
+      scripted.socket().terminate()
+      await pushedEventually(statusOf("local-failure", "offline"))
+      electron.pushes.length = 0
+      await clocked.runPromise(Environments.use((environments) => environments.reconnectAll))
+      await pushedEventually(statusOf("local-failure", "offline"))
+      expect(await listed("local-failure")).not.toHaveProperty("refusal")
+      expect(scripted.handshakes()).toBe(handshakes)
+      await expect(add(scripted.pairingUrl)).rejects.toThrow("could not start an encrypted connection")
+
+      localCrypto.failure = null
+      await clocked.runPromise(Environments.use((environments) => environments.reconnectAll))
+      await pushedEventually(statusOf("local-failure", "connected"))
+    } finally {
+      localCrypto.failure = null
+      await remove("local-failure")
       scripted.stop()
     }
   })
