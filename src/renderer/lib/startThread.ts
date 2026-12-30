@@ -3,7 +3,7 @@ import type { RpcRequest } from "../../shared/contract.ts"
 import type { Project, Thread } from "../../shared/domain.ts"
 import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
 import { hostOf, useProjectPanels } from "../stores/projectPanels.ts"
-import { useThreads } from "../stores/threads.ts"
+import { selectBotChat, useThreads } from "../stores/threads.ts"
 import { threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { useUi } from "../stores/ui.ts"
 import { environmentOf } from "./environments.ts"
@@ -19,6 +19,17 @@ async function pickRememberedWorkspace(thread: Thread, project: Project) {
   useDrafts.getState().setWorkspace(thread.id, { mode: "worktree", ref })
 }
 
+async function openDraft(project: Project, ownerProjectId: string | undefined) {
+  const chat = project.kind === "bot" ? selectBotChat(project.id)(useThreads.getState()) : undefined
+  if (chat !== undefined) return chat
+  const draft = await callPromise("threads.draft", {
+    projectId: project.id,
+    ...(ownerProjectId === undefined ? {} : { ownerProjectId }),
+  })
+  useThreads.getState().upsert(draft)
+  return draft
+}
+
 export async function startThread(
   project: Project,
   navigate: ReturnType<typeof useNavigate>,
@@ -26,11 +37,7 @@ export async function startThread(
   ownerProjectId?: string,
 ) {
   try {
-    const draft = await callPromise("threads.draft", {
-      projectId: project.id,
-      ...(ownerProjectId === undefined ? {} : { ownerProjectId }),
-    })
-    useThreads.getState().upsert(draft)
+    const draft = await openDraft(project, ownerProjectId)
     if (target && target !== "new-tab") useDrafts.getState().setWorkspace(draft.id, target)
     else await pickRememberedWorkspace(draft, project)
     if (target === "new-tab") useWorkspaceTabs.getState().open(threadTab(draft.id))
