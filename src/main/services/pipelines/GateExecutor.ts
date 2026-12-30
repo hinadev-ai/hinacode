@@ -124,7 +124,7 @@ const run = (request: GateCommandRequest): Effect.Effect<GateCommandResult> =>
         const pid = child.pid
         if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return
         if (process.platform === "win32") {
-          killWindowsTree(pid)
+          if (child.exitCode === null && child.signalCode === null) killWindowsTree(pid)
           return
         }
         signalPosixGroup(pid, "SIGTERM")
