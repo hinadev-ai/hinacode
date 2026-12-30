@@ -2111,6 +2111,11 @@ describe("Pipelines durable orchestration", () => {
               return [{ type: "turn_completed" }]
             }),
         ],
+        onTurn: (input) =>
+          Effect.sync(() => {
+            elapsedPrompts.push(input.prompt)
+            return [{ type: "turn_completed" }]
+          }),
       })
 
       const firstFutureLayer = makePipelineReplayLayer({
@@ -2126,7 +2131,20 @@ describe("Pipelines durable orchestration", () => {
                   limit: {
                     kind: "usage" as const,
                     message: "Quota hit with future deadline",
-                    reset: { at: new Date(now - resumeGraceMs + 600).toISOString(), autoResume: true },
+                    reset: { at: new Date(now - resumeGraceMs + 2000).toISOString(), autoResume: true },
+                  },
+                },
+              ]),
+            ),
+          () =>
+            Clock.currentTimeMillis.pipe(
+              Effect.map((now) => [
+                {
+                  type: "turn_limited" as const,
+                  limit: {
+                    kind: "usage" as const,
+                    message: "Quota hit before cancel",
+                    reset: { at: new Date(now - resumeGraceMs + 2000).toISOString(), autoResume: true },
                   },
                 },
               ]),
@@ -2146,6 +2164,11 @@ describe("Pipelines durable orchestration", () => {
               return [{ type: "turn_completed" }]
             }),
         ],
+        onTurn: (input) =>
+          Effect.sync(() => {
+            futurePrompts.push(input.prompt)
+            return [{ type: "turn_completed" }]
+          }),
       })
 
       return Effect.gen(function* () {
@@ -2236,6 +2259,7 @@ describe("Pipelines durable orchestration", () => {
             const projects = yield* Projects
             const pipelines = yield* Pipelines
             const threads = yield* Threads
+            const runner = yield* AgentRunner
             const project = yield* projects.create({ name: "future-limit", rootPath: repo, setupScript: null })
             const limitPipeline = yield* pipelines.create({
               projectId: project.id,
@@ -2263,12 +2287,33 @@ describe("Pipelines durable orchestration", () => {
             const futureWaiting = yield* waitUntilRun(futureStart.id, (run) => run.status === "waiting_limit")
             const limitedThread = yield* threads.get(futureWaiting.threadId!)
             expect(limitedThread.usageLimit?.reset?.autoResume).toBe(false)
+            const activeResumeAttempt = yield* Effect.exit(runner.resumeAtReset(futureWaiting.threadId!, true))
+            expect(Exit.isFailure(activeResumeAttempt)).toBe(true)
+
+            const cancelledStart = yield* pipelines.startRun(limitPipeline.id, "cancel while limited")
+            const cancelledWaiting = yield* waitUntilRun(cancelledStart.id, (run) => run.status === "waiting_limit")
+            yield* pipelines.cancelRun(cancelledWaiting.id)
+            const cancelledThread = yield* threads.get(cancelledWaiting.threadId!)
+            expect(cancelledThread.usageLimit?.reset).toBeNull()
+            const cancelledResumeAttempt = yield* Effect.exit(runner.resumeAtReset(cancelledWaiting.threadId!, true))
+            expect(Exit.isFailure(cancelledResumeAttempt)).toBe(true)
+
             return { futureRunId: futureWaiting.id }
           }).pipe(Effect.provide(firstFutureLayer)),
         )
 
         const futureDone = yield* Effect.scoped(
-          waitUntilRun(futureRunId, (run) => run.status === "completed", 200).pipe(Effect.provide(secondFutureLayer)),
+          Effect.gen(function* () {
+            const pipelines = yield* Pipelines
+            const onBoot = yield* pipelines.getRun(futureRunId)
+            expect(onBoot.status).toBe("waiting_limit")
+            expect(futurePrompts).toHaveLength(0)
+            yield* Effect.sleep("150 millis")
+            const stillWaiting = yield* pipelines.getRun(futureRunId)
+            expect(stillWaiting.status).toBe("waiting_limit")
+            expect(futurePrompts).toHaveLength(0)
+            return yield* waitUntilRun(futureRunId, (run) => run.status === "completed", 200)
+          }).pipe(Effect.provide(secondFutureLayer)),
         )
         expect(futureDone.status).toBe("completed")
         expect(futureDone.stages[0]?.status).toBe("passed")

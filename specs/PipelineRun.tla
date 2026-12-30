@@ -2,8 +2,9 @@
 (* Durable multi-stage pipeline execution in src/main/services/pipelines/Pipelines.ts.
 
    Models a four-stage assembly line (0 = agent, 1 = gate, 2 = proof, 3 = checkpoint, 4 = done)
-   persisted in SQLite across crashes, startup recovery, usage-limit waits and timer rearming,
-   pinned checkpoint decisions, revision rewinds, cancellation, and pipeline deletion.
+   persisted in SQLite across crashes, startup recovery, usage-limit waits (with and without usable
+   reset deadlines, plus the once-per-stage-invocation auto-resume guard), pinned checkpoint
+   decisions, revision rewinds, cancellation, and pipeline deletion.
 
    Variant = "design" is the code, and every other value breaks one guard to prove its invariant
    or liveness property has teeth. *)
@@ -29,7 +30,8 @@ VARIABLES
   stageRunning,         \* an open pipeline_stage_run row with status = 'running'
   crashes,              \* crash counter (bounded by MaxCrashes)
   limits,               \* usage-limit wait counter (bounded by MaxLimits)
-  limitHasDeadline,     \* whether the active usage limit includes a usable reset deadline
+  autoResumeUsed,       \* executeAgentStage local autoResumedLimit flag (prevents infinite tight loops)
+  limitCanAutoResume,   \* whether the current waiting_limit has a usable deadline and is eligible to auto-resume
   limitTimerArmed,      \* waitForLimitReset timer is armed in the active fiber
   autoApproved,         \* run completed via checkpoint auto_approved
   staleDecisionApplied, \* a decision carrying a stale stageRunId modified the run
@@ -38,7 +40,8 @@ VARIABLES
 vars == <<
   runStatus, stageIndex, fiberActive, baseTree, revisions, flagged,
   gateFresh, proofClean, policy, checkpointGen, stageRunning, crashes,
-  limits, limitHasDeadline, limitTimerArmed, autoApproved, staleDecisionApplied, pipelineDeleted
+  limits, autoResumeUsed, limitCanAutoResume, limitTimerArmed,
+  autoApproved, staleDecisionApplied, pipelineDeleted
 >>
 
 Statuses == {"queued", "running", "awaiting_decision", "waiting_limit", "completed", "failed", "cancelled"}
@@ -69,7 +72,8 @@ Init ==
   /\ stageRunning = FALSE
   /\ crashes = 0
   /\ limits = 0
-  /\ limitHasDeadline = FALSE
+  /\ autoResumeUsed = FALSE
+  /\ limitCanAutoResume = FALSE
   /\ limitTimerArmed = FALSE
   /\ autoApproved = FALSE
   /\ staleDecisionApplied = FALSE
@@ -82,10 +86,10 @@ StartQueued ==
   /\ runStatus' = "running"
   /\ \E bt \in {"captured", "unavailable"} : baseTree' = IF baseTree = "none" THEN bt ELSE baseTree
   /\ UNCHANGED <<stageIndex, fiberActive, revisions, flagged, gateFresh, proofClean, policy,
-                 checkpointGen, stageRunning, crashes, limits, limitHasDeadline, limitTimerArmed,
-                 autoApproved, staleDecisionApplied, pipelineDeleted>>
+                 checkpointGen, stageRunning, crashes, limits, autoResumeUsed, limitCanAutoResume,
+                 limitTimerArmed, autoApproved, staleDecisionApplied, pipelineDeleted>>
 
-\* Pipelines.ts startOrAdoptStageRun: opens or adopts an in-progress stage row for current_stage_index.
+\* Pipelines.ts startOrAdoptStageRun: atomically checks parent run status before opening a stage row.
 BeginStage ==
   /\ fiberActive /\ runStatus = "running" /\ ~stageRunning /\ stageIndex < 4
   /\ stageRunning' = TRUE
@@ -94,7 +98,7 @@ BeginStage ==
                    ELSE IF baseTree = "none" THEN "unavailable"
                    ELSE baseTree
   /\ UNCHANGED <<runStatus, stageIndex, fiberActive, revisions, flagged, gateFresh, proofClean, policy,
-                 checkpointGen, crashes, limits, limitHasDeadline, limitTimerArmed,
+                 checkpointGen, crashes, limits, autoResumeUsed, limitCanAutoResume, limitTimerArmed,
                  autoApproved, staleDecisionApplied, pipelineDeleted>>
 
 \* Intentional bug variant: retrying baseline capture after stage 0 has already started shifts the baseline.
@@ -103,36 +107,39 @@ RetryBaselineBug ==
   /\ fiberActive /\ runStatus = "running" /\ (stageIndex > 0 \/ stageRunning) /\ baseTree = "unavailable"
   /\ baseTree' = "captured"
   /\ UNCHANGED <<runStatus, stageIndex, fiberActive, revisions, flagged, gateFresh, proofClean, policy,
-                 checkpointGen, stageRunning, crashes, limits, limitHasDeadline, limitTimerArmed,
-                 autoApproved, staleDecisionApplied, pipelineDeleted>>
+                 checkpointGen, stageRunning, crashes, limits, autoResumeUsed, limitCanAutoResume,
+                 limitTimerArmed, autoApproved, staleDecisionApplied, pipelineDeleted>>
 
 \* Pipelines.ts executeAgentStage -> commitStageTransition(advance): agent completes and invalidates prior gates/proof.
 AgentSucceeds ==
   /\ fiberActive /\ runStatus = "running" /\ stageRunning /\ stageIndex = 0
   /\ stageRunning' = FALSE /\ stageIndex' = 1 /\ gateFresh' = FALSE /\ proofClean' = FALSE
+  /\ autoResumeUsed' = FALSE
   /\ UNCHANGED <<runStatus, fiberActive, baseTree, revisions, flagged, policy,
-                 checkpointGen, crashes, limits, limitHasDeadline, limitTimerArmed,
+                 checkpointGen, crashes, limits, limitCanAutoResume, limitTimerArmed,
                  autoApproved, staleDecisionApplied, pipelineDeleted>>
 
 \* Pipelines.ts executeAgentStage -> waitForLimitReset: provider hit usage limit, run parks in waiting_limit.
-\* When the provider supplies a usable reset deadline, the sleep timer is armed; without one, the fiber parks
-\* until manual resume or cancellation.
+\* Auto-resume is armed only when the provider gave a usable reset deadline AND autoResumedLimit is still FALSE.
+\* If the continuation hits a second limit in the same stage invocation, or has no deadline, it parks manually.
 AgentHitsLimit ==
   /\ fiberActive /\ runStatus = "running" /\ stageRunning /\ stageIndex = 0 /\ limits < MaxLimits
   /\ \E hasDeadline \in BOOLEAN :
-       /\ runStatus' = "waiting_limit"
-       /\ limitHasDeadline' = hasDeadline
-       /\ limitTimerArmed' = hasDeadline
-       /\ fiberActive' = hasDeadline
-       /\ limits' = limits + 1
+       LET eligible == hasDeadline /\ ~autoResumeUsed
+       IN /\ runStatus' = "waiting_limit"
+          /\ limitCanAutoResume' = eligible
+          /\ limitTimerArmed' = eligible
+          /\ fiberActive' = eligible
+          /\ limits' = limits + 1
   /\ UNCHANGED <<stageIndex, baseTree, revisions, flagged, gateFresh, proofClean, policy,
-                 checkpointGen, stageRunning, crashes, autoApproved, staleDecisionApplied, pipelineDeleted>>
+                 checkpointGen, stageRunning, crashes, autoResumeUsed,
+                 autoApproved, staleDecisionApplied, pipelineDeleted>>
 
 \* Pipelines.ts executeAgentStage -> commitStageTransition(fail): agent turn errored.
 AgentFails ==
   /\ fiberActive /\ runStatus = "running" /\ stageRunning /\ stageIndex = 0
   /\ runStatus' = "failed" /\ stageRunning' = FALSE /\ fiberActive' = FALSE
-  /\ limitHasDeadline' = FALSE /\ limitTimerArmed' = FALSE
+  /\ autoResumeUsed' = FALSE /\ limitCanAutoResume' = FALSE /\ limitTimerArmed' = FALSE
   /\ UNCHANGED <<stageIndex, baseTree, revisions, flagged, gateFresh, proofClean, policy,
                  checkpointGen, crashes, limits, autoApproved, staleDecisionApplied, pipelineDeleted>>
 
@@ -141,7 +148,7 @@ GatePasses ==
   /\ fiberActive /\ runStatus = "running" /\ stageRunning /\ stageIndex = 1
   /\ stageRunning' = FALSE /\ stageIndex' = 2 /\ gateFresh' = TRUE
   /\ UNCHANGED <<runStatus, fiberActive, baseTree, revisions, flagged, proofClean, policy,
-                 checkpointGen, crashes, limits, limitHasDeadline, limitTimerArmed,
+                 checkpointGen, crashes, limits, autoResumeUsed, limitCanAutoResume, limitTimerArmed,
                  autoApproved, staleDecisionApplied, pipelineDeleted>>
 
 \* Pipelines.ts executeGateStage -> commitStageTransition(advance, flagged):
@@ -151,13 +158,14 @@ GateFailsEscalate ==
   /\ stageRunning' = FALSE /\ stageIndex' = 2
   /\ flagged' = TRUE /\ gateFresh' = FALSE /\ proofClean' = FALSE
   /\ UNCHANGED <<runStatus, fiberActive, baseTree, revisions, policy, checkpointGen,
-                 crashes, limits, limitHasDeadline, limitTimerArmed, autoApproved, staleDecisionApplied, pipelineDeleted>>
+                 crashes, limits, autoResumeUsed, limitCanAutoResume, limitTimerArmed,
+                 autoApproved, staleDecisionApplied, pipelineDeleted>>
 
 \* Pipelines.ts executeGateStage -> commitStageTransition(fail): gate failed with onFail = "fail".
 GateFailsHard ==
   /\ fiberActive /\ runStatus = "running" /\ stageRunning /\ stageIndex = 1
   /\ runStatus' = "failed" /\ stageRunning' = FALSE /\ fiberActive' = FALSE
-  /\ limitHasDeadline' = FALSE /\ limitTimerArmed' = FALSE
+  /\ autoResumeUsed' = FALSE /\ limitCanAutoResume' = FALSE /\ limitTimerArmed' = FALSE
   /\ gateFresh' = FALSE /\ proofClean' = FALSE
   /\ UNCHANGED <<stageIndex, baseTree, revisions, flagged, policy, checkpointGen,
                  crashes, limits, autoApproved, staleDecisionApplied, pipelineDeleted>>
@@ -169,7 +177,7 @@ ProofClean ==
   /\ baseTree = "captured" /\ gateFresh
   /\ stageRunning' = FALSE /\ stageIndex' = 3 /\ proofClean' = TRUE
   /\ UNCHANGED <<runStatus, fiberActive, baseTree, revisions, flagged, gateFresh, policy,
-                 checkpointGen, crashes, limits, limitHasDeadline, limitTimerArmed,
+                 checkpointGen, crashes, limits, autoResumeUsed, limitCanAutoResume, limitTimerArmed,
                  autoApproved, staleDecisionApplied, pipelineDeleted>>
 
 \* Pipelines.ts executeProofStage -> commitStageTransition(advance, flagged):
@@ -178,7 +186,7 @@ ProofFlagged ==
   /\ fiberActive /\ runStatus = "running" /\ stageRunning /\ stageIndex = 2
   /\ stageRunning' = FALSE /\ stageIndex' = 3 /\ flagged' = TRUE /\ proofClean' = FALSE
   /\ UNCHANGED <<runStatus, fiberActive, baseTree, revisions, gateFresh, policy,
-                 checkpointGen, crashes, limits, limitHasDeadline, limitTimerArmed,
+                 checkpointGen, crashes, limits, autoResumeUsed, limitCanAutoResume, limitTimerArmed,
                  autoApproved, staleDecisionApplied, pipelineDeleted>>
 
 \* Pipelines.ts executeCheckpointStage -> commitStageTransition(advance, auto_approved):
@@ -190,7 +198,8 @@ CheckpointAutoApprove ==
   /\ runStatus' = "completed" /\ stageIndex' = 4 /\ stageRunning' = FALSE /\ fiberActive' = FALSE
   /\ autoApproved' = TRUE
   /\ UNCHANGED <<baseTree, revisions, flagged, gateFresh, proofClean, policy, checkpointGen,
-                 crashes, limits, limitHasDeadline, limitTimerArmed, staleDecisionApplied, pipelineDeleted>>
+                 crashes, limits, autoResumeUsed, limitCanAutoResume, limitTimerArmed,
+                 staleDecisionApplied, pipelineDeleted>>
 
 \* Pipelines.ts executeCheckpointStage -> commitStageTransition(pause, awaiting_decision):
 \* pauses for operator decision when policy is always or run is flagged, minting a new stageRunId.
@@ -200,14 +209,15 @@ CheckpointPause ==
   /\ runStatus' = "awaiting_decision" /\ stageRunning' = FALSE /\ fiberActive' = FALSE
   /\ checkpointGen' = checkpointGen + 1
   /\ UNCHANGED <<stageIndex, baseTree, revisions, flagged, gateFresh, proofClean, policy,
-                 crashes, limits, limitHasDeadline, limitTimerArmed, autoApproved, staleDecisionApplied, pipelineDeleted>>
+                 crashes, limits, autoResumeUsed, limitCanAutoResume, limitTimerArmed,
+                 autoApproved, staleDecisionApplied, pipelineDeleted>>
 
 \* Pipelines.ts decide(approve) pinned to current stageRunId at checkpoint stage 3: completes the run.
 DecideApprove ==
   /\ runStatus = "awaiting_decision" /\ stageIndex = 3 /\ checkpointGen > 0
   /\ runStatus' = "completed" /\ stageIndex' = 4 /\ fiberActive' = FALSE
   /\ UNCHANGED <<baseTree, revisions, flagged, gateFresh, proofClean, policy, checkpointGen,
-                 stageRunning, crashes, limits, limitHasDeadline, limitTimerArmed,
+                 stageRunning, crashes, limits, autoResumeUsed, limitCanAutoResume, limitTimerArmed,
                  autoApproved, staleDecisionApplied, pipelineDeleted>>
 
 \* Pipelines.ts decide(revise) pinned to current stageRunId: rewinds to stage 0 (agent) and clears downstream state.
@@ -215,16 +225,17 @@ DecideRevise ==
   /\ runStatus = "awaiting_decision" /\ stageIndex = 3 /\ checkpointGen > 0 /\ revisions < MaxRevisions
   /\ runStatus' = "running" /\ stageIndex' = 0 /\ revisions' = revisions + 1
   /\ flagged' = FALSE /\ gateFresh' = FALSE /\ proofClean' = FALSE /\ fiberActive' = TRUE
-  /\ UNCHANGED <<baseTree, policy, checkpointGen, stageRunning, crashes, limits, limitHasDeadline, limitTimerArmed,
-                 autoApproved, staleDecisionApplied, pipelineDeleted>>
+  /\ autoResumeUsed' = FALSE
+  /\ UNCHANGED <<baseTree, policy, checkpointGen, stageRunning, crashes, limits, limitCanAutoResume,
+                 limitTimerArmed, autoApproved, staleDecisionApplied, pipelineDeleted>>
 
 \* Pipelines.ts decide(abort) pinned to current stageRunId: cancels the paused run.
 DecideAbort ==
   /\ runStatus = "awaiting_decision" /\ stageIndex = 3 /\ checkpointGen > 0
   /\ runStatus' = "cancelled" /\ fiberActive' = FALSE
   /\ UNCHANGED <<stageIndex, baseTree, revisions, flagged, gateFresh, proofClean, policy,
-                 checkpointGen, stageRunning, crashes, limits, limitHasDeadline, limitTimerArmed,
-                 autoApproved, staleDecisionApplied, pipelineDeleted>>
+                 checkpointGen, stageRunning, crashes, limits, autoResumeUsed, limitCanAutoResume,
+                 limitTimerArmed, autoApproved, staleDecisionApplied, pipelineDeleted>>
 
 \* Pipelines.ts decide with a stale stageRunId from an earlier checkpoint: rejected in design; succeeds in unpinnedDecision.
 StaleDecisionBug ==
@@ -233,50 +244,52 @@ StaleDecisionBug ==
   /\ staleDecisionApplied' = TRUE
   /\ runStatus' = "completed" /\ stageIndex' = 4 /\ fiberActive' = FALSE
   /\ UNCHANGED <<baseTree, revisions, flagged, gateFresh, proofClean, policy, checkpointGen,
-                 stageRunning, crashes, limits, limitHasDeadline, limitTimerArmed, autoApproved, pipelineDeleted>>
+                 stageRunning, crashes, limits, autoResumeUsed, limitCanAutoResume, limitTimerArmed,
+                 autoApproved, pipelineDeleted>>
 
-\* Pipelines.ts waitForLimitReset on startup recovery when a usable reset deadline is still ahead:
+\* Pipelines.ts waitForLimitReset on startup recovery when an eligible reset deadline is still ahead:
 \* matches status IN ('running', 'waiting_limit') and rearms the sleep timer.
 \* Broken variant misses waiting_limit rows and parks the fiber.
 RearmLimitTimer ==
-  /\ fiberActive /\ runStatus = "waiting_limit" /\ limitHasDeadline /\ ~limitTimerArmed
+  /\ fiberActive /\ runStatus = "waiting_limit" /\ limitCanAutoResume /\ ~limitTimerArmed
   /\ IF Variant = "breakLimitRecovery"
        THEN fiberActive' = FALSE /\ UNCHANGED limitTimerArmed
        ELSE limitTimerArmed' = TRUE /\ UNCHANGED fiberActive
   /\ UNCHANGED <<runStatus, stageIndex, baseTree, revisions, flagged, gateFresh, proofClean, policy,
-                 checkpointGen, stageRunning, crashes, limits, limitHasDeadline,
+                 checkpointGen, stageRunning, crashes, limits, autoResumeUsed, limitCanAutoResume,
                  autoApproved, staleDecisionApplied, pipelineDeleted>>
 
-\* Pipelines.ts waitForLimitReset on startup recovery when a usable reset deadline already elapsed while down:
-\* immediately claims waiting_limit -> running without stranding the run.
+\* Pipelines.ts waitForLimitReset on startup recovery when an eligible reset deadline already elapsed while down:
+\* immediately claims waiting_limit -> running and marks autoResumeUsed = TRUE.
 RecoverElapsedLimit ==
   /\ Variant /= "breakLimitRecovery"
-  /\ fiberActive /\ runStatus = "waiting_limit" /\ limitHasDeadline /\ ~limitTimerArmed /\ ~pipelineDeleted
-  /\ runStatus' = "running" /\ limitHasDeadline' = FALSE
+  /\ fiberActive /\ runStatus = "waiting_limit" /\ limitCanAutoResume /\ ~limitTimerArmed /\ ~pipelineDeleted
+  /\ runStatus' = "running" /\ limitCanAutoResume' = FALSE /\ autoResumeUsed' = TRUE
   /\ UNCHANGED <<stageIndex, fiberActive, baseTree, revisions, flagged, gateFresh, proofClean, policy,
                  checkpointGen, stageRunning, crashes, limits, limitTimerArmed,
                  autoApproved, staleDecisionApplied, pipelineDeleted>>
 
-\* Pipelines.ts waitForLimitReset on startup recovery when the provider returned no reset deadline:
+\* Pipelines.ts waitForLimitReset when the wait is not eligible for automatic resume (no deadline or exhausted):
 \* fiber parks cleanly without spinning until the operator calls resumeRun or cancelRun.
-ParkIndefiniteLimit ==
-  /\ fiberActive /\ runStatus = "waiting_limit" /\ ~limitHasDeadline /\ ~limitTimerArmed
+ParkManualLimit ==
+  /\ fiberActive /\ runStatus = "waiting_limit" /\ ~limitCanAutoResume /\ ~limitTimerArmed
   /\ fiberActive' = FALSE
   /\ UNCHANGED <<runStatus, stageIndex, baseTree, revisions, flagged, gateFresh, proofClean, policy,
-                 checkpointGen, stageRunning, crashes, limits, limitHasDeadline, limitTimerArmed,
-                 autoApproved, staleDecisionApplied, pipelineDeleted>>
+                 checkpointGen, stageRunning, crashes, limits, autoResumeUsed, limitCanAutoResume,
+                 limitTimerArmed, autoApproved, staleDecisionApplied, pipelineDeleted>>
 
-\* Pipelines.ts waitForLimitReset timer fires: transitions waiting_limit -> running via CAS guard.
+\* Pipelines.ts waitForLimitReset timer fires: transitions waiting_limit -> running and marks autoResumeUsed = TRUE.
 LimitTimerFires ==
   /\ fiberActive /\ runStatus = "waiting_limit" /\ limitTimerArmed /\ ~pipelineDeleted
-  /\ runStatus' = "running" /\ limitHasDeadline' = FALSE /\ limitTimerArmed' = FALSE
+  /\ runStatus' = "running" /\ limitCanAutoResume' = FALSE /\ limitTimerArmed' = FALSE /\ autoResumeUsed' = TRUE
   /\ UNCHANGED <<stageIndex, fiberActive, baseTree, revisions, flagged, gateFresh, proofClean, policy,
                  checkpointGen, stageRunning, crashes, limits, autoApproved, staleDecisionApplied, pipelineDeleted>>
 
-\* Pipelines.ts resumeRun: operator manually resumes a waiting_limit run (with or without a deadline).
+\* Pipelines.ts resumeRun: operator manually resumes a waiting_limit run (fresh executeAgentStage resets autoResumeUsed).
 ManualResume ==
   /\ ~pipelineDeleted /\ runStatus = "waiting_limit"
-  /\ runStatus' = "running" /\ fiberActive' = TRUE /\ limitHasDeadline' = FALSE /\ limitTimerArmed' = FALSE
+  /\ runStatus' = "running" /\ fiberActive' = TRUE
+  /\ autoResumeUsed' = FALSE /\ limitCanAutoResume' = FALSE /\ limitTimerArmed' = FALSE
   /\ UNCHANGED <<stageIndex, baseTree, revisions, flagged, gateFresh, proofClean, policy,
                  checkpointGen, stageRunning, crashes, limits, autoApproved, staleDecisionApplied, pipelineDeleted>>
 
@@ -284,7 +297,7 @@ ManualResume ==
 CancelRun ==
   /\ runStatus \notin Terminal
   /\ runStatus' = "cancelled" /\ fiberActive' = FALSE /\ stageRunning' = FALSE
-  /\ limitHasDeadline' = FALSE /\ limitTimerArmed' = FALSE
+  /\ autoResumeUsed' = FALSE /\ limitCanAutoResume' = FALSE /\ limitTimerArmed' = FALSE
   /\ UNCHANGED <<stageIndex, baseTree, revisions, flagged, gateFresh, proofClean, policy,
                  checkpointGen, crashes, limits, autoApproved, staleDecisionApplied, pipelineDeleted>>
 
@@ -293,18 +306,18 @@ DeletePipeline ==
   /\ ~pipelineDeleted
   /\ pipelineDeleted' = TRUE
   /\ IF Variant = "deleteLeavesRunning" \/ runStatus \in Terminal
-       THEN UNCHANGED <<runStatus, fiberActive, stageRunning, limitHasDeadline, limitTimerArmed>>
+       THEN UNCHANGED <<runStatus, fiberActive, stageRunning, autoResumeUsed, limitCanAutoResume, limitTimerArmed>>
        ELSE /\ runStatus' = "cancelled" /\ fiberActive' = FALSE /\ stageRunning' = FALSE
-            /\ limitHasDeadline' = FALSE /\ limitTimerArmed' = FALSE
+            /\ autoResumeUsed' = FALSE /\ limitCanAutoResume' = FALSE /\ limitTimerArmed' = FALSE
   /\ UNCHANGED <<stageIndex, baseTree, revisions, flagged, gateFresh, proofClean, policy,
                  checkpointGen, crashes, limits, autoApproved, staleDecisionApplied>>
 
 \* Process crash or restart at any step: active fiber and in-memory timers die, SQLite row survives intact.
 Crash ==
   /\ crashes < MaxCrashes /\ ~pipelineDeleted /\ runStatus \notin Terminal /\ fiberActive
-  /\ crashes' = crashes + 1 /\ fiberActive' = FALSE /\ limitTimerArmed' = FALSE
+  /\ crashes' = crashes + 1 /\ fiberActive' = FALSE /\ limitTimerArmed' = FALSE /\ autoResumeUsed' = FALSE
   /\ UNCHANGED <<runStatus, stageIndex, baseTree, revisions, flagged, gateFresh, proofClean, policy,
-                 checkpointGen, stageRunning, limits, limitHasDeadline,
+                 checkpointGen, stageRunning, limits, limitCanAutoResume,
                  autoApproved, staleDecisionApplied, pipelineDeleted>>
 
 \* Pipelines.ts resumeActiveRuns on startup: relaunches queued, running, and waiting_limit rows without active fibers.
@@ -312,8 +325,8 @@ StartupResume ==
   /\ ~pipelineDeleted /\ ~fiberActive /\ runStatus \in {"queued", "running", "waiting_limit"}
   /\ fiberActive' = TRUE
   /\ UNCHANGED <<runStatus, stageIndex, baseTree, revisions, flagged, gateFresh, proofClean, policy,
-                 checkpointGen, stageRunning, crashes, limits, limitHasDeadline, limitTimerArmed,
-                 autoApproved, staleDecisionApplied, pipelineDeleted>>
+                 checkpointGen, stageRunning, crashes, limits, autoResumeUsed, limitCanAutoResume,
+                 limitTimerArmed, autoApproved, staleDecisionApplied, pipelineDeleted>>
 
 Next ==
   \/ StartQueued \/ BeginStage \/ RetryBaselineBug
@@ -322,12 +335,12 @@ Next ==
   \/ ProofClean \/ ProofFlagged
   \/ CheckpointAutoApprove \/ CheckpointPause
   \/ DecideApprove \/ DecideRevise \/ DecideAbort \/ StaleDecisionBug
-  \/ RearmLimitTimer \/ RecoverElapsedLimit \/ ParkIndefiniteLimit \/ LimitTimerFires \/ ManualResume
+  \/ RearmLimitTimer \/ RecoverElapsedLimit \/ ParkManualLimit \/ LimitTimerFires \/ ManualResume
   \/ CancelRun \/ DeletePipeline \/ Crash \/ StartupResume
 
 Spec == Init /\ [][Next]_vars
 
-\* Fairness for liveness: durable runner recovers after crashes and rearms/fires usable limit timers
+\* Fairness for liveness: durable runner recovers after crashes and rearms/fires eligible limit timers
 \* WITHOUT relying on ManualResume, stages finish, and operator eventually decides paused checkpoints.
 ProgressActions ==
   \/ StartQueued \/ BeginStage
@@ -350,7 +363,8 @@ TypeOK ==
   /\ checkpointGen \in 0..(MaxRevisions + 1)
   /\ crashes \in 0..MaxCrashes
   /\ limits \in 0..MaxLimits
-  /\ {fiberActive, flagged, gateFresh, proofClean, stageRunning, limitHasDeadline, limitTimerArmed,
+  /\ {fiberActive, flagged, gateFresh, proofClean, stageRunning,
+      autoResumeUsed, limitCanAutoResume, limitTimerArmed,
       autoApproved, staleDecisionApplied, pipelineDeleted} \subseteq BOOLEAN
 
 \* Every run status change is in the exported transition table.
@@ -383,8 +397,8 @@ DeletedPipelineHasNoActiveRun ==
 
 RevisionsWithinLimit == revisions <= MaxRevisions
 
-\* Liveness: every run eventually reaches a terminal state or parks on an indefinite usage limit
-\* (no provider reset deadline, awaiting manual action). A run with a usable reset deadline is never stranded.
-RunEventuallyRests == <>(runStatus \in Terminal \/ (runStatus = "waiting_limit" /\ ~limitHasDeadline))
+\* Liveness: every run eventually reaches a terminal state or parks on a manual-only usage limit
+\* (no reset deadline or already auto-resumed once in the same stage). Eligible limit waits are never stranded.
+RunEventuallyRests == <>(runStatus \in Terminal \/ (runStatus = "waiting_limit" /\ ~limitCanAutoResume))
 
 ===============================================================================

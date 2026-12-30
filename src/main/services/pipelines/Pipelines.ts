@@ -1384,6 +1384,17 @@ const make = Effect.gen(function* () {
       return yield* get(id)
     })
 
+  const disarmThreadLimitReset = (threadId: string) =>
+    Effect.gen(function* () {
+      const thread = yield* threads.get(threadId).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+      if (thread === null || thread.status !== "limited" || thread.usageLimit?.reset == null) return
+      const updated = yield* threads.update({
+        id: thread.id,
+        usageLimit: { ...thread.usageLimit, reset: null },
+      })
+      yield* events.publish({ type: "thread.updated", thread: updated })
+    }).pipe(Effect.ignore)
+
   const remove = (id: string) =>
     Semaphore.withPermit(
       lifecycleLock,
@@ -1419,6 +1430,7 @@ const make = Effect.gen(function* () {
           ({ threadId }) =>
             Effect.gen(function* () {
               if (yield* runner.isBusy(threadId)) yield* runner.stop(threadId)
+              yield* disarmThreadLimitReset(threadId)
             }),
           { discard: true },
         )
@@ -1602,8 +1614,11 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(persistence("pipelines.cancelRun")))
       if (claimed.length === 0) return yield* getRun(runId)
       yield* FiberMap.remove(activeRuns, runId)
-      if (run.threadId !== null && (yield* runner.isBusy(run.threadId))) {
-        yield* runner.stop(run.threadId)
+      if (run.threadId !== null) {
+        if (yield* runner.isBusy(run.threadId)) {
+          yield* runner.stop(run.threadId)
+        }
+        yield* disarmThreadLimitReset(run.threadId)
       }
       return yield* publishRun(runId)
     })

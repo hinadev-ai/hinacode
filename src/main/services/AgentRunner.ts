@@ -1922,12 +1922,28 @@ const make = Effect.gen(function* () {
       return queue(threadId, text, attachments, { messageId, when, lowMemory })
     })
 
+  const hasActivePipelineRun = (threadId: string) =>
+    sql<{ readonly id: string }>`
+      SELECT id FROM pipeline_run
+      WHERE thread_id = ${threadId} AND status IN ('queued', 'running', 'waiting_limit')
+      LIMIT 1
+    `.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.mapError(persistence("agentRunner.hasActivePipelineRun")),
+    )
+
   const resumeAtReset = (threadId: string, enabled: boolean) =>
     Effect.gen(function* () {
       const thread = yield* threads.get(threadId)
       const limit = thread.usageLimit
       if (thread.status !== "limited" || limit === null || limit.reset === null) {
         return yield* new AgentError({ provider: thread.provider, message: "This limit has no automatic reset" })
+      }
+      if (enabled && pipelineIdOf(thread.createdBy) !== null && (yield* hasActivePipelineRun(thread.id))) {
+        return yield* new AgentError({
+          provider: thread.provider,
+          message: "Active pipeline runs manage their own limit recovery",
+        })
       }
       return yield* updateThread({
         id: threadId,
@@ -1953,19 +1969,12 @@ const make = Effect.gen(function* () {
       const thread = yield* threads.get(threadId)
       const limit = thread.usageLimit
       if (busyThreads.has(thread.id) || limit?.reset == null || !resumeIsDue(thread, now)) return
-      if (pipelineIdOf(thread.createdBy) !== null) {
-        const active = yield* sql<{ readonly id: string }>`
-          SELECT id FROM pipeline_run
-          WHERE thread_id = ${thread.id} AND status IN ('queued', 'running', 'waiting_limit')
-          LIMIT 1
-        `
-        if (active.length > 0) {
-          yield* updateThread({
-            id: thread.id,
-            usageLimit: { ...limit, reset: { ...limit.reset, autoResume: false } },
-          })
-          return
-        }
+      if (pipelineIdOf(thread.createdBy) !== null && (yield* hasActivePipelineRun(thread.id))) {
+        yield* updateThread({
+          id: thread.id,
+          usageLimit: { ...limit, reset: { ...limit.reset, autoResume: false } },
+        })
+        return
       }
       yield* updateThread({ id: thread.id, usageLimit: { ...limit, reset: { ...limit.reset, autoResume: false } } })
       return yield* lastPrompt(thread.id)
