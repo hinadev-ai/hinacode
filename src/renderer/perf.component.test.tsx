@@ -303,7 +303,7 @@ test("hidden ThreadOverview below 67rem performs zero diff/git RPCs and zero 1s 
 test("a project row opens its chat without waiting for the main process", async () => {
   const bot: Project = { ...project, id: "perf-bot", kind: "bot", name: "Billing" }
   const chat = { ...makeThread("perf-bot-chat", "idle"), projectId: bot.id, worktreeId: null }
-  const settled = { ...chat, id: "perf-bot-old", createdAt: "2025-12-01T00:00:00.000Z" }
+  const settled = { ...chat, id: "perf-bot-old", createdAt: "2025-12-01T00:00:00.000Z", settledAt: chat.updatedAt }
   const archived = {
     ...chat,
     id: "perf-bot-archived",
