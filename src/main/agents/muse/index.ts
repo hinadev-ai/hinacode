@@ -1042,12 +1042,17 @@ const make = Effect.gen(function* () {
       if (run?.turnId && run.entry && run.sessionId) {
         const { entry, sessionId, turnId } = run
         return interruptTurn(entry.host, sessionId, turnId).pipe(
-          Effect.catch(() => (run.fromWake && !run.ended && entry.host.isAlive() ? Effect.void : stop)),
+          Effect.catch((error) =>
+            run.fromWake && !run.ended && entry.host.isAlive()
+              ? Effect.logWarning("muse wake turn/interrupt failed", { threadId, sessionId, turnId, error })
+              : stop,
+          ),
         )
       }
       const sessionId = threadSessions.get(threadId)
       const pendingWake = sessionId === undefined ? undefined : wakeTurns.get(sessionId)
       if (sessionId !== undefined && pendingWake !== undefined) {
+        const stopOrdinaryRun = run !== undefined && !run.fromWake ? stop : Effect.void
         const stopWake = () => {
           const currentRun = runs.get(threadId)
           if (currentRun === undefined || !currentRun.fromWake) return Effect.void
@@ -1059,8 +1064,20 @@ const make = Effect.gen(function* () {
                 currentRun.turnId === pendingWake.turnId
           return matches ? Deferred.succeed(currentRun.stop, undefined) : Effect.void
         }
-        return interruptTurn(pendingWake.entry.host, sessionId, pendingWake.turnId).pipe(
-          Effect.catch(() => (!pendingWake.ended && pendingWake.entry.host.isAlive() ? Effect.void : stopWake())),
+        return Effect.andThen(
+          stopOrdinaryRun,
+          interruptTurn(pendingWake.entry.host, sessionId, pendingWake.turnId).pipe(
+            Effect.catch((error) =>
+              !pendingWake.ended && pendingWake.entry.host.isAlive()
+                ? Effect.logWarning("muse pending wake turn/interrupt failed", {
+                    threadId,
+                    sessionId,
+                    turnId: pendingWake.turnId,
+                    error,
+                  })
+                : stopWake(),
+            ),
+          ),
         )
       }
       return stop

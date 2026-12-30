@@ -1,10 +1,11 @@
-import { Clock, Context, Duration, Effect, Layer, Stream } from "effect"
-import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { spawn } from "node:child_process"
+import { Clock, Context, Effect, Layer } from "effect"
 import { MAX_OUTPUT_BYTES, truncateOutput } from "../../../shared/pipeline.ts"
 import { scriptShell } from "../../scriptShell.ts"
 
 const TIMED_OUT_EXIT_CODE = 124
 const DID_NOT_RUN_EXIT_CODE = -1
+const FORCE_KILL_AFTER_MS = 2_000
 const TRUNCATION_MARKER = "... [truncated]\n"
 const MARKER_BYTES = Buffer.byteLength(TRUNCATION_MARKER, "utf8")
 
@@ -63,77 +64,115 @@ const decodeTail = (state: TailBuffer): string => {
   return `${TRUNCATION_MARKER}${Buffer.from(state.bytes.subarray(start)).toString("utf8")}`
 }
 
-const drainTail = <E, R>(stream: Stream.Stream<Uint8Array, E, R>, maxBytes: number) =>
-  stream.pipe(
-    Stream.runFold(
-      (): TailBuffer => ({ bytes: new Uint8Array(0), truncated: false }),
-      (state, chunk) => appendTailBytes(state, chunk, maxBytes),
-    ),
-    Effect.map(decodeTail),
-  )
+const signalChildTree = (pid: number | undefined, signal: NodeJS.Signals) => {
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return
+  try {
+    if (process.platform !== "win32") process.kill(-pid, signal)
+    else process.kill(pid, signal)
+  } catch {
+    return
+  }
+}
 
-const make = Effect.gen(function* () {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+const run = (request: GateCommandRequest): Effect.Effect<GateCommandResult> =>
+  Effect.gen(function* () {
+    const startedAt = yield* Clock.currentTimeMillis
+    const shell = yield* Effect.promise(scriptShell)
+    if (shell === undefined) {
+      return {
+        exitCode: DID_NOT_RUN_EXIT_CODE,
+        output: "No shell available to run deterministic gate commands.",
+        durationMs: 0,
+        timedOut: false,
+      }
+    }
+    const timeoutMs = Math.max(1, request.timeoutSeconds) * 1000
+    return yield* Effect.callback<GateCommandResult>((resume) => {
+      let settled = false
+      let stdout: TailBuffer = { bytes: new Uint8Array(0), truncated: false }
+      let stderr: TailBuffer = { bytes: new Uint8Array(0), truncated: false }
+      let forceKillTimer: ReturnType<typeof setTimeout> | null = null
 
-  const run = (request: GateCommandRequest): Effect.Effect<GateCommandResult> =>
-    Effect.gen(function* () {
-      const startedAt = yield* Clock.currentTimeMillis
-      const shell = yield* Effect.promise(scriptShell)
-      if (shell === undefined) {
-        return {
-          exitCode: DID_NOT_RUN_EXIT_CODE,
-          output: "No shell available to run deterministic gate commands.",
-          durationMs: 0,
-          timedOut: false,
+      const child = spawn(shell, ["-c", request.command], {
+        cwd: request.cwd,
+        stdio: ["ignore", "pipe", "pipe"],
+        detached: process.platform !== "win32",
+      })
+
+      const clearForceKill = () => {
+        if (forceKillTimer !== null) {
+          clearTimeout(forceKillTimer)
+          forceKillTimer = null
         }
       }
-      const timeout = Duration.seconds(Math.max(1, request.timeoutSeconds))
-      const execution = Effect.gen(function* () {
-        const handle = yield* spawner.spawn(
-          ChildProcess.make(shell, ["-c", request.command], {
-            cwd: request.cwd,
-            stdin: "ignore",
-            extendEnv: true,
-            forceKillAfter: "3 seconds",
-          }),
-        )
-        const [stdout, stderr, exitCode] = yield* Effect.all(
-          [drainTail(handle.stdout, MAX_OUTPUT_BYTES), drainTail(handle.stderr, MAX_OUTPUT_BYTES), handle.exitCode],
-          { concurrency: "unbounded" },
-        )
-        const combined = [stdout, stderr].filter((part) => part.length > 0).join("\n")
-        const finishedAt = yield* Clock.currentTimeMillis
-        return {
-          exitCode,
-          output: truncateOutput(combined, MAX_OUTPUT_BYTES),
-          durationMs: Math.max(0, finishedAt - startedAt),
-          timedOut: false,
+
+      const stopChild = () => {
+        const pid = child.pid
+        if (child.exitCode !== null || child.signalCode !== null) return
+        signalChildTree(pid, "SIGTERM")
+        if (forceKillTimer === null) {
+          forceKillTimer = setTimeout(() => {
+            forceKillTimer = null
+            if (child.exitCode === null && child.signalCode === null) {
+              signalChildTree(pid, "SIGKILL")
+            }
+          }, FORCE_KILL_AFTER_MS)
+          forceKillTimer.unref?.()
         }
-      }).pipe(
-        Effect.scoped,
-        Effect.timeoutOrElse({
-          duration: timeout,
-          orElse: () =>
-            Effect.map(Clock.currentTimeMillis, (finishedAt) => ({
-              exitCode: TIMED_OUT_EXIT_CODE,
-              output: `Gate timed out after ${request.timeoutSeconds}s`,
-              durationMs: Math.max(0, finishedAt - startedAt),
-              timedOut: true,
-            })),
-        }),
-        Effect.catchCause((cause) =>
-          Effect.map(Clock.currentTimeMillis, (finishedAt) => ({
-            exitCode: DID_NOT_RUN_EXIT_CODE,
-            output: truncateOutput(String(cause), MAX_OUTPUT_BYTES),
-            durationMs: Math.max(0, finishedAt - startedAt),
-            timedOut: false,
-          })),
-        ),
-      )
-      return yield* execution
+      }
+
+      const settle = (result: GateCommandResult) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timeoutTimer)
+        resume(Effect.succeed(result))
+      }
+
+      const timeoutTimer = setTimeout(() => {
+        stopChild()
+        settle({
+          exitCode: TIMED_OUT_EXIT_CODE,
+          output: `Gate timed out after ${request.timeoutSeconds}s`,
+          durationMs: Math.max(0, Date.now() - startedAt),
+          timedOut: true,
+        })
+      }, timeoutMs)
+
+      child.stdout.on("data", (chunk: Buffer) => {
+        if (!settled) stdout = appendTailBytes(stdout, chunk, MAX_OUTPUT_BYTES)
+      })
+
+      child.stderr.on("data", (chunk: Buffer) => {
+        if (!settled) stderr = appendTailBytes(stderr, chunk, MAX_OUTPUT_BYTES)
+      })
+
+      child.on("error", (error) => {
+        clearForceKill()
+        settle({
+          exitCode: DID_NOT_RUN_EXIT_CODE,
+          output: truncateOutput(error.message, MAX_OUTPUT_BYTES),
+          durationMs: Math.max(0, Date.now() - startedAt),
+          timedOut: false,
+        })
+      })
+
+      child.on("close", (code, signal) => {
+        clearForceKill()
+        const combined = [decodeTail(stdout), decodeTail(stderr)].filter((part) => part.length > 0).join("\n")
+        settle({
+          exitCode: code ?? (signal ? 128 : DID_NOT_RUN_EXIT_CODE),
+          output: truncateOutput(combined, MAX_OUTPUT_BYTES),
+          durationMs: Math.max(0, Date.now() - startedAt),
+          timedOut: false,
+        })
+      })
+
+      return Effect.sync(() => {
+        settled = true
+        clearTimeout(timeoutTimer)
+        stopChild()
+      })
     })
+  })
 
-  return GateExecutor.of({ run })
-})
-
-export const layer = Layer.effect(GateExecutor, make)
+export const layer = Layer.succeed(GateExecutor, GateExecutor.of({ run }))

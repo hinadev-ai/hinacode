@@ -203,7 +203,10 @@ export const makeTestAppLayer = (
     Placement.layer.pipe(Layer.provide(Layer.mergeAll(agents, sandboxes))),
     transfer,
     routinesStub,
-    Pipelines.layer.pipe(Layer.provide(GateExecutor.layer), Layer.provide(agents)),
+    Pipelines.layer(join(dirname(dbPath), "pipeline-objects")).pipe(
+      Layer.provide(GateExecutor.layer),
+      Layer.provide(agents),
+    ),
     updatesStub,
     logins,
     imports,

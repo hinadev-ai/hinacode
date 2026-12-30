@@ -5,12 +5,13 @@ import { ProviderId } from "../../../shared/agent.ts"
 import { enabledProviders, type Project, type RoutineWorkspace, startingProvider } from "../../../shared/domain.ts"
 import {
   type CheckpointPolicy,
+  findPipelineStageError,
   type GateFailPolicy,
   type Pipeline,
   type PipelineStage,
   type PipelineStageKind,
+  type PipelineStageValidationError,
   type PipelineTemplate,
-  validatePipelineStages,
 } from "../../../shared/pipeline.ts"
 import { environmentOf } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
@@ -65,6 +66,31 @@ const stageKindLabel = (kind: PipelineStageKind) => {
   }
 }
 
+const stageErrorText = (issue: PipelineStageValidationError) => {
+  switch (issue.code) {
+    case "empty":
+      return m.pipelines_stage_error_empty()
+    case "too_many":
+      return m.pipelines_stage_error_too_many({ max: String(issue.max) })
+    case "missing_id":
+      return m.pipelines_stage_error_missing_id()
+    case "duplicate_id":
+      return m.pipelines_stage_error_duplicate_id({ id: issue.id })
+    case "missing_name":
+      return m.pipelines_stage_error_missing_name()
+    case "missing_objective":
+      return m.pipelines_stage_error_missing_objective({ name: issue.name })
+    case "missing_command":
+      return m.pipelines_stage_error_missing_command({ name: issue.name })
+    case "invalid_timeout":
+      return m.pipelines_stage_error_invalid_timeout({ name: issue.name })
+    case "invalid_max_files":
+      return m.pipelines_stage_error_invalid_max_files({ name: issue.name })
+    case "missing_prompt":
+      return m.pipelines_stage_error_missing_prompt({ name: issue.name })
+  }
+}
+
 const createStage = (kind: PipelineStageKind, existing: ReadonlyArray<PipelineStage>): PipelineStage => {
   const id = `${kind}-${existing.length + 1}-${Math.random().toString(36).slice(2, 6)}`
   switch (kind) {
@@ -105,7 +131,7 @@ const createStage = (kind: PipelineStageKind, existing: ReadonlyArray<PipelineSt
         id,
         kind: "checkpoint",
         name: m.pipelines_stage_checkpoint(),
-        prompt: m.pipelines_stage_checkpoint_prompt_placeholder(),
+        prompt: "",
         policy: "if_flagged",
       }
   }
@@ -193,7 +219,9 @@ export function PipelineDialog({ state, projects, onClose }: PipelineDialogProps
             {state.mode === "create" ? m.pipelines_dialog_create_title() : m.pipelines_dialog_edit_title()}
           </DialogTitle>
         </DialogHeader>
-        <PipelineForm state={state} projects={projects} onDone={onClose} />
+        <div className="@container">
+          <PipelineForm state={state} projects={projects} onDone={onClose} />
+        </div>
       </DialogContent>
     </Dialog>
   )
@@ -231,12 +259,12 @@ function PipelineForm({
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (draft.name.trim() === "") {
-      startTransition(() => setError(m.pipelines_field_name_placeholder()))
+      startTransition(() => setError(m.pipelines_error_name_required()))
       return
     }
-    const stageIssue = validatePipelineStages(draft.stages)
+    const stageIssue = findPipelineStageError(draft.stages)
     if (stageIssue !== null) {
-      startTransition(() => setError(stageIssue))
+      startTransition(() => setError(stageErrorText(stageIssue)))
       return
     }
     startTransition(() => {
@@ -272,6 +300,20 @@ function PipelineForm({
     )
   }
 
+  const projectItems = projects.map((candidate) => ({
+    value: candidate.id,
+    label: projectName(candidate),
+  }))
+  const workspaceItems = [
+    { value: "worktree", label: m.pipelines_workspace_worktree() },
+    { value: "local", label: m.pipelines_workspace_local() },
+  ]
+  const providerList = availableProviders.length > 0 ? availableProviders : ProviderId.literals
+  const providerItems = providerList.map((id) => ({
+    value: id,
+    label: providerLabel[id](),
+  }))
+
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-4">
       <div className="grid grid-cols-1 gap-3 @sm:grid-cols-2">
@@ -289,6 +331,7 @@ function PipelineForm({
           <FieldLabel htmlFor="pipeline-project">{m.pipelines_field_project()}</FieldLabel>
           <Select
             disabled={editing}
+            items={projectItems}
             value={draft.projectId}
             onValueChange={(value) => {
               if (typeof value === "string") patch({ projectId: value })
@@ -298,9 +341,9 @@ function PipelineForm({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {projects.map((candidate) => (
-                <SelectItem key={candidate.id} value={candidate.id}>
-                  {projectName(candidate)}
+              {projectItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -322,6 +365,7 @@ function PipelineForm({
         <Field>
           <FieldLabel htmlFor="pipeline-workspace">{m.pipelines_field_workspace()}</FieldLabel>
           <Select
+            items={workspaceItems}
             value={draft.workspace}
             onValueChange={(value) => {
               if (isWorkspace(value)) patch({ workspace: value })
@@ -331,26 +375,30 @@ function PipelineForm({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="worktree">{m.pipelines_workspace_worktree()}</SelectItem>
-              <SelectItem value="local">{m.pipelines_workspace_local()}</SelectItem>
+              {workspaceItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </Field>
         <Field>
           <FieldLabel htmlFor="pipeline-provider">{m.pipelines_field_provider()}</FieldLabel>
           <Select
+            items={providerItems}
             value={provider}
             onValueChange={(value) => {
-              if (isProviderId(value)) patch({ provider: value })
+              if (isProviderId(value)) patch({ provider: value, model: value === provider ? draft.model : "" })
             }}
           >
             <SelectTrigger id="pipeline-provider">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {(availableProviders.length > 0 ? availableProviders : ProviderId.literals).map((id) => (
-                <SelectItem key={id} value={id}>
-                  {providerLabel[id]()}
+              {providerItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -434,6 +482,17 @@ function StageEditorCard({
   readonly onMove: (delta: -1 | 1) => void
   readonly onRemove: () => void
 }) {
+  const [timeoutInput, setTimeoutInput] = useState(() => (stage.kind === "gate" ? String(stage.timeoutSeconds) : "600"))
+  const stageLabel = stage.name.trim() || `${index + 1}. ${stageKindLabel(stage.kind)}`
+  const gateFailItems = [
+    { value: "checkpoint", label: m.pipelines_gate_fail_checkpoint() },
+    { value: "fail", label: m.pipelines_gate_fail_stop() },
+  ]
+  const checkpointPolicyItems = [
+    { value: "if_flagged", label: m.pipelines_policy_if_flagged() },
+    { value: "always", label: m.pipelines_policy_always() },
+  ]
+
   return (
     <li className="flex flex-col gap-2.5 rounded-lg border border-border bg-muted/25 p-3">
       <div className="flex items-center gap-2">
@@ -452,7 +511,7 @@ function StageEditorCard({
             variant="ghost"
             size="icon-xs"
             disabled={index === 0}
-            aria-label={m.pipelines_stage_move_up()}
+            aria-label={m.pipelines_stage_move_up({ name: stageLabel })}
             onClick={() => onMove(-1)}
           >
             <ArrowUpIcon aria-hidden />
@@ -462,7 +521,7 @@ function StageEditorCard({
             variant="ghost"
             size="icon-xs"
             disabled={index === total - 1}
-            aria-label={m.pipelines_stage_move_down()}
+            aria-label={m.pipelines_stage_move_down({ name: stageLabel })}
             onClick={() => onMove(1)}
           >
             <ArrowDownIcon aria-hidden />
@@ -472,7 +531,7 @@ function StageEditorCard({
             variant="ghost"
             size="icon-xs"
             disabled={total <= 1}
-            aria-label={m.pipelines_stage_remove()}
+            aria-label={m.pipelines_stage_remove({ name: stageLabel })}
             onClick={onRemove}
           >
             <TrashIcon aria-hidden />
@@ -535,19 +594,33 @@ function StageEditorCard({
                 type="number"
                 min={1}
                 max={3600}
-                value={String(stage.timeoutSeconds)}
-                onChange={(event) =>
-                  onChange({
-                    ...stage,
-                    timeoutSeconds: Math.max(1, Math.min(3600, Number(event.target.value) || 60)),
-                  })
-                }
+                value={timeoutInput}
+                onChange={(event) => {
+                  const raw = event.target.value
+                  setTimeoutInput(raw)
+                  const parsed = Number(raw)
+                  if (raw.trim() !== "" && Number.isFinite(parsed) && parsed >= 1 && parsed <= 3600) {
+                    onChange({ ...stage, timeoutSeconds: Math.round(parsed) })
+                  }
+                }}
+                onBlur={() => {
+                  const parsed = Number(timeoutInput)
+                  const clamped =
+                    timeoutInput.trim() === "" || !Number.isFinite(parsed)
+                      ? 60
+                      : Math.max(1, Math.min(3600, Math.round(parsed)))
+                  setTimeoutInput(String(clamped))
+                  if (clamped !== stage.timeoutSeconds) {
+                    onChange({ ...stage, timeoutSeconds: clamped })
+                  }
+                }}
                 className="font-mono text-xs"
               />
             </Field>
             <Field>
               <FieldLabel htmlFor={`stage-${stage.id}-onfail`}>{m.pipelines_stage_on_fail()}</FieldLabel>
               <Select
+                items={gateFailItems}
                 value={stage.onFail}
                 onValueChange={(value) => {
                   if (isGateFailPolicy(value)) onChange({ ...stage, onFail: value })
@@ -557,8 +630,11 @@ function StageEditorCard({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="checkpoint">{m.pipelines_gate_fail_checkpoint()}</SelectItem>
-                  <SelectItem value="fail">{m.pipelines_gate_fail_stop()}</SelectItem>
+                  {gateFailItems.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </Field>
@@ -642,6 +718,7 @@ function StageEditorCard({
           <Field>
             <FieldLabel htmlFor={`stage-${stage.id}-policy`}>{m.pipelines_stage_checkpoint_policy()}</FieldLabel>
             <Select
+              items={checkpointPolicyItems}
               value={stage.policy}
               onValueChange={(value) => {
                 if (isCheckpointPolicy(value)) onChange({ ...stage, policy: value })
@@ -651,8 +728,11 @@ function StageEditorCard({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="if_flagged">{m.pipelines_policy_if_flagged()}</SelectItem>
-                <SelectItem value="always">{m.pipelines_policy_always()}</SelectItem>
+                {checkpointPolicyItems.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </Field>

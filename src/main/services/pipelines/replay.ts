@@ -144,7 +144,7 @@ export const makePipelineReplayLayer = ({
       ? liveGateLayer
       : Layer.succeed(GateExecutor, GateExecutor.of({ run: (request) => onGate(request) }))
 
-  return pipelinesLayer.pipe(
+  return pipelinesLayer(join(dataDir, "pipeline-objects")).pipe(
     Layer.provideMerge(gateLayer),
     Layer.provideMerge(agents),
     Layer.provideMerge(SourceControl.layer),

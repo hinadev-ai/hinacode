@@ -32,7 +32,7 @@ import {
   type PipelineStageStatus,
   type PipelineTemplate,
 } from "../../../shared/pipeline.ts"
-import { errorMessage } from "../../lib/errorMessage.ts"
+import { errorMessage, toastError } from "../../lib/errorMessage.ts"
 import { projectName } from "../../lib/projectName.ts"
 import { callPromise, pipelineAttentionRunsAtom, pipelineRunsAtom, pipelinesAtom, projectsAtom } from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
@@ -156,8 +156,8 @@ export function PipelinesPage() {
   const [dialog, setDialog] = useState<PipelineDialogState | null>(null)
   const [runTarget, setRunTarget] = useState<Pipeline | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Pipeline | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
 
-  const runs = AsyncResult.getOrElse(runsResult, () => noRuns)
   const awaitingRuns = AsyncResult.getOrElse(attentionResult, () => noRuns)
   const projectById = new Map(projects.map((project) => [project.id, project]))
   const nameOfProject = (projectId: string) => {
@@ -212,22 +212,38 @@ export function PipelinesPage() {
               </Badge>
             )}
           </div>
-          {awaitingRuns.length === 0 ? (
-            <p className="rounded-xl border border-border bg-muted/25 px-4 py-3 text-sm text-muted-foreground">
-              {m.pipelines_attention_empty()}
-            </p>
-          ) : (
-            <div className="flex flex-col gap-3">
-              {awaitingRuns.map((run) => (
-                <CheckpointCard
-                  key={run.id}
-                  run={run}
-                  projectName={nameOfProject(run.projectId)}
-                  onUpdated={refreshAll}
+          {AsyncResult.builder(attentionResult)
+            .onInitial(() => <SkeletonList label={m.sidebar_loading()} rowClassName="h-20" rows={1} />)
+            .onFailure((cause) => (
+              <div className="flex flex-col items-start gap-2">
+                <ErrorNotice
+                  cause={Cause.squash(cause)}
+                  describe={(message) => m.pipelines_attention_load_failed({ message })}
                 />
-              ))}
-            </div>
-          )}
+                <Button variant="outline" size="sm" onClick={refreshAll}>
+                  {m.common_retry()}
+                </Button>
+              </div>
+            ))
+            .onSuccess((items) =>
+              items.length === 0 ? (
+                <p className="rounded-xl border border-border bg-muted/25 px-4 py-3 text-sm text-muted-foreground">
+                  {m.pipelines_attention_empty()}
+                </p>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {items.map((run) => (
+                    <CheckpointCard
+                      key={run.id}
+                      run={run}
+                      projectName={nameOfProject(run.projectId)}
+                      onUpdated={refreshAll}
+                    />
+                  ))}
+                </div>
+              ),
+            )
+            .orNull()}
         </section>
 
         <section className="flex flex-col gap-3">
@@ -259,7 +275,12 @@ export function PipelinesPage() {
                       projectLabel={nameOfProject(pipeline.projectId)}
                       onRun={() => startTransition(() => setRunTarget(pipeline))}
                       onEdit={() => startTransition(() => setDialog({ mode: "edit", pipeline }))}
-                      onDelete={() => startTransition(() => setDeleteTarget(pipeline))}
+                      onDelete={() =>
+                        startTransition(() => {
+                          setDeleteError(null)
+                          setDeleteTarget(pipeline)
+                        })
+                      }
                     />
                   ))}
                 </ul>
@@ -300,20 +321,36 @@ export function PipelinesPage() {
 
         <section className="flex flex-col gap-3">
           <h2 className="text-sm font-semibold">{m.pipelines_recent_runs_heading()}</h2>
-          {runs.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{m.pipelines_no_runs()}</p>
-          ) : (
-            <ul className="flex flex-col gap-2">
-              {runs.map((run) => (
-                <RunHistoryRow
-                  key={run.id}
-                  run={run}
-                  projectLabel={nameOfProject(run.projectId)}
-                  onUpdated={refreshAll}
+          {AsyncResult.builder(runsResult)
+            .onInitial(() => <SkeletonList label={m.sidebar_loading()} rowClassName="h-14" rows={2} />)
+            .onFailure((cause) => (
+              <div className="flex flex-col items-start gap-2">
+                <ErrorNotice
+                  cause={Cause.squash(cause)}
+                  describe={(message) => m.pipelines_runs_load_failed({ message })}
                 />
-              ))}
-            </ul>
-          )}
+                <Button variant="outline" size="sm" onClick={refreshAll}>
+                  {m.common_retry()}
+                </Button>
+              </div>
+            ))
+            .onSuccess((runs) =>
+              runs.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{m.pipelines_no_runs()}</p>
+              ) : (
+                <ul className="flex flex-col gap-2">
+                  {runs.map((run) => (
+                    <RunHistoryRow
+                      key={run.id}
+                      run={run}
+                      projectLabel={nameOfProject(run.projectId)}
+                      onUpdated={refreshAll}
+                    />
+                  ))}
+                </ul>
+              ),
+            )
+            .orNull()}
         </section>
       </div>
 
@@ -334,23 +371,40 @@ export function PipelinesPage() {
       )}
 
       {deleteTarget !== null && (
-        <AlertDialog open onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <AlertDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              startTransition(() => {
+                setDeleteTarget(null)
+                setDeleteError(null)
+              })
+            }
+          }}
+        >
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>{m.pipelines_delete_title({ name: deleteTarget.name })}</AlertDialogTitle>
               <AlertDialogDescription>{m.pipelines_delete_description()}</AlertDialogDescription>
             </AlertDialogHeader>
+            {deleteError !== null && <FieldError>{deleteError}</FieldError>}
             <AlertDialogFooter>
               <AlertDialogCancel>{m.pipelines_cancel()}</AlertDialogCancel>
               <AlertDialogAction
                 variant="destructive"
                 action={() => {
                   const id = deleteTarget.id
-                  return callPromise("pipelines.delete", { id }).then(() =>
-                    startTransition(() => {
-                      setDeleteTarget(null)
-                      refreshAll()
-                    }),
+                  setDeleteError(null)
+                  return callPromise("pipelines.delete", { id }).then(
+                    () =>
+                      startTransition(() => {
+                        setDeleteTarget(null)
+                        setDeleteError(null)
+                        refreshAll()
+                      }),
+                    (cause: unknown) => {
+                      startTransition(() => setDeleteError(errorMessage(cause)))
+                    },
                   )
                 }}
               >
@@ -518,12 +572,12 @@ function RunHistoryRow({
   const cancel = () =>
     callPromise("pipelines.cancelRun", { id: run.id }).then(() => {
       startTransition(onUpdated)
-    })
+    }, toastError)
 
   const resume = () =>
     callPromise("pipelines.resumeRun", { id: run.id }).then(() => {
       startTransition(onUpdated)
-    })
+    }, toastError)
 
   return (
     <li className="rounded-xl border border-border bg-background">
@@ -537,7 +591,7 @@ function RunHistoryRow({
               <Badge variant={runStatusVariant(run.status)}>{runStatusLabel(run.status)}</Badge>
               {run.revisionCount > 0 && (
                 <Badge variant="secondary" className="tabular-nums">
-                  {m.pipelines_revisions_count({ count: String(run.revisionCount) })}
+                  {m.pipelines_revisions_count({ count: run.revisionCount })}
                 </Badge>
               )}
             </div>
@@ -567,7 +621,7 @@ function RunHistoryRow({
               </Button>
             )}
             <CollapsibleTrigger
-              aria-label={m.pipelines_proof_output_toggle()}
+              aria-label={m.pipelines_run_details_toggle({ name: run.pipelineName })}
               className="flex size-7 items-center justify-center rounded-md hover:bg-muted"
             >
               <ChevronDownIcon
@@ -583,25 +637,32 @@ function RunHistoryRow({
               {run.stages.map((stage) => (
                 <li
                   key={stage.id}
-                  className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/20 px-2.5 py-1.5 text-xs"
+                  className="flex flex-col overflow-hidden rounded-md border border-border bg-muted/20 text-xs"
                 >
-                  <Badge variant="outline" className="text-[11px] font-normal">
-                    {stageKindLabel(stage.stageKind)}
-                  </Badge>
-                  <span className="font-medium">{stage.stageName}</span>
-                  <Badge variant="secondary" className="text-[11px] font-normal">
-                    {stageStatusLabel(stage.status)}
-                  </Badge>
-                  {stage.summary && (
-                    <span className="min-w-0 flex-1 truncate text-muted-foreground">{stage.summary}</span>
-                  )}
-                  {stage.exitCode !== null && stage.durationMs !== null && (
-                    <span className="ms-auto font-mono text-[11px] text-muted-foreground tabular-nums">
-                      {m.pipelines_gate_exit({
-                        exitCode: String(stage.exitCode),
-                        durationMs: String(stage.durationMs),
-                      })}
-                    </span>
+                  <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5">
+                    <Badge variant="outline" className="text-[11px] font-normal">
+                      {stageKindLabel(stage.stageKind)}
+                    </Badge>
+                    <span className="font-medium">{stage.stageName}</span>
+                    <Badge variant="secondary" className="text-[11px] font-normal">
+                      {stageStatusLabel(stage.status)}
+                    </Badge>
+                    {stage.summary && (
+                      <span className="min-w-0 flex-1 truncate text-muted-foreground">{stage.summary}</span>
+                    )}
+                    {stage.exitCode !== null && stage.durationMs !== null && (
+                      <span className="ms-auto font-mono text-[11px] text-muted-foreground tabular-nums">
+                        {m.pipelines_gate_exit({
+                          exitCode: String(stage.exitCode),
+                          durationMs: String(stage.durationMs),
+                        })}
+                      </span>
+                    )}
+                  </div>
+                  {stage.output !== null && stage.output.trim() !== "" && (
+                    <pre className="max-h-40 scrollbar-gutter-stable overflow-auto border-t border-border bg-background p-2 font-mono text-[11px] whitespace-pre-wrap text-foreground">
+                      {stage.output}
+                    </pre>
                   )}
                 </li>
               ))}

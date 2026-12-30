@@ -355,32 +355,44 @@ export const compileAgentStagePrompt = (input: {
   return sections.join("\n\n")
 }
 
-export const validatePipelineStages = (stages: ReadonlyArray<PipelineStage>): string | null => {
-  if (stages.length === 0) return "A pipeline needs at least one stage"
-  if (stages.length > MAX_PIPELINE_STAGES) return `A pipeline can have at most ${MAX_PIPELINE_STAGES} stages`
+export type PipelineStageValidationError =
+  | { readonly code: "empty" }
+  | { readonly code: "too_many"; readonly max: number }
+  | { readonly code: "missing_id" }
+  | { readonly code: "duplicate_id"; readonly id: string }
+  | { readonly code: "missing_name" }
+  | { readonly code: "missing_objective"; readonly name: string }
+  | { readonly code: "missing_command"; readonly name: string }
+  | { readonly code: "invalid_timeout"; readonly name: string }
+  | { readonly code: "invalid_max_files"; readonly name: string }
+  | { readonly code: "missing_prompt"; readonly name: string }
+
+export const findPipelineStageError = (stages: ReadonlyArray<PipelineStage>): PipelineStageValidationError | null => {
+  if (stages.length === 0) return { code: "empty" }
+  if (stages.length > MAX_PIPELINE_STAGES) return { code: "too_many", max: MAX_PIPELINE_STAGES }
   const seen = new Set<string>()
   for (const stage of stages) {
-    if (stage.id.trim() === "") return "Every stage needs an id"
-    if (seen.has(stage.id)) return `Duplicate stage id "${stage.id}"`
+    if (stage.id.trim() === "") return { code: "missing_id" }
+    if (seen.has(stage.id)) return { code: "duplicate_id", id: stage.id }
     seen.add(stage.id)
-    if (stage.name.trim() === "") return "Every stage needs a name"
+    if (stage.name.trim() === "") return { code: "missing_name" }
     switch (stage.kind) {
       case "agent":
-        if (stage.objective.trim() === "") return `Agent stage "${stage.name}" needs an objective`
+        if (stage.objective.trim() === "") return { code: "missing_objective", name: stage.name }
         break
       case "gate":
-        if (stage.command.trim() === "") return `Gate stage "${stage.name}" needs a command`
+        if (stage.command.trim() === "") return { code: "missing_command", name: stage.name }
         if (stage.timeoutSeconds < 1 || stage.timeoutSeconds > 3600) {
-          return `Gate stage "${stage.name}" timeout must be between 1 and 3600 seconds`
+          return { code: "invalid_timeout", name: stage.name }
         }
         break
       case "proof":
         if (stage.maxChangedFiles !== null && stage.maxChangedFiles < 1) {
-          return `Proof stage "${stage.name}" max changed files must be at least 1`
+          return { code: "invalid_max_files", name: stage.name }
         }
         break
       case "checkpoint":
-        if (stage.prompt.trim() === "") return `Checkpoint stage "${stage.name}" needs a decision prompt`
+        if (stage.prompt.trim() === "") return { code: "missing_prompt", name: stage.name }
         break
       default: {
         const _exhaustive: never = stage
@@ -389,6 +401,33 @@ export const validatePipelineStages = (stages: ReadonlyArray<PipelineStage>): st
     }
   }
   return null
+}
+
+export const validatePipelineStages = (stages: ReadonlyArray<PipelineStage>): string | null => {
+  const issue = findPipelineStageError(stages)
+  if (issue === null) return null
+  switch (issue.code) {
+    case "empty":
+      return "A pipeline needs at least one stage"
+    case "too_many":
+      return `A pipeline can have at most ${issue.max} stages`
+    case "missing_id":
+      return "Every stage needs an id"
+    case "duplicate_id":
+      return `Duplicate stage id "${issue.id}"`
+    case "missing_name":
+      return "Every stage needs a name"
+    case "missing_objective":
+      return `Agent stage "${issue.name}" needs an objective`
+    case "missing_command":
+      return `Gate stage "${issue.name}" needs a command`
+    case "invalid_timeout":
+      return `Gate stage "${issue.name}" timeout must be between 1 and 3600 seconds`
+    case "invalid_max_files":
+      return `Proof stage "${issue.name}" max changed files must be at least 1`
+    case "missing_prompt":
+      return `Checkpoint stage "${issue.name}" needs a decision prompt`
+  }
 }
 
 export interface PipelineTemplate {

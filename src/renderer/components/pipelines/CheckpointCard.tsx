@@ -1,6 +1,6 @@
-import { ArrowUpRightIcon, CheckIcon, CloseIcon, ShieldUserIcon } from "@hinacode/icons"
+import { AlertIcon, ArrowUpRightIcon, CheckIcon, CloseIcon, ShieldUserIcon } from "@hinacode/icons"
 import { Link } from "@tanstack/react-router"
-import { startTransition, useId, useState } from "react"
+import { startTransition, useEffect, useId, useRef, useState } from "react"
 import type { PipelineDecision, PipelineRunDetail } from "../../../shared/pipeline.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { callPromise } from "../../lib/rpc.ts"
@@ -19,10 +19,18 @@ interface CheckpointCardProps {
 
 export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardProps) {
   const revisionInputId = useId()
+  const revisionInputRef = useRef<HTMLTextAreaElement>(null)
   const [revising, setRevising] = useState(false)
   const [note, setNote] = useState("")
   const [error, setError] = useState<string | null>(null)
   const waitingStage = run.stages.findLast((stage) => stage.status === "awaiting_decision")
+  const flaggedGates = run.stages.filter(
+    (stage) => stage.stageKind === "gate" && (stage.status === "failed" || stage.status === "flagged"),
+  )
+
+  useEffect(() => {
+    if (revising) revisionInputRef.current?.focus()
+  }, [revising])
 
   const sendDecision = (decision: PipelineDecision) => {
     if (waitingStage === undefined) return
@@ -61,7 +69,7 @@ export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardPr
             <Badge variant="outline">{projectName}</Badge>
             {run.revisionCount > 0 && (
               <Badge variant="secondary" className="tabular-nums">
-                {m.pipelines_revisions_count({ count: String(run.revisionCount) })}
+                {m.pipelines_revisions_count({ count: run.revisionCount })}
               </Badge>
             )}
           </div>
@@ -84,14 +92,42 @@ export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardPr
       {run.proof !== null ? (
         <ProofBundleView proof={run.proof} flagReasons={run.flagReasons} />
       ) : (
-        run.flagReasons.length > 0 && (
-          <div className="flex flex-col gap-1 rounded-md border border-attention/30 bg-attention/10 px-2.5 py-2 text-xs text-attention">
-            <span className="font-medium">{m.pipelines_proof_flags()}</span>
-            <ul className="list-disc space-y-0.5 ps-4">
-              {run.flagReasons.map((flag) => (
-                <li key={flag}>{flag}</li>
-              ))}
-            </ul>
+        (run.flagReasons.length > 0 || flaggedGates.length > 0) && (
+          <div className="flex flex-col gap-2">
+            {run.flagReasons.length > 0 && (
+              <div className="flex flex-col gap-1 rounded-md border border-attention/30 bg-attention/10 px-2.5 py-2 text-xs text-attention">
+                <span className="font-medium">{m.pipelines_proof_flags()}</span>
+                <ul className="list-disc space-y-0.5 ps-4">
+                  {run.flagReasons.map((flag) => (
+                    <li key={flag}>{flag}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {flaggedGates.map((gate) => (
+              <div key={gate.id} className="overflow-hidden rounded-md border border-border bg-muted/20">
+                <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 text-xs">
+                  <AlertIcon aria-hidden className="size-3.5 shrink-0 text-destructive" />
+                  <span className="font-medium">{gate.stageName}</span>
+                  {gate.summary && (
+                    <span className="min-w-0 flex-1 truncate text-muted-foreground">{gate.summary}</span>
+                  )}
+                  {gate.exitCode !== null && gate.durationMs !== null && (
+                    <span className="ms-auto font-mono text-[11px] text-muted-foreground tabular-nums">
+                      {m.pipelines_gate_exit({
+                        exitCode: String(gate.exitCode),
+                        durationMs: String(gate.durationMs),
+                      })}
+                    </span>
+                  )}
+                </div>
+                {gate.output !== null && gate.output.trim() !== "" && (
+                  <pre className="max-h-40 scrollbar-gutter-stable overflow-auto border-t border-border bg-background p-2 font-mono text-[11px] whitespace-pre-wrap text-foreground">
+                    {gate.output}
+                  </pre>
+                )}
+              </div>
+            ))}
           </div>
         )
       )}
@@ -101,6 +137,7 @@ export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardPr
           <Field>
             <FieldLabel htmlFor={revisionInputId}>{m.pipelines_revise()}</FieldLabel>
             <Textarea
+              ref={revisionInputRef}
               id={revisionInputId}
               rows={3}
               value={note}

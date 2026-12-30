@@ -121,6 +121,9 @@ test("creates a pipeline from a starter template and edits stage controls by acc
   await userEvent.click(useButtons.first())
 
   await expect.element(page.getByRole("dialog")).toBeVisible()
+  await expect.element(page.getByLabelText("Project")).toHaveTextContent("hinacode")
+  await expect.element(page.getByLabelText("Workspace")).toHaveTextContent("Isolated git worktree")
+  await expect.element(page.getByLabelText("Default agent")).toHaveTextContent("Claude Code")
   const commandInput = page.getByLabelText("Shell command")
   await userEvent.clear(commandInput)
   await userEvent.fill(commandInput, "pnpm typecheck && pnpm test")
@@ -230,6 +233,7 @@ test("renders decision checkpoint from dedicated attention queue and sends stage
 
   await expect.element(page.getByText("1 awaiting decision")).toBeVisible()
   await expect.element(page.getByText("FAIL src/header.test.tsx: expected width <= 320")).toBeVisible()
+  await expect.element(page.getByText("1 artifact")).toBeVisible()
   await expect.element(page.getByText("Before and after screenshot")).toBeVisible()
 
   await userEvent.click(page.getByRole("button", { name: "Request revision" }))
@@ -317,7 +321,75 @@ test("keeps decision checkpoints quiet for auto-approved runs and reveals proof 
   await expect
     .element(page.getByText("No checkpoints waiting. Verified low-risk runs finish on their own."))
     .toBeVisible()
-  await userEvent.click(page.getByRole("button", { name: "Gate output" }))
+  await userEvent.click(page.getByRole("button", { name: "Toggle details for Bugfix with Proof" }))
   await expect.element(page.getByText("Auto-approved")).toBeVisible()
+  await expect.element(page.getByText("1 file changed")).toBeVisible()
   await expect.element(page.getByText("1/1 gates passed")).toBeVisible()
+})
+
+test("renders failed gate output on a checkpoint even without a proof stage", async () => {
+  currentAttentionRuns = [
+    {
+      id: "run-gate-only",
+      pipelineId: "pipe-1",
+      pipelineName: "Quick Check",
+      projectId: "proj-1",
+      threadId: "thread-gate-only",
+      status: "awaiting_decision",
+      input: "Run typecheck gate",
+      currentStageIndex: 1,
+      stageCount: 2,
+      revisionCount: 1,
+      flagged: true,
+      flagReasons: ['Gate "Typecheck": Exited with code 1'],
+      error: null,
+      startedAt: at,
+      updatedAt: at,
+      finishedAt: null,
+      proof: null,
+      stages: [
+        {
+          id: "sr-gate-1",
+          runId: "run-gate-only",
+          stageId: "gate-1",
+          stageIndex: 0,
+          stageKind: "gate",
+          stageName: "Typecheck",
+          attempt: 1,
+          status: "flagged",
+          summary: "Exited with code 1",
+          output: "src/app.ts(12,5): error TS2322: Type string is not assignable to number",
+          exitCode: 1,
+          durationMs: 310,
+          decisionNote: null,
+          startedAt: at,
+          finishedAt: at,
+        },
+        {
+          id: "sr-cp-1",
+          runId: "run-gate-only",
+          stageId: "cp-1",
+          stageIndex: 1,
+          stageKind: "checkpoint",
+          stageName: "Sign off",
+          attempt: 1,
+          status: "awaiting_decision",
+          summary: "Inspect failed typecheck",
+          output: null,
+          exitCode: null,
+          durationMs: null,
+          decisionNote: null,
+          startedAt: at,
+          finishedAt: null,
+        },
+      ],
+    },
+  ]
+
+  await renderPage()
+
+  await expect.element(page.getByText("1 revision")).toBeVisible()
+  await expect
+    .element(page.getByText("src/app.ts(12,5): error TS2322: Type string is not assignable to number"))
+    .toBeVisible()
 })

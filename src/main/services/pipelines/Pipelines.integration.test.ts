@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "@effect/vitest"
@@ -1409,7 +1409,7 @@ describe("Pipelines durable orchestration", () => {
       const repo = makeGitRepo()
       const dataDir = makeTempDir("hinacode-pipeline-proof-hardening-")
       const pushes: Array<PushEvent> = []
-      const hookMarker = join(repo, ".fsmonitor-ran")
+      const hookMarker = join(dataDir, "fsmonitor-ran")
       const hookScript = join(dataDir, "fsmonitor-hook.sh")
       writeFileSync(hookScript, `#!/bin/sh\necho triggered >> "${hookMarker}"\nexit 0\n`)
       chmodSync(hookScript, 0o755)
@@ -1421,17 +1421,15 @@ describe("Pipelines durable orchestration", () => {
         turns: [
           (input) =>
             Effect.sync(() => {
-              writeFileSync(join(input.cwd, "app.ts"), "export const answer = 42\n")
-              return [{ type: "turn_completed" }]
-            }),
-          (input) =>
-            Effect.sync(() => {
-              writeFileSync(join(input.cwd, "app.ts"), "export const answer = 43\n")
+              writeFileSync(join(input.cwd, "app.ts"), "export const answer = 44\n")
               return [{ type: "turn_completed" }]
             }),
         ],
         onGate: (request) =>
           Effect.sync(() => {
+            if (request.command === "edit-app") {
+              writeFileSync(join(request.cwd, "app.ts"), "export const answer = 43\n")
+            }
             if (request.command === "generate-extra") {
               for (let i = 0; i < 6; i += 1) {
                 writeFileSync(join(request.cwd, `generated-${i}.ts`), `export const g = ${i}\n`)
@@ -1455,18 +1453,7 @@ describe("Pipelines durable orchestration", () => {
           model: "claude-sonnet-5-5",
           effort: null,
           stages: [
-            {
-              id: "a1",
-              kind: "agent",
-              name: "Edit",
-              objective: "Edit app.ts",
-              doNot: "",
-              verifyHint: "",
-              provider: null,
-              model: null,
-              effort: null,
-            },
-            { id: "g1", kind: "gate", name: "Check", command: "ok", timeoutSeconds: 30, onFail: "fail" },
+            { id: "g1", kind: "gate", name: "Edit and check", command: "edit-app", timeoutSeconds: 30, onFail: "fail" },
             {
               id: "p1",
               kind: "proof",
@@ -2702,6 +2689,19 @@ describe("Pipelines durable orchestration", () => {
           const interruptedFinal = yield* waitUntilRun(ids.interruptedRunId, (run) => run.status === "completed")
           expect(interruptedFinal.stages[0]?.status).toBe("passed")
 
+          for (let i = 0; i < 40; i += 1) {
+            if (
+              restartPushes.some(
+                (event) =>
+                  event.type === "pipeline.run" &&
+                  event.run.id === ids.interruptedRunId &&
+                  event.run.status === "completed",
+              )
+            ) {
+              break
+            }
+            yield* Effect.sleep("10 millis")
+          }
           const interruptedStatuses = restartPushes.flatMap((event) =>
             event.type === "pipeline.run" && event.run.id === ids.interruptedRunId ? [event.run.status] : [],
           )
@@ -2856,4 +2856,214 @@ describe("Pipelines durable orchestration", () => {
       })
     },
   )
+
+  it.live(
+    "handles directory-to-symlink replacement, keeps repo .git/objects clean, flags dirty submodules, and skips post-index-change hooks",
+    () => {
+      const repo = makeGitRepo()
+      const subOrigin = makeGitRepo()
+      const dataDir = makeTempDir("hinacode-pipeline-snapshot-hardening-")
+      const pushes: Array<PushEvent> = []
+
+      mkdirSync(join(repo, "skills"), { recursive: true })
+      writeFileSync(join(repo, "skills", "guide.md"), "guide\n")
+      execFileSync("git", ["-C", repo, "add", "skills/guide.md"])
+      execFileSync("git", [
+        "-C",
+        repo,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        subOrigin,
+        "vendor/sub",
+      ])
+      execFileSync("git", [
+        "-C",
+        repo,
+        "-c",
+        "user.name=tester",
+        "-c",
+        "user.email=tester@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "add skills and submodule",
+      ])
+
+      const hookMarker = join(dataDir, "post-index-change-ran")
+      const hookPath = join(repo, ".git", "hooks", "post-index-change")
+      writeFileSync(hookPath, `#!/bin/sh\necho ran > "${hookMarker}"\n`)
+      chmodSync(hookPath, 0o755)
+
+      const countLooseObjects = () => {
+        const objectsDir = join(repo, ".git", "objects")
+        let count = 0
+        for (const entry of readdirSync(objectsDir)) {
+          if (/^[0-9a-f]{2}$/.test(entry)) {
+            count += readdirSync(join(objectsDir, entry)).length
+          }
+        }
+        return count
+      }
+      const objectsBefore = countLooseObjects()
+
+      const layer = makePipelineReplayLayer({
+        dataDir,
+        pushes,
+        onGate: (request) =>
+          Effect.sync(() => {
+            if (request.command === "symlink-replacement") {
+              mkdirSync(join(request.cwd, ".agents", "skills"), { recursive: true })
+              writeFileSync(join(request.cwd, ".agents", "skills", "guide.md"), "moved guide\n")
+              rmSync(join(request.cwd, "skills"), { recursive: true, force: true })
+              symlinkSync(".agents/skills", join(request.cwd, "skills"))
+            }
+            if (request.command === "dirty-submodule") {
+              writeFileSync(join(request.cwd, "app.ts"), "export const answer = 42\n")
+              writeFileSync(join(request.cwd, "vendor", "sub", "app.ts"), "export const answer = 99\n")
+            }
+            return { exitCode: 0, output: "ok", durationMs: 5, timedOut: false }
+          }),
+      })
+
+      return Effect.gen(function* () {
+        const projects = yield* Projects
+        const pipelines = yield* Pipelines
+        const project = yield* projects.create({ name: "hardening", rootPath: repo, setupScript: null })
+
+        const symlinkPipeline = yield* pipelines.create({
+          projectId: project.id,
+          name: "Snapshot symlink hardening",
+          description: "",
+          workspace: "local",
+          provider: "claude",
+          model: "claude-sonnet-5-5",
+          effort: null,
+          stages: [
+            {
+              id: "g1",
+              kind: "gate",
+              name: "Swap",
+              command: "symlink-replacement",
+              timeoutSeconds: 30,
+              onFail: "fail",
+            },
+            {
+              id: "p1",
+              kind: "proof",
+              name: "Proof",
+              requirePassingGates: true,
+              requireDiff: true,
+              requireArtifact: false,
+              maxChangedFiles: 10,
+              captureCommand: "git diff --stat",
+            },
+            { id: "c1", kind: "checkpoint", name: "Sign off", prompt: "Verify", policy: "if_flagged" },
+          ],
+        })
+
+        const symlinkRun = yield* pipelines.startRun(symlinkPipeline.id, "")
+        const symlinkDone = yield* waitUntilRun(symlinkRun.id, (run) => run.status === "completed")
+        expect(symlinkDone.flagged).toBe(false)
+        expect(symlinkDone.proof?.diff.files.map((file) => file.path)).toContain("skills")
+        expect(existsSync(hookMarker)).toBe(false)
+        expect(countLooseObjects()).toBe(objectsBefore)
+        expect(existsSync(join(dataDir, "pipeline-objects", symlinkRun.id))).toBe(false)
+
+        const subPipeline = yield* pipelines.create({
+          projectId: project.id,
+          name: "Snapshot submodule hardening",
+          description: "",
+          workspace: "local",
+          provider: "claude",
+          model: "claude-sonnet-5-5",
+          effort: null,
+          stages: [
+            { id: "g2", kind: "gate", name: "Edit", command: "dirty-submodule", timeoutSeconds: 30, onFail: "fail" },
+            {
+              id: "p2",
+              kind: "proof",
+              name: "Proof",
+              requirePassingGates: true,
+              requireDiff: true,
+              requireArtifact: false,
+              maxChangedFiles: 10,
+              captureCommand: "git diff --stat",
+            },
+            { id: "c2", kind: "checkpoint", name: "Sign off", prompt: "Verify", policy: "if_flagged" },
+          ],
+        })
+
+        const subRun = yield* pipelines.startRun(subPipeline.id, "")
+        const subPaused = yield* waitUntilRun(subRun.id, (run) => run.status === "awaiting_decision")
+        expect(subPaused.flagged).toBe(true)
+        expect(subPaused.proof?.flags).toContain("Submodule vendor/sub has uncommitted changes")
+        expect(existsSync(hookMarker)).toBe(false)
+        expect(countLooseObjects()).toBe(objectsBefore)
+      }).pipe(Effect.provide(layer))
+    },
+  )
+
+  it.live("terminates live GateExecutor child process trees promptly when a run is cancelled", () => {
+    const repo = makeGitRepo()
+    const dataDir = makeTempDir("hinacode-pipeline-live-cancel-")
+    const pidFile = join(dataDir, "gate-child.pid")
+    const pushes: Array<PushEvent> = []
+    const layer = makePipelineReplayLayer({ dataDir, pushes })
+
+    return Effect.gen(function* () {
+      const projects = yield* Projects
+      const pipelines = yield* Pipelines
+      const project = yield* projects.create({ name: "live-cancel", rootPath: repo, setupScript: null })
+      const pipeline = yield* pipelines.create({
+        projectId: project.id,
+        name: "Live cancel gate",
+        description: "",
+        workspace: "local",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          {
+            id: "g-live",
+            kind: "gate",
+            name: "Sleep child",
+            command: `echo $$ > '${pidFile}'; sleep 30`,
+            timeoutSeconds: 60,
+            onFail: "fail",
+          },
+        ],
+      })
+
+      const started = yield* pipelines.startRun(pipeline.id, "")
+      for (let i = 0; i < 100 && !existsSync(pidFile); i += 1) {
+        yield* Effect.sleep("25 millis")
+      }
+      expect(existsSync(pidFile)).toBe(true)
+      const childPid = Number(execFileSync("cat", [pidFile], { encoding: "utf8" }).trim())
+      expect(Number.isInteger(childPid) && childPid > 0).toBe(true)
+
+      const cancelStart = yield* Clock.currentTimeMillis
+      const cancelled = yield* pipelines.cancelRun(started.id)
+      const cancelMs = (yield* Clock.currentTimeMillis) - cancelStart
+      expect(cancelled.status).toBe("cancelled")
+      expect(cancelMs).toBeLessThan(3000)
+
+      let alive = true
+      for (let i = 0; i < 40; i += 1) {
+        try {
+          process.kill(childPid, 0)
+        } catch {
+          alive = false
+          break
+        }
+        yield* Effect.sleep("50 millis")
+      }
+      expect(alive).toBe(false)
+    }).pipe(Effect.provide(layer))
+  })
 })

@@ -331,7 +331,7 @@ export const makeAppLayer = ({
         Layer.mergeAll(
           Settle.layer,
           Routines.layer.pipe(Layer.provide(Scheduler.layer)),
-          Pipelines.layer.pipe(Layer.provide(GateExecutor.layer)),
+          Pipelines.layer(join(userData, "pipeline-objects")).pipe(Layer.provide(GateExecutor.layer)),
         ),
       ),
     ),

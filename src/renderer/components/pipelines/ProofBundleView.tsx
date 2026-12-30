@@ -31,7 +31,7 @@ export function ProofBundleView({ proof, flagReasons = [], className }: ProofBun
           <FileDiffIcon aria-hidden className="size-3" />
           {proof.diff.fileCount === 0
             ? m.pipelines_proof_diff_empty()
-            : m.pipelines_proof_diff({ files: String(proof.diff.fileCount) })}
+            : m.pipelines_proof_diff({ files: proof.diff.fileCount })}
         </Badge>
         {proof.gates.length > 0 && (
           <Badge
@@ -45,7 +45,7 @@ export function ProofBundleView({ proof, flagReasons = [], className }: ProofBun
         {proof.artifacts.length > 0 && (
           <Badge variant="outline" className="gap-1 tabular-nums">
             <FileTextIcon aria-hidden className="size-3" />
-            {m.pipelines_proof_artifacts({ count: String(proof.artifacts.length) })}
+            {m.pipelines_proof_artifacts({ count: proof.artifacts.length })}
           </Badge>
         )}
       </div>
