@@ -1,5 +1,6 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react"
 import { cn } from "cn"
+import { observeVisibleAnimation } from "../lib/visibleAnimation.ts"
 import { createContext, Fragment, type ReactElement, type ReactNode, type RefObject, use, useRef } from "react"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Message, MessagePart } from "../../shared/domain.ts"
@@ -50,6 +51,7 @@ import {
 import { PeerMessageRow } from "./PeerMessageRow.tsx"
 import { PostedQuestionsCard } from "./QuestionCard.tsx"
 import { ReplySelectionToolbar } from "./ReplySelectionToolbar.tsx"
+import { isTooLargeShare, SharedFileCard, sharedFileOf, TooLargeFileCard } from "./SharedFileCard.tsx"
 import { TurnChanges } from "./TurnChanges.tsx"
 import { TurnNavigator } from "./TurnNavigator.tsx"
 import { ArrowDownIcon, ChevronRightIcon } from "@hinacode/icons"
@@ -114,6 +116,7 @@ export function MessageList({
   const ownRef = useRef<LegendListRef>(null)
   const ref = listRef ?? ownRef
   const viewportRef = useRef<HTMLDivElement>(null)
+  const turnRailRefreshRef = useRef<(() => void) | null>(null)
   const { listProps, anchored, atEnd, jumpToLatest, release, hold } = useFollowLatest(ref, messages)
   const skillLabels = skillLabelsOf(commands)
   const turns = turnsOf(messages)
@@ -140,6 +143,7 @@ export function MessageList({
                 alignItemsAtEnd={alignItemsAtEnd && !anchored}
                 initialScrollAtEnd
                 maintainVisibleContentPosition
+                onItemSizeChanged={() => turnRailRefreshRef.current?.()}
                 {...listProps}
                 ListHeaderComponent={header ?? edgeSpacer}
                 ListFooterComponent={endSpacer}
@@ -147,7 +151,15 @@ export function MessageList({
               />
             </HoldTranscript>
             {onQuote !== undefined && <ReplySelectionToolbar viewportRef={viewportRef} onQuote={onQuote} />}
-            {showsTurnRail && <TurnNavigator listRef={ref} messages={messages} turns={turns} onNavigate={release} />}
+            {showsTurnRail && (
+              <TurnNavigator
+                listRef={ref}
+                messages={messages}
+                turns={turns}
+                onNavigate={release}
+                refreshRef={turnRailRefreshRef}
+              />
+            )}
             <JumpToLatest lastMessage={lastMessage} atEnd={atEnd} onJump={jumpToLatest} />
           </div>
         </LastMessageContext>
@@ -193,6 +205,7 @@ function JumpToLatest({
       >
         {streaming && !atEnd && (
           <span
+            ref={observeVisibleAnimation}
             aria-hidden
             className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary motion-reduce:animate-none"
           />
@@ -423,7 +436,9 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
   if (!streaming && parts.length === 0) return null
   const last = parts.at(-1)
   const writingIndex = streaming && last?.part.type === "text" && last.part.text.trim() !== "" ? last.index : undefined
-  const blocks = fold === null ? transcriptBlocks(message) : fold.visible
+  const blocks = (fold === null ? transcriptBlocks(message) : fold.visible).filter(
+    (block) => block.type === "activity" || sharedFileOf(block.part) === null,
+  )
   return (
     <article
       aria-busy={streaming}
@@ -465,10 +480,26 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
           {showElapsedTime && <RunningDuration startedAt={message.createdAt} />}
         </div>
       )}
+      <SharedFiles message={message} />
       {!streaming && <LatestTurnChanges message={message} />}
       {!streaming && <MessageActions message={message} className="-ml-2" />}
     </article>
   )
+}
+
+function SharedFiles({ message }: { message: Message }) {
+  return ownParts(message).map(({ part, index }) => {
+    if (part.type !== "tool_call") return null
+    if (isTooLargeShare(part)) return <TooLargeFileCard key={part.callId} call={part} />
+    const file = sharedFileOf(part)
+    return (
+      file !== null && (
+        <FindPartContext key={part.callId} value={index}>
+          <SharedFileCard message={message} call={part} file={file} />
+        </FindPartContext>
+      )
+    )
+  })
 }
 
 function WorkedFor({

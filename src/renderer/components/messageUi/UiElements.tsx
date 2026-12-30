@@ -333,6 +333,7 @@ function ChartView({ element }: { element: ElementOf<"chart"> }) {
   const plotted = [x, ...series.map((entry) => (typeof entry === "string" ? entry : entry.key))]
   const prefixed = unit !== undefined && /^\p{Sc}/u.test(unit)
   const parsed = parseChart(
+    // oxlint-disable-next-line hinacode/no-json-stringify-in-render -- chart element serializes props into chart parser input
     JSON.stringify({
       type,
       x,

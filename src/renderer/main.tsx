@@ -13,6 +13,7 @@ import { ImageEditorHost } from "./components/imageEditor/ImageEditorHost.tsx"
 import { Toaster } from "./components/ui/sonner.tsx"
 import { TooltipProvider } from "./components/ui/tooltip.tsx"
 import { applyAppearance, themes, useTheme } from "./lib/appearance.ts"
+import { startLoafMonitor } from "./lib/loafMonitor.ts"
 import { registry } from "./lib/registry.ts"
 import { artifactsAtom, callPromise, clientSettingsAtom, onPushEvent, projectsAtom, settingsAtom } from "./lib/rpc.ts"
 import { terminalExited, writeTerminal } from "./lib/terminalScreens.ts"
@@ -50,6 +51,7 @@ import { useWorktrees } from "./stores/worktrees.ts"
 if (window.hinacode.liquidGlass) document.documentElement.dataset.glass = ""
 
 const activeRouter = windowRole.kind === "pullRequest" ? pullRequestWindowRouter(windowRole.entry) : router
+startLoafMonitor(() => activeRouter.state.location.pathname)
 
 const setupNoticeMessage = {
   backgroundOutput: m.panel_setup_background_output,
@@ -108,11 +110,16 @@ async function revealArtifact(threadId: string, id: string) {
 onPushEvent((event) => {
   switch (event.type) {
     case "thread.updated":
+      if (event.thread.status === "archived") useTerminals.getState().disposeThread(event.thread.id)
       return useThreads.getState().upsert(event.thread)
     case "thread.removed": {
       const sidechat = useThreads.getState().sidechats[event.id]
-      if (sidechat !== undefined) useDrafts.getState().discard(sidechat.id)
+      if (sidechat !== undefined) {
+        useDrafts.getState().discard(sidechat.id)
+        useTerminals.getState().disposeThread(sidechat.id)
+      }
       useDrafts.getState().discard(event.id)
+      useTerminals.getState().disposeThread(event.id)
       useActivity.getState().forget(event.id)
       useUnseen.getState().clear(event.id)
       useWorkspaceTabs.getState().removeThread(event.id)

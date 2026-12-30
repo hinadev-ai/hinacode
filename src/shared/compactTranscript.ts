@@ -151,6 +151,11 @@ export const TRANSCRIPT_PAGE_BYTES = 64 * 1024
 
 const encoder = new TextEncoder()
 
+export const utf8ByteLength = (text: string): number =>
+  typeof globalThis.Buffer?.byteLength === "function"
+    ? globalThis.Buffer.byteLength(text, "utf8")
+    : encoder.encode(text).length
+
 export const TOOL_OUTPUT_PREVIEW_CHARS = 4096
 
 export function outputPreview(output: unknown) {
@@ -160,7 +165,7 @@ export function outputPreview(output: unknown) {
   const fromWholeLine = firstLineEnd !== -1 && firstLineEnd < TOOL_OUTPUT_PREVIEW_CHARS / 2
   return {
     output: fromWholeLine ? tail.slice(firstLineEnd + 1) : tail,
-    fullOutputBytes: encoder.encode(output).length,
+    fullOutputBytes: utf8ByteLength(output),
   }
 }
 
@@ -187,7 +192,7 @@ export function previewPush(push: TranscriptPush): TranscriptPush {
   const preview = outputPreview(push.event.output)
   return preview === undefined ? push : { ...push, event: { ...push.event, ...preview } }
 }
-const utf8Bytes = (message: Message) => encoder.encode(JSON.stringify(message)).length
+const utf8Bytes = (message: Message) => utf8ByteLength(JSON.stringify(message))
 
 export function transcriptPage(
   messages: ReadonlyArray<Message>,

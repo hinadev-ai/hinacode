@@ -418,6 +418,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   }
   const reviewing = useDrafts(
     useShallow((state) => {
+      if (pastedSecrets.length === 0) return NO_SECRETS
       const text = state.byThreadId[thread.id]?.text ?? ""
       return pastedSecrets.filter((secret) => text.includes(secret.match))
     }),
@@ -489,7 +490,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     const previous = useDrafts.getState().byThreadId[thread.id]?.text ?? ""
     if (previous === "" && next !== "" && canWarm)
       callPromise("threads.warm", { threadId: thread.id }).catch(() => undefined)
-    useDrafts.getState().setText(thread.id, next)
+    useDrafts.getState().setText(thread.id, next, { fromEditor: true })
   }
 
   const stop = () => {
@@ -810,6 +811,8 @@ function SendButton({ mode, canSend, onStop }: { mode: SendGlyphMode; canSend: b
   )
 }
 
+const readDraftText = (threadId: string, _version: number) => useDrafts.getState().byThreadId[threadId]?.text ?? ""
+
 function DraftComposerInput({
   threadId,
   inputRef,
@@ -843,7 +846,8 @@ function DraftComposerInput({
   readonly onPaste: (event: ClipboardEvent) => void
   readonly focusOnMount: boolean
 }) {
-  const text = useDrafts((state) => state.byThreadId[threadId]?.text ?? "")
+  const version = useDrafts((state) => state.revisionByThreadId[threadId] ?? 0)
+  const text = readDraftText(threadId, version)
   return (
     <Suspense fallback={<DraftPreview text={text} placeholder={placeholder} />}>
       <ComposerInput
@@ -852,6 +856,7 @@ function DraftComposerInput({
         aria-label={label}
         placeholder={placeholder}
         value={text}
+        valueVersion={version}
         onValueChange={onValueChange}
         commands={commands}
         files={files}

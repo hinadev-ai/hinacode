@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test"
-import { randomUUID } from "node:crypto"
-import { cpSync, writeFileSync } from "node:fs"
+import { randomBytes, randomUUID } from "node:crypto"
+import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import {
@@ -275,4 +275,28 @@ test("a machine renamed in Settings keeps its name after the page reloads", asyn
   await expect(page.getByRole("button", { name: "Rename", exact: true })).toBeVisible()
   await page.getByRole("button", { name: "Rename", exact: true }).click()
   await expect(page.getByRole("dialog").getByLabel("Name", { exact: true })).toHaveValue("Studio")
+})
+
+test("a file the agent shared downloads whole from the machine that holds it", async ({
+  page,
+  web,
+  repo,
+  uniqueName,
+}) => {
+  const project = uniqueName("files")
+  const bytes = randomBytes(3 * 1024 * 1024 + 17)
+  const path = join(repo, "handoff.zip")
+  writeFileSync(path, bytes)
+  await openSignedIn(page, web)
+  await addProject(page, repo, project)
+  await startThread(page, web, project)
+  await sendMessage(page, `/mock-files ${path} | Handoff`)
+  const card = page.getByRole("button", { name: "Download Handoff", exact: true })
+  await expect(card).toBeVisible()
+  rmSync(path)
+  const downloading = page.waitForEvent("download")
+  await card.click()
+  const download = await downloading
+  expect(download.suggestedFilename()).toBe("handoff.zip")
+  expect(readFileSync(await download.path()).equals(bytes)).toBe(true)
 })

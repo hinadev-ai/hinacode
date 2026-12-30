@@ -1,5 +1,13 @@
 import { Effect, Predicate, Schema, Struct } from "effect"
-import { FileTransfer, ReceiveBegin, ReceiveCancel, ReceiveChunk, ReceiveEnd, TransferRequest } from "./fileTransfer.ts"
+import {
+  FileTransfer,
+  ReceiveBegin,
+  ReceiveCancel,
+  ReceiveChunk,
+  ReceiveEnd,
+  SharedFileRef,
+  TransferRequest,
+} from "./fileTransfer.ts"
 import {
   Artifact,
   ArtifactExportRequest,
@@ -67,8 +75,6 @@ import {
   ScheduledMessage,
   Routine,
   ThreadTodo,
-  BotConnector,
-  BotConnectRequest,
   Changes,
   UndoneTurn,
   RewindFilesMode,
@@ -663,6 +669,7 @@ export const RpcMethods = {
     Schema.Struct({ root: Schema.String, path: Schema.String }),
     Schema.Struct({ path: Schema.String }),
   ),
+  "shell.downloadShared": rpc(SharedFileRef, Schema.Struct({ path: Schema.String })),
   "settings.get": rpc(Schema.Void, Settings),
   "notifications.permission": rpc(Schema.Void, NotificationPermission),
   "notifications.askPermission": rpc(
@@ -802,6 +809,12 @@ export const RpcMethods = {
       offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
       length: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
     }),
+    Schema.Struct({ data: Schema.String, size: Schema.Number }),
+  ),
+  "sharedFiles.find": rpc(SharedFileRef, Schema.NullOr(Schema.Struct({ name: Schema.String, bytes: Schema.Number }))),
+  "sharedFiles.open": rpc(SharedFileRef, Schema.NullOr(Schema.Struct({ name: Schema.String, bytes: Schema.Number }))),
+  "sharedFiles.readChunk": rpc(
+    Schema.Struct({ ...SharedFileRef.fields, offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
     Schema.Struct({ data: Schema.String, size: Schema.Number }),
   ),
   "files.receive.begin": rpc(ReceiveBegin, Schema.Struct({ id: Schema.String })),
@@ -1088,34 +1101,6 @@ export const RpcMethods = {
   "attachments.read": rpc(Schema.Struct({ path: Schema.String }), Schema.Struct({ dataUrl: Schema.String })),
   "dialog.pickFiles": rpc(Schema.Void, Schema.Array(Schema.String)),
   "routines.list": rpc(Schema.Void, Schema.Array(Routine)),
-  "bots.connectors": rpc(Schema.Struct({ projectId: Schema.String }), Schema.Array(BotConnector)),
-  "bots.connect": rpc(
-    Schema.Struct({
-      projectId: Schema.String,
-      config: BotConnectRequest,
-      secrets: Schema.optional(
-        Schema.Struct({
-          token: Schema.optional(Schema.String.check(Schema.isNonEmpty())),
-          appToken: Schema.optional(Schema.String.check(Schema.isNonEmpty())),
-        }),
-      ),
-    }),
-    BotConnector,
-  ),
-  "bots.disconnect": rpc(Schema.Struct({ projectId: Schema.String, connectorId: Schema.String }), Schema.Void),
-  "bots.allow": rpc(
-    Schema.Struct({
-      projectId: Schema.String,
-      connectorId: Schema.String,
-      senderId: Schema.String,
-      requestId: Schema.String,
-    }),
-    BotConnector,
-  ),
-  "bots.forget": rpc(
-    Schema.Struct({ projectId: Schema.String, connectorId: Schema.String, senderId: Schema.String }),
-    BotConnector,
-  ),
   "artifacts.list": rpc(Schema.Void, Schema.Array(Artifact)),
   "artifacts.file": rpc(
     Schema.Struct({ id: Schema.String, path: Schema.String }),
@@ -1327,6 +1312,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "shell.openWith": "mutation",
   "shell.dragFile": "mutation",
   "shell.download": "mutation",
+  "shell.downloadShared": "mutation",
   "settings.get": "read",
   "notifications.permission": "read",
   "notifications.askPermission": "mutation",
@@ -1399,6 +1385,9 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "fs.read": "read",
   "fs.preview": "read",
   "fs.readChunk": "read",
+  "sharedFiles.find": "read",
+  "sharedFiles.open": "mutation",
+  "sharedFiles.readChunk": "read",
   "files.receive.begin": "mutation",
   "files.receive.chunk": "read",
   "files.receive.end": "mutation",
@@ -1504,11 +1493,6 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "attachments.read": "read",
   "dialog.pickFiles": "mutation",
   "routines.list": "read",
-  "bots.connectors": "read",
-  "bots.connect": "mutation",
-  "bots.disconnect": "mutation",
-  "bots.allow": "mutation",
-  "bots.forget": "mutation",
   "artifacts.list": "read",
   "artifacts.file": "read",
   "artifacts.preview": "read",
@@ -1588,6 +1572,7 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "shell.openWith",
   "shell.dragFile",
   "shell.download",
+  "shell.downloadShared",
   "fileTransfers.list",
   "fileTransfers.start",
   "fileTransfers.retry",
@@ -1729,7 +1714,6 @@ export const PushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("worktree.setupLog"), id: Schema.String, chunk: Schema.String }),
   Schema.Struct({ type: Schema.Literal("project.cloneProgress"), cloneId: Schema.String, progress: CloneProgress }),
   Schema.Struct({ type: Schema.Literal("projects.changed") }),
-  Schema.Struct({ type: Schema.Literal("bot.connectors.changed"), projectId: Schema.String }),
   Schema.Struct({
     type: Schema.Literal("worktree.setupNotice"),
     id: Schema.String,
@@ -1819,6 +1803,28 @@ export const putAwayThreadId = (event: typeof PushEvent.Encoded): string | undef
   return undefined
 }
 
+export const RendererStallScript = Schema.Struct({
+  invoker: Schema.String,
+  invokerType: Schema.String,
+  sourceURL: Schema.String,
+  sourceFunctionName: Schema.String,
+  duration: Schema.Number,
+  forcedStyleAndLayoutDuration: Schema.Number,
+})
+export type RendererStallScript = typeof RendererStallScript.Type
+
+export const RendererStall = Schema.Struct({
+  kind: Schema.Literal("loaf"),
+  at: Schema.String,
+  duration: Schema.Number,
+  blockingDuration: Schema.Number,
+  styleAndLayoutDuration: Schema.Number,
+  route: Schema.String,
+  lastInteraction: Schema.String,
+  scripts: Schema.Array(RendererStallScript),
+})
+export type RendererStall = typeof RendererStall.Type
+
 export interface HinacodeBridge {
   readonly rpc: <M extends RpcMethod>(
     method: M,
@@ -1826,6 +1832,7 @@ export interface HinacodeBridge {
     environment?: string,
   ) => Promise<RpcEnvelope<RpcResponseEncoded<M>>>
   readonly onEvent: (listener: (event: typeof PushEvent.Encoded) => void) => () => void
+  readonly reportStall?: (entry: RendererStall) => void
   readonly pathForFile: (file: File) => string
   readonly liquidGlass: boolean
   readonly runtime: { readonly kind: "desktop" } | { readonly kind: "web" }

@@ -1,10 +1,16 @@
+import { RegistryContext } from "@effect/atom-react"
+import { AtomRegistry } from "effect/reactivity"
 import { toast } from "sonner"
 import { beforeEach, expect, test, vi } from "vitest"
+import { render } from "vitest-browser-react"
 import type { QuestionRequest } from "../../shared/agent.ts"
+import type { Project, Thread } from "../../shared/domain.ts"
+import { notifyThreadEvent } from "../lib/threadNotifications.ts"
+import { useActivity } from "../stores/activity.ts"
 import { useDrafts } from "../stores/drafts.ts"
 import { useMessages } from "../stores/messages.ts"
-import { notifyThreadEvent } from "../lib/threadNotifications.ts"
-import { handleNotificationReply } from "./DockBadge.tsx"
+import { useThreads } from "../stores/threads.ts"
+import { handleNotificationReply, useInboxCount } from "./DockBadge.tsx"
 
 const threadId = "thread"
 let pending: ReadonlyArray<QuestionRequest> = []
@@ -12,6 +18,48 @@ let busy = false
 let answeredElsewhere = false
 let closed: Array<unknown> = []
 let mutations: Array<{ readonly method: string; readonly request: unknown }> = []
+
+const inboxProject: Project = {
+  id: "proj-inbox",
+  kind: "folder",
+  name: "hinacode",
+  rootPath: "/repo/hinacode",
+  setupScript: null,
+  linearReview: false,
+  actions: [],
+  folderIds: [],
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+}
+
+const inboxThread: Thread = {
+  id: "thread-inbox",
+  projectId: "proj-inbox",
+  worktreeId: null,
+  title: "Streaming thread",
+  provider: "claude",
+  model: "claude-opus-4-6",
+  effort: null,
+  fastMode: false,
+  accessMode: "auto",
+  accountId: null,
+  providerSessionId: null,
+  forkedFrom: null,
+  sideOf: null,
+  parentId: null,
+  status: "running",
+  usageLimit: null,
+  sortIndex: 0,
+  pinnedAt: null,
+  snoozedUntil: null,
+  settledAt: null,
+  turnEndedAt: null,
+  queue: [],
+  scheduled: [],
+  createdBy: "user",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+}
 
 const transcript = () => ({
   messages: [],
@@ -24,6 +72,7 @@ const transcript = () => ({
 
 vi.stubGlobal("hinacode", {
   rpc: async (method: string, request: unknown) => {
+    if (method === "projects.list") return { result: [inboxProject] }
     if (method === "threads.transcript") return { result: transcript() }
     if (method === "notifications.close") closed.push(request)
     if (method !== "questions.respond" && method !== "threads.send") return { result: null }
@@ -116,4 +165,41 @@ test("resolving a question takes down only its notification", () => {
     { completed: true, needsInput: true, failed: true, sound: false, dockBounce: false, mutedUntil: null },
   )
   expect(closed).toEqual([{ threadId, questionId: "a" }])
+})
+
+test("useInboxCount does not re-render when useActivity updates on tool_call_started", async () => {
+  useThreads.getState().replaceAll([inboxThread])
+  const registry = AtomRegistry.make()
+  let renders = 0
+
+  function Probe() {
+    renders++
+    return <span data-inbox-count={useInboxCount()} />
+  }
+
+  const screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <Probe />
+    </RegistryContext.Provider>,
+  )
+  await expect.poll(() => document.querySelector("[data-inbox-count]")?.getAttribute("data-inbox-count")).toBe("0")
+
+  const before = renders
+  useActivity.getState().receive(inboxThread.id, {
+    type: "tool_call_started",
+    callId: "c1",
+    name: "Read",
+    input: { file_path: "a.ts" },
+  })
+  useActivity.getState().receive(inboxThread.id, {
+    type: "tool_call_started",
+    callId: "c2",
+    name: "Edit",
+    input: { file_path: "b.ts" },
+  })
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  expect(renders).toBe(before)
+
+  await screen.unmount()
+  registry.dispose()
 })

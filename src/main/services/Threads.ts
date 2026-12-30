@@ -1288,9 +1288,6 @@ const make = Effect.gen(function* () {
       yield* sql`UPDATE message SET thread_id = ${archived.id} WHERE thread_id = ${thread.id}`
       yield* sql`DELETE FROM turn_checkpoint WHERE thread_id = ${thread.id}`
       yield* sql`UPDATE thread SET side_of = ${archived.id} WHERE side_of = ${thread.id}`
-      const moved = sql`message_id IN (SELECT id FROM message WHERE thread_id = ${archived.id})`
-      yield* sql`DELETE FROM bot_request WHERE answered_by IS NULL AND ${moved}`
-      yield* sql`UPDATE bot_request SET thread_id = ${archived.id} WHERE ${moved}`
       return archived
     })
 

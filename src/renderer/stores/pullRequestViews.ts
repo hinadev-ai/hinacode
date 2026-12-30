@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
 import type { ChecksStatus, PullRequestStatus } from "../../shared/domain.ts"
 import { type PullRequestDetailTab, pullRequestDetailTabs } from "../lib/pullRequestSurface.ts"
+import { debouncedStateStorage } from "../lib/threadStorage.ts"
 import { type WindowRole, windowRole } from "../lib/windowEntry.ts"
 
 export interface PullRequestView {
@@ -33,8 +34,11 @@ const REMEMBERED_URLS = 50
 const notStored: StateStorage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }
 
 const storageFor: Record<WindowRole["kind"], () => StateStorage> = {
-  main: () => window.localStorage,
-  thread: () => ({ getItem: (name) => window.localStorage.getItem(name), setItem: () => {}, removeItem: () => {} }),
+  main: () => (typeof window !== "undefined" ? debouncedStateStorage(window.localStorage) : notStored),
+  thread: () =>
+    typeof window !== "undefined"
+      ? { getItem: (name) => window.localStorage.getItem(name), setItem: () => {}, removeItem: () => {} }
+      : notStored,
   pullRequest: () => notStored,
 }
 

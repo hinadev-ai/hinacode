@@ -48,6 +48,7 @@ const byTag: Readonly<Record<string, (detail: string) => string>> = {
   TerminalError: (detail) => m.error_terminal({ detail }),
   ThreadBusyError: () => m.error_thread_busy(),
   BotChatPendingError: () => m.error_bot_chat_pending(),
+  SharedFileGoneError: () => m.error_shared_file_gone(),
   FsAccessError: () => m.error_fs_access(),
   FolderMissingError: () => m.error_folder_missing(),
   BranchTakenError: () => m.error_branch_taken(),

@@ -128,7 +128,8 @@ import {
 } from "./errors.ts"
 import { Git, type CommandError } from "./Git.ts"
 import type { GitHubError, PullRequestUrlInvalidError } from "./GitHub.ts"
-import { Messages, type ToolCallRef } from "./Messages.ts"
+import { isValidReplaceAllTodoCall, Messages, type ToolCallRef } from "./Messages.ts"
+import { currentTodos as extractCurrentTodos, type Todo } from "../../shared/todos.ts"
 import { touchesPullRequest } from "./pullRequestCommand.ts"
 import { PullRequests } from "./PullRequests.ts"
 import { Attachments, extensionForMime } from "./Attachments.ts"
@@ -383,7 +384,10 @@ export class AgentRunner extends Context.Service<
       value: string,
     ) => Effect.Effect<void, PersistenceError | NotFoundError | SecretReferenceError>
     readonly transcript: (threadId: string) => Effect.Effect<RpcResponse<"threads.transcript">, PersistenceError>
-    readonly toolOutput: (call: ToolCallRef) => Effect.Effect<unknown, PersistenceError | NotFoundError>
+    readonly todos: (threadId: string) => Effect.Effect<ReadonlyArray<Todo>, PersistenceError>
+    readonly toolCall: (
+      call: ToolCallRef,
+    ) => Effect.Effect<{ readonly name: string; readonly output: unknown }, PersistenceError | NotFoundError>
     readonly listModels: (provider: ProviderId) => Effect.Effect<ReadonlyArray<ModelInfo>, AgentError>
     readonly limits: Effect.Effect<ReadonlyArray<AccountLimits>, PersistenceError>
     readonly refreshLimits: (target?: {
@@ -2828,14 +2832,30 @@ const make = Effect.gen(function* () {
           sequenceScope: "thread" as const,
         }
       }).pipe(exclusive(threadId)),
-    toolOutput: (call) => {
+    todos: (threadId) =>
+      Effect.gen(function* () {
+        const turnBeforeRead = activeTurns.get(threadId)
+        const latestLive = turnBeforeRead?.messages().at(-1)
+        if (
+          latestLive !== undefined &&
+          latestLive.completedAt === null &&
+          latestLive.parts.some(isValidReplaceAllTodoCall)
+        ) {
+          return extractCurrentTodos([latestLive])
+        }
+        return yield* messages.currentTodos(threadId, () => {
+          const active = [turnBeforeRead, activeTurns.get(threadId)]
+          return new Map(active.flatMap((turn) => turn?.messages() ?? []).map((message) => [message.id, message]))
+        })
+      }).pipe(exclusive(threadId)),
+    toolCall: (call) => {
       const live = activeTurns
         .get(call.threadId)
         ?.messages()
         .filter((message) => call.messageId === undefined || message.id === call.messageId)
         .flatMap((message) => message.parts)
         .find((part) => part.type === "tool_call" && part.callId === call.callId)
-      const persisted = messages.toolOutput(call).pipe(
+      const persisted = messages.toolCall(call).pipe(
         Effect.flatMap(
           Option.match({
             onNone: () => Effect.fail(new NotFoundError({ entity: "tool call", id: call.callId })),
@@ -2843,7 +2863,9 @@ const make = Effect.gen(function* () {
           }),
         ),
       )
-      return live?.type === "tool_call" && live.output !== undefined ? Effect.succeed(live.output) : persisted
+      return live?.type === "tool_call" && live.output !== undefined
+        ? Effect.succeed({ name: live.name, output: live.output })
+        : persisted
     },
     listModels: (id) => providers[id].listModels,
     limits: readAllLimits,

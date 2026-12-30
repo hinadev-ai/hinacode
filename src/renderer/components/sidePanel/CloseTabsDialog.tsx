@@ -26,6 +26,7 @@ export function CloseTabsDialog() {
       : tabs.filter((surface) => request.ids.includes(surface.id) && surfaceDirty(surface)).map(surfaceLabel)
   const [shown, setShown] = useState({ request, names })
   if (request !== null && (request !== shown.request || names?.join("\0") !== shown.names?.join("\0"))) {
+    // oxlint-disable-next-line hinacode/no-render-set-state -- preserves last dialog content during close animation
     setShown({ request, names })
   }
 

@@ -51,10 +51,10 @@ import * as GitHub from "./services/GitHub.ts"
 import * as SourceControl from "./services/SourceControl.ts"
 import * as Linear from "./services/Linear.ts"
 import * as MediaSources from "./services/MediaSources.ts"
+import * as SharedFiles from "./services/SharedFiles.ts"
 import * as Messages from "./services/Messages.ts"
 import * as Ports from "./services/Ports.ts"
 import * as SystemResources from "./services/SystemResources.ts"
-import * as BotConnectors from "./services/BotConnectors.ts"
 import * as ProjectWorkers from "./services/ProjectWorkers.ts"
 import * as Bots from "./services/Bots.ts"
 import * as Projects from "./services/Projects.ts"
@@ -92,13 +92,12 @@ interface TestAppOptions {
   >
   readonly events?: Layer.Layer<Events | PushBroadcast | WindowPush>
   readonly relay?: Relay.RelayOptions
-  readonly bots?: BotConnectors.BotConnectorsOptions
   readonly machines?: Layer.Layer<Environments.Environments>
 }
 
 export const makeTestAppLayer = (
   dbPath: string,
-  { providers, events = makeEventsLayer(sendToWindows), relay: relayOptions = {}, bots = {}, machines }: TestAppOptions,
+  { providers, events = makeEventsLayer(sendToWindows), relay: relayOptions = {}, machines }: TestAppOptions,
 ) => {
   const store = Layer.mergeAll(
     Threads.layer.pipe(
@@ -118,6 +117,7 @@ export const makeTestAppLayer = (
   const domain = Layer.mergeAll(
     store,
     MediaSources.layer.pipe(Layer.provide(store)),
+    SharedFiles.layer.pipe(Layer.provide(store)),
     ClientSettings.layer(dirname(dbPath)),
     ArtifactInspector.unavailable,
     Search.layer,
@@ -159,7 +159,6 @@ export const makeTestAppLayer = (
   ).pipe(Layer.provide(domain))
   const agents = Layer.mergeAll(
     machines === undefined ? ProjectWorkers.layer : ProjectWorkers.layer.pipe(Layer.provide(machines)),
-    BotConnectors.layer(bots),
     Deliveries.layer,
   ).pipe(
     Layer.provideMerge(

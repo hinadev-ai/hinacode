@@ -15,6 +15,7 @@ export function usePullRequestSearch(projectId: string, query: string | null): R
   const result = useAtomValue(pullRequestSearchAtom(projectId, settled))
   const answer = AsyncResult.isSuccess(result) ? result.value : null
   const [last, setLast] = useState(none)
+  // oxlint-disable-next-line hinacode/no-render-set-state -- caches previous search response while debounced query resolves
   if (answer !== null && answer !== last) setLast(answer)
   if (query === null) return none
   if (settled === query) {

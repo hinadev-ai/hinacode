@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from "electron"
-import { EVENT_CHANNEL, LIQUID_GLASS_ARGUMENT, RPC_CHANNEL } from "../shared/channels.ts"
+import { EVENT_CHANNEL, LIQUID_GLASS_ARGUMENT, RENDERER_STALL_CHANNEL, RPC_CHANNEL } from "../shared/channels.ts"
 import type { HinacodeBridge } from "../shared/contract.ts"
 
 const bridge: HinacodeBridge = {
@@ -9,6 +9,7 @@ const bridge: HinacodeBridge = {
     ipcRenderer.on(EVENT_CHANNEL, handler)
     return () => ipcRenderer.off(EVENT_CHANNEL, handler)
   },
+  reportStall: (entry) => ipcRenderer.send(RENDERER_STALL_CHANNEL, entry),
   pathForFile: (file) => webUtils.getPathForFile(file),
   liquidGlass: process.argv.includes(LIQUID_GLASS_ARGUMENT),
   runtime: { kind: "desktop" },
