@@ -38,10 +38,15 @@ export function useShownThreads({ page, beside, pageHasComposer }: ShownThreads)
   }, [page, beside, pageHasComposer])
 }
 
+const isCovered = () => {
+  const { sidePanelOverlayOpen, sidebarOverlayOpen } = useUi.getState()
+  const layout = getPanelLayout()
+  return (layout !== "wide" && sidePanelOverlayOpen) || (layout === "compact" && sidebarOverlayOpen)
+}
+
 export const focusShownThread = (threadId: string): boolean => {
   const onPage = threadId === shown.page && shown.pageHasComposer
-  if (!onPage && threadId !== shown.beside) return false
-  if (getPanelLayout() !== "wide" && useUi.getState().sidePanelOverlayOpen) return false
+  if ((!onPage && threadId !== shown.beside) || isCovered()) return false
   const { hostId, focusPane } = useProjectPanels.getState()
   if (hostId !== null && threadId !== hostId) return openBeside(threadId)
   focusPane(null)

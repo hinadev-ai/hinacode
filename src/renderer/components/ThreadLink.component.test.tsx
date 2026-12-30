@@ -38,7 +38,7 @@ const click = (name: string) => page.getByRole("link", { name, exact: true }).cl
 
 beforeEach(() => {
   useWorkspaceTabs.getState().openSplit("second")
-  useUi.setState({ threadFocusRequest: null, sidePanelOverlayOpen: false })
+  useUi.setState({ threadFocusRequest: null, sidePanelOverlayOpen: false, sidebarOverlayOpen: false })
   setShownThreads({ page: "first", beside: "second", pageHasComposer: true })
 })
 
@@ -71,8 +71,9 @@ test("a link to a split that is not on screen opens as the page", async () => {
   await expect.poll(() => router.state.location.href).toBe("/thread/second")
 })
 
-test("a link under the open side panel overlay opens as the page", async () => {
-  useUi.setState({ sidePanelOverlayOpen: true })
+test.each(["sidePanelOverlayOpen", "sidebarOverlayOpen"])("a link opens as the page while %s", async (overlay) => {
+  await page.viewport(700, 600)
+  useUi.setState({ [overlay]: true })
   const router = await show("/thread/first", false)
   await click("second")
   await expect.poll(() => router.state.location.href).toBe("/thread/second")

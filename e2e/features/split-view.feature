@@ -62,3 +62,8 @@ Feature: Two threads side by side
     And I expand the side panel
     And I click the link to "Fix webhooks" in that window
     Then the main window has the focus and shows "Fix webhooks"
+
+  Scenario: Another thread revealed over an expanded side panel comes into view
+    When I expand the side panel
+    And "Audit exports" is revealed
+    Then the thread "Audit exports" is in view on the page

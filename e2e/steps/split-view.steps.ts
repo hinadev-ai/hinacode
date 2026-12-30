@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test"
 import type { HinacodeApp } from "../support/app.ts"
 import { Given, Then, When } from "../support/fixtures.ts"
+import { rpc } from "../support/rpc.ts"
 import { Seed, SEEDED_AT } from "../support/seed.ts"
 
 type Side = "beside" | "on the page"
@@ -149,7 +150,17 @@ When("I open {string} from the sidebar", async ({ approvalApp: app }, name: stri
 
 When("I expand the side panel", async ({ approvalApp: app }) => {
   await app.page.getByRole("button", { name: "Expand panel", exact: true }).click()
-  await expect(composer(app.page.getByRole("main"))).toBeHidden()
+  await expect(composer(onPage(app.page))).toBeHidden()
+})
+
+When("{string} is revealed", async ({ approvalApp: app }, name: string) => {
+  const threads = await rpc(app.page, "threads.list", undefined)
+  await rpc(app.page, "threads.reveal", { threadId: threads.find((thread) => thread.title === name)!.id })
+})
+
+Then("the thread {string} is in view on the page", async ({ approvalApp: app }, name: string) => {
+  await expect(title(onPage(app.page), name)).toBeVisible()
+  await expect(composer(onPage(app.page))).toBeVisible()
 })
 
 When("I click the link to {string} in that window", async ({ approvalApp: app }, name: string) => {

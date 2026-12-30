@@ -162,10 +162,10 @@ onPushEvent((event) => {
     case "thread.reveal":
       if (windowRole.kind !== "main") return
       if (!ownsThread(event.threadId)) return void callPromise("windows.openThread", { threadId: event.threadId })
-      if (router.matchRoute({ to: "/thread/$threadId", params: { threadId: event.threadId } }) !== false)
+      if (!focusShownThread(event.threadId)) {
         useUi.setState({ sidePanelExpanded: false })
-      if (!focusShownThread(event.threadId))
         void router.navigate({ to: "/thread/$threadId", params: { threadId: event.threadId } })
+      }
       return void callPromise("app.focus", undefined)
     case "artifact.opened":
       return void revealArtifact(event.threadId, event.id)
