@@ -1363,22 +1363,12 @@ const make = Effect.gen(function* () {
       ),
     )
 
-    const follow = (
-      events: Stream.Stream<AgentEvent, AgentError | PersistenceError>,
-      discardWake?: Effect.Effect<void>,
-    ) =>
+    const follow = (events: Stream.Stream<AgentEvent, AgentError | PersistenceError>) =>
       openSecrets(thread).pipe(
+        Effect.andThen(Stream.runForEach(events, handle)),
         Effect.andThen(
           Effect.suspend(() =>
-            Deferred.isDoneUnsafe(stop) && discardWake !== undefined
-              ? discardWake.pipe(Effect.andThen(handle(interruptedTurn)))
-              : Stream.runForEach(events, handle).pipe(
-                  Effect.andThen(
-                    Effect.suspend(() =>
-                      isThreadBusy(state.status) && Deferred.isDoneUnsafe(stop) ? handle(interruptedTurn) : Effect.void,
-                    ),
-                  ),
-                ),
+            isThreadBusy(state.status) && Deferred.isDoneUnsafe(stop) ? handle(interruptedTurn) : Effect.void,
           ),
         ),
         Effect.catchTag("AgentError", ({ message, loginCommand }) =>
@@ -1661,7 +1651,7 @@ const make = Effect.gen(function* () {
       const turn = activeTurns.get(threadId)
       const waking = wakingThreads.get(threadId)
       if (waking !== undefined) {
-        for (const pending of waking) pending.isLifted = true
+        for (const pending of waking) if (pending.stoppedBy === undefined) pending.isLifted = true
       }
       return turn === undefined || Deferred.isDoneUnsafe(turn.stop) ? Effect.void : threads.liftStop(threadId)
     })
@@ -2554,27 +2544,22 @@ const make = Effect.gen(function* () {
     Effect.suspend(() => {
       let claimed = false
       let adopted = false
-      let discarded = false
       const waking: PendingWake = { isLifted: false, settled: Deferred.makeUnsafe<void>() }
       return Effect.gen(function* () {
         addWaking(threadId, waking)
-        while (busyThreads.has(threadId) && waking.stoppedBy === undefined) yield* Effect.sleep("50 millis")
-        if (waking.stoppedBy !== undefined) return
+        while (busyThreads.has(threadId)) yield* Effect.sleep("50 millis")
         busyThreads.add(threadId)
         claimed = true
         const prepared = yield* Effect.gen(function* () {
-          if (waking.stoppedBy !== undefined) return null
           const thread = yield* threads.get(threadId)
           if (thread.status === "archived") return null
           if (thread.provider !== source.id || thread.providerSessionId !== sessionId) return null
           const home = yield* accounts.home(thread.accountId)
           const { cwd } = yield* activeWorkspace(threadId)
-          if (waking.stoppedBy !== undefined) return null
           const assistant = openAssistantMessage(threadId, yield* nowIso)
           const committed = yield* sql
             .withTransaction(
               Effect.gen(function* () {
-                if (waking.stoppedBy !== undefined) return null
                 const runId = pipelineIdOf(thread.createdBy) !== null ? yield* activePipelineRunId(thread.id) : null
                 yield* messages.insert(assistant)
                 const next = yield* threads.update({ id: threadId, status: "running", startsItself: true })
@@ -2582,11 +2567,9 @@ const make = Effect.gen(function* () {
               }),
             )
             .pipe(Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("agentRunner.startWake")(cause))))
-          if (committed === null) return null
           yield* publishTranscript({ type: "message.created", message: assistant })
           yield* push.publish({ type: "thread.updated", thread: committed.updated })
           return {
-            assistant,
             turn: makeTurn(
               thread,
               source,
@@ -2600,36 +2583,17 @@ const make = Effect.gen(function* () {
           }
         }).pipe(worktrees.exclusive, exclusive(threadId))
         if (prepared === null) return
-        const stoppedBy = wakeStoppedBy(waking)
-        if (stoppedBy !== undefined) {
-          discarded = true
-          yield* discard
-          const closed = yield* sql
-            .withTransaction(
-              Effect.gen(function* () {
-                const completed: Message = { ...prepared.assistant, completedAt: yield* nowIso }
-                yield* messages.update(completed, prepared.assistant)
-                yield* threads.askStop(threadId, stoppedBy.by, stoppedBy.at)
-                const idle = yield* threads.update({ id: threadId, status: "idle", stop: "stopped" })
-                return { completed, idle }
-              }),
-            )
-            .pipe(Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("agentRunner.stopWake")(cause))))
-          yield* publishTranscript({ type: "message.updated", message: closed.completed })
-          yield* push.publish({ type: "thread.updated", thread: closed.idle })
-          return
-        }
         activeTurns.set(threadId, prepared.turn)
         if (waking.isLifted)
           yield* liftStop(threadId).pipe(
             Effect.catch((error) => Effect.logWarning("could not lift a pressed Stop", threadId, error)),
           )
-        yield* FiberMap.run(turns, threadId, prepared.turn.follow(events, discard))
+        yield* FiberMap.run(turns, threadId, prepared.turn.follow(events))
         removeWaking(threadId, waking)
         adopted = true
-        const lateStop = wakeStoppedBy(waking)
-        if (lateStop !== undefined) {
-          yield* saveStop(threadId, lateStop).pipe(Effect.ignore)
+        const stoppedBy = wakeStoppedBy(waking)
+        if (stoppedBy !== undefined) {
+          yield* saveStop(threadId, stoppedBy)
           yield* prepared.turn.interrupt().pipe(Effect.ignore)
         }
       }).pipe(
@@ -2638,7 +2602,7 @@ const make = Effect.gen(function* () {
             const cleanup = adopted
               ? Effect.void
               : Effect.gen(function* () {
-                  if (!discarded) yield* discard
+                  yield* discard
                   removeWaking(threadId, waking)
                   if (claimed) busyThreads.delete(threadId)
                 })

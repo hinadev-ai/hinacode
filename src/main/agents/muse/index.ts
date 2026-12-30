@@ -381,12 +381,6 @@ const make = Effect.gen(function* () {
     const wakeTurn: WakeTurn = { entry, turnId, inbox: Effect.runSync(Queue.unbounded<Incoming>()), ended: false }
     wakeTurns.set(sessionId, wakeTurn)
     const release = Effect.sync(() => wakeTurns.get(sessionId) === wakeTurn && wakeTurns.delete(sessionId))
-    const releaseIfDone = Effect.sync(
-      () =>
-        (wakeTurn.ended || !entry.host.isAlive()) &&
-        wakeTurns.get(sessionId) === wakeTurn &&
-        wakeTurns.delete(sessionId),
-    )
     const events = turnStream(threadId, (run, emit) =>
       Effect.gen(function* () {
         if (wakeTurns.get(sessionId) !== wakeTurn) return
@@ -399,11 +393,7 @@ const make = Effect.gen(function* () {
       threadId,
       sessionId,
       events: events.pipe(Stream.ensuring(release)),
-      discard: interruptTurn(entry.host, sessionId, turnId).pipe(
-        Effect.tap(() => release),
-        Effect.catch(() => releaseIfDone),
-        Effect.asVoid,
-      ),
+      discard: interruptTurn(entry.host, sessionId, turnId).pipe(Effect.ensuring(release), Effect.ignore),
     })
   }
 
