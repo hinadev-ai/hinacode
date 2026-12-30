@@ -218,8 +218,7 @@ const preservedFlagsBefore = (
 }
 
 const mergeUniqueFlags = (existing: ReadonlyArray<string>, additions: ReadonlyArray<string>) => [
-  ...existing,
-  ...additions.filter((flag) => !existing.includes(flag)),
+  ...new Set([...existing, ...additions]),
 ]
 
 const make = Effect.gen(function* () {
@@ -772,10 +771,12 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
       const nowStr = new Date(now).toISOString()
-      yield* sql`
+      const claimedLimit = yield* sql<{ readonly id: string }>`
         UPDATE pipeline_run SET status = 'waiting_limit', updated_at = ${nowStr}
-        WHERE id = ${runId} AND status NOT IN ('completed', 'failed', 'cancelled')
+        WHERE id = ${runId} AND status = 'running'
+        RETURNING id
       `
+      if (claimedLimit.length === 0) return false
       yield* publishRun(runId)
       if (alreadyAutoResumed || resetsAt === null) return false
       if (resetHasPassed(resetsAt, now)) return false
@@ -1229,7 +1230,12 @@ const make = Effect.gen(function* () {
         }
         if (run.status === "queued") {
           const now = yield* nowIso
-          yield* sql`UPDATE pipeline_run SET status = 'running', updated_at = ${now} WHERE id = ${runId}`
+          const claimed = yield* sql<{ readonly id: string }>`
+            UPDATE pipeline_run SET status = 'running', updated_at = ${now}
+            WHERE id = ${runId} AND status = 'queued'
+            RETURNING id
+          `
+          if (claimed.length === 0) continue
           run = { ...run, status: "running", updatedAt: now }
           yield* publishRun(runId)
         }

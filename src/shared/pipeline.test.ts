@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   compileAgentStagePrompt,
@@ -6,6 +8,7 @@ import {
   PIPELINE_TEMPLATES,
   pipelineAuthor,
   pipelineIdOf,
+  pipelineRunTransitions,
   revisionTargetIndex,
   shouldPauseAtCheckpoint,
   summarizeDiff,
@@ -16,6 +19,18 @@ import {
 } from "./pipeline.ts"
 
 describe("pipeline domain helpers", () => {
+  it("matches the run status transition table in PipelineRun.tla", () => {
+    const spec = readFileSync(join(import.meta.dirname, "../../specs/PipelineRun.tla"), "utf8")
+    const modelled = [...(/^Transitions ==\n([\s\S]*?)\}\n/m.exec(spec)?.[1] ?? "").matchAll(/<<"(\w+)", "(\w+)">>/g)]
+      .map(([, from, to]) => `${from} -> ${to}`)
+      .toSorted()
+    const coded = Object.entries(pipelineRunTransitions)
+      .flatMap(([from, targets]) => targets.map((to) => `${from} -> ${to}`))
+      .toSorted()
+    expect(modelled.length).toBeGreaterThan(10)
+    expect(coded).toEqual(modelled)
+  })
+
   it("validates every built-in template", () => {
     for (const template of PIPELINE_TEMPLATES) {
       expect(validatePipelineStages(template.stages)).toBeNull()

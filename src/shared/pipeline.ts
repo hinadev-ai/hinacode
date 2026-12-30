@@ -223,6 +223,16 @@ export const pipelineAuthor = (pipelineId: string) => `${PIPELINE_AUTHOR}${pipel
 export const pipelineIdOf = (createdBy: string) =>
   createdBy.startsWith(PIPELINE_AUTHOR) ? createdBy.slice(PIPELINE_AUTHOR.length) : null
 
+export const pipelineRunTransitions: Readonly<Record<PipelineRunStatus, ReadonlyArray<PipelineRunStatus>>> = {
+  queued: ["running", "failed", "cancelled"],
+  running: ["waiting_limit", "awaiting_decision", "completed", "failed", "cancelled"],
+  waiting_limit: ["running", "failed", "cancelled"],
+  awaiting_decision: ["running", "completed", "cancelled"],
+  completed: [],
+  failed: [],
+  cancelled: [],
+}
+
 export const isRunTerminal = (status: PipelineRunStatus) =>
   status === "completed" || status === "failed" || status === "cancelled"
 
