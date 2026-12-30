@@ -1,4 +1,6 @@
+// oxlint-disable jsx-a11y/prefer-tag-over-role -- the virtual list puts its own divs between the list and its items, where ul and li would not be valid.
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react"
+import { LegendList } from "@legendapp/list/react"
 import { useNavigate } from "@tanstack/react-router"
 import { Effect } from "effect"
 import { AsyncResult, AtomRegistry } from "effect/reactivity"
@@ -307,35 +309,29 @@ function ExportMenu({ artifact }: { artifact: Artifact }) {
 
 export function ArtifactsView({ thread }: { thread: Thread }) {
   const selected = useSelectedArtifact(thread.id)
-  const theme = useArtifactTheme()
-  if (selected?.kind === "whiteboard") {
-    return (
-      <WhiteboardView key={`${selected.environmentId ?? ""}:${selected.id}`} threadId={thread.id} artifact={selected} />
-    )
-  }
-  if (selected?.kind === "sheet") {
-    return <SheetView key={`${selected.environmentId ?? ""}:${selected.id}`} threadId={thread.id} artifact={selected} />
-  }
-  if (selected !== undefined && isDocument(selected)) {
-    return (
-      <DocumentView key={`${selected.environmentId ?? ""}:${selected.id}`} threadId={thread.id} artifact={selected} />
-    )
-  }
-  if (selected !== undefined) {
-    return (
-      <ArtifactPageView
-        key={`${selected.environmentId ?? ""}:${selected.id}`}
-        threadId={thread.id}
-        artifact={selected}
-        theme={theme}
-      />
-    )
-  }
+  const open = selected !== undefined
   return (
-    <ViewBody>
-      <ArtifactList threadId={thread.id} />
-    </ViewBody>
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div inert={open} className={cn("flex min-h-0 flex-1 flex-col", open && "invisible absolute inset-0")}>
+        <ArtifactList threadId={thread.id} />
+      </div>
+      {open && (
+        <ArtifactDetail
+          key={`${selected.environmentId ?? ""}:${selected.id}`}
+          threadId={thread.id}
+          artifact={selected}
+        />
+      )}
+    </div>
   )
+}
+
+function ArtifactDetail({ threadId, artifact }: { threadId: string; artifact: Artifact }) {
+  const theme = useArtifactTheme()
+  if (artifact.kind === "whiteboard") return <WhiteboardView threadId={threadId} artifact={artifact} />
+  if (artifact.kind === "sheet") return <SheetView threadId={threadId} artifact={artifact} />
+  if (isDocument(artifact)) return <DocumentView threadId={threadId} artifact={artifact} />
+  return <ArtifactPageView threadId={threadId} artifact={artifact} theme={theme} />
 }
 
 const FILTER_OPTIONS: ReadonlyArray<readonly [ArtifactKindFilter, () => string]> = [
@@ -351,6 +347,7 @@ function ArtifactList({ threadId }: { threadId: string }) {
   const refresh = useAtomRefresh(artifactsAtom)
   const [filter, setFilter] = useState<ArtifactKindFilter>("all")
   const [query, setQuery] = useState("")
+  const [viewport, setViewport] = useState<HTMLDivElement | null>(null)
   const searchInput = useRef<HTMLInputElement>(null)
   const deferredQuery = useDeferredValue(query.trim().toLowerCase())
   const threadsById = useThreads((state) => state.byId)
@@ -364,7 +361,7 @@ function ArtifactList({ threadId }: { threadId: string }) {
     </div>
   )
 
-  return AsyncResult.builder(artifacts)
+  const content = AsyncResult.builder(artifacts)
     .onInitial(() => <SkeletonList label={m.artifacts_loading()} rows={3} rowClassName="h-32" />)
     .onSuccess((list) => {
       const presentKinds = new Set(list.map(artifactKindOf))
@@ -460,12 +457,22 @@ function ArtifactList({ threadId }: { threadId: string }) {
                 {mine.length === 0 ? (
                   <p className="text-xs text-muted-foreground">{m.artifacts_this_thread_empty()}</p>
                 ) : (
-                  <ArtifactRows threadId={threadId} artifacts={mine} />
+                  <ArtifactRows
+                    label={m.artifacts_this_thread()}
+                    threadId={threadId}
+                    artifacts={mine}
+                    viewport={viewport}
+                  />
                 )}
               </Section>
               {others.length > 0 && (
                 <Section title={m.artifacts_other_threads()}>
-                  <ArtifactRows threadId={threadId} artifacts={others} />
+                  <ArtifactRows
+                    label={m.artifacts_other_threads()}
+                    threadId={threadId}
+                    artifacts={others}
+                    viewport={viewport}
+                  />
                 </Section>
               )}
             </>
@@ -475,6 +482,8 @@ function ArtifactList({ threadId }: { threadId: string }) {
     })
     .onError((error) => failed(errorMessage(error)))
     .orElse(() => failed(""))
+
+  return <ViewBody viewportRef={setViewport}>{content}</ViewBody>
 }
 
 function NewArtifactMenu({ threadId }: { threadId: string }) {
@@ -541,17 +550,62 @@ function NewArtifactMenu({ threadId }: { threadId: string }) {
   )
 }
 
-function ArtifactRows({ threadId, artifacts }: { threadId: string; artifacts: ReadonlyArray<Artifact> }) {
+const artifactKey = (artifact: Artifact) => `${artifact.environmentId ?? ""}:${artifact.id}`
+
+const ESTIMATED_ROW_HEIGHT = 230
+
+function ArtifactRows({
+  label,
+  threadId,
+  artifacts,
+  viewport,
+}: {
+  label: string
+  threadId: string
+  artifacts: ReadonlyArray<Artifact>
+  viewport: HTMLElement | null
+}) {
+  const pairs = Array.from({ length: Math.ceil(artifacts.length / 2) }, (_, index) =>
+    artifacts.slice(index * 2, index * 2 + 2),
+  )
   return (
-    <ul className="grid grid-cols-1 gap-3 @md:grid-cols-2">
-      {artifacts.map((artifact) => (
-        <ArtifactRow key={`${artifact.environmentId ?? ""}:${artifact.id}`} threadId={threadId} artifact={artifact} />
-      ))}
-    </ul>
+    <LegendList
+      role="list"
+      aria-label={label}
+      data={pairs}
+      keyExtractor={(pair) => artifactKey(pair[0]!)}
+      renderItem={({ item: pair, index }) => (
+        <div role="none" className={cn("grid grid-cols-1 gap-3 @md:grid-cols-2", index < pairs.length - 1 && "pb-3")}>
+          {pair.map((artifact, side) => (
+            <ArtifactRow
+              key={artifactKey(artifact)}
+              threadId={threadId}
+              artifact={artifact}
+              position={index * 2 + side + 1}
+              count={artifacts.length}
+            />
+          ))}
+        </div>
+      )}
+      extraData={artifacts}
+      estimatedItemSize={ESTIMATED_ROW_HEIGHT}
+      scrollElement={viewport}
+      className="scrollbar-gutter-auto"
+    />
   )
 }
 
-function ArtifactRow({ threadId, artifact }: { threadId: string; artifact: Artifact }) {
+function ArtifactRow({
+  threadId,
+  artifact,
+  position,
+  count,
+}: {
+  threadId: string
+  artifact: Artifact
+  position: number
+  count: number
+}) {
   const select = useArtifacts((state) => state.select)
   const navigate = useNavigate()
   const origin = useThreads((state) =>
@@ -589,7 +643,9 @@ function ArtifactRow({ threadId, artifact }: { threadId: string; artifact: Artif
   }
   return (
     <ContextMenu>
-      <ContextMenuTrigger render={<li className="min-w-0" />}>
+      <ContextMenuTrigger
+        render={<div role="listitem" aria-posinset={position} aria-setsize={count} className="min-w-0" />}
+      >
         <button
           type="button"
           onClick={() => select(threadId, artifact.id)}

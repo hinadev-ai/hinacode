@@ -81,8 +81,11 @@ const fileContents: Record<string, string> = {
 
 const textDataUrl = (text: string, type: string) => `data:${type};base64,${btoa(text)}`
 
+const calls: Array<string> = []
+
 const bridge: HinacodeBridge = {
   rpc: async (method, payload, environment) => {
+    calls.push(method)
     if (method === "artifacts.list") return { result: artifacts }
     if (method === "artifacts.file") {
       const { id, path } = payload as { id: string; path: string }
@@ -152,6 +155,8 @@ Object.defineProperty(window, "hinacode", { value: bridge })
 
 const thread = { id: "t-1" } as Thread
 
+const frameOf = (title: string) => page.getByTitle(title).last()
+
 test("lists artifacts newest first, opens one in a sandboxed frame, follows new versions and goes back", async () => {
   await render(
     <div style={{ height: 400, display: "flex", flexDirection: "column" }}>
@@ -165,7 +170,7 @@ test("lists artifacts newest first, opens one in a sandboxed frame, follows new 
   await expect.element(rows.nth(1)).toMatchTextContent(/^Benchmark chart/)
 
   await page.getByRole("button", { name: /Release notes/ }).click()
-  const frame = page.getByTitle("Release notes")
+  const frame = frameOf("Release notes")
   await expect
     .element(frame)
     .toHaveAttribute("src", expect.stringMatching(/^hinacode-artifact:\/\/newer\/index\.html\?v=2&/))
@@ -185,7 +190,7 @@ test("lists artifacts newest first, opens one in a sandboxed frame, follows new 
 test("passes the app theme to the frame and follows a theme switch", async () => {
   await render(<ArtifactsView thread={thread} />)
   await page.getByRole("button", { name: /Release notes/ }).click()
-  const frame = page.getByTitle("Release notes")
+  const frame = frameOf("Release notes")
   const theme = () => JSON.parse(new URL(frame.element().getAttribute("src")!).searchParams.get("theme")!)
 
   await expect.poll(() => theme().scheme).toBe("light")
@@ -212,7 +217,7 @@ test("keeps a bounded list of the open frame's problems and ignores other frames
   document.body.append(stranger)
   onTestFinished(() => stranger.remove())
   await render(<ArtifactsView thread={thread} />)
-  const frame = page.getByTitle("Release notes").element() as HTMLIFrameElement
+  const frame = frameOf("Release notes").element() as HTMLIFrameElement
   const report = (source: Window | null, message: string) =>
     window.dispatchEvent(new MessageEvent("message", { source, data: { type: "hinacode-artifact-problem", message } }))
 
@@ -246,8 +251,8 @@ test("creates an empty whiteboard from the New menu and opens it", async () => {
 const openFrameWithPage = async (script: string) => {
   useArtifacts.getState().select(thread.id, "newer")
   await render(<ArtifactsView thread={thread} />)
-  await expect.element(page.getByTitle("Release notes")).toHaveAttribute("src", expect.stringMatching(/theme=/))
-  const frame = page.getByTitle("Release notes").element() as HTMLIFrameElement
+  await expect.element(frameOf("Release notes")).toHaveAttribute("src", expect.stringMatching(/theme=/))
+  const frame = frameOf("Release notes").element() as HTMLIFrameElement
   const fromPage: Array<{ test: string; [field: string]: unknown }> = []
   const listener = (event: MessageEvent) => {
     if (event.source === frame.contentWindow && typeof event.data?.test === "string") fromPage.push(event.data)
@@ -465,7 +470,7 @@ test("switches between Preview and Code views, browses files and opens comments 
     </div>,
   )
 
-  await expect.element(page.getByTitle("Multi File App")).toBeVisible()
+  await expect.element(frameOf("Multi File App")).toBeVisible()
   await page.getByRole("tab", { name: "Code" }).click()
   await expect.element(page.getByText(/<div id='app'>/)).toBeVisible()
 
@@ -473,8 +478,77 @@ test("switches between Preview and Code views, browses files and opens comments 
   await expect.element(page.getByText(/export const answer = 42/)).toBeVisible()
 
   await page.getByRole("tab", { name: "Preview" }).click()
-  await expect.element(page.getByTitle("Multi File App")).toBeVisible()
+  await expect.element(frameOf("Multi File App")).toBeVisible()
 
   await page.getByRole("button", { name: "Comments" }).click()
   await expect.element(page.getByRole("button", { name: "Comments" })).toHaveAttribute("aria-pressed", "true")
+})
+
+const nextFrames = () =>
+  new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+
+test("mounts and previews only the cards near the screen, and none again on the way back", async () => {
+  const listed = artifacts
+  onTestFinished(() => {
+    artifacts = listed
+    for (const listener of listeners) listener({ type: "artifact.removed", id: "many-0" })
+  })
+  calls.length = 0
+  artifacts = Array.from({ length: 1000 }, (_, index) =>
+    artifact(
+      `many-${index}`,
+      `Report ${index}`,
+      1,
+      new Date(Date.parse("2026-11-02T00:00:00.000Z") - index * 60_000).toISOString(),
+    ),
+  )
+  for (const listener of listeners) listener({ type: "artifact.updated", artifact: artifacts[0]! })
+  useArtifacts.getState().select(thread.id, null)
+  await render(
+    <div style={{ height: 600, width: 360, display: "flex", flexDirection: "column" }}>
+      <div className="flex h-10 shrink-0">
+        <ArtifactsHeader thread={thread} />
+      </div>
+      <ArtifactsView thread={thread} />
+    </div>,
+  )
+  await expect.element(page.getByRole("button", { name: /Report 0/ })).toBeVisible()
+  const cards = () => [...document.querySelectorAll('[role="listitem"]')]
+  expect(cards().length).toBeLessThan(30)
+  expect(calls.filter((method) => method === "artifacts.preview").length).toBeLessThan(30)
+  expect(cards()[0]!.getAttribute("aria-setsize")).toBe("1000")
+
+  const viewport = document.querySelector("[data-slot=scroll-area-viewport]")!
+  viewport.scrollTop = 20_000
+  await expect.poll(() => cards().some((card) => card.textContent.includes("Report 0"))).toBe(false)
+  const visible = () => {
+    const { top, bottom } = viewport.getBoundingClientRect()
+    return cards().find((card) => {
+      const box = card.getBoundingClientRect()
+      return box.top >= top && box.bottom <= bottom
+    })
+  }
+  let last = -1
+  await expect
+    .poll(async () => {
+      const previous = last
+      await nextFrames()
+      last = viewport.scrollTop
+      return visible() !== undefined && last === previous
+    })
+    .toBe(true)
+  const opened = visible()!
+  const before = { scrollTop: viewport.scrollTop, top: opened.getBoundingClientRect().top }
+  opened.querySelector("button")!.click()
+  await expect.element(page.getByRole("button", { name: "Back to artifacts" })).toBeVisible()
+  await expect.element(page.getByRole("searchbox")).not.toBeInTheDocument()
+
+  const mounted = cards()
+  calls.length = 0
+  await page.getByRole("button", { name: "Back to artifacts" }).click()
+  await expect.element(page.getByRole("searchbox")).toBeVisible()
+  expect(cards().every((card, index) => card === mounted[index])).toBe(true)
+  expect(opened.isConnected).toBe(true)
+  expect({ scrollTop: viewport.scrollTop, top: opened.getBoundingClientRect().top }).toEqual(before)
+  expect(calls).toEqual([])
 })
