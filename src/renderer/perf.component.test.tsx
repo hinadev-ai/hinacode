@@ -9,6 +9,7 @@ import { render } from "vitest-browser-react"
 import { type HinacodeBridge, RpcMethods } from "../shared/contract.ts"
 import { defaultClientSettings, defaultSettings, type Project, type Thread, type Worktree } from "../shared/domain.ts"
 import "./index.css"
+import { BotRow } from "./components/bots/BotRow.tsx"
 import { Composer } from "./components/Composer.tsx"
 import { DockBadge } from "./components/DockBadge.tsx"
 import { Markdown } from "./components/Markdown.tsx"
@@ -297,4 +298,36 @@ test("hidden ThreadOverview below 67rem performs zero diff/git RPCs and zero 1s 
 
   await screen.unmount()
   registry.dispose()
+})
+
+test("a project row opens its chat without waiting for the main process", async () => {
+  const bot: Project = { ...project, id: "perf-bot", kind: "bot", name: "Billing" }
+  const chat = { ...makeThread("perf-bot-chat", "idle"), projectId: bot.id, worktreeId: null }
+  const settled = { ...chat, id: "perf-bot-old", createdAt: "2025-12-01T00:00:00.000Z" }
+  const archived = {
+    ...chat,
+    id: "perf-bot-archived",
+    status: "archived" as const,
+    createdAt: "2026-02-01T00:00:00.000Z",
+  }
+  useThreads.getState().replaceAll([settled, chat, archived])
+  const router = createRouter({
+    routeTree: createRootRoute({
+      component: () => (
+        <BotRow
+          overview={{ project: bot, chat, status: { state: "idle", threads: 0 }, activity: chat.updatedAt }}
+          focusAfterRemoval={{ current: null }}
+        />
+      ),
+    }),
+    history: createMemoryHistory(),
+  })
+  const screen = await render(<RouterProvider router={router} />)
+  rpcCalls.length = 0
+
+  await screen.getByRole("button", { name: "Billing" }).first().click()
+
+  await expect.poll(() => router.history.location.pathname).toBe(`/thread/${chat.id}`)
+  expect(rpcCalls).not.toContain("threads.draft")
+  await screen.unmount()
 })
