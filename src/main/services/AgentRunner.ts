@@ -196,6 +196,8 @@ interface StartOptions {
 
 interface SendOptions extends StartOptions {
   readonly workspace?: WorkspaceChoice | undefined
+  readonly workspaceIfUnstarted?: boolean | undefined
+  readonly onlyIfLimited?: boolean | undefined
   readonly scheduledId?: string | undefined
 }
 
@@ -1116,12 +1118,24 @@ const make = Effect.gen(function* () {
                   effect.stop,
                   effect.usageLimit,
                 )
-              : updateThread({
-                  id: thread.id,
-                  status: effect.status,
-                  stop: effect.stop,
-                  ...(effect.usageLimit !== undefined && { usageLimit: effect.usageLimit }),
-                }),
+              : effect.status === "idle" &&
+                  effect.stop !== "failed" &&
+                  effect.stop !== "stopped" &&
+                  pipelineRunId !== null &&
+                  pipelineStageRunId !== null
+                ? persistPipelineStageFinished(
+                    thread.id,
+                    pipelineRunId,
+                    pipelineStageRunId,
+                    effect.stop,
+                    effect.usageLimit,
+                  )
+                : updateThread({
+                    id: thread.id,
+                    status: effect.status,
+                    stop: effect.stop,
+                    ...(effect.usageLimit !== undefined && { usageLimit: effect.usageLimit }),
+                  }),
           )
         case "fail_late":
           return updateThread({ id: thread.id, stop: "failed" })
@@ -1690,6 +1704,7 @@ const make = Effect.gen(function* () {
         yield* checkStopped
         if (!(yield* when)) return null
         let thread = yield* threads.get(threadId)
+        if (options.onlyIfLimited && thread.status !== "limited") return null
         if (thread.status === "draft") {
           thread = yield* threads.promoteDraft(threadId)
           yield* push.publish({ type: "thread.updated", thread })
@@ -1704,7 +1719,7 @@ const make = Effect.gen(function* () {
           thread = yield* threads.rebaseSidechat(threadId, parent, forkPoint)
           yield* push.publish({ type: "thread.updated", thread })
         }
-        if (options.workspace) {
+        if (options.workspace && (!options.workspaceIfUnstarted || (first && thread.worktreeId === null))) {
           const prepared = yield* threads.prepareWorkspace(threadId, options.workspace)
           thread = prepared.thread
           yield* push.publish({ type: "thread.updated", thread })
@@ -1724,6 +1739,7 @@ const make = Effect.gen(function* () {
             yield* checkStopped
             if (!(yield* when)) return null
             const thread = yield* threads.get(threadId)
+            if (options.onlyIfLimited && thread.status !== "limited") return null
             if (thread.status === "archived") {
               return yield* new AgentError({ provider: "hinacode", message: "Cannot send to an archived thread" })
             }
@@ -1988,6 +2004,43 @@ const make = Effect.gen(function* () {
     )
 
   const hasActivePipelineRun = (threadId: string) => activePipelineRunId(threadId).pipe(Effect.map((id) => id !== null))
+
+  const persistPipelineStageFinished = (
+    threadId: string,
+    pipelineRunId: string,
+    pipelineStageRunId: string,
+    stop: Parameters<typeof threads.update>[0]["stop"],
+    usageLimit: Parameters<typeof threads.update>[0]["usageLimit"],
+  ) =>
+    Effect.gen(function* () {
+      const updated = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const nextThread = yield* threads.update({
+              id: threadId,
+              status: "idle",
+              stop,
+              ...(usageLimit !== undefined && { usageLimit }),
+            })
+            const stopReason = nextThread.lastStop?.reason ?? null
+            if (nextThread.status === "idle" && stopReason !== "failed" && stopReason !== "stopped") {
+              yield* sql`
+                UPDATE pipeline_stage_run
+                SET summary = ${`Completed in thread ${threadId}`}
+                WHERE id = ${pipelineStageRunId}
+                  AND run_id = ${pipelineRunId}
+                  AND stage_kind = 'agent'
+                  AND status = 'running'
+                  AND summary IS NULL
+              `
+            }
+            return nextThread
+          }),
+        )
+        .pipe(Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("agentRunner.pipelineFinish")(cause))))
+      yield* push.publish({ type: "thread.updated", thread: updated })
+      return updated
+    })
 
   const persistPipelineLimitedStatus = (
     threadId: string,

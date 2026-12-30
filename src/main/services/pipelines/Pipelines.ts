@@ -877,9 +877,21 @@ const make = Effect.gen(function* () {
         return { stagePromptSent, assistantCompletedForStage }
       })
 
+      const stageTurnFinished = findStageRuns(run.id).pipe(
+        Effect.mapError(persistence("pipelines.stageRuns")),
+        Effect.map(
+          (rows) => rows.find((row) => row.id === stageRun.id)?.summary === `Completed in thread ${thread.id}`,
+        ),
+      )
+
       const sendToThread = (
         prompt: string,
-        options: { readonly workspace?: WorkspaceChoice; readonly messageId: string },
+        options: {
+          readonly workspace?: WorkspaceChoice
+          readonly workspaceIfUnstarted?: boolean
+          readonly onlyIfLimited?: boolean
+          readonly messageId: string
+        },
       ) =>
         Effect.gen(function* () {
           while (true) {
@@ -897,11 +909,7 @@ const make = Effect.gen(function* () {
         })
 
       const sendStagePrompt = Effect.gen(function* () {
-        const started = yield* threads.started(thread.id)
-        const workspace =
-          started || thread.worktreeId !== null
-            ? undefined
-            : yield* workspaceChoiceFor(run.projectId, run.definition.workspace)
+        const workspace = yield* workspaceChoiceFor(run.projectId, run.definition.workspace)
         const revision = yield* revisionContextFor(run.id)
         const prompt = compileAgentStagePrompt({
           pipelineName: run.definition.name,
@@ -913,7 +921,7 @@ const make = Effect.gen(function* () {
           failedGateSummary: revision.failedGateSummary,
         })
         return yield* sendToThread(prompt, {
-          ...(workspace === undefined ? {} : { workspace }),
+          ...(workspace === undefined ? {} : { workspace, workspaceIfUnstarted: true }),
           messageId: pipelineStageMessageId(stageRun.id, randomUUID()),
         })
       })
@@ -931,6 +939,7 @@ const make = Effect.gen(function* () {
           return true
         }
         const sent = yield* sendToThread("Continue from where you hit the usage limit.", {
+          onlyIfLimited: true,
           messageId: pipelineStageMessageId(stageRun.id, randomUUID()),
         })
         if (!sent) return false
@@ -939,37 +948,39 @@ const make = Effect.gen(function* () {
       })
 
       if (adopted) {
-        const { stagePromptSent, assistantCompletedForStage } = yield* stageMessageState
-        if (!stagePromptSent) {
-          if (!(yield* sendStagePrompt)) return "stop" as const
-          yield* runner.turnEnded(thread.id)
-        } else if (current.status === "running" || current.status === "awaiting_approval") {
-          yield* runner.turnEnded(thread.id)
-        } else if (current.status === "interrupted") {
-          yield* runner.continueInterrupted(thread.id, {
-            messageId: pipelineStageMessageId(stageRun.id, randomUUID()),
-          })
-          yield* runner.turnEnded(thread.id)
-        } else if (current.status === "limited") {
-          if (runStatus === "running") {
-            if (!(yield* continueFromLimit)) return "stop" as const
-          } else {
-            const canContinue = yield* waitForLimitReset(
-              run.id,
-              thread.id,
-              current.usageLimit?.reset?.at ?? null,
-              autoResumedLimit,
-              runStatus === "waiting_limit",
-            )
-            if (!canContinue) return "stop" as const
-            autoResumedLimit = true
-            if (!(yield* continueFromLimit)) return "stop" as const
+        if (!(yield* stageTurnFinished)) {
+          const { stagePromptSent, assistantCompletedForStage } = yield* stageMessageState
+          if (!stagePromptSent) {
+            if (!(yield* sendStagePrompt)) return "stop" as const
+            yield* runner.turnEnded(thread.id)
+          } else if (current.status === "running" || current.status === "awaiting_approval") {
+            yield* runner.turnEnded(thread.id)
+          } else if (current.status === "interrupted") {
+            yield* runner.continueInterrupted(thread.id, {
+              messageId: pipelineStageMessageId(stageRun.id, randomUUID()),
+            })
+            yield* runner.turnEnded(thread.id)
+          } else if (current.status === "limited") {
+            if (runStatus === "running") {
+              if (!(yield* continueFromLimit)) return "stop" as const
+            } else {
+              const canContinue = yield* waitForLimitReset(
+                run.id,
+                thread.id,
+                current.usageLimit?.reset?.at ?? null,
+                autoResumedLimit,
+                runStatus === "waiting_limit",
+              )
+              if (!canContinue) return "stop" as const
+              autoResumedLimit = true
+              if (!(yield* continueFromLimit)) return "stop" as const
+            }
+          } else if (
+            !(current.status === "idle" && current.lastStop?.reason === "finished" && assistantCompletedForStage)
+          ) {
+            if (!(yield* sendStagePrompt)) return "stop" as const
+            yield* runner.turnEnded(thread.id)
           }
-        } else if (
-          !(current.status === "idle" && current.lastStop?.reason === "finished" && assistantCompletedForStage)
-        ) {
-          if (!(yield* sendStagePrompt)) return "stop" as const
-          yield* runner.turnEnded(thread.id)
         }
       } else {
         if (!(yield* sendStagePrompt)) return "stop" as const
@@ -979,6 +990,18 @@ const make = Effect.gen(function* () {
       while (true) {
         const latestRun = yield* getRunRow(run.id)
         if (isRunTerminal(latestRun.status)) return "stop" as const
+        if (yield* stageTurnFinished) {
+          const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedMs)
+          yield* commitStageTransition({
+            runId: run.id,
+            stageRunId: stageRun.id,
+            stageStatus: "passed",
+            summary: `Completed in thread ${thread.id}`,
+            durationMs,
+            outcome: { kind: "advance", nextIndex: stageIndex + 1, stageCount: run.definition.stages.length },
+          })
+          return "continue" as const
+        }
         const after = yield* threads.get(thread.id)
         if (after.status === "running" || after.status === "awaiting_approval") {
           yield* runner.turnEnded(thread.id)
