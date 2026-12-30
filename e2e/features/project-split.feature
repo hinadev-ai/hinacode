@@ -102,3 +102,9 @@ Feature: Project and thread side by side
     When I press stop in the panel's thread with the keyboard
     Then the panel's thread is not running
     And the project is running
+
+  Scenario: A project in its own window opens a thread of its panel in another window
+    When I open "Migrate invoices" from the project's thread list
+    And I move the project to its own window
+    And I open "Migrate invoices" from the messages in that window
+    Then "Migrate invoices" has a window of its own
