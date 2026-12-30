@@ -229,7 +229,6 @@ export type RewindError =
 export type ResetError = AgentError | PersistenceError | NotFoundError | ThreadBusyError
 
 const resumeAt = (thread: Thread): Deadline => {
-  if (pipelineIdOf(thread.createdBy) !== null) return undefined
   const reset = thread.usageLimit?.reset
   if (thread.status !== "limited" || reset?.autoResume !== true) return undefined
   return Date.parse(reset.at) + resumeGraceMs
@@ -1954,6 +1953,20 @@ const make = Effect.gen(function* () {
       const thread = yield* threads.get(threadId)
       const limit = thread.usageLimit
       if (busyThreads.has(thread.id) || limit?.reset == null || !resumeIsDue(thread, now)) return
+      if (pipelineIdOf(thread.createdBy) !== null) {
+        const active = yield* sql<{ readonly id: string }>`
+          SELECT id FROM pipeline_run
+          WHERE thread_id = ${thread.id} AND status IN ('queued', 'running', 'waiting_limit')
+          LIMIT 1
+        `
+        if (active.length > 0) {
+          yield* updateThread({
+            id: thread.id,
+            usageLimit: { ...limit, reset: { ...limit.reset, autoResume: false } },
+          })
+          return
+        }
+      }
       yield* updateThread({ id: thread.id, usageLimit: { ...limit, reset: { ...limit.reset, autoResume: false } } })
       return yield* lastPrompt(thread.id)
     }).pipe(exclusive(threadId))

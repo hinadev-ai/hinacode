@@ -800,6 +800,7 @@ const make = Effect.gen(function* () {
 
   const waitForLimitReset = (
     runId: string,
+    threadId: string,
     resetsAt: string | null,
     alreadyAutoResumed: boolean,
     allowImmediateRecovery: boolean,
@@ -813,6 +814,7 @@ const make = Effect.gen(function* () {
         RETURNING id
       `
       if (claimedLimit.length === 0) return false
+      yield* runner.resumeAtReset(threadId, false).pipe(Effect.ignore)
       yield* publishRun(runId)
       if (alreadyAutoResumed || resetsAt === null) return false
       const target = Date.parse(resetsAt)
@@ -876,6 +878,7 @@ const make = Effect.gen(function* () {
           } else {
             const canContinue = yield* waitForLimitReset(
               run.id,
+              thread.id,
               current.usageLimit?.reset?.at ?? null,
               autoResumedLimit,
               run.status === "waiting_limit",
@@ -911,6 +914,7 @@ const make = Effect.gen(function* () {
         if (after.status === "limited") {
           const canContinue = yield* waitForLimitReset(
             run.id,
+            thread.id,
             after.usageLimit?.reset?.at ?? null,
             autoResumedLimit,
             false,

@@ -2040,35 +2040,24 @@ describe("Pipelines durable orchestration", () => {
   )
 
   it.live(
-    "closes open stage rows on cancellation and recovers future and elapsed waiting_limit deadlines on restart",
+    "closes open stage rows on cancellation, recovers waiting_limit deadlines via Pipelines, and allows post-run AgentRunner auto-resume",
     () => {
       const repo = makeGitRepo()
-      const dataDir = makeTempDir("hinacode-pipeline-cancel-limit-")
-      const dbPath = join(dataDir, "hinacode.sqlite")
-      const pushesFirst: Array<PushEvent> = []
-      const pushesSecond: Array<PushEvent> = []
+      const cancelDir = makeTempDir("hinacode-pipeline-cancel-elapsed-")
+      const cancelDb = join(cancelDir, "hinacode.sqlite")
+      const futureDir = makeTempDir("hinacode-pipeline-future-limit-")
+      const futureDb = join(futureDir, "hinacode.sqlite")
 
       const gateStarted = Deferred.makeUnsafe<void>()
       const gateRelease = Deferred.makeUnsafe<void>()
+      const elapsedPrompts: Array<string> = []
+      const futurePrompts: Array<string> = []
 
-      const firstLayer = makePipelineReplayLayer({
-        dataDir,
-        dbPath,
-        pushes: pushesFirst,
+      const firstElapsedLayer = makePipelineReplayLayer({
+        dataDir: cancelDir,
+        dbPath: cancelDb,
+        pushes: [],
         turns: [
-          () =>
-            Clock.currentTimeMillis.pipe(
-              Effect.map((now) => [
-                {
-                  type: "turn_limited" as const,
-                  limit: {
-                    kind: "usage" as const,
-                    message: "Quota hit",
-                    reset: { at: new Date(now - resumeGraceMs + 1500).toISOString(), autoResume: true },
-                  },
-                },
-              ]),
-            ),
           () =>
             Effect.succeed([
               {
@@ -2091,18 +2080,68 @@ describe("Pipelines durable orchestration", () => {
             : Effect.succeed({ exitCode: 0, output: "ok", durationMs: 4, timedOut: false }),
       })
 
-      const secondLayer = makePipelineReplayLayer({
-        dataDir,
-        dbPath,
-        pushes: pushesSecond,
+      const secondElapsedLayer = makePipelineReplayLayer({
+        dataDir: cancelDir,
+        dbPath: cancelDb,
+        pushes: [],
         turns: [
           (input) =>
             Effect.sync(() => {
+              elapsedPrompts.push(input.prompt)
               writeFileSync(join(input.cwd, "app.ts"), "export const answer = 42\n")
               return [{ type: "turn_completed" }]
             }),
           (input) =>
             Effect.sync(() => {
+              elapsedPrompts.push(input.prompt)
+              return [
+                {
+                  type: "turn_limited" as const,
+                  limit: {
+                    kind: "usage" as const,
+                    message: "Follow-up limit",
+                    reset: { at: "2020-01-01T00:00:00.000Z", autoResume: true },
+                  },
+                },
+              ]
+            }),
+          (input) =>
+            Effect.sync(() => {
+              elapsedPrompts.push(input.prompt)
+              return [{ type: "turn_completed" }]
+            }),
+        ],
+      })
+
+      const firstFutureLayer = makePipelineReplayLayer({
+        dataDir: futureDir,
+        dbPath: futureDb,
+        pushes: [],
+        turns: [
+          () =>
+            Clock.currentTimeMillis.pipe(
+              Effect.map((now) => [
+                {
+                  type: "turn_limited" as const,
+                  limit: {
+                    kind: "usage" as const,
+                    message: "Quota hit with future deadline",
+                    reset: { at: new Date(now - resumeGraceMs + 600).toISOString(), autoResume: true },
+                  },
+                },
+              ]),
+            ),
+        ],
+      })
+
+      const secondFutureLayer = makePipelineReplayLayer({
+        dataDir: futureDir,
+        dbPath: futureDb,
+        pushes: [],
+        turns: [
+          (input) =>
+            Effect.sync(() => {
+              futurePrompts.push(input.prompt)
               writeFileSync(join(input.cwd, "app.ts"), "export const answer = 43\n")
               return [{ type: "turn_completed" }]
             }),
@@ -2110,10 +2149,11 @@ describe("Pipelines durable orchestration", () => {
       })
 
       return Effect.gen(function* () {
-        const { futureRunId, elapsedRunId } = yield* Effect.scoped(
+        const { elapsedRunId } = yield* Effect.scoped(
           Effect.gen(function* () {
             const projects = yield* Projects
             const pipelines = yield* Pipelines
+            const threads = yield* Threads
             const project = yield* projects.create({ name: "cancel-limit", rootPath: repo, setupScript: null })
 
             const cancelPipeline = yield* pipelines.create({
@@ -2139,7 +2179,7 @@ describe("Pipelines durable orchestration", () => {
 
             const limitPipeline = yield* pipelines.create({
               projectId: project.id,
-              name: "Limit restart recovery",
+              name: "Elapsed limit recovery",
               description: "",
               workspace: "local",
               provider: "claude",
@@ -2160,29 +2200,80 @@ describe("Pipelines durable orchestration", () => {
               ],
             })
 
-            const futureStart = yield* pipelines.startRun(limitPipeline.id, "recover future limit")
-            const futureWaiting = yield* waitUntilRun(futureStart.id, (run) => run.status === "waiting_limit")
-
             const elapsedStart = yield* pipelines.startRun(limitPipeline.id, "recover elapsed limit")
             const elapsedWaiting = yield* waitUntilRun(elapsedStart.id, (run) => run.status === "waiting_limit")
-            return { futureRunId: futureWaiting.id, elapsedRunId: elapsedWaiting.id }
-          }).pipe(Effect.provide(firstLayer)),
+            const limitedThread = yield* threads.get(elapsedWaiting.threadId!)
+            expect(limitedThread.usageLimit?.reset?.autoResume).toBe(false)
+            return { elapsedRunId: elapsedWaiting.id }
+          }).pipe(Effect.provide(firstElapsedLayer)),
         )
 
-        const [elapsedRecovered, futureRecovered] = yield* Effect.scoped(
+        yield* Effect.scoped(
           Effect.gen(function* () {
-            const pipelines = yield* Pipelines
-            const initialFuture = yield* pipelines.getRun(futureRunId)
-            expect(initialFuture.status).toBe("waiting_limit")
+            const runner = yield* AgentRunner
+            const threads = yield* Threads
             const elapsedDone = yield* waitUntilRun(elapsedRunId, (run) => run.status === "completed", 160)
-            const futureDone = yield* waitUntilRun(futureRunId, (run) => run.status === "completed", 200)
-            return [elapsedDone, futureDone] as const
-          }).pipe(Effect.provide(secondLayer)),
+            expect(elapsedDone.stages[0]?.status).toBe("passed")
+            expect(elapsedPrompts).toHaveLength(1)
+            expect(elapsedPrompts[0]?.endsWith("Continue from where you hit the usage limit.")).toBe(true)
+
+            yield* runner.send(elapsedDone.threadId!, "Follow up after pipeline", [])
+            for (let poll = 0; poll < 160; poll += 1) {
+              const current = yield* threads.get(elapsedDone.threadId!)
+              if (current.status === "idle" && elapsedPrompts.length >= 3) break
+              yield* Effect.sleep("25 millis")
+            }
+            const afterFollowUp = yield* threads.get(elapsedDone.threadId!)
+            expect(afterFollowUp.status).toBe("idle")
+            expect(elapsedPrompts).toHaveLength(3)
+            expect(elapsedPrompts[1]?.endsWith("Follow up after pipeline")).toBe(true)
+            expect(elapsedPrompts[2]?.endsWith("Follow up after pipeline")).toBe(true)
+          }).pipe(Effect.provide(secondElapsedLayer)),
         )
-        expect(elapsedRecovered.status).toBe("completed")
-        expect(elapsedRecovered.stages[0]?.status).toBe("passed")
-        expect(futureRecovered.status).toBe("completed")
-        expect(futureRecovered.stages[0]?.status).toBe("passed")
+
+        const { futureRunId } = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const projects = yield* Projects
+            const pipelines = yield* Pipelines
+            const threads = yield* Threads
+            const project = yield* projects.create({ name: "future-limit", rootPath: repo, setupScript: null })
+            const limitPipeline = yield* pipelines.create({
+              projectId: project.id,
+              name: "Future limit recovery",
+              description: "",
+              workspace: "local",
+              provider: "claude",
+              model: "claude-sonnet-5-5",
+              effort: null,
+              stages: [
+                {
+                  id: "a1",
+                  kind: "agent",
+                  name: "Edit",
+                  objective: "Edit app.ts",
+                  doNot: "",
+                  verifyHint: "",
+                  provider: null,
+                  model: null,
+                  effort: null,
+                },
+              ],
+            })
+            const futureStart = yield* pipelines.startRun(limitPipeline.id, "recover future limit")
+            const futureWaiting = yield* waitUntilRun(futureStart.id, (run) => run.status === "waiting_limit")
+            const limitedThread = yield* threads.get(futureWaiting.threadId!)
+            expect(limitedThread.usageLimit?.reset?.autoResume).toBe(false)
+            return { futureRunId: futureWaiting.id }
+          }).pipe(Effect.provide(firstFutureLayer)),
+        )
+
+        const futureDone = yield* Effect.scoped(
+          waitUntilRun(futureRunId, (run) => run.status === "completed", 200).pipe(Effect.provide(secondFutureLayer)),
+        )
+        expect(futureDone.status).toBe("completed")
+        expect(futureDone.stages[0]?.status).toBe("passed")
+        expect(futurePrompts).toHaveLength(1)
+        expect(futurePrompts[0]?.endsWith("Continue from where you hit the usage limit.")).toBe(true)
       })
     },
   )
