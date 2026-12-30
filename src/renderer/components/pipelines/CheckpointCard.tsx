@@ -26,8 +26,12 @@ export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardPr
   const [note, setNote] = useState("")
   const [error, setError] = useState<string | null>(null)
   const waitingStage = run.stages.findLast((stage) => stage.status === "awaiting_decision")
+  const proofStageIndex = run.stages.findLast((stage) => stage.stageKind === "proof")?.stageIndex ?? -1
   const flaggedGates = run.stages.filter(
-    (stage) => stage.stageKind === "gate" && (stage.status === "failed" || stage.status === "flagged"),
+    (stage) =>
+      stage.stageKind === "gate" &&
+      (stage.status === "failed" || stage.status === "flagged" || stage.status === "awaiting_decision") &&
+      (run.proof === null || stage.stageIndex > proofStageIndex),
   )
 
   useEffect(() => {
@@ -97,47 +101,42 @@ export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardPr
         )}
       </div>
 
-      {run.proof !== null ? (
-        <ProofBundleView proof={run.proof} flagReasons={run.flagReasons} />
-      ) : (
-        (run.flagReasons.length > 0 || flaggedGates.length > 0) && (
-          <div className="flex flex-col gap-2">
-            {run.flagReasons.length > 0 && (
-              <div className="flex flex-col gap-1 rounded-md border border-attention/30 bg-attention/10 px-2.5 py-2 text-xs text-attention">
-                <span className="font-medium">{m.pipelines_proof_flags()}</span>
-                <ul className="list-disc space-y-0.5 ps-4">
-                  {run.flagReasons.map((flag) => (
-                    <li key={flag}>{flag}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {flaggedGates.map((gate) => (
-              <div key={gate.id} className="overflow-hidden rounded-md border border-border bg-muted/20">
-                <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 text-xs">
-                  <AlertIcon aria-hidden className="size-3.5 shrink-0 text-destructive" />
-                  <span className="font-medium">{gate.stageName}</span>
-                  {gate.summary && (
-                    <span className="min-w-0 flex-1 truncate text-muted-foreground">{gate.summary}</span>
-                  )}
-                  {gate.exitCode !== null && gate.durationMs !== null && (
-                    <span className="ms-auto font-mono text-[11px] text-muted-foreground tabular-nums">
-                      {m.pipelines_gate_exit({
-                        exitCode: String(gate.exitCode),
-                        durationMs: String(gate.durationMs),
-                      })}
-                    </span>
-                  )}
-                </div>
-                {gate.output !== null && gate.output.trim() !== "" && (
-                  <pre className="max-h-40 scrollbar-gutter-stable overflow-auto border-t border-border bg-background p-2 font-mono text-[11px] whitespace-pre-wrap text-foreground">
-                    {gate.output}
-                  </pre>
+      {run.proof !== null && <ProofBundleView proof={run.proof} flagReasons={run.flagReasons} />}
+      {((run.proof === null && run.flagReasons.length > 0) || flaggedGates.length > 0) && (
+        <div className="flex flex-col gap-2">
+          {run.proof === null && run.flagReasons.length > 0 && (
+            <div className="flex flex-col gap-1 rounded-md border border-attention/30 bg-attention/10 px-2.5 py-2 text-xs text-attention">
+              <span className="font-medium">{m.pipelines_proof_flags()}</span>
+              <ul className="list-disc space-y-0.5 ps-4">
+                {run.flagReasons.map((flag) => (
+                  <li key={flag}>{flag}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {flaggedGates.map((gate) => (
+            <div key={gate.id} className="overflow-hidden rounded-md border border-border bg-muted/20">
+              <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 text-xs">
+                <AlertIcon aria-hidden className="size-3.5 shrink-0 text-destructive" />
+                <span className="font-medium">{gate.stageName}</span>
+                {gate.summary && <span className="min-w-0 flex-1 truncate text-muted-foreground">{gate.summary}</span>}
+                {gate.exitCode !== null && gate.durationMs !== null && (
+                  <span className="ms-auto font-mono text-[11px] text-muted-foreground tabular-nums">
+                    {m.pipelines_gate_exit({
+                      exitCode: String(gate.exitCode),
+                      durationMs: String(gate.durationMs),
+                    })}
+                  </span>
                 )}
               </div>
-            ))}
-          </div>
-        )
+              {gate.output !== null && gate.output.trim() !== "" && (
+                <pre className="max-h-40 scrollbar-gutter-stable overflow-auto border-t border-border bg-background p-2 font-mono text-[11px] whitespace-pre-wrap text-foreground">
+                  {gate.output}
+                </pre>
+              )}
+            </div>
+          ))}
+        </div>
       )}
 
       {revising ? (

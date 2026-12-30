@@ -393,3 +393,50 @@ test("renders failed gate output on a checkpoint even without a proof stage", as
     .element(page.getByText("src/app.ts(12,5): error TS2322: Type string is not assignable to number"))
     .toBeVisible()
 })
+
+test("renders failing gate output when the gate itself pauses in awaiting_decision", async () => {
+  currentAttentionRuns = [
+    {
+      id: "run-direct-gate-cp",
+      pipelineId: "pipe-1",
+      pipelineName: "Default Blank Pipeline",
+      projectId: "proj-1",
+      threadId: "thread-direct-gate-cp",
+      status: "awaiting_decision",
+      input: "Verify blank shape",
+      currentStageIndex: 1,
+      stageCount: 2,
+      revisionCount: 0,
+      flagged: true,
+      flagReasons: ['Gate "Verification gate": Exited with code 1'],
+      error: null,
+      startedAt: at,
+      updatedAt: at,
+      finishedAt: null,
+      proof: null,
+      stages: [
+        {
+          id: "sr-gate-direct",
+          runId: "run-direct-gate-cp",
+          stageId: "gate-1",
+          stageIndex: 1,
+          stageKind: "gate",
+          stageName: "Verification gate",
+          attempt: 1,
+          status: "awaiting_decision",
+          summary: "Exited with code 1",
+          output: "FAIL src/parser.test.ts: expected 200 received 500",
+          exitCode: 1,
+          durationMs: 145,
+          decisionNote: null,
+          startedAt: at,
+          finishedAt: at,
+        },
+      ],
+    },
+  ]
+
+  await renderPage()
+
+  await expect.element(page.getByText("FAIL src/parser.test.ts: expected 200 received 500")).toBeVisible()
+})
