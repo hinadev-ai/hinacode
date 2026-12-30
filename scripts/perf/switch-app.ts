@@ -113,7 +113,9 @@ export const withApp = async <T>(
   for (const used of [port, inspectPort])
     if (await fetch(`http://127.0.0.1:${used}/json/version`).catch(() => null))
       throw new Error(`port ${used} is already in use, maybe by an app from an interrupted run`)
-  const child = launch(checkout, data, port, { HOME: home, HINACODE_TRACE: trace, ...env }, [`--inspect=${inspectPort}`])
+  const child = launch(checkout, data, port, { HOME: home, HINACODE_TRACE: trace, ...env }, [
+    `--inspect=${inspectPort}`,
+  ])
   const interrupted = () => void stop(child).finally(() => process.exit(130))
   process.once("SIGINT", interrupted)
   process.once("SIGTERM", interrupted)

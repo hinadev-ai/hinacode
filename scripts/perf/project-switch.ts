@@ -4,7 +4,18 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { median, round, sleep } from "./app.ts"
-import { dropPageCache, isolated, mainProcess, p90, port, profileWriter, spansSince, text, withApp, words } from "./switch-app.ts"
+import {
+  dropPageCache,
+  isolated,
+  mainProcess,
+  p90,
+  port,
+  profileWriter,
+  spansSince,
+  text,
+  withApp,
+  words,
+} from "./switch-app.ts"
 
 type Kind = "project" | "folder"
 type Target = { kind: Kind; threadId: string; title: string; messages: number; kb: number }
