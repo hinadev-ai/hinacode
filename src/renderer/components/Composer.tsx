@@ -734,6 +734,8 @@ function useComposerRequests(threadId: string, inputRef: RefObject<ComposerInput
   useEffect(() => {
     if (isSidechat) return
     return useUi.subscribe((state, previous) => {
+      const request = state.threadFocusRequest
+      if (request !== previous.threadFocusRequest && request?.threadId === threadId) return focus()
       if (!takesPaneRequests(threadId, useProjectPanels.getState())) return
       if (state.composerFocusRequest !== previous.composerFocusRequest) focus()
     })

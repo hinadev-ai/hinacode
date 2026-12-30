@@ -1,0 +1,72 @@
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router"
+import { beforeEach, expect, test } from "vitest"
+import { page } from "vitest/browser"
+import { render } from "vitest-browser-react"
+import type { Thread } from "../../shared/domain.ts"
+import { InSplitPane } from "../lib/paneThread.ts"
+import { setShownThreads } from "../lib/shownThreads.ts"
+import { useUi } from "../stores/ui.ts"
+import { useWorkspaceTabs } from "../stores/workspaceTabs.ts"
+import { ThreadLink } from "./ThreadLink.tsx"
+
+const thread = (id: string) => ({ id, projectId: "ledger", title: id, status: "idle" }) as Thread
+
+const show = async (path: string, inSplitPane: boolean) => {
+  const root = createRootRoute()
+  const route = createRoute({
+    getParentRoute: () => root,
+    path: "/thread/$threadId",
+    component: () => (
+      <InSplitPane value={inSplitPane}>
+        {["first", "second", "third"].map((id) => (
+          <ThreadLink key={id} thread={thread(id)}>
+            {id}
+          </ThreadLink>
+        ))}
+      </InSplitPane>
+    ),
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([route]),
+    history: createMemoryHistory({ initialEntries: [path] }),
+  })
+  await render(<RouterProvider router={router as never} />)
+  return router
+}
+
+const click = (name: string) => page.getByRole("link", { name, exact: true }).click()
+
+beforeEach(() => {
+  useWorkspaceTabs.getState().openSplit("second")
+  useUi.setState({ threadFocusRequest: null })
+  setShownThreads({ page: "first", beside: "second", pageHasComposer: true })
+})
+
+test("a link beside opens beside and leaves the page", async () => {
+  const router = await show("/thread/first", true)
+  await click("third")
+  expect(useWorkspaceTabs.getState().splitThreadId).toBe("third")
+  expect(router.state.location.href).toBe("/thread/first")
+})
+
+test("a link to a thread on screen focuses it", async () => {
+  const router = await show("/thread/first", false)
+  await click("second")
+  expect(useUi.getState().threadFocusRequest).toEqual({ threadId: "second" })
+  expect(router.state.location.href).toBe("/thread/first")
+})
+
+test("a link beside returns the page from a sub-agent to its conversation", async () => {
+  setShownThreads({ page: "first", beside: "second", pageHasComposer: false })
+  const router = await show("/thread/first?agent=call-1", true)
+  await click("first")
+  await expect.poll(() => router.state.location.href).toBe("/thread/first")
+  expect(useWorkspaceTabs.getState().splitThreadId).toBe("second")
+})
+
+test("a link to a split that is not on screen opens as the page", async () => {
+  setShownThreads({ page: "first", beside: null, pageHasComposer: true })
+  const router = await show("/thread/first", false)
+  await click("second")
+  await expect.poll(() => router.state.location.href).toBe("/thread/second")
+})

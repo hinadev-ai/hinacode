@@ -33,7 +33,9 @@ The count on the Threads tab is the number of threads that need the developer. A
 - The workspace split and the project's panel would be two ways to show a second thread, so a project uses only its panel. **Open to the side**, the split button and **Swap split panes** open the thread in the panel when the main side is a project. Other threads keep the workspace split.
 - An archived or settled thread stays open and shows its state. A deleted one closes, and the list comes back. A thread that is open in another window says so.
 - A transcript on screen in the panel counts as seen under the same rules as a page, and its notifications are dismissed. Under Changes a finished reply stays unseen and still notifies. An approval or a question does not notify there, because it is on screen. If the thread's messages have not loaded, it does notify. A failed load shows its error and Retry in place of the message box.
-- Only the main window has the split. In a thread window, links behave as before.
+- Only the main window has the split. A thread link in a [thread window](2026-12-14-thread-windows.md) opens another window.
+- The workspace split of two ordinary threads follows the same idea. A thread link in the side pane opens there, and the page stays. A link to a thread that is already on screen moves the focus to its message box. A link on the page still replaces the page and keeps the side pane. Sidebar rows, tabs, the palette and the thread switcher always change the page.
+- The composer floats over the transcript, and an approval can make it cover most of a narrow pane. A wheel turned over it scrolls the transcript, unless something under the pointer, such as a long draft, can scroll that way itself. The composer leaves the transcript's scrollbar free.
 
 ## Out of scope
 
@@ -44,6 +46,7 @@ The count on the Threads tab is the number of threads that need the developer. A
 ## Verification
 
 - `e2e/features/project-split.feature` covers opening from the list and from a message, an approval and Stop while the project runs, drafts, tabs, answering and stopping a thread from its changes, a restart, a narrow window, a hidden panel and swapping.
+- `e2e/features/split-view.feature` covers the workspace split: the wheel and the scrollbar beside a composer, and thread links on each side and from a thread window.
 - `sidePanel/ProjectSidePanel.component.test.tsx` covers which side Stop acts on, queued messages after Stop, a draft that is placed while another tab is open, and the composer across tabs.
 - `stores/projectPanels.test.ts`, `lib/startThread.test.ts` and `sidePanel/BotView.component.test.tsx` cover the stored state, a draft that changes id in the panel, and the links.
 - In the real app, start an instance with `HINACODE_MOCK_CLAUDE=long-turn`, send a message to the project and to a thread beside it, and type and scroll on each side while both stream.

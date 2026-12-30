@@ -14,6 +14,7 @@ import { ThreadView } from "../components/ThreadView.tsx"
 import { ThreadInOtherWindow, ThreadWindowButton } from "../components/ThreadWindowControls.tsx"
 import { Dialog, DialogPortal, DialogTitle } from "../components/ui/dialog.tsx"
 import { CONTENT_MIN_WIDTH, usePanelLayout } from "../lib/panelLayout.ts"
+import { useShownThreads } from "../lib/shownThreads.ts"
 import { useMarkSeen } from "../lib/useMarkSeen.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
@@ -56,16 +57,23 @@ export function ThreadRoute() {
   const toggleRef = useRef<HTMLButtonElement>(null)
   const inOtherWindow = useThreadWindows((state) => state.threadIds.has(threadId))
   const splitInOtherWindow = useThreadWindows((state) => splitThreadId !== null && state.threadIds.has(splitThreadId))
+  const panelThreadId = useProjectPanels((state) => state.composerThreadId)
   const splitContainerRef = useRef<HTMLDivElement>(null)
   const [draggingSplit, setDraggingSplit] = useState(false)
   useMarkSeen(threadId)
   useVisit(threadId, bot)
+  const splitActive =
+    !bot && !expanded && splitThread !== undefined && splitThread.id !== threadId && !splitInOtherWindow
+  const besideId = bot ? panelThreadId : splitActive ? splitThread.id : null
+  const onScreen = thread !== undefined && !inOtherWindow
+  useShownThreads({
+    page: onScreen ? threadId : null,
+    beside: onScreen ? besideId : null,
+    pageHasComposer: agent === undefined && !expanded,
+  })
 
   if (inOtherWindow) return <ThreadInOtherWindow threadId={threadId} />
   if (!thread) return <MissingThread threadId={threadId} />
-
-  const splitActive =
-    !bot && !expanded && splitThread !== undefined && splitThread.id !== thread.id && !splitInOtherWindow
 
   const ratioForClientX = (clientX: number): number | null => {
     const rect = splitContainerRef.current?.getBoundingClientRect()
