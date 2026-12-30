@@ -22,6 +22,7 @@ import {
 } from "effect"
 import { SqlClient } from "effect/sql"
 import { isStopped, senderMayNotStart } from "../../shared/threadLifecycle.ts"
+import { pipelineIdOf } from "../../shared/pipeline.ts"
 import { messageText } from "../../shared/turns.ts"
 import { isPeerMessageId, parsePeerMessage, peerMessageSender } from "../../shared/peerMessage.ts"
 import { type RpcResponse, type TranscriptPush, transcriptThreadId } from "../../shared/contract.ts"
@@ -228,6 +229,7 @@ export type RewindError =
 export type ResetError = AgentError | PersistenceError | NotFoundError | ThreadBusyError
 
 const resumeAt = (thread: Thread): Deadline => {
+  if (pipelineIdOf(thread.createdBy) !== null) return undefined
   const reset = thread.usageLimit?.reset
   if (thread.status !== "limited" || reset?.autoResume !== true) return undefined
   return Date.parse(reset.at) + resumeGraceMs

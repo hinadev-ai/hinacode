@@ -225,8 +225,9 @@ StaleDecisionBug ==
   /\ UNCHANGED <<baseTree, revisions, flagged, gateFresh, proofClean, policy, checkpointGen,
                  stageRunning, crashes, limits, limitTimerArmed, autoApproved, pipelineDeleted>>
 
-\* Pipelines.ts waitForLimitReset on startup recovery: matches status IN ('running', 'waiting_limit')
-\* and rearms the sleep timer. Broken variant misses waiting_limit rows and parks the fiber.
+\* Pipelines.ts waitForLimitReset on startup recovery when the reset deadline is still ahead:
+\* matches status IN ('running', 'waiting_limit') and rearms the sleep timer.
+\* Broken variant misses waiting_limit rows and parks the fiber.
 RearmLimitTimer ==
   /\ fiberActive /\ runStatus = "waiting_limit" /\ ~limitTimerArmed
   /\ IF Variant = "breakLimitRecovery"
@@ -234,6 +235,16 @@ RearmLimitTimer ==
        ELSE limitTimerArmed' = TRUE /\ UNCHANGED fiberActive
   /\ UNCHANGED <<runStatus, stageIndex, baseTree, revisions, flagged, gateFresh, proofClean, policy,
                  checkpointGen, stageRunning, crashes, limits, autoApproved, staleDecisionApplied, pipelineDeleted>>
+
+\* Pipelines.ts waitForLimitReset on startup recovery when the reset deadline already elapsed while down:
+\* immediately claims waiting_limit -> running without stranding the run.
+RecoverElapsedLimit ==
+  /\ Variant /= "breakLimitRecovery"
+  /\ fiberActive /\ runStatus = "waiting_limit" /\ ~limitTimerArmed /\ ~pipelineDeleted
+  /\ runStatus' = "running"
+  /\ UNCHANGED <<stageIndex, fiberActive, baseTree, revisions, flagged, gateFresh, proofClean, policy,
+                 checkpointGen, stageRunning, crashes, limits, limitTimerArmed,
+                 autoApproved, staleDecisionApplied, pipelineDeleted>>
 
 \* Pipelines.ts waitForLimitReset timer fires: transitions waiting_limit -> running via CAS guard.
 LimitTimerFires ==
@@ -288,7 +299,7 @@ Next ==
   \/ ProofClean \/ ProofFlagged
   \/ CheckpointAutoApprove \/ CheckpointPause
   \/ DecideApprove \/ DecideRevise \/ DecideAbort \/ StaleDecisionBug
-  \/ RearmLimitTimer \/ LimitTimerFires \/ ManualResume
+  \/ RearmLimitTimer \/ RecoverElapsedLimit \/ LimitTimerFires \/ ManualResume
   \/ CancelRun \/ DeletePipeline \/ Crash \/ StartupResume
 
 Spec == Init /\ [][Next]_vars
@@ -302,7 +313,7 @@ ProgressActions ==
   \/ ProofClean \/ ProofFlagged
   \/ CheckpointAutoApprove \/ CheckpointPause
   \/ DecideApprove \/ DecideAbort
-  \/ RearmLimitTimer \/ LimitTimerFires \/ StartupResume
+  \/ RearmLimitTimer \/ RecoverElapsedLimit \/ LimitTimerFires \/ StartupResume
 
 LiveSpec == Spec /\ WF_vars(ProgressActions)
 

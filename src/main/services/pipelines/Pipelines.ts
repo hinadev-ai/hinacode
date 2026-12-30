@@ -621,37 +621,57 @@ const make = Effect.gen(function* () {
     runId: string,
     stage: PipelineStage,
     stageIndex: number,
-  ): Effect.Effect<{ readonly row: PipelineStageRun; readonly adopted: boolean }, PersistenceError> =>
+  ): Effect.Effect<{ readonly row: PipelineStageRun; readonly adopted: boolean } | null, PersistenceError> =>
     Effect.gen(function* () {
-      const existing = yield* findStageRuns(runId).pipe(Effect.mapError(persistence("pipelines.stageRuns")))
-      const forIndex = existing.filter((item) => item.stageIndex === stageIndex)
-      const running = forIndex.findLast((item) => item.status === "running")
-      if (running !== undefined) return { row: running, adopted: true }
-      const attempt = (forIndex.at(-1)?.attempt ?? 0) + 1
-      const id = randomUUID()
       const now = yield* nowIso
-      const row: PipelineStageRun = {
-        id,
-        runId,
-        stageId: stage.id,
-        stageIndex,
-        stageKind: stage.kind,
-        stageName: stage.name,
-        attempt,
-        status: "running",
-        summary: null,
-        output: null,
-        exitCode: null,
-        durationMs: null,
-        decisionNote: null,
-        startedAt: now,
-        finishedAt: null,
+      const result = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const runOption = yield* findRunRow(runId)
+            if (Option.isNone(runOption)) return null
+            const currentRun = runOption.value
+            if (
+              isRunTerminal(currentRun.status) ||
+              currentRun.status === "awaiting_decision" ||
+              currentRun.currentStageIndex !== stageIndex
+            ) {
+              return null
+            }
+            const existing = yield* findStageRuns(runId)
+            const forIndex = existing.filter((item) => item.stageIndex === stageIndex)
+            const running = forIndex.findLast((item) => item.status === "running")
+            if (running !== undefined) return { row: running, adopted: true }
+            const attempt = (forIndex.at(-1)?.attempt ?? 0) + 1
+            const id = randomUUID()
+            const row: PipelineStageRun = {
+              id,
+              runId,
+              stageId: stage.id,
+              stageIndex,
+              stageKind: stage.kind,
+              stageName: stage.name,
+              attempt,
+              status: "running",
+              summary: null,
+              output: null,
+              exitCode: null,
+              durationMs: null,
+              decisionNote: null,
+              startedAt: now,
+              finishedAt: null,
+            }
+            yield* sql`INSERT INTO pipeline_stage_run ${sql.insert(row)}`
+            return { row, adopted: false }
+          }),
+        )
+        .pipe(
+          Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("pipelines.stageStart")(cause))),
+          Effect.catchTag("SchemaError", (cause) => Effect.fail(persistence("pipelines.stageStart")(cause))),
+        )
+      if (result !== null && !result.adopted) {
+        yield* publishRun(runId).pipe(Effect.catchTag("NotFoundError", () => Effect.void))
       }
-      yield* sql`INSERT INTO pipeline_stage_run ${sql.insert(row)}`.pipe(
-        Effect.mapError(persistence("pipelines.stageStart")),
-      )
-      yield* publishRun(runId).pipe(Effect.catchTag("NotFoundError", () => Effect.void))
-      return { row, adopted: false }
+      return result
     })
 
   interface StageCommit {
@@ -778,7 +798,12 @@ const make = Effect.gen(function* () {
       )
     })
 
-  const waitForLimitReset = (runId: string, resetsAt: string | null, alreadyAutoResumed: boolean) =>
+  const waitForLimitReset = (
+    runId: string,
+    resetsAt: string | null,
+    alreadyAutoResumed: boolean,
+    allowImmediateRecovery: boolean,
+  ) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
       const nowStr = new Date(now).toISOString()
@@ -790,12 +815,14 @@ const make = Effect.gen(function* () {
       if (claimedLimit.length === 0) return false
       yield* publishRun(runId)
       if (alreadyAutoResumed || resetsAt === null) return false
-      if (resetHasPassed(resetsAt, now)) return false
       const target = Date.parse(resetsAt)
       if (!Number.isFinite(target)) return false
-      const waitMs = Math.max(0, target + resumeGraceMs - now)
-      if (waitMs === 0) return false
-      yield* Effect.sleep(Duration.millis(waitMs))
+      if (resetHasPassed(resetsAt, now)) {
+        if (!allowImmediateRecovery) return false
+      } else {
+        const waitMs = Math.max(0, target + resumeGraceMs - now)
+        if (waitMs > 0) yield* Effect.sleep(Duration.millis(waitMs))
+      }
       const resumedAt = yield* nowIso
       const claimed = yield* sql<{ readonly id: string }>`
         UPDATE pipeline_run SET status = 'running', updated_at = ${resumedAt}
@@ -810,7 +837,9 @@ const make = Effect.gen(function* () {
   const executeAgentStage = (run: PipelineRunRow, stage: AgentStage, stageIndex: number) =>
     Effect.gen(function* () {
       const startedMs = yield* Clock.currentTimeMillis
-      const { row: stageRun, adopted } = yield* startOrAdoptStageRun(run.id, stage, stageIndex)
+      const startedStage = yield* startOrAdoptStageRun(run.id, stage, stageIndex)
+      if (startedStage === null) return "stop" as const
+      const { row: stageRun, adopted } = startedStage
       const thread = yield* ensureRunThread(run, stage)
       const current = yield* threads.get(thread.id)
       let autoResumedLimit = false
@@ -849,6 +878,7 @@ const make = Effect.gen(function* () {
               run.id,
               current.usageLimit?.reset?.at ?? null,
               autoResumedLimit,
+              run.status === "waiting_limit",
             )
             if (!canContinue) return "stop" as const
             autoResumedLimit = true
@@ -879,7 +909,12 @@ const make = Effect.gen(function* () {
           continue
         }
         if (after.status === "limited") {
-          const canContinue = yield* waitForLimitReset(run.id, after.usageLimit?.reset?.at ?? null, autoResumedLimit)
+          const canContinue = yield* waitForLimitReset(
+            run.id,
+            after.usageLimit?.reset?.at ?? null,
+            autoResumedLimit,
+            false,
+          )
           if (!canContinue) return "stop" as const
           autoResumedLimit = true
           yield* runner.send(thread.id, "Continue from where you hit the usage limit.", [])
@@ -919,7 +954,9 @@ const make = Effect.gen(function* () {
 
   const executeGateStage = (run: PipelineRunRow, stage: GateStage, stageIndex: number) =>
     Effect.gen(function* () {
-      const { row: stageRun } = yield* startOrAdoptStageRun(run.id, stage, stageIndex)
+      const startedStage = yield* startOrAdoptStageRun(run.id, stage, stageIndex)
+      if (startedStage === null) return "stop" as const
+      const { row: stageRun } = startedStage
       const cwd = yield* cwdForRun(run)
       const result = yield* gateExecutor.run({
         command: stage.command,
@@ -1000,7 +1037,9 @@ const make = Effect.gen(function* () {
   const executeProofStage = (run: PipelineRunRow, stage: ProofStage, stageIndex: number) =>
     Effect.gen(function* () {
       const startedMs = yield* Clock.currentTimeMillis
-      const { row: stageRun } = yield* startOrAdoptStageRun(run.id, stage, stageIndex)
+      const startedStage = yield* startOrAdoptStageRun(run.id, stage, stageIndex)
+      if (startedStage === null) return "stop" as const
+      const { row: stageRun } = startedStage
       const refreshed = yield* getRunRow(run.id)
       const cwd = yield* cwdForRun(refreshed)
       const takeSnapshot = snapshotWorkingTreeNoFilters(cwd).pipe(Effect.provideContext(snapshotContext), Effect.option)
@@ -1187,7 +1226,9 @@ const make = Effect.gen(function* () {
 
   const executeCheckpointStage = (run: PipelineRunRow, stage: CheckpointStage, stageIndex: number) =>
     Effect.gen(function* () {
-      const { row: stageRun } = yield* startOrAdoptStageRun(run.id, stage, stageIndex)
+      const startedStage = yield* startOrAdoptStageRun(run.id, stage, stageIndex)
+      if (startedStage === null) return "stop" as const
+      const { row: stageRun } = startedStage
       const refreshed = yield* getRunRow(run.id)
       const priorStages = refreshed.definition.stages.slice(0, stageIndex)
       let lastAgent = -1

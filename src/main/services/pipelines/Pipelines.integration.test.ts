@@ -2039,120 +2039,151 @@ describe("Pipelines durable orchestration", () => {
     },
   )
 
-  it.live("closes open stage rows on cancellation and rearms waiting_limit timer after restart", () => {
-    const repo = makeGitRepo()
-    const dataDir = makeTempDir("hinacode-pipeline-cancel-limit-")
-    const dbPath = join(dataDir, "hinacode.sqlite")
-    const pushesFirst: Array<PushEvent> = []
-    const pushesSecond: Array<PushEvent> = []
+  it.live(
+    "closes open stage rows on cancellation and recovers future and elapsed waiting_limit deadlines on restart",
+    () => {
+      const repo = makeGitRepo()
+      const dataDir = makeTempDir("hinacode-pipeline-cancel-limit-")
+      const dbPath = join(dataDir, "hinacode.sqlite")
+      const pushesFirst: Array<PushEvent> = []
+      const pushesSecond: Array<PushEvent> = []
 
-    const gateStarted = Deferred.makeUnsafe<void>()
-    const gateRelease = Deferred.makeUnsafe<void>()
+      const gateStarted = Deferred.makeUnsafe<void>()
+      const gateRelease = Deferred.makeUnsafe<void>()
 
-    const firstLayer = makePipelineReplayLayer({
-      dataDir,
-      dbPath,
-      pushes: pushesFirst,
-      turns: [
-        () =>
-          Clock.currentTimeMillis.pipe(
-            Effect.map((now) => [
+      const firstLayer = makePipelineReplayLayer({
+        dataDir,
+        dbPath,
+        pushes: pushesFirst,
+        turns: [
+          () =>
+            Clock.currentTimeMillis.pipe(
+              Effect.map((now) => [
+                {
+                  type: "turn_limited" as const,
+                  limit: {
+                    kind: "usage" as const,
+                    message: "Quota hit",
+                    reset: { at: new Date(now - resumeGraceMs + 1500).toISOString(), autoResume: true },
+                  },
+                },
+              ]),
+            ),
+          () =>
+            Effect.succeed([
               {
                 type: "turn_limited" as const,
                 limit: {
                   kind: "usage" as const,
-                  message: "Quota hit",
-                  reset: { at: new Date(now - resumeGraceMs + 250).toISOString(), autoResume: true },
+                  message: "Quota hit with elapsed deadline",
+                  reset: { at: "2020-01-01T00:00:00.000Z", autoResume: true },
                 },
               },
             ]),
-          ),
-      ],
-      onGate: (request) =>
-        request.command === "hold-gate"
-          ? Effect.gen(function* () {
-              yield* Deferred.succeed(gateStarted, undefined)
-              yield* Deferred.await(gateRelease)
-              return { exitCode: 0, output: "done", durationMs: 10, timedOut: false }
+        ],
+        onGate: (request) =>
+          request.command === "hold-gate"
+            ? Effect.gen(function* () {
+                yield* Deferred.succeed(gateStarted, undefined)
+                yield* Deferred.await(gateRelease)
+                return { exitCode: 0, output: "done", durationMs: 10, timedOut: false }
+              })
+            : Effect.succeed({ exitCode: 0, output: "ok", durationMs: 4, timedOut: false }),
+      })
+
+      const secondLayer = makePipelineReplayLayer({
+        dataDir,
+        dbPath,
+        pushes: pushesSecond,
+        turns: [
+          (input) =>
+            Effect.sync(() => {
+              writeFileSync(join(input.cwd, "app.ts"), "export const answer = 42\n")
+              return [{ type: "turn_completed" }]
+            }),
+          (input) =>
+            Effect.sync(() => {
+              writeFileSync(join(input.cwd, "app.ts"), "export const answer = 43\n")
+              return [{ type: "turn_completed" }]
+            }),
+        ],
+      })
+
+      return Effect.gen(function* () {
+        const { futureRunId, elapsedRunId } = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const projects = yield* Projects
+            const pipelines = yield* Pipelines
+            const project = yield* projects.create({ name: "cancel-limit", rootPath: repo, setupScript: null })
+
+            const cancelPipeline = yield* pipelines.create({
+              projectId: project.id,
+              name: "Cancel active gate",
+              description: "",
+              workspace: "local",
+              provider: "claude",
+              model: "claude-sonnet-5-5",
+              effort: null,
+              stages: [
+                { id: "g1", kind: "gate", name: "Slow gate", command: "hold-gate", timeoutSeconds: 30, onFail: "fail" },
+              ],
             })
-          : Effect.succeed({ exitCode: 0, output: "ok", durationMs: 4, timedOut: false }),
-    })
 
-    const secondLayer = makePipelineReplayLayer({
-      dataDir,
-      dbPath,
-      pushes: pushesSecond,
-      turns: [
-        (input) =>
-          Effect.sync(() => {
-            writeFileSync(join(input.cwd, "app.ts"), "export const answer = 42\n")
-            return [{ type: "turn_completed" }]
-          }),
-      ],
-    })
+            const running = yield* pipelines.startRun(cancelPipeline.id, "")
+            yield* Deferred.await(gateStarted)
+            const cancelled = yield* pipelines.cancelRun(running.id)
+            yield* Deferred.succeed(gateRelease, undefined)
+            expect(cancelled.status).toBe("cancelled")
+            expect(cancelled.stages.some((stage) => stage.status === "running")).toBe(false)
+            expect(cancelled.stages[0]?.status).toBe("skipped")
 
-    return Effect.gen(function* () {
-      const { limitedRunId } = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const projects = yield* Projects
-          const pipelines = yield* Pipelines
-          const project = yield* projects.create({ name: "cancel-limit", rootPath: repo, setupScript: null })
+            const limitPipeline = yield* pipelines.create({
+              projectId: project.id,
+              name: "Limit restart recovery",
+              description: "",
+              workspace: "local",
+              provider: "claude",
+              model: "claude-sonnet-5-5",
+              effort: null,
+              stages: [
+                {
+                  id: "a1",
+                  kind: "agent",
+                  name: "Edit",
+                  objective: "Edit app.ts",
+                  doNot: "",
+                  verifyHint: "",
+                  provider: null,
+                  model: null,
+                  effort: null,
+                },
+              ],
+            })
 
-          const cancelPipeline = yield* pipelines.create({
-            projectId: project.id,
-            name: "Cancel active gate",
-            description: "",
-            workspace: "local",
-            provider: "claude",
-            model: "claude-sonnet-5-5",
-            effort: null,
-            stages: [
-              { id: "g1", kind: "gate", name: "Slow gate", command: "hold-gate", timeoutSeconds: 30, onFail: "fail" },
-            ],
-          })
+            const futureStart = yield* pipelines.startRun(limitPipeline.id, "recover future limit")
+            const futureWaiting = yield* waitUntilRun(futureStart.id, (run) => run.status === "waiting_limit")
 
-          const running = yield* pipelines.startRun(cancelPipeline.id, "")
-          yield* Deferred.await(gateStarted)
-          const cancelled = yield* pipelines.cancelRun(running.id)
-          yield* Deferred.succeed(gateRelease, undefined)
-          expect(cancelled.status).toBe("cancelled")
-          expect(cancelled.stages.some((stage) => stage.status === "running")).toBe(false)
-          expect(cancelled.stages[0]?.status).toBe("skipped")
+            const elapsedStart = yield* pipelines.startRun(limitPipeline.id, "recover elapsed limit")
+            const elapsedWaiting = yield* waitUntilRun(elapsedStart.id, (run) => run.status === "waiting_limit")
+            return { futureRunId: futureWaiting.id, elapsedRunId: elapsedWaiting.id }
+          }).pipe(Effect.provide(firstLayer)),
+        )
 
-          const limitPipeline = yield* pipelines.create({
-            projectId: project.id,
-            name: "Limit restart recovery",
-            description: "",
-            workspace: "local",
-            provider: "claude",
-            model: "claude-sonnet-5-5",
-            effort: null,
-            stages: [
-              {
-                id: "a1",
-                kind: "agent",
-                name: "Edit",
-                objective: "Edit app.ts",
-                doNot: "",
-                verifyHint: "",
-                provider: null,
-                model: null,
-                effort: null,
-              },
-            ],
-          })
-
-          const limitedStart = yield* pipelines.startRun(limitPipeline.id, "recover limit")
-          const waiting = yield* waitUntilRun(limitedStart.id, (run) => run.status === "waiting_limit")
-          return { limitedRunId: waiting.id }
-        }).pipe(Effect.provide(firstLayer)),
-      )
-
-      const recovered = yield* Effect.scoped(
-        waitUntilRun(limitedRunId, (run) => run.status === "completed", 200).pipe(Effect.provide(secondLayer)),
-      )
-      expect(recovered.status).toBe("completed")
-      expect(recovered.stages[0]?.status).toBe("passed")
-    })
-  })
+        const [elapsedRecovered, futureRecovered] = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const pipelines = yield* Pipelines
+            const initialFuture = yield* pipelines.getRun(futureRunId)
+            expect(initialFuture.status).toBe("waiting_limit")
+            const elapsedDone = yield* waitUntilRun(elapsedRunId, (run) => run.status === "completed", 160)
+            const futureDone = yield* waitUntilRun(futureRunId, (run) => run.status === "completed", 200)
+            return [elapsedDone, futureDone] as const
+          }).pipe(Effect.provide(secondLayer)),
+        )
+        expect(elapsedRecovered.status).toBe("completed")
+        expect(elapsedRecovered.stages[0]?.status).toBe("passed")
+        expect(futureRecovered.status).toBe("completed")
+        expect(futureRecovered.stages[0]?.status).toBe("passed")
+      })
+    },
+  )
 })
