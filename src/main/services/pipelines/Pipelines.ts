@@ -834,8 +834,8 @@ const make = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
       const nowStr = new Date(now).toISOString()
       const claimedLimit = yield* sql<{ readonly id: string }>`
-        UPDATE pipeline_run SET status = 'waiting_limit', updated_at = ${nowStr}
-        WHERE id = ${runId} AND status IN ('running', 'waiting_limit')
+        UPDATE pipeline_run SET updated_at = ${nowStr}
+        WHERE id = ${runId} AND status = 'waiting_limit'
         RETURNING id
       `
       if (claimedLimit.length === 0) return false

@@ -1037,25 +1037,33 @@ const make = Effect.gen(function* () {
 
   const interrupt = (threadId: string) =>
     Effect.suspend(() => {
-      const stopCurrent = () => {
-        const currentRun = runs.get(threadId)
-        return currentRun === undefined ? Effect.void : Deferred.succeed(currentRun.stop, undefined)
-      }
       const run = runs.get(threadId)
+      const stop = run === undefined ? Effect.void : Deferred.succeed(run.stop, undefined)
       if (run?.turnId && run.entry && run.sessionId) {
         const { entry, sessionId, turnId } = run
         return interruptTurn(entry.host, sessionId, turnId).pipe(
-          Effect.catch(() => (run.fromWake && !run.ended && entry.host.isAlive() ? Effect.void : stopCurrent())),
+          Effect.catch(() => (run.fromWake && !run.ended && entry.host.isAlive() ? Effect.void : stop)),
         )
       }
       const sessionId = threadSessions.get(threadId)
       const pendingWake = sessionId === undefined ? undefined : wakeTurns.get(sessionId)
       if (sessionId !== undefined && pendingWake !== undefined) {
+        const stopWake = () => {
+          const currentRun = runs.get(threadId)
+          if (currentRun === undefined || !currentRun.fromWake) return Effect.void
+          const matches =
+            currentRun.turnId === undefined
+              ? wakeTurns.get(sessionId) === pendingWake
+              : currentRun.entry === pendingWake.entry &&
+                currentRun.sessionId === sessionId &&
+                currentRun.turnId === pendingWake.turnId
+          return matches ? Deferred.succeed(currentRun.stop, undefined) : Effect.void
+        }
         return interruptTurn(pendingWake.entry.host, sessionId, pendingWake.turnId).pipe(
-          Effect.catch(() => (!pendingWake.ended && pendingWake.entry.host.isAlive() ? Effect.void : stopCurrent())),
+          Effect.catch(() => (!pendingWake.ended && pendingWake.entry.host.isAlive() ? Effect.void : stopWake())),
         )
       }
-      return stopCurrent()
+      return stop
     }).pipe(Effect.asVoid)
 
   const closeSession = (threadId: string) =>
