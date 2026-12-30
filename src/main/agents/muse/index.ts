@@ -1040,10 +1040,10 @@ const make = Effect.gen(function* () {
       const sessionId = threadSessions.get(threadId)
       const pendingWake = sessionId === undefined ? undefined : wakeTurns.get(sessionId)
       if (sessionId !== undefined && pendingWake !== undefined) {
-        wakeTurns.delete(sessionId)
         return interruptTurn(pendingWake.entry.host, sessionId, pendingWake.turnId).pipe(
+          Effect.tap(() => Effect.sync(() => wakeTurns.get(sessionId) === pendingWake && wakeTurns.delete(sessionId))),
+          Effect.tap(() => stop),
           Effect.catch(() => stop),
-          Effect.andThen(stop),
         )
       }
       return stop

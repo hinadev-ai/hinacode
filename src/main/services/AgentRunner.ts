@@ -679,14 +679,34 @@ const make = Effect.gen(function* () {
   const turns = yield* FiberMap.make<string>()
   const deliveries = yield* FiberMap.make<string>()
   const busyThreads = new Set<string>()
-  const wakingThreads = new Map<
-    string,
-    {
-      isLifted: boolean
-      stoppedBy?: { readonly by: string; readonly at: number }
-      readonly settled: Deferred.Deferred<void>
+  interface PendingWake {
+    isLifted: boolean
+    stoppedBy?: { readonly by: string; readonly at: number }
+    readonly settled: Deferred.Deferred<void>
+  }
+  const wakingThreads = new Map<string, Set<PendingWake>>()
+  const addWaking = (threadId: string, waking: PendingWake) => {
+    let set = wakingThreads.get(threadId)
+    if (set === undefined) {
+      set = new Set()
+      wakingThreads.set(threadId, set)
     }
-  >()
+    set.add(waking)
+  }
+  const removeWaking = (threadId: string, waking: PendingWake) => {
+    const set = wakingThreads.get(threadId)
+    if (set === undefined) return
+    set.delete(waking)
+    if (set.size === 0) wakingThreads.delete(threadId)
+  }
+  const markWakingStopped = (threadId: string, by: string, press: { readonly by: string; readonly at: number }) => {
+    const set = wakingThreads.get(threadId)
+    if (set === undefined) return
+    for (const waking of set) {
+      waking.isLifted = false
+      if (by === "user" || waking.stoppedBy === undefined) waking.stoppedBy = press
+    }
+  }
   const warnedShortages = new Map<string, number>()
   const queuedLowMemory = new Map<string, StartOptions["lowMemory"]>()
   const pendingSends = new Map<string, PendingSend>()
@@ -1633,7 +1653,9 @@ const make = Effect.gen(function* () {
     Effect.suspend(() => {
       const turn = activeTurns.get(threadId)
       const waking = wakingThreads.get(threadId)
-      if (waking !== undefined) waking.isLifted = true
+      if (waking !== undefined) {
+        for (const pending of waking) pending.isLifted = true
+      }
       return turn === undefined || Deferred.isDoneUnsafe(turn.stop) ? Effect.void : threads.liftStop(threadId)
     })
 
@@ -2526,15 +2548,12 @@ const make = Effect.gen(function* () {
       let claimed = false
       let adopted = false
       let discarded = false
-      const waking: {
-        isLifted: boolean
-        stoppedBy?: { readonly by: string; readonly at: number }
-        readonly settled: Deferred.Deferred<void>
-      } = { isLifted: false, settled: Deferred.makeUnsafe<void>() }
+      const waking: PendingWake = { isLifted: false, settled: Deferred.makeUnsafe<void>() }
       return Effect.gen(function* () {
-        while (busyThreads.has(threadId)) yield* Effect.sleep("50 millis")
+        addWaking(threadId, waking)
+        while (busyThreads.has(threadId) && waking.stoppedBy === undefined) yield* Effect.sleep("50 millis")
+        if (waking.stoppedBy !== undefined) return
         busyThreads.add(threadId)
-        wakingThreads.set(threadId, waking)
         claimed = true
         const prepared = yield* Effect.gen(function* () {
           if (waking.stoppedBy !== undefined) return null
@@ -2583,7 +2602,7 @@ const make = Effect.gen(function* () {
               Effect.gen(function* () {
                 const completed: Message = { ...prepared.assistant, completedAt: yield* nowIso }
                 yield* messages.update(completed, prepared.assistant)
-                yield* saveStop(threadId, stoppedBy)
+                yield* threads.askStop(threadId, stoppedBy)
                 const idle = yield* threads.update({ id: threadId, status: "idle", stop: "stopped" })
                 return { completed, idle }
               }),
@@ -2599,7 +2618,7 @@ const make = Effect.gen(function* () {
             Effect.catch((error) => Effect.logWarning("could not lift a pressed Stop", threadId, error)),
           )
         yield* FiberMap.run(turns, threadId, prepared.turn.follow(events, discard))
-        wakingThreads.delete(threadId)
+        removeWaking(threadId, waking)
         adopted = true
         if (waking.stoppedBy !== undefined) {
           yield* saveStop(threadId, waking.stoppedBy).pipe(Effect.ignore)
@@ -2612,10 +2631,8 @@ const make = Effect.gen(function* () {
               ? Effect.void
               : Effect.gen(function* () {
                   if (!discarded) yield* discard
-                  if (claimed) {
-                    wakingThreads.delete(threadId)
-                    busyThreads.delete(threadId)
-                  }
+                  removeWaking(threadId, waking)
+                  if (claimed) busyThreads.delete(threadId)
                 })
             return cleanup.pipe(Effect.ensuring(Deferred.succeed(waking.settled, undefined)))
           }),
@@ -2793,11 +2810,7 @@ const make = Effect.gen(function* () {
       const press = { by, at: Date.parse(yield* nowIso) }
       const starting = pendingSends.get(threadId)
       const running = activeTurns.get(threadId)
-      const waking = wakingThreads.get(threadId)
-      if (waking !== undefined) {
-        waking.isLifted = false
-        if (by === "user" || waking.stoppedBy === undefined) waking.stoppedBy = press
-      }
+      markWakingStopped(threadId, by, press)
       if (running !== undefined) {
         yield* Deferred.succeed(running.stop, undefined)
         yield* saveStop(threadId, press)
@@ -2806,11 +2819,7 @@ const make = Effect.gen(function* () {
         yield* Deferred.succeed(starting.stop, undefined)
       }
       yield* stopBackgroundWork(threadId)
-      const lateWaking = wakingThreads.get(threadId)
-      if (lateWaking !== undefined) {
-        lateWaking.isLifted = false
-        if (by === "user" || lateWaking.stoppedBy === undefined) lateWaking.stoppedBy = press
-      }
+      markWakingStopped(threadId, by, press)
       const pressedStop = running?.stop ?? starting?.stop
       const turn = activeTurns.get(threadId)
       if (turn !== undefined) {
@@ -2945,10 +2954,10 @@ const make = Effect.gen(function* () {
     interrupt,
     stop: (threadId) =>
       Effect.gen(function* () {
-        const initialWaking = wakingThreads.get(threadId)
+        const seen = new Set<PendingWake>(wakingThreads.get(threadId))
         yield* interrupt(threadId)
-        const waking = wakingThreads.get(threadId) ?? initialWaking
-        if (waking !== undefined) yield* Deferred.await(waking.settled)
+        for (const waking of wakingThreads.get(threadId) ?? []) seen.add(waking)
+        yield* Effect.forEach([...seen], (waking) => Deferred.await(waking.settled), { discard: true })
         yield* turnEnded(threadId)
       }),
     abort,
