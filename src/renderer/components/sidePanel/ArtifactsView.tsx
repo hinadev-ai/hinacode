@@ -10,6 +10,7 @@ import {
   startTransition,
   useContext,
   useDeferredValue,
+  useEffect,
   useId,
   useOptimistic,
   useRef,
@@ -24,6 +25,7 @@ import { artifactMention } from "../../../shared/mentions.ts"
 import { useTheme } from "../../lib/appearance.ts"
 import { environmentName, useClouds, useThreadEnvironment } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
+import { rootFontSize } from "../../lib/panelLayout.ts"
 import { formatRelativeTime } from "../../lib/relativeTime.ts"
 import { useArtifactTheme } from "../../lib/artifactTheme.ts"
 import { artifactPreviewAtom, artifactsAtom, callPromise, relayAccountAtom } from "../../lib/rpc.ts"
@@ -552,7 +554,33 @@ function NewArtifactMenu({ threadId }: { threadId: string }) {
 
 const artifactKey = (artifact: Artifact) => `${artifact.environmentId ?? ""}:${artifact.id}`
 
-const ESTIMATED_ROW_HEIGHT = 230
+const ESTIMATED_CARD_HEIGHT = 300
+const CARD_GAP = 12
+const TWO_COLUMNS_MIN_WIDTH_REM = 28
+
+function useColumns(list: HTMLElement | null) {
+  const [columns, setColumns] = useState(1)
+  useEffect(() => {
+    if (list === null) return
+    const observer = new ResizeObserver(() =>
+      setColumns(list.offsetWidth >= TWO_COLUMNS_MIN_WIDTH_REM * rootFontSize() ? 2 : 1),
+    )
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [list])
+  return columns
+}
+
+// FIXME: LegendList puts its DOM in order only 500 ms after a scroll, so until then Tab would skip cards
+const tabToNextCard = (event: KeyboardEvent<HTMLElement>) => {
+  if (event.key !== "Tab" || event.ctrlKey || event.altKey || event.metaKey) return
+  const card = event.target instanceof Element ? event.target.closest("[role=listitem]") : null
+  if (card === null) return
+  const next = Number(card.getAttribute("aria-posinset")) + (event.shiftKey ? -1 : 1)
+  if (next < 1 || next > Number(card.getAttribute("aria-setsize"))) return
+  event.preventDefault()
+  event.currentTarget.querySelector<HTMLElement>(`[aria-posinset="${next}"] > button`)?.focus()
+}
 
 function ArtifactRows({
   label,
@@ -565,33 +593,37 @@ function ArtifactRows({
   artifacts: ReadonlyArray<Artifact>
   viewport: HTMLElement | null
 }) {
-  const pairs = Array.from({ length: Math.ceil(artifacts.length / 2) }, (_, index) =>
-    artifacts.slice(index * 2, index * 2 + 2),
-  )
+  const [list, setList] = useState<HTMLDivElement | null>(null)
+  const columns = useColumns(list)
   return (
-    <LegendList
-      role="list"
-      aria-label={label}
-      data={pairs}
-      keyExtractor={(pair) => artifactKey(pair[0]!)}
-      renderItem={({ item: pair, index }) => (
-        <div role="none" className={cn("grid grid-cols-1 gap-3 @md:grid-cols-2", index < pairs.length - 1 && "pb-3")}>
-          {pair.map((artifact, side) => (
+    <div ref={setList}>
+      <LegendList
+        role="list"
+        aria-label={label}
+        onKeyDown={tabToNextCard}
+        data={artifacts}
+        keyExtractor={artifactKey}
+        renderItem={({ item, index }) => (
+          <div role="none" className="pb-3">
             <ArtifactRow
-              key={artifactKey(artifact)}
               threadId={threadId}
-              artifact={artifact}
-              position={index * 2 + side + 1}
+              artifact={item}
+              position={index + 1}
               count={artifacts.length}
+              sharesRow={columns > 1}
             />
-          ))}
-        </div>
-      )}
-      extraData={artifacts}
-      estimatedItemSize={ESTIMATED_ROW_HEIGHT}
-      scrollElement={viewport}
-      className="scrollbar-gutter-auto"
-    />
+          </div>
+        )}
+        extraData={columns}
+        numColumns={columns}
+        columnWrapperStyle={{ columnGap: CARD_GAP }}
+        estimatedItemSize={ESTIMATED_CARD_HEIGHT}
+        drawDistance={ESTIMATED_CARD_HEIGHT * 2}
+        maintainVisibleContentPosition={{ data: true }}
+        scrollElement={viewport}
+        className={cn("-mb-3 scrollbar-gutter-auto", columns > 1 && "-mx-1.5")}
+      />
+    </div>
   )
 }
 
@@ -600,11 +632,13 @@ function ArtifactRow({
   artifact,
   position,
   count,
+  sharesRow,
 }: {
   threadId: string
   artifact: Artifact
   position: number
   count: number
+  sharesRow: boolean
 }) {
   const select = useArtifacts((state) => state.select)
   const navigate = useNavigate()
@@ -617,9 +651,16 @@ function ArtifactRow({
   const updated = formatRelativeTime(artifact.updatedAt, now, getLocale())
   const signedIn = AsyncResult.getOrElse(useAtomValue(relayAccountAtom), () => null)?.state === "signedIn"
   const { scheme } = useTheme(useClientSettings().appearance.theme)
-  const previewResult = useAtomValue(
-    artifactPreviewAtom(artifact.environmentId ?? null, artifact.id, artifact.version, scheme),
-  )
+  const previewAtom = artifactPreviewAtom(artifact.environmentId ?? null, artifact.id, artifact.version, scheme)
+  const previewResult = useAtomValue(previewAtom)
+  const refreshPreview = useAtomRefresh(previewAtom)
+  const open = useArtifacts((state) => state.selected[threadId] === artifact.id)
+  const previewed = useRef(artifact.revision)
+  useEffect(() => {
+    if (open || previewed.current === artifact.revision) return
+    previewed.current = artifact.revision
+    refreshPreview()
+  }, [open, artifact.revision, refreshPreview])
   const preview = AsyncResult.getOrElse(previewResult, () => null)
   const previewLoading = AsyncResult.isInitial(previewResult)
   const kind = artifactKindOf(artifact)
@@ -666,9 +707,9 @@ function ArtifactRow({
                 {m.artifacts_version({ version: artifact.version })}
               </span>
             </span>
-            {summary !== null && (
+            {(summary !== null || sharesRow) && (
               <span dir="auto" className="line-clamp-1 text-xs text-muted-foreground">
-                {summary}
+                {summary ?? "\u00a0"}
               </span>
             )}
             <span className="mt-auto truncate pt-0.5 text-xs text-muted-foreground">

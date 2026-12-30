@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { expect, onTestFinished, test } from "vitest"
-import { page } from "vitest/browser"
+import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import type { Artifact, ArtifactRecord } from "../../../shared/artifact.ts"
 import { injectDataClient } from "../../../shared/artifactData.ts"
@@ -487,68 +487,144 @@ test("switches between Preview and Code views, browses files and opens comments 
 const nextFrames = () =>
   new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
 
-test("mounts and previews only the cards near the screen, and none again on the way back", async () => {
+const cards = () => [...document.querySelectorAll('[role="listitem"]')]
+const cardOf = (title: string) => cards().find((card) => card.querySelector("[title]")?.getAttribute("title") === title)
+const viewport = () => document.querySelector("[data-slot=scroll-area-viewport]")!
+
+const publish = (changed: Artifact) => {
+  for (const listener of listeners) listener({ type: "artifact.updated", artifact: changed })
+}
+
+const listThousand = async (width: number) => {
   const listed = artifacts
   onTestFinished(() => {
     artifacts = listed
-    for (const listener of listeners) listener({ type: "artifact.removed", id: "many-0" })
+    publish(listed[0]!)
   })
-  calls.length = 0
+  const newest = Date.parse("2026-11-02T00:00:00.000Z")
   artifacts = Array.from({ length: 1000 }, (_, index) =>
-    artifact(
-      `many-${index}`,
-      `Report ${index}`,
-      1,
-      new Date(Date.parse("2026-11-02T00:00:00.000Z") - index * 60_000).toISOString(),
-    ),
+    artifact(`many-${index}`, `Report ${index}`, 1, new Date(newest - index * 60_000).toISOString()),
   )
-  for (const listener of listeners) listener({ type: "artifact.updated", artifact: artifacts[0]! })
+  calls.length = 0
   useArtifacts.getState().select(thread.id, null)
+  publish(artifacts[0]!)
   await render(
-    <div style={{ height: 600, width: 360, display: "flex", flexDirection: "column" }}>
+    <div style={{ height: 900, width, display: "flex", flexDirection: "column" }}>
       <div className="flex h-10 shrink-0">
         <ArtifactsHeader thread={thread} />
       </div>
       <ArtifactsView thread={thread} />
     </div>,
   )
-  await expect.element(page.getByRole("button", { name: /Report 0/ })).toBeVisible()
-  const cards = () => [...document.querySelectorAll('[role="listitem"]')]
-  expect(cards().length).toBeLessThan(30)
-  expect(calls.filter((method) => method === "artifacts.preview").length).toBeLessThan(30)
-  expect(cards()[0]!.getAttribute("aria-setsize")).toBe("1000")
+  await expect.poll(() => cardOf("Report 0")?.getAttribute("aria-setsize")).toBe("1000")
+}
 
-  const viewport = document.querySelector("[data-slot=scroll-area-viewport]")!
-  viewport.scrollTop = 20_000
-  await expect.poll(() => cards().some((card) => card.textContent.includes("Report 0"))).toBe(false)
-  const visible = () => {
-    const { top, bottom } = viewport.getBoundingClientRect()
-    return cards().find((card) => {
-      const box = card.getBoundingClientRect()
-      return box.top >= top && box.bottom <= bottom
-    })
-  }
-  let last = -1
+const settled = async (read: () => unknown) => {
+  let last: string | undefined
+  let same = 0
   await expect
     .poll(async () => {
-      const previous = last
       await nextFrames()
-      last = viewport.scrollTop
-      return visible() !== undefined && last === previous
+      const now = JSON.stringify(read())
+      same = now === last ? same + 1 : 0
+      last = now
+      return same
     })
-    .toBe(true)
-  const opened = visible()!
-  const before = { scrollTop: viewport.scrollTop, top: opened.getBoundingClientRect().top }
+    .toBeGreaterThan(5)
+}
+
+const scrolledTo = async (top: number) => {
+  viewport().scrollTop = top
+  await expect.poll(() => cardOf("Report 0")).toBeUndefined()
+  await settled(() => [viewport().scrollTop, cards().map((card) => card.getBoundingClientRect().top)])
+  const box = viewport().getBoundingClientRect()
+  return cards().find((card) => {
+    const { top: start, bottom } = card.getBoundingClientRect()
+    return start >= box.top && bottom <= box.bottom
+  })!
+}
+
+test("mounts and previews only the cards near the screen, and none again on the way back", async () => {
+  await listThousand(360)
+  expect(cards().length).toBeLessThan(30)
+  expect(calls.filter((method) => method === "artifacts.preview").length).toBeLessThan(30)
+
+  const opened = await scrolledTo(20_000)
+  const reach = cards().map((card) => card.getBoundingClientRect())
+  const box = viewport().getBoundingClientRect()
+  expect(Math.min(...reach.map(({ bottom }) => bottom))).toBeLessThanOrEqual(box.top)
+  expect(Math.max(...reach.map(({ top }) => top))).toBeGreaterThanOrEqual(box.bottom)
+  const before = { scrollTop: viewport().scrollTop, top: opened.getBoundingClientRect().top }
   opened.querySelector("button")!.click()
   await expect.element(page.getByRole("button", { name: "Back to artifacts" })).toBeVisible()
   await expect.element(page.getByRole("searchbox")).not.toBeInTheDocument()
 
-  const mounted = cards()
+  const mounted = new Set(cards())
   calls.length = 0
   await page.getByRole("button", { name: "Back to artifacts" }).click()
   await expect.element(page.getByRole("searchbox")).toBeVisible()
-  expect(cards().every((card, index) => card === mounted[index])).toBe(true)
-  expect(opened.isConnected).toBe(true)
-  expect({ scrollTop: viewport.scrollTop, top: opened.getBoundingClientRect().top }).toEqual(before)
+  expect(cards().filter((card) => !mounted.has(card))).toEqual([])
+  expect({ scrollTop: viewport().scrollTop, top: opened.getBoundingClientRect().top }).toEqual(before)
   expect(calls).toEqual([])
+})
+
+for (const width of [360, 900]) {
+  test(`keeps the focused card in place when an artifact is published, ${width} px wide`, async () => {
+    await listThousand(width)
+    const card = await scrolledTo(20_000)
+    const button = card.querySelector("button")!
+    button.focus({ preventScroll: true })
+    const { top } = card.getBoundingClientRect()
+
+    const added = artifact("added", "Just published", 1, "2026-11-03T00:00:00.000Z")
+    artifacts = [added, ...artifacts]
+    publish(added)
+    await expect.poll(() => card.getAttribute("aria-setsize")).toBe("1001")
+    await settled(() => card.getBoundingClientRect().top)
+
+    expect(document.activeElement).toBe(button)
+    expect(Math.abs(card.getBoundingClientRect().top - top)).toBeLessThan(100)
+  })
+}
+
+test("shows an artifact published while the list is at the top", async () => {
+  await listThousand(360)
+  const added = artifact("added", "Just published", 1, "2026-11-03T00:00:00.000Z")
+  artifacts = [added, ...artifacts]
+  publish(added)
+  await expect.poll(() => cardOf("Just published")).toBeDefined()
+  await settled(() => viewport().scrollTop)
+  expect(viewport().scrollTop).toBe(0)
+})
+
+test("previews an edited artifact again once it is closed, not on every save", async () => {
+  await listThousand(360)
+  cardOf("Report 0")!.querySelector("button")!.click()
+  await expect.element(page.getByRole("button", { name: "Back to artifacts" })).toBeVisible()
+  calls.length = 0
+  for (const revision of [1, 2, 3]) {
+    artifacts = [{ ...artifacts[0]!, revision }, ...artifacts.slice(1)]
+    publish(artifacts[0]!)
+    await expect.poll(() => calls.filter((method) => method === "artifacts.list").length).toBe(revision)
+    await nextFrames()
+  }
+  const previews = () => calls.filter((method) => method === "artifacts.preview").length
+  expect(previews()).toBe(0)
+  await page.getByRole("button", { name: "Back to artifacts" }).click()
+  await expect.poll(previews).toBe(1)
+})
+
+test("Tab and Shift+Tab visit every card in order", async () => {
+  await listThousand(360)
+  cardOf("Report 0")!.querySelector("button")!.focus()
+  const focused = () => document.activeElement?.closest("[role=listitem]")?.getAttribute("aria-posinset")
+  const visited: Array<string | null | undefined> = []
+  for (const key of ["{Tab}", "{Shift>}{Tab}{/Shift}"])
+    for (let press = 0; press < 15; press++) {
+      await userEvent.keyboard(key)
+      await nextFrames()
+      visited.push(focused())
+    }
+  const there = Array.from({ length: 15 }, (_, index) => String(index + 2))
+  expect(visited).toEqual([...there, ...there.toReversed().slice(1), "1"])
 })
