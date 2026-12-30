@@ -45,6 +45,7 @@ type Sample = Timing & {
   styles: number
   layoutMs: number
   styleMs: number
+  cpuMs: number
   scriptMs: number
   commits: number
   renders: number
@@ -54,6 +55,8 @@ type Sample = Timing & {
   queries: number
   mainBlockedMs: number
 }
+
+type Profile = { tabs: ReadonlyArray<Tab>; streaming: string }
 
 const here = dirname(fileURLToPath(import.meta.url))
 const resultsDir = join(here, "..", "..", ".context", "perf")
@@ -113,6 +116,7 @@ const seed = async (checkout: string, data: string) => {
       return { id: `thread:${threadId}`, kind: "thread", size, heading, threadId }
     }),
   )
+  const streaming = addThread(folders[0]!, "Streaming", "idle", 0.6, 4, false)
   const chat = addThread(addProject("Project 0", "bot"), "Project 0", "idle", 1, 45, true)
   for (let i = 0; i < 180; i++) addThread(folders[i % folders.length]!, `Sidebar ${i}`, "idle", 0.02, 2, false)
   const archived = Math.round(archivedMb * 0.7)
@@ -140,8 +144,10 @@ const seed = async (checkout: string, data: string) => {
       return null
     })()`),
   )
-  writeFileSync(join(data, "tabs.json"), JSON.stringify(tabs))
+  writeFileSync(join(data, "tabs.json"), JSON.stringify({ tabs, streaming } satisfies Profile))
 }
+
+const readProfile = (data: string) => JSON.parse(readFileSync(join(data, "tabs.json"), "utf8")) as Profile
 
 const watch = (tab: Tab, at: number | null) => `(async () => {
   const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
@@ -328,7 +334,7 @@ const runScenario = async (checkout: string, data: string, scenario: Scenario, a
       await preparePanel(page, panel, scenario.tabs)
       const main = await mainProcess()
       if (scenario.streaming) {
-        const target = all.filter((tab) => tab.size === "short").at(-1)!.threadId
+        const { streaming: target } = readProfile(data)
         await page.evaluate(
           `window.hinacode.rpc("threads.send", { threadId: "${target}", prompt: "go" }).then(() => null)`,
         )
@@ -374,6 +380,7 @@ const runScenario = async (checkout: string, data: string, scenario: Scenario, a
             layoutMs: round(delta("LayoutDuration") * 1000),
             styleMs: round(delta("RecalcStyleDuration") * 1000),
             scriptMs: round(delta("ScriptDuration") * 1000),
+            cpuMs: round(delta("ThreadTime") * 1000),
             rpc: spans.rpc,
             queries: spans.queries,
             mainBlockedMs: round(gaps.reduce((total, [, ms]) => total + ms, 0)),
@@ -391,14 +398,13 @@ const runScenario = async (checkout: string, data: string, scenario: Scenario, a
 }
 
 const run = async (checkout: string, data: string, label: string) => {
-  const tabs = JSON.parse(readFileSync(join(data, "tabs.json"), "utf8")) as ReadonlyArray<Tab>
+  const { tabs } = readProfile(data)
   const samples: Array<Sample> = []
   for (let round = 0; round < rounds; round++)
     for (const scenario of scenarios(tabs)) {
       if (only && !new RegExp(only).test(scenario.name)) continue
       samples.push(...(await runScenario(checkout, data, scenario, tabs)))
       console.error(`${label} ${round + 1}/${rounds} ${scenario.name}`)
-      mkdirSync(resultsDir, { recursive: true })
       writeFileSync(join(resultsDir, `${label}-tab-switch.json`), `${JSON.stringify(samples, null, 1)}\n`)
     }
   report(label)
@@ -407,7 +413,7 @@ const run = async (checkout: string, data: string, label: string) => {
 type Step = { name: string; act: string | { key: string; code: string; vk: number }; paint: string; usable: string }
 
 const others = async (checkout: string, data: string, label: string) => {
-  const tabs = JSON.parse(readFileSync(join(data, "tabs.json"), "utf8")) as ReadonlyArray<Tab>
+  const { tabs } = readProfile(data)
   const pair = [tabs.find(({ size }) => size === "medium")!, tabs.find(({ size }) => size === "long")!] as const
   const heading = (tab: Tab) => `document.querySelector("main h1")?.textContent === ${JSON.stringify(tab.heading)}`
   const transcript = `[...document.querySelectorAll("main article")].at(-1)?.checkVisibility({ opacityProperty: true }) === true`
@@ -523,8 +529,8 @@ const report = (label: string) => {
   ) as ReadonlyArray<Sample>
   const groups = Map.groupBy(samples, ({ scenario, cache, tab }) => `${scenario} | ${cache} | ${tab}`)
   console.log(`\n${label}: median / p90\n
-| Scenario | Cache | Tab | n | Tab active ms | First paint ms | Usable ms | Longest frame ms | Long tasks ms | Script ms | Style + layout ms | Commits | Renders | Mounts | RPC | Main blocked ms |
-| --- | --- | --- | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: |`)
+| Scenario | Cache | Tab | n | Tab active ms | First paint ms | Usable ms | Longest frame ms | Long tasks ms | Main thread CPU ms | Script ms | Style ms | Layout ms | Commits | Renders | Mounts | RPC | Main blocked ms |
+| --- | --- | --- | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: |`)
   for (const [name, group] of groups) {
     const cell = (value: (sample: Sample) => number) =>
       `${round(median(group.map(value)))} / ${round(p90(group.map(value)))}`
@@ -536,8 +542,10 @@ const report = (label: string) => {
       cell((s) => s.usable),
       cell((s) => s.longestFrame),
       cell((s) => s.longTasks.reduce((a, b) => a + b, 0)),
+      cell((s) => s.cpuMs),
       round(median(group.map((s) => s.scriptMs))),
-      round(median(group.map((s) => s.styleMs + s.layoutMs))),
+      cell((s) => s.styleMs),
+      round(median(group.map((s) => s.layoutMs))),
       median(group.map((s) => s.commits)),
       median(group.map((s) => s.renders)),
       median(group.map((s) => s.mounts)),
@@ -548,6 +556,7 @@ const report = (label: string) => {
   }
 }
 
+mkdirSync(resultsDir, { recursive: true })
 const [command, ...args] = process.argv.slice(2)
 if (command === "seed" && args.length === 2) await seed(resolve(args[0]!), isolated(args[1]!))
 else if (command === "run" && args.length === 3) await run(resolve(args[0]!), isolated(args[1]!), args[2]!)
