@@ -440,3 +440,85 @@ test("renders failing gate output when the gate itself pauses in awaiting_decisi
 
   await expect.element(page.getByText("FAIL src/parser.test.ts: expected 200 received 500")).toBeVisible()
 })
+
+test("hides stale attempt 1 gate failure output after attempt 2 passes", async () => {
+  currentAttentionRuns = [
+    {
+      id: "run-second-attempt",
+      pipelineId: "pipe-1",
+      pipelineName: "Revised Pipeline",
+      projectId: "proj-1",
+      threadId: "thread-second-attempt",
+      status: "awaiting_decision",
+      input: "Verify retry",
+      currentStageIndex: 1,
+      stageCount: 2,
+      revisionCount: 1,
+      flagged: false,
+      flagReasons: [],
+      error: null,
+      startedAt: at,
+      updatedAt: at,
+      finishedAt: null,
+      proof: null,
+      stages: [
+        {
+          id: "sr-gate-a1",
+          runId: "run-second-attempt",
+          stageId: "gate-1",
+          stageIndex: 0,
+          stageKind: "gate",
+          stageName: "Typecheck",
+          attempt: 1,
+          status: "flagged",
+          summary: "Exited with code 1",
+          output: "STALE_ATTEMPT_1_ERROR",
+          exitCode: 1,
+          durationMs: 200,
+          decisionNote: null,
+          startedAt: at,
+          finishedAt: at,
+        },
+        {
+          id: "sr-gate-a2",
+          runId: "run-second-attempt",
+          stageId: "gate-1",
+          stageIndex: 0,
+          stageKind: "gate",
+          stageName: "Typecheck",
+          attempt: 2,
+          status: "passed",
+          summary: "Passed in 150ms",
+          output: "ok",
+          exitCode: 0,
+          durationMs: 150,
+          decisionNote: null,
+          startedAt: at,
+          finishedAt: at,
+        },
+        {
+          id: "sr-cp-a2",
+          runId: "run-second-attempt",
+          stageId: "cp-1",
+          stageIndex: 1,
+          stageKind: "checkpoint",
+          stageName: "Final sign-off",
+          attempt: 2,
+          status: "awaiting_decision",
+          summary: "Ready for approval",
+          output: null,
+          exitCode: null,
+          durationMs: null,
+          decisionNote: null,
+          startedAt: at,
+          finishedAt: at,
+        },
+      ],
+    },
+  ]
+
+  await renderPage()
+
+  await expect.element(page.getByText("Ready for approval")).toBeVisible()
+  await expect.element(page.getByText("STALE_ATTEMPT_1_ERROR")).not.toBeInTheDocument()
+})

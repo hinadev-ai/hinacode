@@ -1,7 +1,7 @@
 import { AlertIcon, ArrowUpRightIcon, CheckIcon, CloseIcon, ShieldUserIcon } from "@hinacode/icons"
 import { Link } from "@tanstack/react-router"
 import { startTransition, useEffect, useId, useRef, useState } from "react"
-import type { PipelineDecision, PipelineRunDetail } from "../../../shared/pipeline.ts"
+import type { PipelineDecision, PipelineRunDetail, PipelineStageRun } from "../../../shared/pipeline.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { callPromise } from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
@@ -26,8 +26,14 @@ export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardPr
   const [note, setNote] = useState("")
   const [error, setError] = useState<string | null>(null)
   const waitingStage = run.stages.findLast((stage) => stage.status === "awaiting_decision")
-  const proofStageIndex = run.stages.findLast((stage) => stage.stageKind === "proof")?.stageIndex ?? -1
-  const flaggedGates = run.stages.filter(
+  const latestByIndex = new Map<number, PipelineStageRun>()
+  for (const stage of run.stages) {
+    const current = latestByIndex.get(stage.stageIndex)
+    if (current === undefined || stage.attempt >= current.attempt) latestByIndex.set(stage.stageIndex, stage)
+  }
+  const latestStages = [...latestByIndex.values()]
+  const proofStageIndex = latestStages.findLast((stage) => stage.stageKind === "proof")?.stageIndex ?? -1
+  const flaggedGates = latestStages.filter(
     (stage) =>
       stage.stageKind === "gate" &&
       (stage.status === "failed" || stage.status === "flagged" || stage.status === "awaiting_decision") &&

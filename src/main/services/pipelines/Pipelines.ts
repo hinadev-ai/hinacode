@@ -832,7 +832,9 @@ const make = (objectStoreRoot?: string) =>
         const history = yield* findStageRuns(runId).pipe(Effect.mapError(persistence("pipelines.stageRuns")))
         const lastRevision = history.findLast((item) => item.status === "revision_requested")
         const failedGate = history.findLast(
-          (item) => item.stageKind === "gate" && (item.status === "failed" || item.status === "flagged"),
+          (item) =>
+            item.stageKind === "gate" &&
+            (item.status === "failed" || item.status === "flagged" || item.status === "revision_requested"),
         )
         const failedGateSummary =
           failedGate === undefined
@@ -1822,6 +1824,7 @@ const make = (objectStoreRoot?: string) =>
                     revision_count = ${run.revisionCount + 1},
                     flagged = ${keptFlags.length > 0 ? 1 : 0},
                     flag_reasons = ${encodeStringArray(keptFlags)},
+                    proof = NULL,
                     error = NULL,
                     updated_at = ${now}
                 WHERE id = ${runId} AND status = 'awaiting_decision'

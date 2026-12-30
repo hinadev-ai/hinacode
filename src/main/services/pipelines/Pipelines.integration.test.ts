@@ -180,6 +180,13 @@ describe("Pipelines durable orchestration", () => {
       expect(completed.proof?.gates[0]?.passed).toBe(true)
       expect(completed.proof?.captureOutput).toContain("1 file changed")
       expect(completed.stages.map((stage) => stage.status)).toEqual(["passed", "passed", "passed", "auto_approved"])
+      for (
+        let i = 0;
+        i < 40 && !pushes.some((event) => event.type === "pipeline.run" && event.run.status === "completed");
+        i += 1
+      ) {
+        yield* Effect.sleep("10 millis")
+      }
       expect(pushes.some((event) => event.type === "pipeline.run" && event.run.status === "completed")).toBe(true)
     }).pipe(Effect.provide(layer))
   })
