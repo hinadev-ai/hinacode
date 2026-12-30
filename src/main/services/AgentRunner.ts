@@ -2011,7 +2011,15 @@ const make = Effect.gen(function* () {
               yield* sql`
                 UPDATE pipeline_run
                 SET status = 'waiting_limit', updated_at = ${now}
-                WHERE id = ${pipelineRunId} AND status IN ('running', 'waiting_limit')
+                WHERE id = ${pipelineRunId}
+                  AND status IN ('running', 'waiting_limit')
+                  AND EXISTS (
+                    SELECT 1 FROM pipeline_stage_run
+                    WHERE run_id = pipeline_run.id
+                      AND stage_index = pipeline_run.current_stage_index
+                      AND stage_kind = 'agent'
+                      AND status = 'running'
+                  )
               `
             }
             return nextThread
