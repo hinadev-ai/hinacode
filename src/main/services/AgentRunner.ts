@@ -1934,21 +1934,29 @@ const make = Effect.gen(function* () {
 
   const resumeAtReset = (threadId: string, enabled: boolean) =>
     Effect.gen(function* () {
-      const thread = yield* threads.get(threadId)
-      const limit = thread.usageLimit
-      if (thread.status !== "limited" || limit === null || limit.reset === null) {
-        return yield* new AgentError({ provider: thread.provider, message: "This limit has no automatic reset" })
-      }
-      if (enabled && pipelineIdOf(thread.createdBy) !== null && (yield* hasActivePipelineRun(thread.id))) {
-        return yield* new AgentError({
-          provider: thread.provider,
-          message: "Active pipeline runs manage their own limit recovery",
-        })
-      }
-      return yield* updateThread({
-        id: threadId,
-        usageLimit: { ...limit, reset: { ...limit.reset, autoResume: enabled } },
-      })
+      const updated = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const thread = yield* threads.get(threadId)
+            const limit = thread.usageLimit
+            if (thread.status !== "limited" || limit === null || limit.reset === null) {
+              return yield* new AgentError({ provider: thread.provider, message: "This limit has no automatic reset" })
+            }
+            if (enabled && pipelineIdOf(thread.createdBy) !== null && (yield* hasActivePipelineRun(thread.id))) {
+              return yield* new AgentError({
+                provider: thread.provider,
+                message: "Active pipeline runs manage their own limit recovery",
+              })
+            }
+            return yield* threads.update({
+              id: threadId,
+              usageLimit: { ...limit, reset: { ...limit.reset, autoResume: enabled } },
+            })
+          }),
+        )
+        .pipe(Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("agentRunner.resumeAtReset")(cause))))
+      yield* push.publish({ type: "thread.updated", thread: updated })
+      return updated
     }).pipe(exclusive(threadId))
 
   const isInterrupted = (threadId: string) =>

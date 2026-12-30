@@ -1384,23 +1384,18 @@ const make = Effect.gen(function* () {
       return yield* get(id)
     })
 
-  const disarmThreadLimitReset = (threadId: string) =>
-    Effect.gen(function* () {
-      const thread = yield* threads.get(threadId).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
-      if (thread === null || thread.status !== "limited" || thread.usageLimit?.reset == null) return
-      const updated = yield* threads.update({
-        id: thread.id,
-        usageLimit: { ...thread.usageLimit, reset: null },
-      })
-      yield* events.publish({ type: "thread.updated", thread: updated })
-    }).pipe(Effect.ignore)
+  const publishUpdatedThread = (threadId: string) =>
+    threads.get(threadId).pipe(
+      Effect.flatMap((thread) => events.publish({ type: "thread.updated", thread })),
+      Effect.ignore,
+    )
 
   const remove = (id: string) =>
     Semaphore.withPermit(
       lifecycleLock,
       Effect.gen(function* () {
         const now = yield* nowIso
-        const cancelledIds = yield* sql
+        const { cancelledIds, disarmedThreadIds } = yield* sql
           .withTransaction(
             Effect.gen(function* () {
               const cancelledRuns = yield* sql<{ readonly id: string }>`
@@ -1410,17 +1405,32 @@ const make = Effect.gen(function* () {
                 RETURNING id
               `
               const ids = cancelledRuns.map((row) => row.id)
+              let disarmed: ReadonlyArray<string> = []
               if (ids.length > 0) {
                 yield* sql`
                   UPDATE pipeline_stage_run
                   SET status = 'skipped', finished_at = ${now}
                   WHERE ${sql.in("run_id", ids)} AND status IN ('running', 'awaiting_decision')
                 `
+                const threadRows = yield* findThreadIdsForRuns(ids)
+                const threadIds = threadRows.map((row) => row.threadId)
+                if (threadIds.length > 0) {
+                  const updatedThreads = yield* sql<{ readonly id: string }>`
+                    UPDATE thread
+                    SET usage_limit = json_set(usage_limit, '$.reset', json('null')), updated_at = ${now}
+                    WHERE ${sql.in("id", threadIds)} AND status = 'limited' AND usage_limit IS NOT NULL
+                    RETURNING id
+                  `
+                  disarmed = updatedThreads.map((row) => row.id)
+                }
               }
-              return ids
+              return { cancelledIds: ids, disarmedThreadIds: disarmed }
             }),
           )
-          .pipe(Effect.mapError(persistence("pipelines.delete")))
+          .pipe(
+            Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("pipelines.delete")(cause))),
+            Effect.catchTag("SchemaError", (cause) => Effect.fail(persistence("pipelines.delete")(cause))),
+          )
         yield* Effect.forEach(cancelledIds, (runId) => FiberMap.remove(activeRuns, runId), { discard: true })
         const threadRows = yield* findThreadIdsForRuns(cancelledIds).pipe(
           Effect.mapError(persistence("pipelines.delete")),
@@ -1430,10 +1440,10 @@ const make = Effect.gen(function* () {
           ({ threadId }) =>
             Effect.gen(function* () {
               if (yield* runner.isBusy(threadId)) yield* runner.stop(threadId)
-              yield* disarmThreadLimitReset(threadId)
             }),
           { discard: true },
         )
+        yield* Effect.forEach(disarmedThreadIds, publishUpdatedThread, { discard: true })
         yield* sql`DELETE FROM pipeline WHERE id = ${id}`.pipe(Effect.mapError(persistence("pipelines.delete")))
         yield* events.publish({ type: "pipelines.changed" })
       }),
@@ -1592,33 +1602,43 @@ const make = Effect.gen(function* () {
       const run = yield* getRunRow(runId)
       if (isRunTerminal(run.status)) return yield* buildRunDetail(run)
       const now = yield* nowIso
-      const claimed = yield* sql
+      const { claimed, threadId, disarmed } = yield* sql
         .withTransaction(
           Effect.gen(function* () {
-            const rows = yield* sql<{ readonly id: string }>`
+            const rows = yield* sql<{ readonly id: string; readonly threadId: string | null }>`
               UPDATE pipeline_run
               SET status = 'cancelled', error = 'Cancelled by user', updated_at = ${now}, finished_at = ${now}
               WHERE id = ${runId} AND status NOT IN ('completed', 'failed', 'cancelled')
-              RETURNING id
+              RETURNING id, thread_id
             `
-            if (rows.length > 0) {
-              yield* sql`
-                UPDATE pipeline_stage_run
-                SET status = 'skipped', finished_at = ${now}
-                WHERE run_id = ${runId} AND status IN ('running', 'awaiting_decision')
+            const claimedRow = rows[0]
+            if (claimedRow === undefined) return { claimed: false, threadId: null, disarmed: false }
+            yield* sql`
+              UPDATE pipeline_stage_run
+              SET status = 'skipped', finished_at = ${now}
+              WHERE run_id = ${runId} AND status IN ('running', 'awaiting_decision')
+            `
+            let resetCleared = false
+            if (claimedRow.threadId !== null) {
+              const updatedThreads = yield* sql<{ readonly id: string }>`
+                UPDATE thread
+                SET usage_limit = json_set(usage_limit, '$.reset', json('null')), updated_at = ${now}
+                WHERE id = ${claimedRow.threadId} AND status = 'limited' AND usage_limit IS NOT NULL
+                RETURNING id
               `
+              resetCleared = updatedThreads.length > 0
             }
-            return rows
+            return { claimed: true, threadId: claimedRow.threadId, disarmed: resetCleared }
           }),
         )
         .pipe(Effect.mapError(persistence("pipelines.cancelRun")))
-      if (claimed.length === 0) return yield* getRun(runId)
+      if (!claimed) return yield* getRun(runId)
       yield* FiberMap.remove(activeRuns, runId)
-      if (run.threadId !== null) {
-        if (yield* runner.isBusy(run.threadId)) {
-          yield* runner.stop(run.threadId)
+      if (threadId !== null) {
+        if (yield* runner.isBusy(threadId)) {
+          yield* runner.stop(threadId)
         }
-        yield* disarmThreadLimitReset(run.threadId)
+        if (disarmed) yield* publishUpdatedThread(threadId)
       }
       return yield* publishRun(runId)
     })
