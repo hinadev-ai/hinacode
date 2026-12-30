@@ -161,7 +161,7 @@ const switchTo = (target: Target, at: number) => `(async () => {
   const longTasks = []
   const observer = new PerformanceObserver((list) => longTasks.push(...list.getEntries().map(({ duration }) => duration)))
   observer.observe({ type: "longtask" })
-  await new Promise((resolve) => setTimeout(resolve, ${at} - Date.now()))
+  await new Promise((resolve) => setTimeout(resolve, Math.max(0, ${at} - Date.now())))
   window.__reactCommits.start()
   const start = performance.now()
   row.click()
@@ -195,7 +195,13 @@ const dropPageCache = (data: string) => {
 const withApp = async <T>(checkout: string, data: string, trace: string, body: (page: Page) => Promise<T>) => {
   const home = join(data, "home")
   mkdirSync(home, { recursive: true })
+  for (const used of [port, inspectPort])
+    if (await fetch(`http://127.0.0.1:${used}/json/version`).catch(() => null))
+      throw new Error(`port ${used} is already in use, maybe by an app from an interrupted run`)
   const child = launch(checkout, data, port, { HOME: home, HINACODE_TRACE: trace }, [`--inspect=${inspectPort}`])
+  const interrupted = () => void stop(child).finally(() => process.exit(130))
+  process.once("SIGINT", interrupted)
+  process.once("SIGTERM", interrupted)
   try {
     const page = await connect(port, Date.now() + 60_000)
     try {
@@ -205,6 +211,8 @@ const withApp = async <T>(checkout: string, data: string, trace: string, body: (
       page.close()
     }
   } finally {
+    process.off("SIGINT", interrupted)
+    process.off("SIGTERM", interrupted)
     await stop(child)
   }
 }
@@ -291,8 +299,11 @@ const run = async (checkout: string, data: string, label: string, stalls: Readon
         for (const warm of [false, true]) for (const target of own) await visit(target, warm, 0)
         for (const stallMs of stalls) for (const target of own) await visit(target, true, stallMs)
       }
-      for (const stallMs of stalls)
-        for (const target of targets.filter(({ kind }) => kind === "project")) await visit(target, false, stallMs)
+      const ofKind = (kind: Kind) => targets.filter((target) => target.kind === kind)
+      for (const stallMs of stalls) {
+        for (const target of ofKind("project")) await visit(target, false, stallMs)
+        for (const target of ofKind("folder")) await page.evaluate(switchTo(target, 0))
+      }
       main.close()
     })
   }
@@ -335,12 +346,19 @@ const report = (label: string) => {
   }
 }
 
+const isolated = (path: string) => {
+  const data = resolve(path)
+  if (!data.startsWith("/tmp/kk-"))
+    throw new Error("the data dir must start with /tmp/kk- so a real profile is never used")
+  return data
+}
+
 const [command, ...args] = process.argv.slice(2)
-if (command === "seed" && args.length === 2) await seed(resolve(args[0]!), resolve(args[1]!))
+if (command === "seed" && args.length === 2) await seed(resolve(args[0]!), isolated(args[1]!))
 else if (command === "run" && args.length >= 3)
   await run(
     resolve(args[0]!),
-    resolve(args[1]!),
+    isolated(args[1]!),
     args[2]!,
     (process.env["STALLS"] ?? "").split(",").filter(Boolean).map(Number),
   )
