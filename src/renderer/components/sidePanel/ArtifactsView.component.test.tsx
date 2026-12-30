@@ -82,6 +82,7 @@ const fileContents: Record<string, string> = {
 const textDataUrl = (text: string, type: string) => `data:${type};base64,${btoa(text)}`
 
 const calls: Array<string> = []
+const previewed: Array<string> = []
 
 const bridge: HinacodeBridge = {
   rpc: async (method, payload, environment) => {
@@ -99,6 +100,7 @@ const bridge: HinacodeBridge = {
     }
     if (method === "artifacts.preview") {
       const { id } = payload as { id: string }
+      previewed.push(id)
       if (id === "newer") return { result: { kind: "page", dataUrl: previewImage, summary: "Release highlights." } }
       if (id === "doc-1")
         return {
@@ -597,21 +599,64 @@ test("shows an artifact published while the list is at the top", async () => {
   expect(viewport().scrollTop).toBe(0)
 })
 
-test("previews an edited artifact again once it is closed, not on every save", async () => {
+const save = async (id: string, revision: number) => {
+  const listed = calls.filter((method) => method === "artifacts.list").length
+  const saved = {
+    ...artifacts.find((candidate) => candidate.id === id)!,
+    revision,
+    updatedAt: `2026-11-03T00:00:0${revision}.000Z`,
+  }
+  artifacts = [saved, ...artifacts.filter((candidate) => candidate.id !== id)]
+  publish(saved)
+  await expect.poll(() => calls.filter((method) => method === "artifacts.list").length).toBe(listed + 1)
+  await nextFrames()
+}
+
+for (const width of [360, 900]) {
+  test(`stays scrolled and previews an edited artifact once after it closes, ${width} px wide`, async () => {
+    await listThousand(width)
+    const edited = await scrolledTo(20_000)
+    const id = `many-${Number(edited.getAttribute("aria-posinset")) - 1}`
+    edited.querySelector("button")!.click()
+    await expect.element(page.getByRole("button", { name: "Back to artifacts" })).toBeVisible()
+    const { scrollTop } = viewport()
+    calls.length = 0
+    previewed.length = 0
+    for (const revision of [1, 2, 3]) await save(id, revision)
+    await page.getByRole("button", { name: "Back to artifacts" }).click()
+    await settled(() => viewport().scrollTop)
+    expect(Math.abs(viewport().scrollTop - scrollTop)).toBeLessThan(500)
+
+    viewport().scrollTop = 0
+    await expect.poll(() => cardOf(`Report ${id.slice(5)}`)).toBeDefined()
+    await settled(() => calls.length)
+    expect(previewed.filter((shown) => shown === id)).toHaveLength(1)
+  })
+
+  test(`stays scrolled when an agent updates a card on screen, ${width} px wide`, async () => {
+    await listThousand(width)
+    const updated = await scrolledTo(20_000)
+    const { scrollTop } = viewport()
+    await save(`many-${Number(updated.getAttribute("aria-posinset")) - 1}`, 1)
+    await settled(() => viewport().scrollTop)
+    expect(Math.abs(viewport().scrollTop - scrollTop)).toBeLessThan(500)
+  })
+}
+
+test("Tab brings a card back that was scrolled away with its neighbors", async () => {
   await listThousand(360)
-  cardOf("Report 0")!.querySelector("button")!.click()
-  await expect.element(page.getByRole("button", { name: "Back to artifacts" })).toBeVisible()
-  calls.length = 0
-  for (const revision of [1, 2, 3]) {
-    artifacts = [{ ...artifacts[0]!, revision }, ...artifacts.slice(1)]
-    publish(artifacts[0]!)
-    await expect.poll(() => calls.filter((method) => method === "artifacts.list").length).toBe(revision)
+  const card = await scrolledTo(20_000)
+  card.querySelector("button")!.focus({ preventScroll: true })
+  const position = Number(card.getAttribute("aria-posinset"))
+  const next = () => document.querySelector(`[aria-posinset="${position + 1}"]`)
+  for (let step = 0; step < 40 && next() !== null; step++) {
+    viewport().scrollTop -= 50
     await nextFrames()
   }
-  const previews = () => calls.filter((method) => method === "artifacts.preview").length
-  expect(previews()).toBe(0)
-  await page.getByRole("button", { name: "Back to artifacts" }).click()
-  await expect.poll(previews).toBe(1)
+  expect(next()).toBeNull()
+  expect(card.isConnected).toBe(true)
+  await userEvent.keyboard("{Tab}")
+  await expect.poll(() => document.activeElement?.closest("[role=listitem]") === next() && next() !== null).toBe(true)
 })
 
 test("Tab and Shift+Tab visit every card in order", async () => {

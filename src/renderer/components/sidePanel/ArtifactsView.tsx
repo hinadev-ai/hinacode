@@ -12,6 +12,7 @@ import {
   useDeferredValue,
   useEffect,
   useId,
+  useLayoutEffect,
   useOptimistic,
   useRef,
   useState,
@@ -560,11 +561,11 @@ const TWO_COLUMNS_MIN_WIDTH_REM = 28
 
 function useColumns(list: HTMLElement | null) {
   const [columns, setColumns] = useState(1)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (list === null) return
-    const observer = new ResizeObserver(() =>
-      setColumns(list.offsetWidth >= TWO_COLUMNS_MIN_WIDTH_REM * rootFontSize() ? 2 : 1),
-    )
+    const measure = () => setColumns(list.offsetWidth >= TWO_COLUMNS_MIN_WIDTH_REM * rootFontSize() ? 2 : 1)
+    measure()
+    const observer = new ResizeObserver(measure)
     observer.observe(list)
     return () => observer.disconnect()
   }, [list])
@@ -579,7 +580,15 @@ const tabToNextCard = (event: KeyboardEvent<HTMLElement>) => {
   const next = Number(card.getAttribute("aria-posinset")) + (event.shiftKey ? -1 : 1)
   if (next < 1 || next > Number(card.getAttribute("aria-setsize"))) return
   event.preventDefault()
-  event.currentTarget.querySelector<HTMLElement>(`[aria-posinset="${next}"] > button`)?.focus()
+  const list = event.currentTarget
+  const focusNext = () => {
+    const button = list.querySelector<HTMLElement>(`[aria-posinset="${next}"] > button`)
+    button?.focus()
+    return button !== null
+  }
+  if (focusNext()) return
+  card.scrollIntoView({ block: "nearest" })
+  requestAnimationFrame(() => requestAnimationFrame(focusNext))
 }
 
 function ArtifactRows({
@@ -595,6 +604,11 @@ function ArtifactRows({
 }) {
   const [list, setList] = useState<HTMLDivElement | null>(null)
   const columns = useColumns(list)
+  const updatedAt = useRef<ReadonlyMap<string, string>>(new Map())
+  useEffect(() => {
+    updatedAt.current = new Map(artifacts.map((artifact) => [artifactKey(artifact), artifact.updatedAt]))
+  }, [artifacts])
+  const keptItsPlace = (artifact: Artifact) => updatedAt.current.get(artifactKey(artifact)) === artifact.updatedAt
   return (
     <div ref={setList}>
       <LegendList
@@ -619,13 +633,15 @@ function ArtifactRows({
         columnWrapperStyle={{ columnGap: CARD_GAP }}
         estimatedItemSize={ESTIMATED_CARD_HEIGHT}
         drawDistance={ESTIMATED_CARD_HEIGHT * 2}
-        maintainVisibleContentPosition={{ data: true }}
+        maintainVisibleContentPosition={{ data: true, shouldRestorePosition: keptItsPlace }}
         scrollElement={viewport}
         className={cn("-mb-3 scrollbar-gutter-auto", columns > 1 && "-mx-1.5")}
       />
     </div>
   )
 }
+
+const previewedRevisions = new WeakMap<ReturnType<typeof artifactPreviewAtom>, number>()
 
 function ArtifactRow({
   threadId,
@@ -655,12 +671,13 @@ function ArtifactRow({
   const previewResult = useAtomValue(previewAtom)
   const refreshPreview = useAtomRefresh(previewAtom)
   const open = useArtifacts((state) => state.selected[threadId] === artifact.id)
-  const previewed = useRef(artifact.revision)
+  const revision = artifact.revision ?? 0
   useEffect(() => {
-    if (open || previewed.current === artifact.revision) return
-    previewed.current = artifact.revision
-    refreshPreview()
-  }, [open, artifact.revision, refreshPreview])
+    const previewed = previewedRevisions.get(previewAtom)
+    if (previewed === revision || (open && previewed !== undefined)) return
+    previewedRevisions.set(previewAtom, revision)
+    if (previewed !== undefined) refreshPreview()
+  }, [open, revision, previewAtom, refreshPreview])
   const preview = AsyncResult.getOrElse(previewResult, () => null)
   const previewLoading = AsyncResult.isInitial(previewResult)
   const kind = artifactKindOf(artifact)
