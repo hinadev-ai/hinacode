@@ -882,6 +882,7 @@ const make = Effect.gen(function* () {
 
       let lastObservedLimitSeq: number | null = null
       let continuationSkipped = false
+      let allowImmediateLimitRecovery = false
 
       const sendToThread = (
         prompt: string,
@@ -947,18 +948,18 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           yield* runner.turnEnded(thread.id)
           const latestRun = yield* getRunRow(run.id)
-          if (isRunTerminal(latestRun.status) || latestRun.status !== "running") return false
+          if (isRunTerminal(latestRun.status) || latestRun.status !== "running") return "stop" as const
           if (!(yield* stagePromptSent)) {
-            if (!(yield* sendStagePrompt)) return false
+            if (!(yield* sendStagePrompt)) return "stop" as const
             yield* runner.turnEnded(thread.id)
-            return true
+            return "sent" as const
           }
           lastObservedLimitSeq = expectedLimitSeq
           const outcome = yield* resumeLimitedTurn(expectedLimitSeq)
-          if (outcome === "stop") return false
+          if (outcome === "stop") return "stop" as const
           continuationSkipped = outcome === "skipped"
           if (outcome === "sent") yield* runner.turnEnded(thread.id)
-          return true
+          return outcome
         })
 
       if (adopted) {
@@ -976,7 +977,8 @@ const make = Effect.gen(function* () {
           } else if (current.status === "limited") {
             const limitSeq = current.lastStop?.seq ?? null
             if (runStatus === "running") {
-              if (!(yield* continueFromLimit(limitSeq))) return "stop" as const
+              const continued = yield* continueFromLimit(limitSeq)
+              if (continued === "stop") return "stop" as const
             } else {
               const canContinue = yield* waitForLimitReset(
                 run.id,
@@ -986,12 +988,30 @@ const make = Effect.gen(function* () {
                 runStatus === "waiting_limit",
               )
               if (!canContinue) return "stop" as const
-              autoResumedLimit = true
-              if (!(yield* continueFromLimit(limitSeq))) return "stop" as const
+              const continued = yield* continueFromLimit(limitSeq)
+              if (continued === "stop") return "stop" as const
+              if (continued === "sent") autoResumedLimit = true
             }
           } else {
-            if (!(yield* sendStagePrompt)) return "stop" as const
-            yield* runner.turnEnded(thread.id)
+            if (runStatus === "waiting_limit") {
+              const nowStr = yield* nowIso
+              const claimed = yield* sql<{ readonly id: string }>`
+                UPDATE pipeline_run SET status = 'running', updated_at = ${nowStr}
+                WHERE id = ${run.id} AND status = 'waiting_limit'
+                RETURNING id
+              `
+              if (claimed.length === 0) return "stop" as const
+              yield* publishRun(run.id)
+              if (current.status === "idle" && current.lastStop?.reason === "finished") {
+                continuationSkipped = true
+              } else {
+                if (!(yield* sendStagePrompt)) return "stop" as const
+                yield* runner.turnEnded(thread.id)
+              }
+            } else {
+              if (!(yield* sendStagePrompt)) return "stop" as const
+              yield* runner.turnEnded(thread.id)
+            }
           }
         }
       } else {
@@ -1023,16 +1043,31 @@ const make = Effect.gen(function* () {
         if (after.status === "limited") {
           if (latestRun.status === "waiting_limit") {
             const limitSeq = after.lastStop?.seq ?? null
+            const immediateRecovery = allowImmediateLimitRecovery
+            allowImmediateLimitRecovery = false
             const canContinue = yield* waitForLimitReset(
               run.id,
               thread.id,
               after.usageLimit?.reset?.at ?? null,
               autoResumedLimit,
-              false,
+              immediateRecovery,
             )
             if (!canContinue) return "stop" as const
-            autoResumedLimit = true
-            if (!(yield* continueFromLimit(limitSeq))) return "stop" as const
+            const continued = yield* continueFromLimit(limitSeq)
+            if (continued === "stop") return "stop" as const
+            if (continued === "sent") autoResumedLimit = true
+            continue
+          }
+          if (continuationSkipped && (after.lastStop?.seq ?? null) !== lastObservedLimitSeq) {
+            const nowStr = yield* nowIso
+            const parked = yield* sql<{ readonly id: string }>`
+              UPDATE pipeline_run SET status = 'waiting_limit', updated_at = ${nowStr}
+              WHERE id = ${run.id} AND status = 'running'
+              RETURNING id
+            `
+            if (parked.length === 0) return "stop" as const
+            continuationSkipped = false
+            allowImmediateLimitRecovery = true
             continue
           }
           const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedMs)
@@ -1064,6 +1099,26 @@ const make = Effect.gen(function* () {
             outcome: { kind: "advance", nextIndex: stageIndex + 1, stageCount: run.definition.stages.length },
           })
           return "continue" as const
+        }
+        if (
+          after.status === "idle" &&
+          stopReason === null &&
+          (continuationSkipped || latestRun.status === "waiting_limit")
+        ) {
+          if (latestRun.status === "waiting_limit") {
+            const nowStr = yield* nowIso
+            const claimed = yield* sql<{ readonly id: string }>`
+              UPDATE pipeline_run SET status = 'running', updated_at = ${nowStr}
+              WHERE id = ${run.id} AND status = 'waiting_limit'
+              RETURNING id
+            `
+            if (claimed.length === 0) return "stop" as const
+            yield* publishRun(run.id)
+          }
+          continuationSkipped = false
+          if (!(yield* sendStagePrompt)) return "stop" as const
+          yield* runner.turnEnded(thread.id)
+          continue
         }
         const reason =
           after.status === "interrupted"

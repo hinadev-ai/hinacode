@@ -2421,4 +2421,126 @@ describe("Pipelines durable orchestration", () => {
       expect(paused2.flagReasons).toContain("No clean proof bundle ran before checkpoint")
     }).pipe(Effect.provide(layer))
   })
+
+  it.live(
+    "fails on late turn failure and recovers cleanly when a newer limit or account clear happens during waiting_limit",
+    () => {
+      const repo = makeGitRepo()
+      const dataDir = makeTempDir("hinacode-pipeline-limit-edge-")
+      const pushes: Array<PushEvent> = []
+      const observedPrompts: Array<string> = []
+      let clearLimitHit = false
+
+      const layer = makePipelineReplayLayer({
+        dataDir,
+        pushes,
+        onTurn: (input) =>
+          Effect.gen(function* () {
+            observedPrompts.push(input.prompt)
+            if (input.prompt.endsWith("Continue from where you hit the usage limit.")) {
+              return [{ type: "text_delta", text: "Completed." }, { type: "turn_completed" }]
+            }
+            if (input.prompt.includes("late-failure-case")) {
+              return [
+                { type: "text_delta", text: "Almost done" },
+                { type: "turn_completed" },
+                { type: "turn_failed", message: "Provider crashed right after turn_completed" },
+              ]
+            }
+            if (input.prompt.includes("newer-limit-case")) {
+              const now = yield* Clock.currentTimeMillis
+              return [
+                {
+                  type: "turn_limited",
+                  limit: {
+                    kind: "usage",
+                    message: "Initial limit",
+                    reset: { at: new Date(now - resumeGraceMs + 800).toISOString(), autoResume: true },
+                  },
+                },
+              ]
+            }
+            if (input.prompt === "try again now") {
+              const now = yield* Clock.currentTimeMillis
+              return [
+                {
+                  type: "turn_limited",
+                  limit: {
+                    kind: "usage",
+                    message: "Newer limit",
+                    reset: { at: new Date(now - resumeGraceMs + 1400).toISOString(), autoResume: true },
+                  },
+                },
+              ]
+            }
+            if (input.prompt.includes("account-clear-case") && !clearLimitHit) {
+              clearLimitHit = true
+              const now = yield* Clock.currentTimeMillis
+              return [
+                {
+                  type: "turn_limited",
+                  limit: {
+                    kind: "usage",
+                    message: "Limit before account switch",
+                    reset: { at: new Date(now - resumeGraceMs + 800).toISOString(), autoResume: true },
+                  },
+                },
+              ]
+            }
+            return [{ type: "text_delta", text: "Completed." }, { type: "turn_completed" }]
+          }),
+      })
+
+      return Effect.gen(function* () {
+        const projects = yield* Projects
+        const pipelines = yield* Pipelines
+        const threads = yield* Threads
+        const runner = yield* AgentRunner
+        const project = yield* projects.create({ name: "limit-edges", rootPath: repo, setupScript: null })
+        const pipeline = yield* pipelines.create({
+          projectId: project.id,
+          name: "Agent only",
+          description: "",
+          workspace: "local",
+          provider: "claude",
+          model: "claude-sonnet-5-5",
+          effort: null,
+          stages: [
+            {
+              id: "a1",
+              kind: "agent",
+              name: "Implement",
+              objective: "Complete task",
+              doNot: "",
+              verifyHint: "",
+              provider: null,
+              model: null,
+              effort: null,
+            },
+          ],
+        })
+
+        const lateRun = yield* pipelines.startRun(pipeline.id, "late-failure-case")
+        const lateFailed = yield* waitUntilRun(lateRun.id, (run) => run.status === "failed")
+        expect(lateFailed.stages[0]?.status).toBe("failed")
+
+        const newerLimitRun = yield* pipelines.startRun(pipeline.id, "newer-limit-case")
+        const newerWaiting = yield* waitUntilRun(newerLimitRun.id, (run) => run.status === "waiting_limit")
+        yield* Effect.sleep("150 millis")
+        yield* runner.send(newerWaiting.threadId!, "try again now", [])
+        yield* runner.turnEnded(newerWaiting.threadId!)
+        const newerCompleted = yield* waitUntilRun(newerLimitRun.id, (run) => run.status === "completed", 200)
+        expect(newerCompleted.stages[0]?.status).toBe("passed")
+        expect(observedPrompts.at(-1)?.endsWith("Continue from where you hit the usage limit.")).toBe(true)
+
+        const clearRun = yield* pipelines.startRun(pipeline.id, "account-clear-case")
+        const clearWaiting = yield* waitUntilRun(clearRun.id, (run) => run.status === "waiting_limit")
+        yield* Effect.sleep("150 millis")
+        yield* threads.update({ id: clearWaiting.threadId!, status: "idle" })
+        const clearCompleted = yield* waitUntilRun(clearRun.id, (run) => run.status === "completed", 200)
+        expect(clearCompleted.stages[0]?.status).toBe("passed")
+        expect(observedPrompts.filter((prompt) => prompt.includes("account-clear-case"))).toHaveLength(2)
+      }).pipe(Effect.provide(layer))
+    },
+  )
 })
