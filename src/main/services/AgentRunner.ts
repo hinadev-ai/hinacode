@@ -679,7 +679,7 @@ const make = Effect.gen(function* () {
   const turns = yield* FiberMap.make<string>()
   const deliveries = yield* FiberMap.make<string>()
   const busyThreads = new Set<string>()
-  const wakingThreads = new Map<string, { isLifted: boolean }>()
+  const wakingThreads = new Map<string, { isLifted: boolean; stopped: boolean }>()
   const warnedShortages = new Map<string, number>()
   const queuedLowMemory = new Map<string, StartOptions["lowMemory"]>()
   const pendingSends = new Map<string, PendingSend>()
@@ -2503,28 +2503,40 @@ const make = Effect.gen(function* () {
     Effect.suspend(() => {
       let claimed = false
       let adopted = false
-      const waking = { isLifted: false }
+      const waking = { isLifted: false, stopped: false }
       return Effect.gen(function* () {
         while (busyThreads.has(threadId)) yield* Effect.sleep("50 millis")
         busyThreads.add(threadId)
         wakingThreads.set(threadId, waking)
         claimed = true
         const turn = yield* Effect.gen(function* () {
+          if (waking.stopped) return null
           const thread = yield* threads.get(threadId)
           if (thread.status === "archived") return null
           if (thread.provider !== source.id || thread.providerSessionId !== sessionId) return null
           const home = yield* accounts.home(thread.accountId)
           const { cwd } = yield* activeWorkspace(threadId)
+          if (waking.stopped) return null
           const assistant = openAssistantMessage(threadId, yield* nowIso)
           yield* insertMessage(assistant)
-          yield* updateThread({ id: threadId, status: "running", startsItself: true })
-          const pipelineRunId = pipelineIdOf(thread.createdBy) !== null ? yield* activePipelineRunId(thread.id) : null
+          const { updated, pipelineRunId } = yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const runId = pipelineIdOf(thread.createdBy) !== null ? yield* activePipelineRunId(thread.id) : null
+                const next = yield* threads.update({ id: threadId, status: "running", startsItself: true })
+                return { updated: next, pipelineRunId: runId }
+              }),
+            )
+            .pipe(Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("agentRunner.startWake")(cause))))
+          yield* push.publish({ type: "thread.updated", thread: updated })
           return makeTurn(thread, source, cwd, home, assistant, Deferred.makeUnsafe<void>(), undefined, pipelineRunId)
         }).pipe(worktrees.exclusive, exclusive(threadId))
         if (turn === null) return
         activeTurns.set(threadId, turn)
         wakingThreads.delete(threadId)
-        if (waking.isLifted)
+        if (waking.stopped) {
+          yield* Deferred.succeed(turn.stop, undefined)
+        } else if (waking.isLifted)
           yield* liftStop(threadId).pipe(
             Effect.catch((error) => Effect.logWarning("could not lift a pressed Stop", threadId, error)),
           )
@@ -2715,7 +2727,10 @@ const make = Effect.gen(function* () {
       const starting = pendingSends.get(threadId)
       const running = activeTurns.get(threadId)
       const waking = wakingThreads.get(threadId)
-      if (waking !== undefined) waking.isLifted = false
+      if (waking !== undefined) {
+        waking.isLifted = false
+        waking.stopped = true
+      }
       if (running !== undefined) {
         yield* Deferred.succeed(running.stop, undefined)
         yield* saveStop(threadId, press)
