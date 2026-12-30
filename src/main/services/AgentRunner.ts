@@ -197,7 +197,6 @@ interface StartOptions {
 interface SendOptions extends StartOptions {
   readonly workspace?: WorkspaceChoice | undefined
   readonly workspaceIfUnstarted?: boolean | undefined
-  readonly onlyIfLimited?: boolean | undefined
   readonly scheduledId?: string | undefined
 }
 
@@ -331,6 +330,11 @@ export class AgentRunner extends Context.Service<
       threadId: string,
       enabled: boolean,
     ) => Effect.Effect<Thread, AgentError | PersistenceError | NotFoundError | ThreadStartedError>
+    readonly resumeLimited: (
+      threadId: string,
+      prompt: string,
+      options: { readonly messageId: string; readonly limitSeq: number | null },
+    ) => Effect.Effect<boolean, SendError>
     readonly continueInterrupted: (
       threadId: string,
       options?: { readonly messageId?: string },
@@ -1118,24 +1122,12 @@ const make = Effect.gen(function* () {
                   effect.stop,
                   effect.usageLimit,
                 )
-              : effect.status === "idle" &&
-                  effect.stop !== "failed" &&
-                  effect.stop !== "stopped" &&
-                  pipelineRunId !== null &&
-                  pipelineStageRunId !== null
-                ? persistPipelineStageFinished(
-                    thread.id,
-                    pipelineRunId,
-                    pipelineStageRunId,
-                    effect.stop,
-                    effect.usageLimit,
-                  )
-                : updateThread({
-                    id: thread.id,
-                    status: effect.status,
-                    stop: effect.stop,
-                    ...(effect.usageLimit !== undefined && { usageLimit: effect.usageLimit }),
-                  }),
+              : updateThread({
+                  id: thread.id,
+                  status: effect.status,
+                  stop: effect.stop,
+                  ...(effect.usageLimit !== undefined && { usageLimit: effect.usageLimit }),
+                }),
           )
         case "fail_late":
           return updateThread({ id: thread.id, stop: "failed" })
@@ -1370,6 +1362,17 @@ const make = Effect.gen(function* () {
       }
       if (state.outcome !== "completed" || (yield* Deferred.isDone(stop))) return
       if (isStopped(yield* threads.get(thread.id))) return
+      if (pipelineRunId !== null && pipelineStageRunId !== null) {
+        yield* sql`
+          UPDATE pipeline_stage_run
+          SET summary = ${`Completed in thread ${thread.id}`}
+          WHERE id = ${pipelineStageRunId}
+            AND run_id = ${pipelineRunId}
+            AND stage_kind = 'agent'
+            AND status = 'running'
+            AND summary IS NULL
+        `
+      }
       const picked = yield* nextQueued(thread.id)
       if (!Deferred.isDoneUnsafe(stop)) next = picked
     }).pipe(
@@ -1704,7 +1707,6 @@ const make = Effect.gen(function* () {
         yield* checkStopped
         if (!(yield* when)) return null
         let thread = yield* threads.get(threadId)
-        if (options.onlyIfLimited && thread.status !== "limited") return null
         if (thread.status === "draft") {
           thread = yield* threads.promoteDraft(threadId)
           yield* push.publish({ type: "thread.updated", thread })
@@ -1739,7 +1741,6 @@ const make = Effect.gen(function* () {
             yield* checkStopped
             if (!(yield* when)) return null
             const thread = yield* threads.get(threadId)
-            if (options.onlyIfLimited && thread.status !== "limited") return null
             if (thread.status === "archived") {
               return yield* new AgentError({ provider: "hinacode", message: "Cannot send to an archived thread" })
             }
@@ -2005,43 +2006,6 @@ const make = Effect.gen(function* () {
 
   const hasActivePipelineRun = (threadId: string) => activePipelineRunId(threadId).pipe(Effect.map((id) => id !== null))
 
-  const persistPipelineStageFinished = (
-    threadId: string,
-    pipelineRunId: string,
-    pipelineStageRunId: string,
-    stop: Parameters<typeof threads.update>[0]["stop"],
-    usageLimit: Parameters<typeof threads.update>[0]["usageLimit"],
-  ) =>
-    Effect.gen(function* () {
-      const updated = yield* sql
-        .withTransaction(
-          Effect.gen(function* () {
-            const nextThread = yield* threads.update({
-              id: threadId,
-              status: "idle",
-              stop,
-              ...(usageLimit !== undefined && { usageLimit }),
-            })
-            const stopReason = nextThread.lastStop?.reason ?? null
-            if (nextThread.status === "idle" && stopReason !== "failed" && stopReason !== "stopped") {
-              yield* sql`
-                UPDATE pipeline_stage_run
-                SET summary = ${`Completed in thread ${threadId}`}
-                WHERE id = ${pipelineStageRunId}
-                  AND run_id = ${pipelineRunId}
-                  AND stage_kind = 'agent'
-                  AND status = 'running'
-                  AND summary IS NULL
-              `
-            }
-            return nextThread
-          }),
-        )
-        .pipe(Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("agentRunner.pipelineFinish")(cause))))
-      yield* push.publish({ type: "thread.updated", thread: updated })
-      return updated
-    })
-
   const persistPipelineLimitedStatus = (
     threadId: string,
     pipelineRunId: string,
@@ -2126,6 +2090,22 @@ const make = Effect.gen(function* () {
     threads.get(threadId).pipe(
       Effect.map(({ status }) => status === "interrupted"),
       Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
+    )
+
+  const resumeLimited = (
+    threadId: string,
+    prompt: string,
+    options: { readonly messageId: string; readonly limitSeq: number | null },
+  ) =>
+    sendWhen(
+      threadId,
+      prompt,
+      [],
+      { messageId: options.messageId },
+      threads.get(threadId).pipe(
+        Effect.map((thread) => thread.status === "limited" && (thread.lastStop?.seq ?? null) === options.limitSeq),
+        Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
+      ),
     )
 
   const continueInterrupted = (threadId: string, options?: { readonly messageId?: string }) =>
@@ -3020,6 +3000,7 @@ const make = Effect.gen(function* () {
     unschedule,
     sendDueSchedules,
     resumeAtReset,
+    resumeLimited,
     continueInterrupted,
     switchAccount,
     removeAccount,

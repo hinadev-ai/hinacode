@@ -863,19 +863,15 @@ const make = Effect.gen(function* () {
       const current = yield* threads.get(thread.id)
       let autoResumedLimit = false
 
-      const stageMessageState = Effect.gen(function* () {
-        const threadMessages = yield* messages.list(thread.id)
-        const stagePromptIndex = threadMessages.findLastIndex(
-          (message) => message.role === "user" && pipelineStageRunIdOf(message.id) === stageRun.id,
+      const stagePromptSent = messages
+        .list(thread.id)
+        .pipe(
+          Effect.map((threadMessages) =>
+            threadMessages.some(
+              (message) => message.role === "user" && pipelineStageRunIdOf(message.id) === stageRun.id,
+            ),
+          ),
         )
-        const stagePromptSent = stagePromptIndex !== -1
-        const assistantCompletedForStage =
-          stagePromptSent &&
-          threadMessages.some(
-            (message, idx) => idx > stagePromptIndex && message.role === "assistant" && message.completedAt !== null,
-          )
-        return { stagePromptSent, assistantCompletedForStage }
-      })
 
       const stageTurnFinished = findStageRuns(run.id).pipe(
         Effect.mapError(persistence("pipelines.stageRuns")),
@@ -884,12 +880,14 @@ const make = Effect.gen(function* () {
         ),
       )
 
+      let lastObservedLimitSeq: number | null = null
+      let continuationSkipped = false
+
       const sendToThread = (
         prompt: string,
         options: {
           readonly workspace?: WorkspaceChoice
           readonly workspaceIfUnstarted?: boolean
-          readonly onlyIfLimited?: boolean
           readonly messageId: string
         },
       ) =>
@@ -905,6 +903,25 @@ const make = Effect.gen(function* () {
               ),
             )
             if (sent) return true
+          }
+        })
+
+      const resumeLimitedTurn = (limitSeq: number | null) =>
+        Effect.gen(function* () {
+          const messageId = pipelineStageMessageId(stageRun.id, randomUUID())
+          while (true) {
+            const latestRun = yield* getRunRow(run.id)
+            if (isRunTerminal(latestRun.status) || latestRun.status !== "running") return "stop" as const
+            yield* runner.turnEnded(thread.id)
+            const outcome = yield* runner
+              .resumeLimited(thread.id, "Continue from where you hit the usage limit.", { messageId, limitSeq })
+              .pipe(
+                Effect.map((admitted) => (admitted ? ("sent" as const) : ("skipped" as const))),
+                Effect.catchTag("AgentError", (error) =>
+                  error.threadBusy ? Effect.sleep("50 millis").pipe(Effect.as("retry" as const)) : Effect.fail(error),
+                ),
+              )
+            if (outcome !== "retry") return outcome
           }
         })
 
@@ -926,31 +943,27 @@ const make = Effect.gen(function* () {
         })
       })
 
-      const continueFromLimit = Effect.gen(function* () {
-        yield* runner.turnEnded(thread.id)
-        const latestRun = yield* getRunRow(run.id)
-        if (isRunTerminal(latestRun.status) || latestRun.status !== "running") return false
-        const refreshedThread = yield* threads.get(thread.id)
-        if (refreshedThread.status !== "limited") return true
-        const { stagePromptSent } = yield* stageMessageState
-        if (!stagePromptSent) {
-          if (!(yield* sendStagePrompt)) return false
+      const continueFromLimit = (expectedLimitSeq: number | null) =>
+        Effect.gen(function* () {
           yield* runner.turnEnded(thread.id)
+          const latestRun = yield* getRunRow(run.id)
+          if (isRunTerminal(latestRun.status) || latestRun.status !== "running") return false
+          if (!(yield* stagePromptSent)) {
+            if (!(yield* sendStagePrompt)) return false
+            yield* runner.turnEnded(thread.id)
+            return true
+          }
+          lastObservedLimitSeq = expectedLimitSeq
+          const outcome = yield* resumeLimitedTurn(expectedLimitSeq)
+          if (outcome === "stop") return false
+          continuationSkipped = outcome === "skipped"
+          if (outcome === "sent") yield* runner.turnEnded(thread.id)
           return true
-        }
-        const sent = yield* sendToThread("Continue from where you hit the usage limit.", {
-          onlyIfLimited: true,
-          messageId: pipelineStageMessageId(stageRun.id, randomUUID()),
         })
-        if (!sent) return false
-        yield* runner.turnEnded(thread.id)
-        return true
-      })
 
       if (adopted) {
         if (!(yield* stageTurnFinished)) {
-          const { stagePromptSent, assistantCompletedForStage } = yield* stageMessageState
-          if (!stagePromptSent) {
+          if (!(yield* stagePromptSent)) {
             if (!(yield* sendStagePrompt)) return "stop" as const
             yield* runner.turnEnded(thread.id)
           } else if (current.status === "running" || current.status === "awaiting_approval") {
@@ -961,8 +974,9 @@ const make = Effect.gen(function* () {
             })
             yield* runner.turnEnded(thread.id)
           } else if (current.status === "limited") {
+            const limitSeq = current.lastStop?.seq ?? null
             if (runStatus === "running") {
-              if (!(yield* continueFromLimit)) return "stop" as const
+              if (!(yield* continueFromLimit(limitSeq))) return "stop" as const
             } else {
               const canContinue = yield* waitForLimitReset(
                 run.id,
@@ -973,11 +987,9 @@ const make = Effect.gen(function* () {
               )
               if (!canContinue) return "stop" as const
               autoResumedLimit = true
-              if (!(yield* continueFromLimit)) return "stop" as const
+              if (!(yield* continueFromLimit(limitSeq))) return "stop" as const
             }
-          } else if (
-            !(current.status === "idle" && current.lastStop?.reason === "finished" && assistantCompletedForStage)
-          ) {
+          } else {
             if (!(yield* sendStagePrompt)) return "stop" as const
             yield* runner.turnEnded(thread.id)
           }
@@ -990,6 +1002,12 @@ const make = Effect.gen(function* () {
       while (true) {
         const latestRun = yield* getRunRow(run.id)
         if (isRunTerminal(latestRun.status)) return "stop" as const
+        const after = yield* threads.get(thread.id)
+        if (after.status === "running" || after.status === "awaiting_approval" || (yield* runner.isBusy(thread.id))) {
+          yield* runner.turnEnded(thread.id)
+          if (yield* runner.isBusy(thread.id)) yield* Effect.sleep("50 millis")
+          continue
+        }
         if (yield* stageTurnFinished) {
           const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedMs)
           yield* commitStageTransition({
@@ -1002,13 +1020,9 @@ const make = Effect.gen(function* () {
           })
           return "continue" as const
         }
-        const after = yield* threads.get(thread.id)
-        if (after.status === "running" || after.status === "awaiting_approval") {
-          yield* runner.turnEnded(thread.id)
-          continue
-        }
         if (after.status === "limited") {
           if (latestRun.status === "waiting_limit") {
+            const limitSeq = after.lastStop?.seq ?? null
             const canContinue = yield* waitForLimitReset(
               run.id,
               thread.id,
@@ -1018,7 +1032,7 @@ const make = Effect.gen(function* () {
             )
             if (!canContinue) return "stop" as const
             autoResumedLimit = true
-            if (!(yield* continueFromLimit)) return "stop" as const
+            if (!(yield* continueFromLimit(limitSeq))) return "stop" as const
             continue
           }
           const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedMs)
@@ -1034,7 +1048,13 @@ const make = Effect.gen(function* () {
         }
         const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedMs)
         const stopReason = after.lastStop?.reason ?? null
-        if (after.status === "idle" && stopReason !== "failed" && stopReason !== "stopped") {
+        const resumedTurnSucceeded =
+          continuationSkipped &&
+          after.status === "idle" &&
+          stopReason === "finished" &&
+          after.lastStop != null &&
+          (lastObservedLimitSeq === null || after.lastStop.seq > lastObservedLimitSeq)
+        if (resumedTurnSucceeded) {
           yield* commitStageTransition({
             runId: run.id,
             stageRunId: stageRun.id,
@@ -1050,7 +1070,9 @@ const make = Effect.gen(function* () {
             ? "Agent turn was interrupted"
             : stopReason === "stopped"
               ? "Agent turn was stopped"
-              : "Agent turn failed"
+              : continuationSkipped
+                ? "Agent turn did not complete after usage limit was cleared"
+                : "Agent turn failed"
         yield* commitStageTransition({
           runId: run.id,
           stageRunId: stageRun.id,
