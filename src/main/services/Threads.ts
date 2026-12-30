@@ -15,7 +15,7 @@ import {
 } from "effect"
 import { customAlphabet } from "nanoid"
 import { SqlClient, SqlSchema } from "effect/sql"
-import { ForkPoint, ProviderId } from "../../shared/agent.ts"
+import { AccountProviderId, ForkPoint, ProviderId } from "../../shared/agent.ts"
 import { UsageLimit } from "../../shared/limits.ts"
 import { RESET, clearStop, nextStop, resetStop, stateOf, transitions } from "../../shared/threadLifecycle.ts"
 import {
@@ -26,6 +26,7 @@ import {
   chatFolder,
   isThreadBusy,
   MessagePart,
+  type Project,
   ProjectBrief,
   QueuedMessage,
   type RewindFilesMode,
@@ -114,6 +115,11 @@ interface CreateThread {
   readonly projectBrief?: ProjectBrief | null | undefined
 }
 
+const orNull = <A, E>(effect: Effect.Effect<A, E | NotFoundError>) =>
+  effect.pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+
+type AccountScope = Pick<Thread, "projectId" | "ownerProjectId">
+
 type DraftThread = Omit<CreateThread, "worktree" | "createdBy" | "parentId" | "raceId" | "accountId">
 
 export interface ArchiveOptions {
@@ -183,6 +189,10 @@ export class Threads extends Context.Service<
     readonly listByRace: (raceId: string) => Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
     readonly setRaceId: (id: string, raceId: string | null) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly onAccount: (accountId: string) => Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
+    readonly projectAccount: (
+      scope: AccountScope,
+      provider: ProviderId,
+    ) => Effect.Effect<string | null, PersistenceError>
     readonly get: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly create: (
       input: CreateThread,
@@ -514,6 +524,24 @@ const make = Effect.gen(function* () {
       ),
     )
 
+  const projectAccount = (scope: AccountScope, provider: ProviderId) =>
+    Effect.gen(function* () {
+      if (!Schema.is(AccountProviderId)(provider)) return null
+      for (const projectId of [scope.ownerProjectId ?? null, scope.projectId]) {
+        if (projectId === null) continue
+        const project: Project | null = yield* orNull(projects.get(projectId))
+        const accountId: string | undefined = project?.defaultAccount?.[provider]
+        if (accountId === undefined) continue
+        if ((yield* orNull(accounts.get(accountId)))?.provider === provider) return accountId
+      }
+      return null
+    })
+
+  const defaultAccountFor = (scope: AccountScope, provider: ProviderId) =>
+    Effect.gen(function* () {
+      return (yield* projectAccount(scope, provider)) ?? (yield* settings.get).defaultAccount[provider]
+    })
+
   const insertThread = (
     {
       worktree: worktreeInput,
@@ -550,7 +578,7 @@ const make = Effect.gen(function* () {
         ? yield* worktrees.create({ projectId: input.projectId, ...worktreeInput })
         : undefined
       const { next } = yield* nextSortIndex(input.projectId).pipe(Effect.mapError(persistence("threads.create")))
-      const { defaultAccessMode, defaultAccount } = yield* settings.get
+      const { defaultAccessMode } = yield* settings.get
       const now = yield* nowIso
       const thread: Thread = {
         id: newThreadId(),
@@ -559,7 +587,13 @@ const make = Effect.gen(function* () {
         effort,
         fastMode,
         accessMode: accessMode ?? defaultAccessMode,
-        accountId: accountId === undefined ? defaultAccount[input.provider] : accountId,
+        accountId:
+          accountId === undefined
+            ? yield* defaultAccountFor(
+                { projectId: input.projectId, ownerProjectId: resolvedOwnerProjectId },
+                input.provider,
+              )
+            : accountId,
         providerSessionId: null,
         forkedFrom: null,
         sideOf: null,
@@ -595,7 +629,8 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const existing = yield* findDraft(input.projectId).pipe(Effect.mapError(persistence("threads.draft")))
       if (Option.isNone(existing)) return yield* insertThread({ ...input, createdBy: "user" }, "draft")
-      const { defaultAccessMode, defaultAccount } = yield* settings.get
+      const { defaultAccessMode } = yield* settings.get
+      const ownerProjectId = input.ownerProjectId ?? null
       return yield* write(existing.value, {
         id: existing.value.id,
         provider: input.provider,
@@ -603,8 +638,8 @@ const make = Effect.gen(function* () {
         effort: input.effort ?? null,
         fastMode: input.fastMode ?? false,
         accessMode: input.accessMode ?? defaultAccessMode,
-        accountId: defaultAccount[input.provider],
-        ownerProjectId: input.ownerProjectId ?? null,
+        accountId: yield* defaultAccountFor({ projectId: input.projectId, ownerProjectId }, input.provider),
+        ownerProjectId,
         projectBrief: input.projectBrief ?? null,
       })
     })
@@ -816,7 +851,13 @@ const make = Effect.gen(function* () {
         input.accountId !== undefined
           ? input.accountId
           : switchesAgent
-            ? (yield* settings.get).defaultAccount[provider]
+            ? yield* defaultAccountFor(
+                {
+                  projectId: current.projectId,
+                  ownerProjectId: input.ownerProjectId === undefined ? current.ownerProjectId : input.ownerProjectId,
+                },
+                provider,
+              )
             : current.accountId
       if (
         accountId !== current.accountId &&
@@ -1610,6 +1651,7 @@ const make = Effect.gen(function* () {
     listByRace: (raceId) => findByRace(raceId).pipe(Effect.mapError(persistence("threads.listByRace"))),
     setRaceId,
     onAccount: (accountId) => findOnAccount(accountId).pipe(Effect.mapError(persistence("threads.onAccount"))),
+    projectAccount,
     get,
     create,
     update,

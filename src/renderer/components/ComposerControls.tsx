@@ -280,6 +280,9 @@ export function ThreadPicker({
   const selected = current ?? unlistedModel(thread.model, thread.provider)
   const tabs = useAgentTabs(thread, canSwitchAgent)
   const threadTab = tabs.find((tab) => isThreadTab(tab, thread))?.value ?? thread.provider
+  const accountName = tabs.find(
+    (tab) => tab.provider === thread.provider && tab.accountId !== undefined && tab.accountId === thread.accountId,
+  )?.label
   const [open, setOpen] = useState(false)
   const [tabValue, setTabValue] = useState(threadTab)
   const [focus, setFocus] = useState<ComposerPicker>("model")
@@ -435,6 +438,7 @@ export function ThreadPicker({
   const effort = thread.effort ?? current?.defaultEffort ?? null
   const summary = [
     selected.label,
+    accountName ?? null,
     effort === null ? null : effortLabel(effort),
     thread.fastMode ? m.thread_fast_mode() : null,
     thread.accessMode === "full" ? accessCopy(thread, "full", current).label() : null,
@@ -464,6 +468,7 @@ export function ThreadPicker({
       >
         <ProviderIcon provider={thread.provider} />
         <span className="min-w-0 truncate text-foreground">{selected.label}</span>
+        {accountName !== undefined && <span className="max-w-32 min-w-0 truncate">{accountName}</span>}
         {effort !== null && <span className="shrink-0">{effortLabel(effort)}</span>}
         {thread.fastMode && <BoltIcon aria-hidden className="shrink-0" />}
         {thread.accessMode === "full" && <AccessIcon aria-hidden className="shrink-0 text-destructive" />}

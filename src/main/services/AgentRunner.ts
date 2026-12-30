@@ -2920,7 +2920,10 @@ const make = Effect.gen(function* () {
     listProjectCommands: (projectId, provider) =>
       Effect.gen(function* () {
         const { rootPath } = yield* projects.get(projectId)
-        const home = yield* accounts.home((yield* settings.get).defaultAccount[provider])
+        const accountId =
+          (yield* threads.projectAccount({ projectId, ownerProjectId: null }, provider)) ??
+          (yield* settings.get).defaultAccount[provider]
+        const home = yield* accounts.home(accountId)
         return withDocumentCommand(
           yield* providers[provider].listCommands({ threadId: `project:${projectId}`, cwd: rootPath, home }),
         )

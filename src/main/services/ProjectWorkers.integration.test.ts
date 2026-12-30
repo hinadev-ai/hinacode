@@ -646,6 +646,7 @@ describe("ProjectWorkers across restarts", () => {
 
   const beforeProjectUnpause = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE project DROP COLUMN default_account`
     yield* sql`DROP TABLE remote_service`
     yield* botConnector
     yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 81`

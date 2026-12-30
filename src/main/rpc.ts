@@ -210,12 +210,14 @@ type Handlers = {
   ) => Effect.Effect<RpcResponse<M>, HandlerError, AppServices>
 }
 
-const rememberNewThreadOptions = (thread: Thread) =>
+const rememberNewThreadOptions = (thread: Thread, { account }: { readonly account: boolean }) =>
   Effect.gen(function* () {
     if (yield* Threads.use((threads) => threads.started(thread.id))) return
     if ((yield* Projects.use((projects) => projects.get(thread.projectId))).kind === "bot") return
     const settings = yield* Settings.use((service) => service.get)
     const provider = thread.provider
+    const remembersAccount =
+      account && (yield* Threads.use((threads) => threads.projectAccount(thread, provider))) === null
     yield* Settings.use((service) =>
       service.set({
         defaultProvider: provider,
@@ -223,7 +225,9 @@ const rememberNewThreadOptions = (thread: Thread) =>
         defaultEffort: { ...settings.defaultEffort, [provider]: thread.effort },
         defaultFastMode: { ...settings.defaultFastMode, [provider]: thread.fastMode },
         defaultAccessMode: thread.accessMode,
-        defaultAccount: { ...settings.defaultAccount, [provider]: thread.accountId },
+        ...(remembersAccount && {
+          defaultAccount: { ...settings.defaultAccount, [provider]: thread.accountId },
+        }),
       }),
     )
   })
@@ -501,7 +505,7 @@ const handlers: Handlers = {
       }
       const { provider, model, effort, fastMode, accessMode } = input
       if ([provider, model, effort, fastMode, accessMode].some((option) => option !== undefined)) {
-        yield* rememberNewThreadOptions(thread)
+        yield* rememberNewThreadOptions(thread, { account: false })
       }
       yield* Events.use((events) => events.publish({ type: "thread.updated", thread }))
       return thread
@@ -536,7 +540,7 @@ const handlers: Handlers = {
     }),
   "threads.switchAccount": ({ id, accountId, resend }) =>
     AgentRunner.use((runner) => runner.switchAccount(id, accountId, { resend: resend ?? false })).pipe(
-      Effect.tap(rememberNewThreadOptions),
+      Effect.tap((thread) => rememberNewThreadOptions(thread, { account: true })),
     ),
 
   "worktrees.list": () => Worktrees.use((worktrees) => worktrees.list),

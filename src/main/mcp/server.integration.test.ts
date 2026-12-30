@@ -2530,6 +2530,9 @@ layer(testLayer)("bot workers", (it) => {
       const threads = yield* Threads
       const caller = yield* seedBot
       const folder = (yield* threads.get(b)).projectId
+      const work = yield* AgentAccounts.AgentAccounts.use((accounts) =>
+        accounts.create({ provider: "codex", name: "Checkout work", configDir: "/tmp/kk-unused", binary: "codex" }),
+      )
       const created = yield* callFrom(caller.threadId, "create_project", {
         name: "Checkout",
         instructions: "Ship the new checkout.",
@@ -2537,6 +2540,7 @@ layer(testLayer)("bot workers", (it) => {
         placement: "local",
         coordinatorModel: { provider: "codex", model: "gpt-test", effort: "high" },
         threadModel: { provider: "codex", model: "gpt-test" },
+        accounts: { codex: work.id },
       })
       expect(created.isError).toBe(false)
       const { id, folders } = JSON.parse(created.text) as {
@@ -2552,6 +2556,7 @@ layer(testLayer)("bot workers", (it) => {
         folderIds: [folder],
         placement: "local",
         threadModel: { provider: "codex", model: "gpt-test", effort: null },
+        defaultAccount: { codex: work.id },
       })
       expect(yield* Effect.promise(() => readFile(join(project.rootPath, "INSTRUCTIONS.md"), "utf8"))).toBe(
         "# Checkout\n\nShip the new checkout.\n",
@@ -2562,7 +2567,7 @@ layer(testLayer)("bot workers", (it) => {
       yield* callFrom(caller.threadId, "send_to_project", { projectId: id, message: "Reply hello" })
       const chats = yield* chatsOf
       expect(chats).toHaveLength(1)
-      expect(chats[0]).toMatchObject({ provider: "codex", model: "gpt-test", effort: "high" })
+      expect(chats[0]).toMatchObject({ provider: "codex", model: "gpt-test", effort: "high", accountId: work.id })
     }),
   )
 
@@ -2631,6 +2636,8 @@ layer(testLayer)("bot workers", (it) => {
         [{ threadModel: { ...model, model: "gpt-gone" } }, "does not list gpt-gone"],
         [{ coordinatorModel: { ...model, effort: "huge" } }, "has no effort huge"],
         [{ coordinatorModel: { ...model, provider: "nobody" } }, "provider"],
+        [{ accounts: { claude: "account-gone" } }, "No account matches claude account-gone"],
+        [{ accounts: { codxe: "account-gone" } }, "No account matches codxe account-gone"],
         [{ name: "two\nlines" }, "1 to 64 characters"],
         [{ name: " " }, "1 to 64 characters"],
       ]
