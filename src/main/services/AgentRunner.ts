@@ -1345,7 +1345,13 @@ const make = Effect.gen(function* () {
           Effect.suspend(() =>
             Deferred.isDoneUnsafe(stop) && discardWake !== undefined
               ? discardWake.pipe(Effect.andThen(handle(interruptedTurn)))
-              : Stream.runForEach(events, handle),
+              : Stream.runForEach(events, handle).pipe(
+                  Effect.andThen(
+                    Effect.suspend(() =>
+                      isThreadBusy(state.status) && Deferred.isDoneUnsafe(stop) ? handle(interruptedTurn) : Effect.void,
+                    ),
+                  ),
+                ),
           ),
         ),
         Effect.catchTag("AgentError", ({ message, loginCommand }) =>
@@ -2569,23 +2575,36 @@ const make = Effect.gen(function* () {
         }).pipe(worktrees.exclusive, exclusive(threadId))
         if (prepared === null) return
         if (waking.stoppedBy !== undefined) {
+          const stoppedBy = waking.stoppedBy
           discarded = true
           yield* discard
-          const completed: Message = { ...prepared.assistant, completedAt: yield* nowIso }
-          yield* messages.update(completed, prepared.assistant).pipe(Effect.ignore)
-          yield* publishTranscript({ type: "message.updated", message: completed }).pipe(Effect.ignore)
-          yield* saveStop(threadId, waking.stoppedBy).pipe(Effect.ignore)
-          yield* updateThread({ id: threadId, status: "idle", stop: "stopped" }).pipe(Effect.ignore)
+          const closed = yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const completed: Message = { ...prepared.assistant, completedAt: yield* nowIso }
+                yield* messages.update(completed, prepared.assistant)
+                yield* saveStop(threadId, stoppedBy)
+                const idle = yield* threads.update({ id: threadId, status: "idle", stop: "stopped" })
+                return { completed, idle }
+              }),
+            )
+            .pipe(Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("agentRunner.stopWake")(cause))))
+          yield* publishTranscript({ type: "message.updated", message: closed.completed })
+          yield* push.publish({ type: "thread.updated", thread: closed.idle })
           return
         }
         activeTurns.set(threadId, prepared.turn)
-        wakingThreads.delete(threadId)
         if (waking.isLifted)
           yield* liftStop(threadId).pipe(
             Effect.catch((error) => Effect.logWarning("could not lift a pressed Stop", threadId, error)),
           )
         yield* FiberMap.run(turns, threadId, prepared.turn.follow(events, discard))
+        wakingThreads.delete(threadId)
         adopted = true
+        if (waking.stoppedBy !== undefined) {
+          yield* saveStop(threadId, waking.stoppedBy).pipe(Effect.ignore)
+          yield* prepared.turn.interrupt().pipe(Effect.ignore)
+        }
       }).pipe(
         Effect.ensuring(
           Effect.suspend(() => {
@@ -2787,6 +2806,11 @@ const make = Effect.gen(function* () {
         yield* Deferred.succeed(starting.stop, undefined)
       }
       yield* stopBackgroundWork(threadId)
+      const lateWaking = wakingThreads.get(threadId)
+      if (lateWaking !== undefined) {
+        lateWaking.isLifted = false
+        if (by === "user" || lateWaking.stoppedBy === undefined) lateWaking.stoppedBy = press
+      }
       const pressedStop = running?.stop ?? starting?.stop
       const turn = activeTurns.get(threadId)
       if (turn !== undefined) {
@@ -2921,8 +2945,9 @@ const make = Effect.gen(function* () {
     interrupt,
     stop: (threadId) =>
       Effect.gen(function* () {
-        const waking = wakingThreads.get(threadId)
+        const initialWaking = wakingThreads.get(threadId)
         yield* interrupt(threadId)
+        const waking = wakingThreads.get(threadId) ?? initialWaking
         if (waking !== undefined) yield* Deferred.await(waking.settled)
         yield* turnEnded(threadId)
       }),

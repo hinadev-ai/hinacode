@@ -113,6 +113,7 @@ type Run = {
 }
 
 interface WakeTurn {
+  readonly entry: HostEntry
   readonly turnId: string
   readonly inbox: Queue.Queue<Incoming>
   ended: boolean
@@ -377,7 +378,7 @@ const make = Effect.gen(function* () {
   const wake = (entry: HostEntry, sessionId: string, turnId: string) => {
     const threadId = threadOf(sessionId)
     if (threadId === undefined || isFollowed(threadId, sessionId)) return
-    const wakeTurn: WakeTurn = { turnId, inbox: Effect.runSync(Queue.unbounded<Incoming>()), ended: false }
+    const wakeTurn: WakeTurn = { entry, turnId, inbox: Effect.runSync(Queue.unbounded<Incoming>()), ended: false }
     wakeTurns.set(sessionId, wakeTurn)
     const release = Effect.sync(() => wakeTurns.get(sessionId) === wakeTurn && wakeTurns.delete(sessionId))
     const events = turnStream(threadId, (run, emit) =>
@@ -1032,11 +1033,20 @@ const make = Effect.gen(function* () {
   const interrupt = (threadId: string) =>
     Effect.suspend(() => {
       const run = runs.get(threadId)
-      if (!run) return Effect.void
-      const stop = Deferred.succeed(run.stop, undefined)
-      return run.turnId && run.entry && run.sessionId
-        ? interruptTurn(run.entry.host, run.sessionId, run.turnId).pipe(Effect.catch(() => stop))
-        : stop
+      const stop = run === undefined ? Effect.void : Deferred.succeed(run.stop, undefined)
+      if (run?.turnId && run.entry && run.sessionId) {
+        return interruptTurn(run.entry.host, run.sessionId, run.turnId).pipe(Effect.catch(() => stop))
+      }
+      const sessionId = threadSessions.get(threadId)
+      const pendingWake = sessionId === undefined ? undefined : wakeTurns.get(sessionId)
+      if (sessionId !== undefined && pendingWake !== undefined) {
+        wakeTurns.delete(sessionId)
+        return interruptTurn(pendingWake.entry.host, sessionId, pendingWake.turnId).pipe(
+          Effect.catch(() => stop),
+          Effect.andThen(stop),
+        )
+      }
+      return stop
     }).pipe(Effect.asVoid)
 
   const closeSession = (threadId: string) =>
