@@ -1047,12 +1047,9 @@ const make = Effect.gen(function* () {
         Effect.suspend(() => {
           if (isEnded()) return Effect.void
           const retry = entry.host.isAlive()
-            ? interruptTurn(entry.host, sessionId, turnId).pipe(Effect.ignore)
+            ? interruptTurn(entry.host, sessionId, turnId).pipe(Effect.ignore, Effect.forkIn(providerScope))
             : Effect.void
-          return Effect.andThen(
-            retry,
-            Effect.suspend(() => (isEnded() ? Effect.void : fallbackStop())),
-          )
+          return Effect.andThen(retry, fallbackStop())
         }),
       ),
       Effect.forkIn(providerScope),
@@ -1099,7 +1096,7 @@ const make = Effect.gen(function* () {
             return matches ? Deferred.succeed(currentRun.stop, undefined).pipe(Effect.asVoid) : Effect.void
           }
           return Effect.sync(() => {
-            if (wakeTurns.get(sessionId) === pendingWake) wakeTurns.delete(sessionId)
+            if (!pendingWake.ended && wakeTurns.get(sessionId) === pendingWake) wakeTurns.delete(sessionId)
           })
         }
         return Effect.andThen(
