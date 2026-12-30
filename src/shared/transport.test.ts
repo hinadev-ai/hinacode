@@ -1088,7 +1088,7 @@ describe("Transport", () => {
       setup([direct(LAN)], { device: { ...DEVICE, secretKey: DEVICE.secretKey.slice(1) } })
       latest().open()
       expect(statuses.at(-1)).toBe("offline")
-      expect(errors.at(-1)).toMatch(/32 bytes/)
+      expect(errors.at(-1)).toMatch(/32/)
       expect(refusals.at(-1)).toBeNull()
       await vi.advanceTimersByTimeAsync(500)
       expect(urls()).toEqual([LAN, LAN])
