@@ -37,6 +37,7 @@ export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardPr
     (stage) =>
       stage.stageKind === "gate" &&
       (stage.status === "failed" || stage.status === "flagged" || stage.status === "awaiting_decision") &&
+      (waitingStage === undefined || stage.stageIndex <= waitingStage.stageIndex) &&
       (run.proof === null || stage.stageIndex > proofStageIndex),
   )
 

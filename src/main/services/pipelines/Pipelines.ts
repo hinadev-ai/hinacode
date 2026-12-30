@@ -830,8 +830,21 @@ const make = (objectStoreRoot?: string) =>
     const revisionContextFor = (runId: string) =>
       Effect.gen(function* () {
         const history = yield* findStageRuns(runId).pipe(Effect.mapError(persistence("pipelines.stageRuns")))
-        const lastRevision = history.findLast((item) => item.status === "revision_requested")
-        const failedGate = history.findLast(
+        let lastRevision: PipelineStageRun | undefined
+        for (const item of history) {
+          if (item.status !== "revision_requested") continue
+          const itemTime = item.finishedAt ?? item.startedAt ?? ""
+          const bestTime = lastRevision === undefined ? "" : (lastRevision.finishedAt ?? lastRevision.startedAt ?? "")
+          if (
+            lastRevision === undefined ||
+            itemTime > bestTime ||
+            (itemTime === bestTime && item.attempt >= lastRevision.attempt)
+          ) {
+            lastRevision = item
+          }
+        }
+        const latest = [...latestStagePerIndex(history).values()].toSorted((a, b) => a.stageIndex - b.stageIndex)
+        const failedGate = latest.findLast(
           (item) =>
             item.stageKind === "gate" &&
             (item.status === "failed" || item.status === "flagged" || item.status === "revision_requested"),
@@ -1817,6 +1830,9 @@ const make = (objectStoreRoot?: string) =>
                   const targetIndex = revisionTargetIndex(run.definition.stages, run.currentStageIndex)
                   const history = yield* findStageRuns(runId)
                   const keptFlags = preservedFlagsBefore(history, targetIndex)
+                  const clearsProof = run.definition.stages.some(
+                    (stage, index) => index >= targetIndex && stage.kind === "proof",
+                  )
                   const claimedRun = yield* sql<{ readonly id: string }>`
                 UPDATE pipeline_run
                 SET status = 'running',
@@ -1824,7 +1840,7 @@ const make = (objectStoreRoot?: string) =>
                     revision_count = ${run.revisionCount + 1},
                     flagged = ${keptFlags.length > 0 ? 1 : 0},
                     flag_reasons = ${encodeStringArray(keptFlags)},
-                    proof = NULL,
+                    proof = CASE WHEN ${clearsProof ? 1 : 0} = 1 THEN NULL ELSE proof END,
                     error = NULL,
                     updated_at = ${now}
                 WHERE id = ${runId} AND status = 'awaiting_decision'
