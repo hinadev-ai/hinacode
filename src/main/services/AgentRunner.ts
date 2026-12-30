@@ -990,6 +990,7 @@ const make = Effect.gen(function* () {
     initial: Message,
     stop: Deferred.Deferred<void>,
     checkpointMessageId?: string,
+    pipelineRunId: string | null = null,
   ) => {
     let turnMessages: ReadonlyArray<Message> = [initial]
     let state = initialTurnState(thread.providerSessionId)
@@ -1069,12 +1070,14 @@ const make = Effect.gen(function* () {
         case "set_status":
           return Effect.andThen(
             isThreadBusy(effect.status) ? Effect.void : Effect.andThen(Effect.uninterruptible(persist), recordTurnEnd),
-            updateThread({
-              id: thread.id,
-              status: effect.status,
-              stop: effect.stop,
-              ...(effect.usageLimit !== undefined && { usageLimit: effect.usageLimit }),
-            }),
+            effect.status === "limited" && effect.usageLimit?.reset != null && pipelineRunId !== null
+              ? persistPipelineLimitedStatus(thread.id, pipelineRunId, effect.stop, effect.usageLimit)
+              : updateThread({
+                  id: thread.id,
+                  status: effect.status,
+                  stop: effect.stop,
+                  ...(effect.usageLimit !== undefined && { usageLimit: effect.usageLimit }),
+                }),
           )
         case "fail_late":
           return updateThread({ id: thread.id, stop: "failed" })
@@ -1726,11 +1729,12 @@ const make = Effect.gen(function* () {
             queuedLowMemory.delete(user.id)
             yield* publishTranscript({ type: "message.created", message: assistant })
             yield* push.publish({ type: "thread.updated", thread: running })
+            const pipelineRunId = pipelineIdOf(thread.createdBy) !== null ? yield* activePipelineRunId(thread.id) : null
             return {
               thread,
               environment,
               agentPrompt,
-              turn: makeTurn(thread, provider, cwd, home, assistant, stop, user.id),
+              turn: makeTurn(thread, provider, cwd, home, assistant, stop, user.id, pipelineRunId),
             }
           }),
         )
@@ -1922,15 +1926,51 @@ const make = Effect.gen(function* () {
       return queue(threadId, text, attachments, { messageId, when, lowMemory })
     })
 
-  const hasActivePipelineRun = (threadId: string) =>
+  const activePipelineRunId = (threadId: string) =>
     sql<{ readonly id: string }>`
       SELECT id FROM pipeline_run
       WHERE thread_id = ${threadId} AND status IN ('queued', 'running', 'waiting_limit')
       LIMIT 1
     `.pipe(
-      Effect.map((rows) => rows.length > 0),
-      Effect.mapError(persistence("agentRunner.hasActivePipelineRun")),
+      Effect.map((rows) => rows[0]?.id ?? null),
+      Effect.mapError(persistence("agentRunner.activePipelineRunId")),
     )
+
+  const hasActivePipelineRun = (threadId: string) => activePipelineRunId(threadId).pipe(Effect.map((id) => id !== null))
+
+  const persistPipelineLimitedStatus = (
+    threadId: string,
+    pipelineRunId: string,
+    stop: Parameters<typeof threads.update>[0]["stop"],
+    usageLimit: NonNullable<Parameters<typeof threads.update>[0]["usageLimit"]>,
+  ) =>
+    Effect.gen(function* () {
+      const updated = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* sql<{ readonly status: string }>`
+              SELECT status FROM pipeline_run WHERE id = ${pipelineRunId}
+            `
+            const runStatus = rows[0]?.status ?? null
+            const stillActive = runStatus === "queued" || runStatus === "running" || runStatus === "waiting_limit"
+            const sanitizedLimit =
+              usageLimit.reset === null
+                ? usageLimit
+                : stillActive
+                  ? { ...usageLimit, reset: { ...usageLimit.reset, autoResume: false } }
+                  : { ...usageLimit, reset: null }
+            return yield* threads.update({
+              id: threadId,
+              status: "limited",
+              stop,
+              usageLimit: sanitizedLimit,
+            })
+          }),
+        )
+        .pipe(Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("agentRunner.pipelineLimit")(cause))))
+      yield* push.publish({ type: "thread.updated", thread: updated })
+      return updated
+    })
 
   const resumeAtReset = (threadId: string, enabled: boolean) =>
     Effect.gen(function* () {
@@ -2478,7 +2518,8 @@ const make = Effect.gen(function* () {
           const assistant = openAssistantMessage(threadId, yield* nowIso)
           yield* insertMessage(assistant)
           yield* updateThread({ id: threadId, status: "running", startsItself: true })
-          return makeTurn(thread, source, cwd, home, assistant, Deferred.makeUnsafe<void>())
+          const pipelineRunId = pipelineIdOf(thread.createdBy) !== null ? yield* activePipelineRunId(thread.id) : null
+          return makeTurn(thread, source, cwd, home, assistant, Deferred.makeUnsafe<void>(), undefined, pipelineRunId)
         }).pipe(worktrees.exclusive, exclusive(threadId))
         if (turn === null) return
         activeTurns.set(threadId, turn)
