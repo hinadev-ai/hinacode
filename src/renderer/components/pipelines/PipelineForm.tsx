@@ -308,7 +308,8 @@ function PipelineForm({
     { value: "worktree", label: m.pipelines_workspace_worktree() },
     { value: "local", label: m.pipelines_workspace_local() },
   ]
-  const providerList = availableProviders.length > 0 ? availableProviders : ProviderId.literals
+  const baseProviders = availableProviders.length > 0 ? availableProviders : ProviderId.literals
+  const providerList = baseProviders.includes(provider) ? baseProviders : [provider, ...baseProviders]
   const providerItems = providerList.map((id) => ({
     value: id,
     label: providerLabel[id](),

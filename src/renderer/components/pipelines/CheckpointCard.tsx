@@ -20,6 +20,8 @@ interface CheckpointCardProps {
 export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardProps) {
   const revisionInputId = useId()
   const revisionInputRef = useRef<HTMLTextAreaElement>(null)
+  const reviseButtonRef = useRef<HTMLButtonElement>(null)
+  const wasRevisingRef = useRef(false)
   const [revising, setRevising] = useState(false)
   const [note, setNote] = useState("")
   const [error, setError] = useState<string | null>(null)
@@ -29,7 +31,13 @@ export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardPr
   )
 
   useEffect(() => {
-    if (revising) revisionInputRef.current?.focus()
+    if (revising) {
+      wasRevisingRef.current = true
+      revisionInputRef.current?.focus()
+    } else if (wasRevisingRef.current) {
+      wasRevisingRef.current = false
+      reviseButtonRef.current?.focus()
+    }
   }, [revising])
 
   const sendDecision = (decision: PipelineDecision) => {
@@ -170,6 +178,7 @@ export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardPr
             {m.pipelines_approve()}
           </Button>
           <Button
+            ref={reviseButtonRef}
             variant="outline"
             size="sm"
             disabled={waitingStage === undefined}

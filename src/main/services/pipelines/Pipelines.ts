@@ -1937,7 +1937,27 @@ const make = (objectStoreRoot?: string) =>
         return detail
       })
 
+    const sweepOrphanObjectDirs = Effect.gen(function* () {
+      if (objectStoreRoot === undefined) return
+      if (!(yield* fs.exists(objectStoreRoot))) return
+      const entries = yield* fs.readDirectory(objectStoreRoot)
+      if (entries.length === 0) return
+      const liveRows = yield* sql<{ readonly id: string }>`
+        SELECT id FROM pipeline_run WHERE status NOT IN ('completed', 'failed', 'cancelled')
+      `
+      const liveIds = new Set(liveRows.map((row) => row.id))
+      yield* Effect.forEach(
+        entries,
+        (entry) =>
+          liveIds.has(entry) ? Effect.void : fs.remove(join(objectStoreRoot, entry), { recursive: true, force: true }),
+        { discard: true },
+      )
+    })
+
     const resumeActiveRuns = Effect.gen(function* () {
+      yield* sweepOrphanObjectDirs.pipe(
+        Effect.catch((error) => Effect.logWarning("could not sweep orphan pipeline snapshot objects", error)),
+      )
       const active = yield* findActiveRunIds(undefined)
       yield* Effect.forEach(active, ({ id }) => launchRun(id), { discard: true })
     })

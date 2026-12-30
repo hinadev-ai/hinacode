@@ -89,9 +89,10 @@ const run = (request: GateCommandRequest): Effect.Effect<GateCommandResult> =>
     const timeoutMs = Math.max(1, request.timeoutSeconds) * 1000
     return yield* Effect.callback<GateCommandResult>((resume) => {
       let settled = false
+      let closed = false
+      let stopped = false
       let stdout: TailBuffer = { bytes: new Uint8Array(0), truncated: false }
       let stderr: TailBuffer = { bytes: new Uint8Array(0), truncated: false }
-      let forceKillTimer: ReturnType<typeof setTimeout> | null = null
 
       const child = spawn(shell, ["-c", request.command], {
         cwd: request.cwd,
@@ -99,26 +100,15 @@ const run = (request: GateCommandRequest): Effect.Effect<GateCommandResult> =>
         detached: process.platform !== "win32",
       })
 
-      const clearForceKill = () => {
-        if (forceKillTimer !== null) {
-          clearTimeout(forceKillTimer)
-          forceKillTimer = null
-        }
-      }
-
       const stopChild = () => {
+        if (closed || stopped) return
+        stopped = true
         const pid = child.pid
-        if (child.exitCode !== null || child.signalCode !== null) return
         signalChildTree(pid, "SIGTERM")
-        if (forceKillTimer === null) {
-          forceKillTimer = setTimeout(() => {
-            forceKillTimer = null
-            if (child.exitCode === null && child.signalCode === null) {
-              signalChildTree(pid, "SIGKILL")
-            }
-          }, FORCE_KILL_AFTER_MS)
-          forceKillTimer.unref?.()
-        }
+        const forceKillTimer = setTimeout(() => {
+          signalChildTree(pid, "SIGKILL")
+        }, FORCE_KILL_AFTER_MS)
+        forceKillTimer.unref?.()
       }
 
       const settle = (result: GateCommandResult) => {
@@ -147,7 +137,7 @@ const run = (request: GateCommandRequest): Effect.Effect<GateCommandResult> =>
       })
 
       child.on("error", (error) => {
-        clearForceKill()
+        closed = true
         settle({
           exitCode: DID_NOT_RUN_EXIT_CODE,
           output: truncateOutput(error.message, MAX_OUTPUT_BYTES),
@@ -157,7 +147,7 @@ const run = (request: GateCommandRequest): Effect.Effect<GateCommandResult> =>
       })
 
       child.on("close", (code, signal) => {
-        clearForceKill()
+        closed = true
         const combined = [decodeTail(stdout), decodeTail(stderr)].filter((part) => part.length > 0).join("\n")
         settle({
           exitCode: code ?? (signal ? 128 : DID_NOT_RUN_EXIT_CODE),

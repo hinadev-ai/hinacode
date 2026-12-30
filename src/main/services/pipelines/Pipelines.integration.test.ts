@@ -110,6 +110,19 @@ const standardStages: ReadonlyArray<PipelineStage> = [
   },
 ]
 
+const waitForDead = (pid: number) =>
+  Effect.gen(function* () {
+    for (let i = 0; i < 80; i += 1) {
+      try {
+        process.kill(pid, 0)
+      } catch {
+        return true
+      }
+      yield* Effect.sleep("50 millis")
+    }
+    return false
+  })
+
 describe("Pipelines durable orchestration", () => {
   it.live("completes low-risk verified runs autonomously without interrupting the user", () => {
     const repo = makeGitRepo()
@@ -3008,10 +3021,11 @@ describe("Pipelines durable orchestration", () => {
     },
   )
 
-  it.live("terminates live GateExecutor child process trees promptly when a run is cancelled", () => {
+  it.live("terminates live GateExecutor grandchild processes on cancel (even ignoring SIGTERM) and on timeout", () => {
     const repo = makeGitRepo()
     const dataDir = makeTempDir("hinacode-pipeline-live-cancel-")
-    const pidFile = join(dataDir, "gate-child.pid")
+    const cancelPidFile = join(dataDir, "grandchild-cancel.pid")
+    const timeoutPidFile = join(dataDir, "grandchild-timeout.pid")
     const pushes: Array<PushEvent> = []
     const layer = makePipelineReplayLayer({ dataDir, pushes })
 
@@ -3019,9 +3033,10 @@ describe("Pipelines durable orchestration", () => {
       const projects = yield* Projects
       const pipelines = yield* Pipelines
       const project = yield* projects.create({ name: "live-cancel", rootPath: repo, setupScript: null })
-      const pipeline = yield* pipelines.create({
+
+      const cancelPipeline = yield* pipelines.create({
         projectId: project.id,
-        name: "Live cancel gate",
+        name: "Live cancel SIGTERM-ignoring grandchild",
         description: "",
         workspace: "local",
         provider: "claude",
@@ -3029,41 +3044,62 @@ describe("Pipelines durable orchestration", () => {
         effort: null,
         stages: [
           {
-            id: "g-live",
+            id: "g-cancel",
             kind: "gate",
-            name: "Sleep child",
-            command: `echo $$ > '${pidFile}'; sleep 30`,
+            name: "Stubborn grandchild",
+            command: `(trap '' TERM; sh -c 'echo $$ > "${cancelPidFile}.tmp" && mv "${cancelPidFile}.tmp" "${cancelPidFile}"; exec sleep 30' >/dev/null 2>&1) & wait`,
             timeoutSeconds: 60,
             onFail: "fail",
           },
         ],
       })
 
-      const started = yield* pipelines.startRun(pipeline.id, "")
-      for (let i = 0; i < 100 && !existsSync(pidFile); i += 1) {
+      const started = yield* pipelines.startRun(cancelPipeline.id, "")
+      for (let i = 0; i < 100 && !existsSync(cancelPidFile); i += 1) {
         yield* Effect.sleep("25 millis")
       }
-      expect(existsSync(pidFile)).toBe(true)
-      const childPid = Number(execFileSync("cat", [pidFile], { encoding: "utf8" }).trim())
-      expect(Number.isInteger(childPid) && childPid > 0).toBe(true)
+      expect(existsSync(cancelPidFile)).toBe(true)
+      const cancelGrandchildPid = Number(execFileSync("cat", [cancelPidFile], { encoding: "utf8" }).trim())
+      expect(Number.isInteger(cancelGrandchildPid) && cancelGrandchildPid > 0).toBe(true)
 
       const cancelStart = yield* Clock.currentTimeMillis
       const cancelled = yield* pipelines.cancelRun(started.id)
       const cancelMs = (yield* Clock.currentTimeMillis) - cancelStart
       expect(cancelled.status).toBe("cancelled")
       expect(cancelMs).toBeLessThan(3000)
+      expect(yield* waitForDead(cancelGrandchildPid)).toBe(true)
 
-      let alive = true
-      for (let i = 0; i < 40; i += 1) {
-        try {
-          process.kill(childPid, 0)
-        } catch {
-          alive = false
-          break
-        }
-        yield* Effect.sleep("50 millis")
+      const timeoutPipeline = yield* pipelines.create({
+        projectId: project.id,
+        name: "Live timeout background child",
+        description: "",
+        workspace: "local",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          {
+            id: "g-timeout",
+            kind: "gate",
+            name: "Background sleeper",
+            command: `sh -c 'echo $$ > "${timeoutPidFile}.tmp" && mv "${timeoutPidFile}.tmp" "${timeoutPidFile}"; exec sleep 30' & echo ok`,
+            timeoutSeconds: 1,
+            onFail: "fail",
+          },
+        ],
+      })
+
+      const timedOutRun = yield* pipelines.startRun(timeoutPipeline.id, "")
+      for (let i = 0; i < 100 && !existsSync(timeoutPidFile); i += 1) {
+        yield* Effect.sleep("25 millis")
       }
-      expect(alive).toBe(false)
+      expect(existsSync(timeoutPidFile)).toBe(true)
+      const timeoutGrandchildPid = Number(execFileSync("cat", [timeoutPidFile], { encoding: "utf8" }).trim())
+      expect(Number.isInteger(timeoutGrandchildPid) && timeoutGrandchildPid > 0).toBe(true)
+
+      const failed = yield* waitUntilRun(timedOutRun.id, (run) => run.status === "failed", 200)
+      expect(failed.stages[0]?.exitCode).toBe(124)
+      expect(yield* waitForDead(timeoutGrandchildPid)).toBe(true)
     }).pipe(Effect.provide(layer))
   })
 })
