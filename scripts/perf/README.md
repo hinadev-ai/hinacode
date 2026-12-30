@@ -238,6 +238,20 @@ sqlite3 -readonly ~/.hinacode/hinacode.sqlite ".backup /tmp/kk-perf-real/hinacod
 node scripts/perf/partsMigration.ts /tmp/kk-perf-real/hinacode.sqlite
 ```
 
+## Going back from an artifact
+
+`artifact-back.ts` opens an artifact of each kind and goes back, with the panel's Back button and with the mouse's
+back button. It times the first frame that shows the list and the frame where every card on screen has its preview,
+and records long tasks, the main process's event loop gaps, commits, mounted cards and RPC calls. "Previews expired"
+goes back right after a reload, which costs what a visit longer than the previews' 5 minute lifetime costs.
+
+```sh
+pnpm build
+node scripts/perf/artifact-back.ts seed . /tmp/kk-artifacts 1100         # synthetic artifacts, like a heavily used profile
+node scripts/perf/artifact-back.ts run . /tmp/kk-artifacts before-1      # ROUNDS launches, default 3
+node scripts/perf/artifact-back.ts report before-1 before-2              # pools the runs
+```
+
 ## Runtime budget
 
 `budget.ts` launches two builds, such as a pull request and its base, in turn on the same seeded profile and
