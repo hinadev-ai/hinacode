@@ -643,6 +643,22 @@ function ArtifactRows({
 
 const previewedRevisions = new WeakMap<ReturnType<typeof artifactPreviewAtom>, number>()
 
+function useArtifactPreview(threadId: string, artifact: Artifact) {
+  const { scheme } = useTheme(useClientSettings().appearance.theme)
+  const previewAtom = artifactPreviewAtom(artifact.environmentId ?? null, artifact.id, artifact.version, scheme)
+  const preview = useAtomValue(previewAtom)
+  const refreshPreview = useAtomRefresh(previewAtom)
+  const open = useArtifacts((state) => state.selected[threadId] === artifact.id)
+  const revision = artifact.revision ?? 0
+  useEffect(() => {
+    const previewed = previewedRevisions.get(previewAtom)
+    if (previewed === revision || (open && previewed !== undefined)) return
+    previewedRevisions.set(previewAtom, revision)
+    if (previewed !== undefined) refreshPreview()
+  }, [open, revision, previewAtom, refreshPreview])
+  return preview
+}
+
 function ArtifactRow({
   threadId,
   artifact,
@@ -666,18 +682,7 @@ function ArtifactRow({
   const now = useNow()
   const updated = formatRelativeTime(artifact.updatedAt, now, getLocale())
   const signedIn = AsyncResult.getOrElse(useAtomValue(relayAccountAtom), () => null)?.state === "signedIn"
-  const { scheme } = useTheme(useClientSettings().appearance.theme)
-  const previewAtom = artifactPreviewAtom(artifact.environmentId ?? null, artifact.id, artifact.version, scheme)
-  const previewResult = useAtomValue(previewAtom)
-  const refreshPreview = useAtomRefresh(previewAtom)
-  const open = useArtifacts((state) => state.selected[threadId] === artifact.id)
-  const revision = artifact.revision ?? 0
-  useEffect(() => {
-    const previewed = previewedRevisions.get(previewAtom)
-    if (previewed === revision || (open && previewed !== undefined)) return
-    previewedRevisions.set(previewAtom, revision)
-    if (previewed !== undefined) refreshPreview()
-  }, [open, revision, previewAtom, refreshPreview])
+  const previewResult = useArtifactPreview(threadId, artifact)
   const preview = AsyncResult.getOrElse(previewResult, () => null)
   const previewLoading = AsyncResult.isInitial(previewResult)
   const kind = artifactKindOf(artifact)
