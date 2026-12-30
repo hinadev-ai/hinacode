@@ -7,13 +7,16 @@ import { Button } from "../ui/button.tsx"
 
 const STILL_MS = 700
 const END_SLACK_PX = 2
+const REVEAL_FRAMES = 10
 
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve))
 
-const revealOnceMeasured = async (element: HTMLElement) => {
+const revealWhileMeasured = async (element: HTMLElement) => {
   await nextFrame()
-  await nextFrame()
-  element.scrollIntoView({ block: "center" })
+  for (let frame = 0; frame < REVEAL_FRAMES; frame += 1) {
+    await nextFrame()
+    element.scrollIntoView({ block: "center" })
+  }
 }
 
 const placeOf = (element: HTMLElement) => {
@@ -85,7 +88,7 @@ export function ReplyConfirmation({
   return (
     <section
       ref={(element) => {
-        if (element !== null && takeUnseenReply(uiKey)) void revealOnceMeasured(element)
+        if (element !== null && takeUnseenReply(uiKey)) void revealWhileMeasured(element)
       }}
       aria-label={m.message_ui_reply_title()}
       className="flex flex-col gap-2 rounded-b-lg border-t border-border bg-muted p-3"

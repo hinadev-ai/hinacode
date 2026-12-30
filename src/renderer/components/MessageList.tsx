@@ -141,7 +141,6 @@ export function MessageList({
                 estimatedItemSize={ESTIMATED_MESSAGE_SIZE}
                 getItemType={getItemType}
                 alignItemsAtEnd={alignItemsAtEnd && !anchored}
-                initialScrollAtEnd
                 maintainVisibleContentPosition
                 onItemSizeChanged={() => turnRailRefreshRef.current?.()}
                 {...listProps}

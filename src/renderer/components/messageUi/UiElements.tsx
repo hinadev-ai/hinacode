@@ -233,10 +233,16 @@ function SelectView({ element }: { element: ElementOf<"select"> }) {
   )
 }
 
+const isFormattable = (amount: number) => Number(amount.toFixed(100)) === amount
+
 function SliderView({ element }: { element: ElementOf<"slider"> }) {
   const field = useFieldClass()
   const id = useId()
-  const { label, min = 0, max = 100, step = 1, unit = "", disabled } = element.props
+  const { label, min: givenMin = 0, max: givenMax = 100, unit = "", disabled } = element.props
+  const min = isFormattable(givenMin) ? givenMin : 0
+  const defaultStep = givenMax > min ? Math.min(1, givenMax - min) : 1
+  const { step: givenStep = defaultStep } = element.props
+  const step = [givenStep, defaultStep].find((amount) => amount > 0 && isFormattable(amount)) ?? 1
   const [value, change] = useControl(element, element.props.value, min)
   const shown = `${value}${unit}`
   return (
@@ -251,7 +257,7 @@ function SliderView({ element }: { element: ElementOf<"slider"> }) {
         aria-labelledby={id}
         value={value}
         min={min}
-        max={Math.max(max, min + step)}
+        max={givenMax > min ? givenMax : min + step}
         step={step}
         disabled={disabled}
         getAriaValueText={() => shown}
