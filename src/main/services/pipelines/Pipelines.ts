@@ -962,56 +962,60 @@ const make = Effect.gen(function* () {
           return outcome
         })
 
+      const claimWaitingLimit = Effect.gen(function* () {
+        const nowStr = yield* nowIso
+        const claimed = yield* sql<{ readonly id: string }>`
+          UPDATE pipeline_run SET status = 'running', updated_at = ${nowStr}
+          WHERE id = ${run.id} AND status = 'waiting_limit'
+          RETURNING id
+        `
+        if (claimed.length === 0) return false
+        yield* publishRun(run.id)
+        return true
+      })
+
       if (adopted) {
-        if (!(yield* stageTurnFinished)) {
-          if (!(yield* stagePromptSent)) {
+        if (yield* stageTurnFinished) {
+          if (runStatus === "waiting_limit" && !(yield* claimWaitingLimit)) return "stop" as const
+        } else if (!(yield* stagePromptSent)) {
+          if (runStatus === "waiting_limit" && !(yield* claimWaitingLimit)) return "stop" as const
+          if (!(yield* sendStagePrompt)) return "stop" as const
+          yield* runner.turnEnded(thread.id)
+        } else if (current.status === "running" || current.status === "awaiting_approval") {
+          if (runStatus === "waiting_limit" && !(yield* claimWaitingLimit)) return "stop" as const
+          continuationSkipped = true
+          yield* runner.turnEnded(thread.id)
+        } else if (current.status === "interrupted") {
+          if (runStatus === "waiting_limit" && !(yield* claimWaitingLimit)) return "stop" as const
+          yield* runner.continueInterrupted(thread.id, {
+            messageId: pipelineStageMessageId(stageRun.id, randomUUID()),
+          })
+          yield* runner.turnEnded(thread.id)
+        } else if (current.status === "limited") {
+          const limitSeq = current.lastStop?.seq ?? null
+          if (runStatus === "running") {
+            const continued = yield* continueFromLimit(limitSeq)
+            if (continued === "stop") return "stop" as const
+          } else {
+            const canContinue = yield* waitForLimitReset(
+              run.id,
+              thread.id,
+              current.usageLimit?.reset?.at ?? null,
+              autoResumedLimit,
+              runStatus === "waiting_limit",
+            )
+            if (!canContinue) return "stop" as const
+            const continued = yield* continueFromLimit(limitSeq)
+            if (continued === "stop") return "stop" as const
+            if (continued === "sent") autoResumedLimit = true
+          }
+        } else {
+          if (runStatus === "waiting_limit") {
+            if (!(yield* claimWaitingLimit)) return "stop" as const
+            continuationSkipped = true
+          } else {
             if (!(yield* sendStagePrompt)) return "stop" as const
             yield* runner.turnEnded(thread.id)
-          } else if (current.status === "running" || current.status === "awaiting_approval") {
-            yield* runner.turnEnded(thread.id)
-          } else if (current.status === "interrupted") {
-            yield* runner.continueInterrupted(thread.id, {
-              messageId: pipelineStageMessageId(stageRun.id, randomUUID()),
-            })
-            yield* runner.turnEnded(thread.id)
-          } else if (current.status === "limited") {
-            const limitSeq = current.lastStop?.seq ?? null
-            if (runStatus === "running") {
-              const continued = yield* continueFromLimit(limitSeq)
-              if (continued === "stop") return "stop" as const
-            } else {
-              const canContinue = yield* waitForLimitReset(
-                run.id,
-                thread.id,
-                current.usageLimit?.reset?.at ?? null,
-                autoResumedLimit,
-                runStatus === "waiting_limit",
-              )
-              if (!canContinue) return "stop" as const
-              const continued = yield* continueFromLimit(limitSeq)
-              if (continued === "stop") return "stop" as const
-              if (continued === "sent") autoResumedLimit = true
-            }
-          } else {
-            if (runStatus === "waiting_limit") {
-              const nowStr = yield* nowIso
-              const claimed = yield* sql<{ readonly id: string }>`
-                UPDATE pipeline_run SET status = 'running', updated_at = ${nowStr}
-                WHERE id = ${run.id} AND status = 'waiting_limit'
-                RETURNING id
-              `
-              if (claimed.length === 0) return "stop" as const
-              yield* publishRun(run.id)
-              if (current.status === "idle" && current.lastStop?.reason === "finished") {
-                continuationSkipped = true
-              } else {
-                if (!(yield* sendStagePrompt)) return "stop" as const
-                yield* runner.turnEnded(thread.id)
-              }
-            } else {
-              if (!(yield* sendStagePrompt)) return "stop" as const
-              yield* runner.turnEnded(thread.id)
-            }
           }
         }
       } else {
@@ -1105,16 +1109,7 @@ const make = Effect.gen(function* () {
           stopReason === null &&
           (continuationSkipped || latestRun.status === "waiting_limit")
         ) {
-          if (latestRun.status === "waiting_limit") {
-            const nowStr = yield* nowIso
-            const claimed = yield* sql<{ readonly id: string }>`
-              UPDATE pipeline_run SET status = 'running', updated_at = ${nowStr}
-              WHERE id = ${run.id} AND status = 'waiting_limit'
-              RETURNING id
-            `
-            if (claimed.length === 0) return "stop" as const
-            yield* publishRun(run.id)
-          }
+          if (latestRun.status === "waiting_limit" && !(yield* claimWaitingLimit)) return "stop" as const
           continuationSkipped = false
           if (!(yield* sendStagePrompt)) return "stop" as const
           yield* runner.turnEnded(thread.id)
@@ -1125,9 +1120,11 @@ const make = Effect.gen(function* () {
             ? "Agent turn was interrupted"
             : stopReason === "stopped"
               ? "Agent turn was stopped"
-              : continuationSkipped
-                ? "Agent turn did not complete after usage limit was cleared"
-                : "Agent turn failed"
+              : stopReason === "failed"
+                ? "Agent turn failed"
+                : continuationSkipped
+                  ? "Agent turn did not complete after usage limit was cleared"
+                  : "Agent turn failed"
         yield* commitStageTransition({
           runId: run.id,
           stageRunId: stageRun.id,

@@ -2543,4 +2543,173 @@ describe("Pipelines durable orchestration", () => {
       }).pipe(Effect.provide(layer))
     },
   )
+
+  it.live(
+    "preserves user Stop and failed turns across restart, adopts running untagged turns on Resume, and claims waiting_limit before continuing interrupted turns",
+    () => {
+      const repo = makeGitRepo()
+      const dataDir = makeTempDir("hinacode-pipeline-restart-limit-")
+      const dbPath = join(dataDir, "hinacode.sqlite")
+      const pushes: Array<PushEvent> = []
+      const restartPrompts: Array<string> = []
+
+      return Effect.gen(function* () {
+        const stopTurnStarted = Deferred.makeUnsafe<void>()
+        const stopTurnGate = Deferred.makeUnsafe<void>()
+        const untaggedStarted = Deferred.makeUnsafe<void>()
+        const untaggedRelease = Deferred.makeUnsafe<void>()
+        const firstSessionPrompts: Array<string> = []
+
+        const phase1Layer = makePipelineReplayLayer({
+          dataDir,
+          dbPath,
+          pushes,
+          onTurn: (input) =>
+            Effect.gen(function* () {
+              firstSessionPrompts.push(input.prompt)
+              if (input.prompt.endsWith("user-stop-turn")) {
+                yield* Deferred.succeed(stopTurnStarted, undefined)
+                yield* Deferred.await(stopTurnGate)
+                return [{ type: "text_delta", text: "Should be stopped" }, { type: "turn_completed" }]
+              }
+              if (input.prompt.endsWith("user-fail-turn")) {
+                return [{ type: "turn_failed", message: "User follow-up failed" }]
+              }
+              if (input.prompt.endsWith("user-untagged-turn")) {
+                yield* Deferred.succeed(untaggedStarted, undefined)
+                yield* Deferred.await(untaggedRelease)
+                return [{ type: "text_delta", text: "Finished untagged turn" }, { type: "turn_completed" }]
+              }
+              if (input.prompt.includes("stop-before-restart") || input.prompt.includes("fail-before-restart")) {
+                const now = yield* Clock.currentTimeMillis
+                return [
+                  {
+                    type: "turn_limited",
+                    limit: {
+                      kind: "usage",
+                      message: "Long limit",
+                      reset: { at: new Date(now + 3_600_000).toISOString(), autoResume: true },
+                    },
+                  },
+                ]
+              }
+              if (input.prompt.includes("resume-during-untagged") || input.prompt.includes("interrupted-on-restart")) {
+                return [
+                  {
+                    type: "turn_limited",
+                    limit: { kind: "usage", message: "Manual limit", reset: null },
+                  },
+                ]
+              }
+              return [{ type: "text_delta", text: "Done." }, { type: "turn_completed" }]
+            }),
+        })
+
+        const ids = yield* Effect.gen(function* () {
+          const projects = yield* Projects
+          const pipelines = yield* Pipelines
+          const threads = yield* Threads
+          const runner = yield* AgentRunner
+          const sql = yield* SqlClient.SqlClient
+
+          const project = yield* projects.create({ name: "restart-edges", rootPath: repo, setupScript: null })
+          const pipeline = yield* pipelines.create({
+            projectId: project.id,
+            name: "Agent only",
+            description: "",
+            workspace: "local",
+            provider: "claude",
+            model: "claude-sonnet-5-5",
+            effort: null,
+            stages: [
+              {
+                id: "a1",
+                kind: "agent",
+                name: "Implement",
+                objective: "Complete task",
+                doNot: "",
+                verifyHint: "",
+                provider: null,
+                model: null,
+                effort: null,
+              },
+            ],
+          })
+
+          const stopRun = yield* pipelines.startRun(pipeline.id, "stop-before-restart")
+          const stopWaiting = yield* waitUntilRun(stopRun.id, (run) => run.status === "waiting_limit")
+          yield* runner.send(stopWaiting.threadId!, "user-stop-turn", [])
+          yield* Deferred.await(stopTurnStarted)
+          yield* runner.stop(stopWaiting.threadId!)
+          yield* runner.turnEnded(stopWaiting.threadId!)
+          const stoppedThread = yield* threads.get(stopWaiting.threadId!)
+          expect(stoppedThread.status).toBe("idle")
+          expect(stoppedThread.lastStop?.reason).toBe("stopped")
+
+          const failRun = yield* pipelines.startRun(pipeline.id, "fail-before-restart")
+          const failWaiting = yield* waitUntilRun(failRun.id, (run) => run.status === "waiting_limit")
+          yield* runner.send(failWaiting.threadId!, "user-fail-turn", [])
+          yield* runner.turnEnded(failWaiting.threadId!)
+          const failedThread = yield* threads.get(failWaiting.threadId!)
+          expect(failedThread.status).toBe("idle")
+          expect(failedThread.lastStop?.reason).toBe("failed")
+
+          const resumeRun = yield* pipelines.startRun(pipeline.id, "resume-during-untagged")
+          const resumeWaiting = yield* waitUntilRun(resumeRun.id, (run) => run.status === "waiting_limit")
+          yield* threads.update({ id: resumeWaiting.threadId!, status: "idle" })
+          yield* runner.send(resumeWaiting.threadId!, "user-untagged-turn", [])
+          yield* Deferred.await(untaggedStarted)
+          const promptsBeforeResume = firstSessionPrompts.length
+          yield* pipelines.resumeRun(resumeRun.id)
+          yield* Effect.sleep("50 millis")
+          yield* Deferred.succeed(untaggedRelease, undefined)
+          const resumeDone = yield* waitUntilRun(resumeRun.id, (run) => run.status === "completed")
+          expect(resumeDone.stages[0]?.status).toBe("passed")
+          expect(firstSessionPrompts).toHaveLength(promptsBeforeResume)
+
+          const interruptedRun = yield* pipelines.startRun(pipeline.id, "interrupted-on-restart")
+          const interruptedWaiting = yield* waitUntilRun(interruptedRun.id, (run) => run.status === "waiting_limit")
+          yield* sql`UPDATE thread SET status = 'interrupted' WHERE id = ${interruptedWaiting.threadId!}`
+
+          return {
+            stopRunId: stopRun.id,
+            failRunId: failRun.id,
+            interruptedRunId: interruptedRun.id,
+          }
+        }).pipe(Effect.provide(phase1Layer))
+
+        const restartPushes: Array<PushEvent> = []
+        const phase2Layer = makePipelineReplayLayer({
+          dataDir,
+          dbPath,
+          pushes: restartPushes,
+          onTurn: (input) =>
+            Effect.sync(() => {
+              restartPrompts.push(input.prompt)
+              return [{ type: "text_delta", text: "Continued after interrupt." }, { type: "turn_completed" }]
+            }),
+        })
+
+        yield* Effect.gen(function* () {
+          const stopFinal = yield* waitUntilRun(ids.stopRunId, (run) => run.status === "failed")
+          expect(stopFinal.error).toBe("Agent turn was stopped")
+          expect(stopFinal.stages[0]?.status).toBe("failed")
+
+          const failFinal = yield* waitUntilRun(ids.failRunId, (run) => run.status === "failed")
+          expect(failFinal.error).toBe("Agent turn failed")
+          expect(failFinal.stages[0]?.status).toBe("failed")
+
+          const interruptedFinal = yield* waitUntilRun(ids.interruptedRunId, (run) => run.status === "completed")
+          expect(interruptedFinal.stages[0]?.status).toBe("passed")
+
+          const interruptedStatuses = restartPushes.flatMap((event) =>
+            event.type === "pipeline.run" && event.run.id === ids.interruptedRunId ? [event.run.status] : [],
+          )
+          expect(interruptedStatuses[0]).toBe("running")
+          expect(interruptedStatuses.at(-1)).toBe("completed")
+          expect(restartPrompts).toHaveLength(1)
+        }).pipe(Effect.provide(phase2Layer))
+      })
+    },
+  )
 })
