@@ -266,6 +266,21 @@ STALLS=1000 node scripts/perf/project-switch.ts run . /tmp/kk-switch before     
 node scripts/perf/project-switch.ts report before
 ```
 
+## Tab switching
+
+`tab-switch.ts` clicks workspace tabs with recent, evicted and never-opened transcripts, with each side panel view open,
+while another thread streams, from the keyboard, and with the main process blocked for a second. It times the frame
+where the tab is active, the first frame of its page, and the frame where the transcript is visible. `others` times the
+sidebar, history, side panel, settings and palette, `ROUNDS` times in one launch.
+
+```sh
+pnpm build
+node scripts/perf/tab-switch.ts seed . /tmp/kk-tabs                    # a 1.2 GB profile, set ARCHIVED_MB for less
+ONLY='^20 tabs' node scripts/perf/tab-switch.ts run . /tmp/kk-tabs before     # ROUNDS launches per scenario, default 3
+CPU_THROTTLE=4 node scripts/perf/tab-switch.ts others . /tmp/kk-tabs before
+node scripts/perf/tab-switch.ts report before
+```
+
 ## Runtime budget
 
 `budget.ts` launches two builds, such as a pull request and its base, in turn on the same seeded profile and

@@ -1,12 +1,21 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
-import { DatabaseSync } from "node:sqlite"
 import { fileURLToPath } from "node:url"
-import { WebSocket } from "ws"
-import { connect, launch, median, type Page, round, sleep, stop } from "./app.ts"
+import { median, round, sleep } from "./app.ts"
+import {
+  dropPageCache,
+  isolated,
+  mainProcess,
+  p90,
+  port,
+  profileWriter,
+  spansSince,
+  text,
+  withApp,
+  words,
+} from "./switch-app.ts"
 
 type Kind = "project" | "folder"
 type Target = { kind: Kind; threadId: string; title: string; messages: number; kb: number }
@@ -29,22 +38,11 @@ type Sample = {
 
 const here = dirname(fileURLToPath(import.meta.url))
 const resultsDir = join(here, "..", "..", ".context", "perf")
-const port = Number(process.env["PORT"] ?? 9297)
-const inspectPort = Number(process.env["INSPECT_PORT"] ?? port + 1000)
 const rounds = Number(process.env["ROUNDS"] ?? 5)
 const FULL: Shape = {
   archivedMb: Number(process.env["ARCHIVED_MB"] ?? 1100),
   chats: [0.8, 1, 1.3, 1.5, 1.7],
   folders: [0.1, 0.3, 0.6, 0.6, 2, 4, 8, 12],
-}
-
-const WORDS = "render scroll thread worktree sqlite electron renderer process memory list markdown diff patch commit"
-const words = WORDS.split(" ")
-const text = (bytes: number, salt: number) => {
-  let out = ""
-  for (let i = salt; out.length < bytes; i++)
-    out += `${words[(i * 7 + salt) % words.length]} ${i % 12 === 0 ? "\n" : ""}`
-  return out
 }
 
 const assistantParts = (bytes: number, salt: number) =>
@@ -61,38 +59,8 @@ const assistantParts = (bytes: number, salt: number) =>
   ])
 
 const seedProfile = (data: string, shape: Shape): ReadonlyArray<Target> => {
-  const db = new DatabaseSync(join(data, "hinacode.sqlite"))
-  const now = Date.now()
-  const iso = (ago: number) => new Date(now - ago).toISOString()
-  const project = db.prepare(
-    "INSERT INTO project (id, name, root_path, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-  const thread = db.prepare(
-    `INSERT INTO thread (id, project_id, title, provider, model, status, sort_index, created_at, updated_at, pinned_at)
-     VALUES (?, ?, ?, 'claude', 'claude-sonnet-5-5', ?, ?, ?, ?, ?)`,
-  )
-  const message = db.prepare(
-    "INSERT INTO message (id, thread_id, role, parts, created_at, completed_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
+  const { addThread, addProject, finish } = profileWriter(data, assistantParts)
   const targets: Array<Target> = []
-  const pending: Array<{ threadId: string; turn: number; turns: number; bytes: number }> = []
-  const addThread = (projectId: string, title: string, status: string, mb: number, turns: number, pinned: boolean) => {
-    const threadId = randomUUID()
-    thread.run(threadId, projectId, title, status, pending.length, iso(0), iso(0), pinned ? iso(0) : null)
-    for (let turn = 0; turn < turns; turn++) pending.push({ threadId, turn, turns, bytes: (mb * 1e6) / turns })
-    return threadId
-  }
-  const addProject = (name: string, kind: "bot" | "folder") => {
-    const id = randomUUID()
-    const root = join(data, "repos", name)
-    mkdirSync(root, { recursive: true })
-    execFileSync("git", ["init", "--quiet", "-b", "main", root])
-    const author = ["-c", "user.name=perf", "-c", "user.email=perf@example.invalid", "-c", "commit.gpgsign=false"]
-    execFileSync("git", ["-C", root, ...author, "commit", "--quiet", "--allow-empty", "-m", "initial"])
-    project.run(id, name, root, kind, iso(0), iso(0))
-    return id
-  }
-  db.exec("BEGIN")
   shape.chats.forEach((mb, index) => {
     const title = `Project ${index}`
     const threadId = addThread(addProject(title, "bot"), title, "idle", mb, 45 + index * 17, true)
@@ -109,45 +77,8 @@ const seedProfile = (data: string, shape: Shape): ReadonlyArray<Target> => {
   const archivedThreads = Math.round(shape.archivedMb * 0.7)
   for (let i = 0; i < archivedThreads; i++)
     addThread(folders[i % folders.length]!, `Archived ${i}`, "archived", shape.archivedMb / archivedThreads, 8, false)
-  let seed = 7
-  const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff
-  for (const { threadId, turn, turns, bytes } of pending
-    .map((row) => ({ ...row, at: random() * 0.2 + row.turn / row.turns }))
-    .toSorted((a, b) => a.at - b.at)) {
-    const ago = (turns - turn) * 60_000
-    const prompt = JSON.stringify([{ type: "text", text: `${text(80, turn)}?` }])
-    message.run(randomUUID(), threadId, "user", prompt, iso(ago), iso(ago))
-    message.run(randomUUID(), threadId, "assistant", assistantParts(bytes, turn), iso(ago - 1), iso(ago - 30_000))
-  }
-  db.exec("COMMIT; PRAGMA wal_checkpoint(TRUNCATE)")
-  db.close()
+  finish()
   return targets
-}
-
-const mainProcess = async () => {
-  const [target] = (await fetch(`http://127.0.0.1:${inspectPort}/json`).then((reply) => reply.json())) as Array<{
-    webSocketDebuggerUrl: string
-  }>
-  const ws = new WebSocket(target!.webSocketDebuggerUrl)
-  await new Promise((done) => ws.addEventListener("open", done, { once: true }))
-  const waiting = new Map<number, (value: unknown) => void>()
-  ws.addEventListener("message", (event) => {
-    const reply = JSON.parse(event.data.toString())
-    waiting.get(reply.id)?.(reply.result?.result?.value)
-    waiting.delete(reply.id)
-  })
-  let next = 1
-  const evaluate = <T>(expression: string) =>
-    new Promise<T>((done) => {
-      waiting.set(next, done as (value: unknown) => void)
-      ws.send(JSON.stringify({ id: next++, method: "Runtime.evaluate", params: { expression, returnByValue: true } }))
-    })
-  await evaluate(`(() => {
-    const gaps = globalThis.__gaps = []
-    let last = performance.now()
-    setInterval(() => { const now = performance.now(); if (now - last > 5) gaps.push([Date.now(), now - last]); last = now }, 1)
-  })()`)
-  return { evaluate, close: () => ws.close() }
 }
 
 const switchTo = (target: Target, at: number) => `(async () => {
@@ -183,39 +114,6 @@ const switchTo = (target: Target, at: number) => `(async () => {
   return { paint, usable, longTaskMs: longTasks.reduce((a, b) => a + b, 0), commits: commits.length,
     renders: commits.reduce((total, { rendered }) => total + rendered.length, 0) }
 })()`
-
-const dropPageCache = (data: string) => {
-  for (const name of ["hinacode.sqlite", "hinacode.sqlite-wal"]) {
-    const file = join(data, name)
-    if (existsSync(file))
-      execFileSync("dd", [`if=${file}`, "iflag=nocache", "count=0", "of=/dev/null"], { stdio: "ignore" })
-  }
-}
-
-const withApp = async <T>(checkout: string, data: string, trace: string, body: (page: Page) => Promise<T>) => {
-  const home = join(data, "home")
-  mkdirSync(home, { recursive: true })
-  for (const used of [port, inspectPort])
-    if (await fetch(`http://127.0.0.1:${used}/json/version`).catch(() => null))
-      throw new Error(`port ${used} is already in use, maybe by an app from an interrupted run`)
-  const child = launch(checkout, data, port, { HOME: home, HINACODE_TRACE: trace }, [`--inspect=${inspectPort}`])
-  const interrupted = () => void stop(child).finally(() => process.exit(130))
-  process.once("SIGINT", interrupted)
-  process.once("SIGTERM", interrupted)
-  try {
-    const page = await connect(port, Date.now() + 60_000)
-    try {
-      await page.waitFor(`window.hinacode.rpc("settings.get").then(() => true)`, Date.now() + 60_000)
-      return await body(page)
-    } finally {
-      page.close()
-    }
-  } finally {
-    process.off("SIGINT", interrupted)
-    process.off("SIGTERM", interrupted)
-    await stop(child)
-  }
-}
 
 const seed = async (checkout: string, data: string) => {
   mkdirSync(data, { recursive: true })
@@ -270,14 +168,7 @@ const run = async (checkout: string, data: string, label: string, stalls: Readon
           ([at]) => at >= from,
         )
         await sleep(200)
-        const spans = readFileSync(trace, "utf8")
-          .split("\n")
-          .slice(0, -1)
-          .map((line) => JSON.parse(line) as { name: string; startMs: number; ms: number; query?: string })
-          .filter((span) => span.startMs >= from)
-        const rpc: Record<string, number> = {}
-        for (const { name } of spans) if (name.startsWith("rpc ")) rpc[name.slice(4)] = (rpc[name.slice(4)] ?? 0) + 1
-        const queries = spans.filter(({ query }) => query !== undefined)
+        const { rpc, queries, queryMs } = spansSince(trace, from)
         samples.push({
           kind: target.kind,
           warm,
@@ -290,8 +181,8 @@ const run = async (checkout: string, data: string, label: string, stalls: Readon
           commits: result.commits,
           renders: result.renders,
           rpc,
-          queries: queries.length,
-          queryMs: round(queries.reduce((total, { ms }) => total + ms, 0)),
+          queries,
+          queryMs: round(queryMs),
         })
       }
       for (const kind of ["project", "folder"] as const) {
@@ -311,9 +202,6 @@ const run = async (checkout: string, data: string, label: string, stalls: Readon
   writeFileSync(join(resultsDir, `${label}-project-switch.json`), `${JSON.stringify(samples, null, 1)}\n`)
   report(label)
 }
-
-const p90 = (values: ReadonlyArray<number>) =>
-  values.toSorted((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * 0.9))] ?? 0
 
 const report = (label: string) => {
   const samples = JSON.parse(
@@ -344,13 +232,6 @@ const report = (label: string) => {
     ]
     console.log(`| ${cells.join(" | ")} |`)
   }
-}
-
-const isolated = (path: string) => {
-  const data = resolve(path)
-  if (!data.startsWith("/tmp/kk-"))
-    throw new Error("the data dir must start with /tmp/kk- so a real profile is never used")
-  return data
 }
 
 const [command, ...args] = process.argv.slice(2)
