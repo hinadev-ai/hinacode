@@ -159,15 +159,16 @@ const watch = (tab: Tab, at: number | null) => `(async () => {
   const loaf = new PerformanceObserver((list) => frames.push(...list.getEntries()))
   loaf.observe({ type: "long-animation-frame" })
   window.__reactCommits.start()
-  let start = window.__sentAt ?? null
+  let start
   const begun = new Promise((resolve) => {
     const seen = (event) => {
+      if (event.key === "Control") return
       window.removeEventListener("pointerdown", seen, true)
       window.removeEventListener("keydown", seen, true)
       resolve(event.timeStamp)
     }
     window.addEventListener("pointerdown", seen, true)
-    window.addEventListener("keydown", (event) => event.key !== "Control" && seen(event), true)
+    window.addEventListener("keydown", seen, true)
   })
   window.__armed = true
   if (${at} === null) start = await begun
@@ -302,7 +303,7 @@ const runScenario = async (checkout: string, data: string, scenario: Scenario, a
           tab.kind === "thread" ? [[tab.threadId, panel === "closed" || panel === "terminal" ? "details" : panel]] : [],
         ),
       )
-      const start = open.at(-1)!
+      const launched = scenario.tabs.findLast((tab) => tab.threadId)!
       const stored = {
         tabs: open.map(({ id, kind, threadId }) => ({
           id,
@@ -310,12 +311,12 @@ const runScenario = async (checkout: string, data: string, scenario: Scenario, a
           threadId,
           pinned: false,
         })),
-        activeId: start.id,
+        activeId: launched.id,
         closed: [],
         splitThreadId: null,
       }
       await page.send("Page.addScriptToEvaluateOnNewDocument", {
-        source: `localStorage.setItem("hinacode.location", ${JSON.stringify(`/thread/${scenario.tabs.at(-1)!.threadId ?? all[0]!.threadId}`)})
+        source: `localStorage.setItem("hinacode.location", ${JSON.stringify(`/thread/${launched.threadId}`)})
           localStorage.setItem("hinacode.workspaceTabs", ${JSON.stringify(JSON.stringify({ state: stored, version: 1 }))})
           localStorage.setItem("hinacode.sidePanelViews", ${JSON.stringify(JSON.stringify({ state: { sidePanelViews: views }, version: 0 }))})`,
       })
@@ -367,7 +368,7 @@ const runScenario = async (checkout: string, data: string, scenario: Scenario, a
           const gaps = (await main.evaluate<Array<[number, number]>>("globalThis.__gaps.splice(0)")).filter(
             ([at]) => at >= from,
           )
-          if (cache === null) continue
+          if (cache === null || (cache === "first" && tab === launched)) continue
           const spans = spansSince(trace, from)
           const delta = (name: string) => after[name]! - before[name]!
           samples.push({
