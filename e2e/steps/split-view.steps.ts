@@ -162,6 +162,26 @@ When("I open the side panel over the page", async ({ approvalApp: app }) => {
   await expect(app.page.getByRole("dialog")).toBeVisible()
 })
 
+const palette = (page: Page) => page.getByRole("dialog").getByRole("combobox")
+
+When("I open the command palette over the split", async ({ approvalApp: app }) => {
+  await app.page.keyboard.press("ControlOrMeta+Shift+p")
+  await expect(palette(app.page)).toBeFocused()
+})
+
+When("I close the command palette", async ({ approvalApp: app }) => {
+  await app.page.keyboard.press("Escape")
+  await expect(palette(app.page)).toHaveCount(0)
+})
+
+When("I type {string}", async ({ approvalApp: app }, text: string) => {
+  await app.page.keyboard.type(text, { delay: 50 })
+})
+
+Then("the command palette contains {string}", async ({ approvalApp: app }, text: string) => {
+  await expect(palette(app.page)).toHaveValue(`>${text}`)
+})
+
 When("{string} is revealed", async ({ approvalApp: app }, name: string) => {
   const threads = await rpc(app.page, "threads.list", undefined)
   await rpc(app.page, "threads.reveal", { threadId: threads.find((thread) => thread.title === name)!.id })

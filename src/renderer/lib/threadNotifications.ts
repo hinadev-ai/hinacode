@@ -9,6 +9,7 @@ import { useLocale } from "../stores/locale.ts"
 import { useMessages } from "../stores/messages.ts"
 import { useProjectPanels } from "../stores/projectPanels.ts"
 import { useThreads } from "../stores/threads.ts"
+import { ownsThread } from "../stores/threadWindows.ts"
 import { useUi } from "../stores/ui.ts"
 import { useUnseen } from "../stores/unseen.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
@@ -155,6 +156,7 @@ export const recordUnseenOutcome = (threadId: string, event: AgentEvent) => {
 }
 
 export const openThread = (threadId: string) => {
+  if (!ownsThread(threadId)) return void callPromise("windows.openThread", { threadId })
   if (focusShownThread(threadId)) return
   useUi.setState({ sidePanelExpanded: false, sidePanelOverlayOpen: false })
   void router.navigate({ to: "/thread/$threadId", params: { threadId } })

@@ -166,9 +166,9 @@ onPushEvent((event) => {
     }
     case "thread.reveal":
       if (windowRole.kind !== "main") return
-      if (!ownsThread(event.threadId)) return void callPromise("windows.openThread", { threadId: event.threadId })
       openThread(event.threadId)
-      return void callPromise("app.focus", undefined)
+      if (ownsThread(event.threadId)) void callPromise("app.focus", undefined)
+      return
     case "artifact.opened":
       return void revealArtifact(event.threadId, event.id)
     case "notification.reply":

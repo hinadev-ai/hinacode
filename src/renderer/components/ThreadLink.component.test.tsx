@@ -4,10 +4,11 @@ import { page } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import type { Thread } from "../../shared/domain.ts"
 import { InSplitPane } from "../lib/paneThread.ts"
-import { setShownThreads } from "../lib/shownThreads.ts"
+import { focusShownThread, setShownThreads } from "../lib/shownThreads.ts"
 import { useUi } from "../stores/ui.ts"
 import { useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { ThreadLink } from "./ThreadLink.tsx"
+import { Dialog, DialogContent, DialogTitle } from "./ui/dialog.tsx"
 
 const thread = (id: string) => ({ id, projectId: "ledger", title: id, status: "idle" }) as Thread
 
@@ -78,5 +79,30 @@ test.each(["sidePanelOverlayOpen", "sidebarOverlayOpen"])("a link opens as the p
   await click("second")
   await expect.poll(() => router.state.location.href).toBe("/thread/second")
   expect(useUi.getState().threadFocusRequest).toBeNull()
+})
+
+test("a link that opens a thread closes the side panel over the page", async () => {
+  await page.viewport(700, 600)
+  useUi.setState({ sidePanelOverlayOpen: true })
+  const router = await show("/thread/first", false)
+  await click("third")
+  await expect.poll(() => router.state.location.href).toBe("/thread/third")
   expect(useUi.getState().sidePanelOverlayOpen).toBe(false)
+})
+
+test("a thread on screen does not take the focus from an open dialog", async () => {
+  const screen = await render(
+    <Dialog open>
+      <DialogContent>
+        <DialogTitle>Palette</DialogTitle>
+        <input aria-label="Search" />
+      </DialogContent>
+    </Dialog>,
+  )
+  await expect.element(page.getByRole("textbox", { name: "Search" })).toHaveFocus()
+  expect(focusShownThread("second")).toBe(true)
+  expect(useUi.getState().threadFocusRequest).toBeNull()
+  await screen.unmount()
+  expect(focusShownThread("second")).toBe(true)
+  expect(useUi.getState().threadFocusRequest).toEqual({ threadId: "second" })
 })
