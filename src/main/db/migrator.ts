@@ -83,6 +83,7 @@ import remoteService from "./migrations/0082_remote_service.ts"
 import remoteServiceAccount from "./migrations/0083_remote_service_account.ts"
 import perfIndexes from "./migrations/0084_perf_indexes.ts"
 import dropBotConnectors from "./migrations/0085_drop_bot_connectors.ts"
+import projectDefaultAccount from "./migrations/0086_project_default_account.ts"
 
 const run = Migrator.make({})
 
@@ -171,6 +172,7 @@ export const runMigrations = run({
     "83_remote_service_account": remoteServiceAccount,
     "84_perf_indexes": perfIndexes,
     "85_drop_bot_connectors": dropBotConnectors,
+    "86_project_default_account": projectDefaultAccount,
   }),
 }).pipe(
   Effect.tap((ran) =>
