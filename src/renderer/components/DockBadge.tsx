@@ -248,10 +248,6 @@ export const handleNotificationReply = async (threadId: string, reply: string, q
 }
 
 export const handleNotificationAction = (threadId: string, actionIndex: number) => {
-  if (actionIndex === 0) {
-    void router.navigate({ to: "/thread/$threadId", params: { threadId } })
-    return
-  }
   if (actionIndex === 1) {
     const snoozedUntil = new Date(Date.now() + SNOOZE_ONE_HOUR_MS).toISOString()
     void callPromise("threads.update", { id: threadId, snoozedUntil }).catch(() => undefined)

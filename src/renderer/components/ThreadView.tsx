@@ -15,6 +15,7 @@ import {
 import { useShallow } from "zustand/react/shallow"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Thread } from "../../shared/domain.ts"
+import { ComposerDock } from "../lib/composerDock.ts"
 import { useThreadEnvironment } from "../lib/environments.ts"
 import { findPattern } from "../lib/find.ts"
 import { useSettings } from "../lib/settings.ts"
@@ -154,7 +155,9 @@ export function ThreadView({
           <div className="flex min-h-0 flex-1 scrollbar-gutter-auto flex-col overflow-auto">
             <ThreadRepository value={repository}>
               <ThreadFolder value={folder}>
-                <Transcript thread={thread} agent={agent} />
+                <ComposerDock value={dockRef}>
+                  <Transcript thread={thread} agent={agent} />
+                </ComposerDock>
               </ThreadFolder>
             </ThreadRepository>
           </div>
@@ -183,11 +186,11 @@ export function ThreadView({
           data-centered={centered}
           data-loaded={loaded || loadError !== null}
           className={cn(
-            "absolute inset-x-0 bottom-0 flex max-h-full clear-overview flex-col data-[centered=true]:translate-y-[calc(var(--dock-height)/2-50cqh)] data-[loaded=false]:opacity-0 data-[loaded=true]:data-[centered=false]:transition-transform data-[loaded=true]:data-[centered=false]:duration-300 data-[loaded=true]:data-[centered=false]:ease-drawer motion-reduce:transition-none",
+            "pointer-events-none absolute inset-x-0 bottom-0 flex max-h-full clear-overview flex-col data-[centered=true]:translate-y-[calc(var(--dock-height)/2-50cqh)] data-[loaded=false]:opacity-0 data-[loaded=true]:data-[centered=false]:transition-transform data-[loaded=true]:data-[centered=false]:duration-300 data-[loaded=true]:data-[centered=false]:ease-drawer motion-reduce:transition-none",
           )}
         >
           {loadError !== null ? (
-            <LoadError threadId={thread.id} message={loadError} className="mx-auto py-4" />
+            <LoadError threadId={thread.id} message={loadError} className="pointer-events-auto mx-auto py-4" />
           ) : agent === undefined ? (
             <Composer thread={thread}>{notices}</Composer>
           ) : (

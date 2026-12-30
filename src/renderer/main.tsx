@@ -18,9 +18,15 @@ import { registry } from "./lib/registry.ts"
 import { artifactsAtom, callPromise, clientSettingsAtom, onPushEvent, projectsAtom, settingsAtom } from "./lib/rpc.ts"
 import { terminalExited, writeTerminal } from "./lib/terminalScreens.ts"
 import { useClientSettings } from "./lib/settings.ts"
+import { clearShownThreads } from "./lib/shownThreads.ts"
 import { windowRole } from "./lib/windowEntry.ts"
 import { inBrowser } from "./lib/runtime.ts"
-import { notifyPullRequestAlert, notifyThreadEvent, recordUnseenOutcome } from "./lib/threadNotifications.ts"
+import {
+  notifyPullRequestAlert,
+  notifyThreadEvent,
+  openThread,
+  recordUnseenOutcome,
+} from "./lib/threadNotifications.ts"
 import { notifyDevicesChanged } from "./lib/deviceNotifications.ts"
 import { m } from "./paraglide/messages.js"
 import { router } from "./router.tsx"
@@ -160,9 +166,9 @@ onPushEvent((event) => {
     }
     case "thread.reveal":
       if (windowRole.kind !== "main") return
-      if (!ownsThread(event.threadId)) return void callPromise("windows.openThread", { threadId: event.threadId })
-      void router.navigate({ to: "/thread/$threadId", params: { threadId: event.threadId } })
-      return void callPromise("app.focus", undefined)
+      openThread(event.threadId)
+      if (ownsThread(event.threadId)) void callPromise("app.focus", undefined)
+      return
     case "artifact.opened":
       return void revealArtifact(event.threadId, event.id)
     case "notification.reply":
@@ -260,6 +266,7 @@ const reattachTerminals = (environmentId: string) => {
 }
 
 if (windowRole.kind !== "pullRequest") startOutbox()
+if (windowRole.kind === "main") clearShownThreads()
 
 const [settings] = await Promise.all([
   Effect.runPromise(AtomRegistry.getResult(registry, clientSettingsAtom)),

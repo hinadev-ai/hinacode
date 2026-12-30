@@ -1,6 +1,7 @@
 import type { LegendListRef } from "@legendapp/list/react"
-import { createContext, type RefObject, useEffect, useEffectEvent, useRef, useState } from "react"
+import { createContext, type RefObject, use, useEffect, useEffectEvent, useRef, useState } from "react"
 import type { Message } from "../../shared/domain.ts"
+import { ComposerDock, passesWheel } from "./composerDock.ts"
 
 const ANCHOR_OFFSET = 24
 const SCROLL_UP_KEYS = new Set(["ArrowUp", "PageUp", "Home"])
@@ -24,26 +25,35 @@ export function useFollowLatest(listRef: RefObject<LegendListRef | null>, messag
   }
   const scrolledAnchor = useRef<string | undefined>(undefined)
   const lastScroll = useRef(0)
+  const dockRef = use(ComposerDock)
 
   useEffect(() => {
     const node = listRef.current?.getScrollableNode()
     if (!node) return
     const stop = () => setFollowing(false)
     const onWheel = (event: WheelEvent) => event.deltaY < 0 && stop()
+    const dock = dockRef?.current ?? null
+    const onDockWheel = (event: WheelEvent) => {
+      if (dock === null || !passesWheel(event, dock)) return
+      onWheel(event)
+      node.scrollBy({ top: event.deltaY, behavior: "instant" })
+    }
     const onKey = (event: KeyboardEvent) =>
       (SCROLL_UP_KEYS.has(event.key) || (event.key === " " && event.shiftKey)) && stop()
     const onPointer = (event: PointerEvent) => event.target === node && stop()
     node.addEventListener("wheel", onWheel, { passive: true })
+    dock?.addEventListener("wheel", onDockWheel, { passive: true })
     node.addEventListener("touchmove", stop, { passive: true })
     node.addEventListener("keydown", onKey)
     node.addEventListener("pointerdown", onPointer)
     return () => {
       node.removeEventListener("wheel", onWheel)
+      dock?.removeEventListener("wheel", onDockWheel)
       node.removeEventListener("touchmove", stop)
       node.removeEventListener("keydown", onKey)
       node.removeEventListener("pointerdown", onPointer)
     }
-  }, [listRef])
+  }, [listRef, dockRef])
 
   const onScroll = () => {
     const state = listRef.current?.getState()

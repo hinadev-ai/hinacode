@@ -5,18 +5,23 @@ import { beforeEach, expect, test, vi } from "vitest"
 import { render } from "vitest-browser-react"
 import type { QuestionRequest } from "../../shared/agent.ts"
 import type { Project, Thread } from "../../shared/domain.ts"
+import { clearShownThreads, setShownThreads } from "../lib/shownThreads.ts"
 import { notifyThreadEvent } from "../lib/threadNotifications.ts"
 import { useActivity } from "../stores/activity.ts"
 import { useDrafts } from "../stores/drafts.ts"
 import { useMessages } from "../stores/messages.ts"
 import { useThreads } from "../stores/threads.ts"
+import { useThreadWindows } from "../stores/threadWindows.ts"
+import { useUi } from "../stores/ui.ts"
 import { handleNotificationReply, useInboxCount } from "./DockBadge.tsx"
+import { Toaster } from "./ui/sonner.tsx"
 
 const threadId = "thread"
 let pending: ReadonlyArray<QuestionRequest> = []
 let busy = false
 let answeredElsewhere = false
 let closed: Array<unknown> = []
+let opened: Array<unknown> = []
 let mutations: Array<{ readonly method: string; readonly request: unknown }> = []
 
 const inboxProject: Project = {
@@ -75,6 +80,7 @@ vi.stubGlobal("hinacode", {
     if (method === "projects.list") return { result: [inboxProject] }
     if (method === "threads.transcript") return { result: transcript() }
     if (method === "notifications.close") closed.push(request)
+    if (method === "windows.openThread") opened.push(request)
     if (method !== "questions.respond" && method !== "threads.send") return { result: null }
     mutations.push({ method, request })
     if (method === "questions.respond" && answeredElsewhere) return { result: "stale" }
@@ -113,6 +119,7 @@ beforeEach(() => {
   answeredElsewhere = false
   mutations = []
   closed = []
+  opened = []
   useDrafts.getState().discard(threadId)
   useMessages.getState().unload(threadId)
   vi.spyOn(document, "hasFocus").mockReturnValue(true)
@@ -165,6 +172,42 @@ test("resolving a question takes down only its notification", () => {
     { completed: true, needsInput: true, failed: true, sound: false, dockBounce: false, mutedUntil: null },
   )
   expect(closed).toEqual([{ threadId, questionId: "a" }])
+})
+
+const clickToast = async () => {
+  useThreads.getState().replaceAll([inboxThread])
+  notifyThreadEvent(
+    inboxThread.id,
+    { type: "turn_failed", message: "Out of memory" },
+    { completed: true, needsInput: true, failed: true, sound: false, dockBounce: false, mutedUntil: null },
+  )
+  const screen = await render(<Toaster />)
+  await screen
+    .getByRole("listitem")
+    .filter({ hasText: "Out of memory" })
+    .getByRole("button", { name: "Open", exact: true })
+    .click()
+  await screen.unmount()
+}
+
+test("Open on a toast focuses a thread that is on screen", async () => {
+  setShownThreads({ page: "other", beside: inboxThread.id, pageHasComposer: true })
+  await clickToast()
+  expect(useUi.getState().threadFocusRequest).toEqual({ threadId: inboxThread.id })
+  clearShownThreads()
+})
+
+test("Open on a toast closes the side panel over the page", async () => {
+  useUi.setState({ sidePanelExpanded: true, sidePanelOverlayOpen: true })
+  await clickToast()
+  expect(useUi.getState()).toMatchObject({ sidePanelExpanded: false, sidePanelOverlayOpen: false })
+})
+
+test("Open on a toast brings up the window the thread was moved to", async () => {
+  useThreadWindows.setState({ threadIds: new Set([inboxThread.id]) })
+  await clickToast()
+  expect(opened).toEqual([{ threadId: inboxThread.id }])
+  useThreadWindows.setState({ threadIds: new Set() })
 })
 
 test("useInboxCount does not re-render when useActivity updates on tool_call_started", async () => {
