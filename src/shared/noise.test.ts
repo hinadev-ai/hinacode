@@ -291,8 +291,8 @@ describe("encodeKey and decodeKey", () => {
   })
 })
 
-describe("native node:crypto and @noble wire interoperability", () => {
-  test("selects native OpenSSL backend on Node", () => {
+describe("default backend", () => {
+  test.skipIf(process.versions["electron"])("selects native OpenSSL backend on Node", () => {
     expect(nativeBackend).not.toBeNull()
     expect(defaultBackend.name).toBe("native")
   })
@@ -312,7 +312,9 @@ describe("native node:crypto and @noble wire interoperability", () => {
       vi.resetModules()
     }
   })
+})
 
+describe.skipIf(nativeBackend === null)("native node:crypto and @noble wire interoperability", () => {
   test.each([
     ["native initiator -> noble responder", nativeBackend!, nobleBackend],
     ["noble initiator -> native responder", nobleBackend, nativeBackend!],
