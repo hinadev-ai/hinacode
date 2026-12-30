@@ -246,3 +246,31 @@ When("I open the project to the side", async ({ activityApp: app }) => {
 When("I swap the two sides", async ({ activityApp: app }) => {
   await app.page.getByRole("button", { name: "Swap split panes", exact: true }).click()
 })
+
+const projectWindow = (app: HinacodeApp) =>
+  app.page
+    .context()
+    .pages()
+    .find((page) => page !== app.page)!
+
+When("I move the project to its own window", async ({ activityApp: app }) => {
+  const opened = app.page.context().waitForEvent("page")
+  await conversation(app.page).getByRole("button", { name: "Open in new window", exact: true }).click()
+  await opened
+})
+
+When("I open {string} from the messages in that window", async ({ activityApp: app }, title: string) => {
+  await projectWindow(app)
+    .getByRole("main")
+    .getByRole("link", { name: new RegExp(title) })
+    .first()
+    .click()
+})
+
+Then("{string} has a window of its own", async ({ activityApp: app }, title: string) => {
+  const context = app.page.context()
+  await expect.poll(() => context.pages().length).toBe(3)
+  await expect(
+    context.pages()[2]!.getByRole("main").getByRole("heading", { level: 1, name: title, exact: true }),
+  ).toBeVisible()
+})

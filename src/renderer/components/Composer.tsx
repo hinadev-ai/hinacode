@@ -560,7 +560,11 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
           />
         )}
       </ComposerNotices>
-      <form data-composer-form onSubmit={onSubmit} className="flex max-h-[60cqh] min-h-0 shrink-0 flex-col">
+      <form
+        data-composer-form
+        onSubmit={onSubmit}
+        className="pointer-events-auto flex max-h-[60cqh] min-h-0 shrink-0 flex-col"
+      >
         <ComposerRoot className="mx-auto flex min-h-0 max-w-3xl flex-col [--composer-edge:color-mix(in_oklab,var(--border)_60%,transparent)] has-[[data-slot=composer-bar]:focus-within]:[--composer-edge:var(--ring)]">
           <ActivityIndicator thread={thread}>
             <OutboxBar threadId={thread.id} onEdit={() => inputRef.current?.focus()} onError={setError} />
@@ -713,7 +717,11 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
 }
 
 export function ComposerNotices({ children }: { children?: ReactNode }) {
-  return <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-col bg-background empty:hidden">{children}</div>
+  return (
+    <div className="pointer-events-auto mx-auto flex min-h-0 w-full max-w-3xl flex-col bg-background empty:hidden">
+      {children}
+    </div>
+  )
 }
 
 function useComposerRequests(threadId: string, inputRef: RefObject<ComposerInputHandle | null>, isSidechat: boolean) {
@@ -726,6 +734,8 @@ function useComposerRequests(threadId: string, inputRef: RefObject<ComposerInput
   useEffect(() => {
     if (isSidechat) return
     return useUi.subscribe((state, previous) => {
+      const request = state.threadFocusRequest
+      if (request !== previous.threadFocusRequest && request?.threadId === threadId) return focus()
       if (!takesPaneRequests(threadId, useProjectPanels.getState())) return
       if (state.composerFocusRequest !== previous.composerFocusRequest) focus()
     })
