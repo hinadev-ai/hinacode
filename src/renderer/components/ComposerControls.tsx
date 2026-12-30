@@ -32,7 +32,6 @@ import {
   enabledProviders,
   type OpenPullRequest,
   type Project,
-  type RunsOn,
   type Thread,
   type ThreadPlacement,
 } from "../../shared/domain.ts"
@@ -56,6 +55,7 @@ import { inBrowser } from "../lib/runtime.ts"
 import { ProjectDialog } from "./ProjectDialog.tsx"
 import { groupProjects } from "../../shared/projectGroups.ts"
 import { moveDraft } from "../lib/startThread.ts"
+import { defaultPlace, type Place } from "../lib/draftPlace.ts"
 import { useInstalledProviders, useSettings } from "../lib/settings.ts"
 import { useAltHeld } from "../lib/useModifierHeld.ts"
 import { m } from "../paraglide/messages.js"
@@ -1018,10 +1018,6 @@ export function ThreadProjectSwitch({ thread }: { thread: Thread }) {
     </>
   )
 }
-
-type Place = RunsOn | "auto"
-
-const defaultPlace: Record<ThreadPlacement, Place> = { local: "here", cloud: "cloud", auto: "auto" }
 
 const places = (placement: ThreadPlacement): ReadonlyArray<Place> =>
   placement === "auto" ? ["auto", "here", "cloud"] : ["here", "cloud"]

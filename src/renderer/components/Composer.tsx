@@ -39,6 +39,8 @@ import { isResetCommand, withResetCommand } from "../../shared/resetCommand.ts"
 import { mentionableArtifacts, mentionableThreads, secretMention } from "../../shared/mentions.ts"
 import { type DetectedSecret, detectSecrets } from "../../shared/secretDetection.ts"
 import { errorMessage, isFolderMissing } from "../lib/errorMessage.ts"
+import { useDraftPlace } from "../lib/draftPlace.ts"
+import { pathToken, splitDropped } from "../lib/droppedFiles.ts"
 import { dropLocalFiles, holdLocalFile, splitLocalFiles, stageLocalFiles } from "../lib/localFiles.ts"
 import { promptWithComments } from "../lib/lineComments.ts"
 import { promptWithQuotes } from "../lib/replyQuote.ts"
@@ -465,6 +467,24 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     attachFiles(images)
   }
 
+  const place = useDraftPlace(thread, projects)
+  const foldersRefused = inBrowser()
+    ? m.composer_folder_no_path()
+    : environment !== null || place === "cloud"
+      ? m.composer_folder_elsewhere()
+      : null
+
+  const insertFolders = (folders: ReadonlyArray<File>) => {
+    if (foldersRefused !== null) return setError(foldersRefused)
+    const paths = folders.map((folder) => window.hinacode.pathForFile(folder)).filter((path) => path !== "")
+    setError(paths.length < folders.length ? m.composer_folder_no_path() : null)
+    if (paths.length === 0) return
+    const tokens = paths.map(pathToken).join(" ")
+    if (inputRef.current) inputRef.current.insertAfterSelection(tokens)
+    else useDrafts.getState().appendText(thread.id, tokens)
+    if (place === "auto") toast(m.composer_folder_may_move())
+  }
+
   const [draggingThreadId, setDraggingThreadId] = useState<string | null>(null)
   const dragging = draggingThreadId === thread.id
   const dropZone = {
@@ -478,10 +498,11 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     },
     onDropCapture: (event: ReactDragEvent<HTMLDivElement>) => {
       setDraggingThreadId(null)
-      const dropped = [...event.dataTransfer.files]
-      if (dropped.length === 0) return
+      const { files: droppedFiles, folders } = splitDropped(event.dataTransfer)
+      if (droppedFiles.length === 0 && folders.length === 0) return
       event.preventDefault()
-      attachFiles(dropped)
+      attachFiles(droppedFiles)
+      if (folders.length > 0) insertFolders(folders)
     },
   }
 
@@ -552,7 +573,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
             dragActive={dragging}
             className="composer-edge min-h-0 has-[[role=listbox]]:z-20 data-drag-active:[--composer-edge:var(--ring)]"
           >
-            {dragging && <DropHint />}
+            {dragging && <DropHint takesFolders={foldersRefused === null} />}
             {quotes.length > 0 && (
               <ul
                 aria-label={m.quote_pending_label()}
@@ -761,11 +782,11 @@ function AttachButton({ onClick, disabled }: { onClick: () => void; disabled: bo
   )
 }
 
-function DropHint() {
+function DropHint({ takesFolders }: { takesFolders: boolean }) {
   return (
     <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-[inherit] bg-background/90 text-sm transition-opacity duration-150 ease-out motion-reduce:transition-none starting:opacity-0">
       <UploadIcon aria-hidden className="size-4 text-muted-foreground" />
-      {m.attachment_drop_hint()}
+      {takesFolders ? m.composer_drop_hint() : m.attachment_drop_hint()}
     </div>
   )
 }
