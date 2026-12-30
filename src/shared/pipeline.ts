@@ -223,6 +223,16 @@ export const pipelineAuthor = (pipelineId: string) => `${PIPELINE_AUTHOR}${pipel
 export const pipelineIdOf = (createdBy: string) =>
   createdBy.startsWith(PIPELINE_AUTHOR) ? createdBy.slice(PIPELINE_AUTHOR.length) : null
 
+const PIPELINE_STAGE_MESSAGE = "pipeline-stage:"
+export const pipelineStageMessageId = (stageRunId: string, nonce: string) =>
+  `${PIPELINE_STAGE_MESSAGE}${stageRunId}:${nonce}`
+export const pipelineStageRunIdOf = (messageId: string | null | undefined) => {
+  if (typeof messageId !== "string" || !messageId.startsWith(PIPELINE_STAGE_MESSAGE)) return null
+  const rest = messageId.slice(PIPELINE_STAGE_MESSAGE.length)
+  const separator = rest.indexOf(":")
+  return separator > 0 ? rest.slice(0, separator) : null
+}
+
 export const pipelineRunTransitions: Readonly<Record<PipelineRunStatus, ReadonlyArray<PipelineRunStatus>>> = {
   queued: ["running", "failed", "cancelled"],
   running: ["waiting_limit", "awaiting_decision", "completed", "failed", "cancelled"],

@@ -22,7 +22,7 @@ import {
 } from "effect"
 import { SqlClient } from "effect/sql"
 import { isStopped, senderMayNotStart } from "../../shared/threadLifecycle.ts"
-import { pipelineIdOf } from "../../shared/pipeline.ts"
+import { pipelineIdOf, pipelineStageRunIdOf } from "../../shared/pipeline.ts"
 import { messageText } from "../../shared/turns.ts"
 import { isPeerMessageId, parsePeerMessage, peerMessageSender } from "../../shared/peerMessage.ts"
 import { type RpcResponse, type TranscriptPush, transcriptThreadId } from "../../shared/contract.ts"
@@ -329,7 +329,10 @@ export class AgentRunner extends Context.Service<
       threadId: string,
       enabled: boolean,
     ) => Effect.Effect<Thread, AgentError | PersistenceError | NotFoundError | ThreadStartedError>
-    readonly continueInterrupted: (threadId: string) => Effect.Effect<void, SendError>
+    readonly continueInterrupted: (
+      threadId: string,
+      options?: { readonly messageId?: string },
+    ) => Effect.Effect<void, SendError>
     readonly switchAccount: (
       threadId: string,
       accountId: string | null,
@@ -1025,6 +1028,7 @@ const make = Effect.gen(function* () {
     stop: Deferred.Deferred<void>,
     checkpointMessageId?: string,
     pipelineRunId: string | null = null,
+    pipelineStageRunId: string | null = pipelineStageRunIdOf(checkpointMessageId),
   ) => {
     let turnMessages: ReadonlyArray<Message> = [initial]
     let state = initialTurnState(thread.providerSessionId)
@@ -1105,7 +1109,13 @@ const make = Effect.gen(function* () {
           return Effect.andThen(
             isThreadBusy(effect.status) ? Effect.void : Effect.andThen(Effect.uninterruptible(persist), recordTurnEnd),
             effect.status === "limited" && pipelineRunId !== null
-              ? persistPipelineLimitedStatus(thread.id, pipelineRunId, effect.stop, effect.usageLimit)
+              ? persistPipelineLimitedStatus(
+                  thread.id,
+                  pipelineRunId,
+                  pipelineStageRunId,
+                  effect.stop,
+                  effect.usageLimit,
+                )
               : updateThread({
                   id: thread.id,
                   status: effect.status,
@@ -1982,6 +1992,7 @@ const make = Effect.gen(function* () {
   const persistPipelineLimitedStatus = (
     threadId: string,
     pipelineRunId: string,
+    pipelineStageRunId: string | null,
     stop: Parameters<typeof threads.update>[0]["stop"],
     usageLimit: Parameters<typeof threads.update>[0]["usageLimit"],
   ) =>
@@ -2007,7 +2018,7 @@ const make = Effect.gen(function* () {
               stop,
               ...(sanitizedLimit !== undefined && { usageLimit: sanitizedLimit }),
             })
-            if (runStatus === "running" || runStatus === "waiting_limit") {
+            if (pipelineStageRunId !== null && (runStatus === "running" || runStatus === "waiting_limit")) {
               yield* sql`
                 UPDATE pipeline_run
                 SET status = 'waiting_limit', updated_at = ${now}
@@ -2015,7 +2026,8 @@ const make = Effect.gen(function* () {
                   AND status IN ('running', 'waiting_limit')
                   AND EXISTS (
                     SELECT 1 FROM pipeline_stage_run
-                    WHERE run_id = pipeline_run.id
+                    WHERE id = ${pipelineStageRunId}
+                      AND run_id = pipeline_run.id
                       AND stage_index = pipeline_run.current_stage_index
                       AND stage_kind = 'agent'
                       AND status = 'running'
@@ -2063,11 +2075,11 @@ const make = Effect.gen(function* () {
       Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
     )
 
-  const continueInterrupted = (threadId: string) =>
+  const continueInterrupted = (threadId: string, options?: { readonly messageId?: string }) =>
     Effect.suspend(() =>
       busyThreads.has(threadId)
         ? Effect.void
-        : sendWhen(threadId, CONTINUE_PROMPT, [], {}, isInterrupted(threadId)).pipe(Effect.asVoid),
+        : sendWhen(threadId, CONTINUE_PROMPT, [], options ?? {}, isInterrupted(threadId)).pipe(Effect.asVoid),
     )
 
   const consumeDueResume = (threadId: string, now: string) =>
@@ -2578,9 +2590,15 @@ const make = Effect.gen(function* () {
             .withTransaction(
               Effect.gen(function* () {
                 const runId = pipelineIdOf(thread.createdBy) !== null ? yield* activePipelineRunId(thread.id) : null
+                const stageRunId =
+                  runId === null
+                    ? null
+                    : pipelineStageRunIdOf(
+                        (yield* messages.list(threadId)).findLast((message) => message.role === "user")?.id,
+                      )
                 yield* messages.insert(assistant)
                 const next = yield* threads.update({ id: threadId, status: "running", startsItself: true })
-                return { updated: next, pipelineRunId: runId }
+                return { updated: next, pipelineRunId: runId, pipelineStageRunId: stageRunId }
               }),
             )
             .pipe(Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("agentRunner.startWake")(cause))))
@@ -2596,6 +2614,7 @@ const make = Effect.gen(function* () {
               Deferred.makeUnsafe<void>(),
               undefined,
               committed.pipelineRunId,
+              committed.pipelineStageRunId,
             ),
           }
         }).pipe(worktrees.exclusive, exclusive(threadId))
