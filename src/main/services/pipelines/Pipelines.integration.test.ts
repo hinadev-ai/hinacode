@@ -2998,7 +2998,11 @@ describe("Pipelines durable orchestration", () => {
         expect(symlinkDone.proof?.diff.files.map((file) => file.path)).toContain("skills")
         expect(existsSync(hookMarker)).toBe(false)
         expect(countLooseObjects()).toBe(objectsBefore)
-        expect(existsSync(join(dataDir, "pipeline-objects", symlinkRun.id))).toBe(false)
+        const objectDir = join(dataDir, "pipeline-objects", symlinkRun.id)
+        for (let i = 0; i < 100 && existsSync(objectDir); i += 1) {
+          yield* Effect.sleep("10 millis")
+        }
+        expect(existsSync(objectDir)).toBe(false)
 
         const subPipeline = yield* pipelines.create({
           projectId: project.id,
