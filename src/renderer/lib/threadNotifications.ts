@@ -7,6 +7,7 @@ import { m } from "../paraglide/messages.js"
 import { router } from "../router.tsx"
 import { useLocale } from "../stores/locale.ts"
 import { useMessages } from "../stores/messages.ts"
+import { useProjectPanels } from "../stores/projectPanels.ts"
 import { useThreads } from "../stores/threads.ts"
 import { useUnseen } from "../stores/unseen.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
@@ -92,7 +93,8 @@ const alertFor = (threadId: string, event: AgentEvent): RaisedAlert | undefined 
     }
     case "approval_requested": {
       const body = m.notification_approval()
-      const detail = firstLine(event.request.detail) || event.request.title
+      const { serviceTool, title } = event.request
+      const detail = (serviceTool === undefined && firstLine(event.request.detail)) || title
       return {
         alert: "needsInput",
         body,
@@ -128,11 +130,17 @@ const alertFor = (threadId: string, event: AgentEvent): RaisedAlert | undefined 
 export const inlineQuestion = ({ questions: [question, ...rest] }: QuestionRequest) =>
   question !== undefined && rest.length === 0 && question.allowsText && !question.secret ? question : undefined
 
-const isOpen = (threadId: string) => router.matchRoute({ to: "/thread/$threadId", params: { threadId } }) !== false
+const isOpen = (threadId: string) =>
+  router.matchRoute({ to: "/thread/$threadId", params: { threadId } }) !== false ||
+  useProjectPanels.getState().visibleThreadId === threadId
 
-const surfaceFor = (threadId: string): Surface | null => {
+const showsRequests = (threadId: string) =>
+  useProjectPanels.getState().composerThreadId === threadId &&
+  useMessages.getState().byThread[threadId]?.status === "ready"
+
+const surfaceFor = (threadId: string, alert: ThreadAlert): Surface | null => {
   if (!document.hasFocus()) return "desktop"
-  return isOpen(threadId) ? null : "toast"
+  return isOpen(threadId) || (alert === "needsInput" && showsRequests(threadId)) ? null : "toast"
 }
 
 const continuesFromQueue = (threadId: string, event: AgentEvent) =>
@@ -247,7 +255,7 @@ export const notifyThreadEvent = (threadId: string, event: AgentEvent, settings:
     continuesFromQueue(threadId, event)
   )
     return
-  const surface = surfaceFor(threadId)
+  const surface = surfaceFor(threadId, raised.alert)
   if (surface === null) return
   raise(surface, thread, raised, settings, {
     supportsReply:

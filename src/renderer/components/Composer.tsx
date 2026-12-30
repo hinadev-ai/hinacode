@@ -1,4 +1,3 @@
-import { useNavigate } from "@tanstack/react-router"
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { formatForDisplay } from "@tanstack/react-hotkeys"
 import { Cause } from "effect"
@@ -63,9 +62,12 @@ import { m } from "../paraglide/messages.js"
 import { saveOpenEdits } from "../stores/changes.ts"
 import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
 import { placeDraft } from "../lib/startThread.ts"
+import { stopThread } from "../lib/stopThread.ts"
+import { useFollowDraft } from "../lib/useFollowDraft.ts"
 import { isMachineReachable, outbox, useOutbox } from "../stores/outbox.ts"
 import { trackSend } from "../stores/sending.ts"
 import { useMessages } from "../stores/messages.ts"
+import { takesPaneRequests, useProjectPanels } from "../stores/projectPanels.ts"
 import { useTerminals } from "../stores/terminals.ts"
 import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
@@ -208,14 +210,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const [isSending, trackSending] = usePending(thread.id)
   const [isStaging, trackStaging] = usePending(thread.id)
   const isPlacing = useDrafts((state) => state.placing[thread.id] !== undefined)
-  const shownThreadId = useRef<string | null>(null)
-  useEffect(() => {
-    shownThreadId.current = thread.id
-    return () => {
-      shownThreadId.current = null
-    }
-  }, [thread.id])
-  const navigate = useNavigate()
+  const follow = useFollowDraft(thread.id)
   const savingSecrets = useRef(new Set<string>())
   const savingMessage = useRef(new Set<string>())
   const inputRef = useRef<ComposerInputHandle>(null)
@@ -329,12 +324,9 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
           if (thread.status === "draft" && environment === null) {
             const { thread: _thread, ...draft } = placed
             const count = 1 + (choosesWorkspace ? sent.raceContenders.length : 0)
-            const isShown = () => shownThreadId.current === thread.id
             placed = await useDrafts
               .getState()
-              .place(thread.id, sent, () =>
-                placeDraft(thread, { ...draft, count, runOn: sent.runOn }, { isShown, navigate }),
-              )
+              .place(thread.id, sent, () => placeDraft(thread, { ...draft, count, runOn: sent.runOn }, follow))
             if (placed.thread.id !== thread.id)
               raceContenders = raceContenders.map((contender) => ({ ...contender, accountId: null }))
           }
@@ -358,7 +350,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
         })
         const message = errorMessage(cause)
         setErrorState({ threadId: id, message })
-        if (shownThreadId.current !== thread.id && shownThreadId.current !== id) toast.error(message)
+        if (!follow.isShown() && !follow.isShown(id)) toast.error(message)
       }
       if (sent.workspace?.mode === "local") refreshRootBranch()
     })
@@ -426,6 +418,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   }
   const reviewing = useDrafts(
     useShallow((state) => {
+      if (pastedSecrets.length === 0) return NO_SECRETS
       const text = state.byThreadId[thread.id]?.text ?? ""
       return pastedSecrets.filter((secret) => text.includes(secret.match))
     }),
@@ -497,17 +490,14 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     const previous = useDrafts.getState().byThreadId[thread.id]?.text ?? ""
     if (previous === "" && next !== "" && canWarm)
       callPromise("threads.warm", { threadId: thread.id }).catch(() => undefined)
-    useDrafts.getState().setText(thread.id, next)
+    useDrafts.getState().setText(thread.id, next, { fromEditor: true })
   }
 
   const stop = () => {
-    outbox.hold(thread.id).catch((cause: unknown) => setError(errorMessage(cause)))
-    callPromise("threads.interrupt", { threadId: thread.id }).catch((cause: unknown) => setError(errorMessage(cause)))
+    stopThread(thread.id).catch((cause: unknown) => setError(errorMessage(cause)))
   }
 
-  const focusWhenReady = useComposerRequests(inputRef, isSidechat, () => {
-    if (canStop) stop()
-  })
+  const focusWhenReady = useComposerRequests(thread.id, inputRef, isSidechat)
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -705,12 +695,7 @@ export function ComposerNotices({ children }: { children?: ReactNode }) {
   return <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-col bg-background empty:hidden">{children}</div>
 }
 
-function useComposerRequests(
-  inputRef: RefObject<ComposerInputHandle | null>,
-  isSidechat: boolean,
-  onInterrupt: () => void,
-) {
-  const interrupt = useEffectEvent(onInterrupt)
+function useComposerRequests(threadId: string, inputRef: RefObject<ComposerInputHandle | null>, isSidechat: boolean) {
   const [focusWhenReady, setFocusWhenReady] = useState(false)
   const focus = useEffectEvent(() => {
     if (inputRef.current) inputRef.current.focus()
@@ -720,10 +705,10 @@ function useComposerRequests(
   useEffect(() => {
     if (isSidechat) return
     return useUi.subscribe((state, previous) => {
+      if (!takesPaneRequests(threadId, useProjectPanels.getState())) return
       if (state.composerFocusRequest !== previous.composerFocusRequest) focus()
-      if (state.interruptRequest !== previous.interruptRequest) interrupt()
     })
-  }, [isSidechat])
+  }, [isSidechat, threadId])
 
   const sidechatFocusRequested = useUi((state) => isSidechat && state.viewFocusRequest === "sidechat")
   useEffect(() => {
@@ -826,6 +811,8 @@ function SendButton({ mode, canSend, onStop }: { mode: SendGlyphMode; canSend: b
   )
 }
 
+const readDraftText = (threadId: string, _version: number) => useDrafts.getState().byThreadId[threadId]?.text ?? ""
+
 function DraftComposerInput({
   threadId,
   inputRef,
@@ -859,7 +846,8 @@ function DraftComposerInput({
   readonly onPaste: (event: ClipboardEvent) => void
   readonly focusOnMount: boolean
 }) {
-  const text = useDrafts((state) => state.byThreadId[threadId]?.text ?? "")
+  const version = useDrafts((state) => state.revisionByThreadId[threadId] ?? 0)
+  const text = readDraftText(threadId, version)
   return (
     <Suspense fallback={<DraftPreview text={text} placeholder={placeholder} />}>
       <ComposerInput
@@ -868,6 +856,7 @@ function DraftComposerInput({
         aria-label={label}
         placeholder={placeholder}
         value={text}
+        valueVersion={version}
         onValueChange={onValueChange}
         commands={commands}
         files={files}

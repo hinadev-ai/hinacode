@@ -1,12 +1,13 @@
+import { useAtomValue } from "@effect/atom-react"
+import { AsyncResult } from "effect/reactivity"
 import { RiGitPullRequestLine } from "react-icons/ri"
 import { type ComponentType, lazy } from "react"
 import type { ExperimentalSettings, Project, Thread } from "../../../shared/domain.ts"
 import type { CommandId } from "../../keybindings/commands.ts"
-import type { EnvironmentId } from "../../lib/rpc.ts"
-import { useProjectThreads } from "../../lib/projectThreads.ts"
+import { useThreadEnvironment } from "../../lib/environments.ts"
+import { projectsAtom } from "../../lib/rpc.ts"
 import { useSettings } from "../../lib/settings.ts"
 import { m } from "../../paraglide/messages.js"
-import { selectOpenableThread, useThreads } from "../../stores/threads.ts"
 import type { SidePanelViewId } from "../../stores/ui.ts"
 import { useRunningSubagentCount } from "../ThreadAgents.tsx"
 import { ArtifactsHeader, ArtifactsView } from "./ArtifactsView.tsx"
@@ -58,12 +59,6 @@ export interface SidePanelView {
 const isBot = (project: Project) => project.kind === "bot"
 const isNotBot = (project: Project) => project.kind !== "bot"
 
-function useNeedsYouLabel(threadId: string) {
-  const projectId = useThreads((state) => selectOpenableThread(threadId)(state)?.projectId)
-  const threadsIn = useProjectThreads(projectId ?? "")
-  return threadsIn("needsYou").length > 0 ? m.project_threads_needs_you() : null
-}
-
 export const sidePanelViews: ReadonlyArray<SidePanelView> = [
   {
     id: "bot",
@@ -71,7 +66,6 @@ export const sidePanelViews: ReadonlyArray<SidePanelView> = [
     title: m.panel_tab_bot,
     commandId: "view.bot",
     component: BotView,
-    dot: useNeedsYouLabel,
     visible: isBot,
   },
   {
@@ -177,9 +171,17 @@ export const sidePanelViews: ReadonlyArray<SidePanelView> = [
   },
 ]
 
-export const useSidePanelViews = (environment: EnvironmentId): ReadonlyArray<SidePanelView> => {
-  const { experimental } = useSettings(environment)
-  return sidePanelViews.filter((view) => view.experiment === undefined || experimental[view.experiment])
+export const useThreadViews = (thread: Thread | undefined): ReadonlyArray<SidePanelView> => {
+  const { experimental } = useSettings(useThreadEnvironment(thread?.id))
+  const project = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []).find(
+    (candidate) => candidate.id === thread?.projectId,
+  )
+  if (thread === undefined) return []
+  return sidePanelViews.filter(
+    (view) =>
+      (view.experiment === undefined || experimental[view.experiment]) &&
+      (view.visible === undefined || (project !== undefined && view.visible(project))),
+  )
 }
 
 export const viewById = (views: ReadonlyArray<SidePanelView>, id: SidePanelViewId) =>

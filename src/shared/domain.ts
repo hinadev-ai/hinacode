@@ -9,6 +9,7 @@ import {
   isPublishArtifactTool,
   isRunAgentTool,
   isSaveRoutineTool,
+  isShareFileTool,
   isVmHandOverTool,
   isWriteProjectNoteTool,
   ProviderId,
@@ -75,7 +76,6 @@ export const Project = Schema.Struct({
   kind: ProjectKind.pipe(Schema.withDecodingDefaultKey(Effect.succeed("folder" as const))),
   actions: Schema.Array(ProjectAction).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   folderIds: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-  paused: Schema.optional(Schema.Boolean),
   peerMessages: Schema.optional(Schema.Boolean),
   placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
   threadModel: Schema.optional(Schema.NullOr(ProjectThreadModel)),
@@ -85,11 +85,6 @@ export const Project = Schema.Struct({
 export type Project = typeof Project.Type
 
 export const isProjectArchived = ({ archivedAt }: Pick<Project, "archivedAt">) => (archivedAt ?? null) !== null
-
-export const projectOnHold = (project: Pick<Project, "paused" | "archivedAt">) => {
-  if (isProjectArchived(project)) return "archived"
-  return project.paused === true ? "paused" : null
-}
 
 export const worksIn = (project: Pick<Project, "id" | "folderIds">, projectId: string) =>
   project.id === projectId || project.folderIds.includes(projectId)
@@ -717,6 +712,9 @@ export const spawnsSubagent = (call: { readonly name: string }) =>
 export const publishesArtifact = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
   isPublishArtifactTool(call.name) && call.status !== "error"
 
+export const sharesFile = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
+  isShareFileTool(call.name) && call.status === "done"
+
 export const createsThread = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
   isCreateThreadTool(call.name) && call.status !== "error"
 
@@ -746,6 +744,7 @@ export const rendersAsCard = (call: {
   readonly input: unknown
 }) =>
   publishesArtifact(call) ||
+  sharesFile(call) ||
   createsThread(call) ||
   rewritesInstructions(call) ||
   handsOverVm(call) ||
@@ -1065,6 +1064,7 @@ export const ExperimentalSettings = Schema.Struct({
   tinyVmSetupScript: Schema.String,
   devices: Schema.Boolean,
   devicesOn: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  messageUi: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 })
 export type ExperimentalSettings = typeof ExperimentalSettings.Type
 
@@ -1281,6 +1281,7 @@ export const defaultSettings: Settings = {
     tinyVmTemplate: "default",
     tinyVmProfile: false,
     devices: false,
+    messageUi: false,
     devicesOn: null,
     tinyVmEnv: {},
     tinyVmSetupScript: "",
@@ -1400,6 +1401,24 @@ export const VmScreenChunk = Schema.Union([
   Schema.Struct({ status: Schema.Literal("closed") }),
 ])
 export type VmScreenChunk = typeof VmScreenChunk.Type
+
+export const VmAudioEncoding = Schema.Literals(["opus", "pcm-s16le"])
+export type VmAudioEncoding = typeof VmAudioEncoding.Type
+
+export const VmAudioChunk = Schema.Struct({
+  sequence: Schema.Int,
+  data: Schema.String.check(Schema.isMaxLength(1024 * 1024)),
+})
+export type VmAudioChunk = typeof VmAudioChunk.Type
+
+export const VmAudio = Schema.Struct({
+  encoding: VmAudioEncoding,
+  rate: Schema.Int,
+  channels: Schema.Int,
+  frameMs: Schema.Int,
+  chunks: Schema.Array(VmAudioChunk),
+})
+export type VmAudio = typeof VmAudio.Type
 
 export const VmTemplate = Schema.Struct({
   name: Schema.String,
@@ -1633,50 +1652,6 @@ export const ThreadTodo = Schema.Struct({
 })
 export type ThreadTodo = typeof ThreadTodo.Type
 
-export const BotConnectorKind = Schema.Literals(["telegram", "slack", "github", "linear"])
-export type BotConnectorKind = typeof BotConnectorKind.Type
-
-export const BotConnectorConfig = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("telegram"), username: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("slack"), team: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("github"), repositories: Schema.Array(Schema.String) }),
-  Schema.Struct({ kind: Schema.Literal("linear"), teamKeys: Schema.Array(Schema.String) }),
-])
-export type BotConnectorConfig = typeof BotConnectorConfig.Type
-
-export const BotConnectRequest = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("telegram") }),
-  Schema.Struct({ kind: Schema.Literal("slack") }),
-  Schema.Struct({ kind: Schema.Literal("github"), repositories: Schema.Array(Schema.String) }),
-  Schema.Struct({ kind: Schema.Literal("linear"), teamKeys: Schema.Array(Schema.String) }),
-])
-export type BotConnectRequest = typeof BotConnectRequest.Type
-
-export const BotSender = Schema.Struct({ id: Schema.String, name: Schema.String })
-export type BotSender = typeof BotSender.Type
-
-export const BotPendingRequest = Schema.Struct({
-  ...BotSender.fields,
-  requestId: Schema.String,
-  text: Schema.String,
-  conversation: Schema.String,
-  at: Timestamp,
-})
-export type BotPendingRequest = typeof BotPendingRequest.Type
-
-export const BotConnector = Schema.Struct({
-  id: Schema.String,
-  projectId: Schema.String,
-  config: BotConnectorConfig,
-  allowed: Schema.Array(BotSender),
-  pending: Schema.Array(BotPendingRequest),
-  listening: Schema.Boolean,
-  error: Schema.NullOr(Schema.String),
-})
-export type BotConnector = typeof BotConnector.Type
-
-export const botSlug = (botName: string) => botName.trim().toLowerCase().replace(/\s+/g, "-")
-
 export const NativeSessionId = Schema.String.check(
   Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
 )
@@ -1786,6 +1761,45 @@ export type RemoteDevices = typeof RemoteDevices.Type
 export const RemoteDevicesChange = Schema.Literals(["enrolled", "approved", "waiting", "removed", "reset"])
 export type RemoteDevicesChange = typeof RemoteDevicesChange.Type
 
+export const RemoteServiceProblem = Schema.Literals([
+  "invalidUrl",
+  "insecureUrl",
+  "blockedAddress",
+  "notMcp",
+  "unreachable",
+  "needsSignIn",
+  "rejected",
+  "denied",
+  "timedOut",
+  "untrusted",
+  "unsupported",
+  "signInFailed",
+  "tooLarge",
+  "secretInUrl",
+])
+export type RemoteServiceProblem = typeof RemoteServiceProblem.Type
+
+export const RemoteServiceTool = Schema.Struct({
+  name: Schema.String,
+  description: Schema.String,
+  digest: Schema.String,
+  readOnly: Schema.Boolean,
+  nowReadOnly: Schema.Boolean,
+  alwaysAllowed: Schema.Boolean,
+})
+export type RemoteServiceTool = typeof RemoteServiceTool.Type
+
+export const RemoteService = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  url: Schema.String,
+  auth: Schema.Literals(["oauth", "none"]),
+  status: Schema.Literals(["signedOut", "signingIn", "ready", "expired"]),
+  problem: Schema.NullOr(RemoteServiceProblem),
+  tools: Schema.Array(RemoteServiceTool),
+})
+export type RemoteService = typeof RemoteService.Type
+
 export const AppConnection = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
@@ -1801,3 +1815,9 @@ export const AppConnectionsStatus = Schema.Struct({
   connections: Schema.Array(AppConnection),
 })
 export type AppConnectionsStatus = typeof AppConnectionsStatus.Type
+
+export const MediaKind = Schema.Literals(["image", "video", "audio", "captions"])
+export type MediaKind = typeof MediaKind.Type
+
+export const MediaStatus = Schema.Literals(["ready", "missing", "blocked", "unsupported"])
+export type MediaStatus = typeof MediaStatus.Type

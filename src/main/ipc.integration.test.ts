@@ -11,8 +11,15 @@ import { WebSocket } from "ws"
 import { TestClock } from "effect/testing"
 import type { AccountHome, AgentEvent, ApprovalDecision, Subagent, ThreadUsage } from "../shared/agent.ts"
 import { unlistedModel } from "../shared/agent.ts"
-import { EVENT_CHANNEL, RPC_CHANNEL } from "../shared/channels.ts"
-import type { PushEvent, RpcEnvelope, RpcMethod, RpcRequestEncoded, RpcResponseEncoded } from "../shared/contract.ts"
+import { EVENT_CHANNEL, RENDERER_STALL_CHANNEL, RPC_CHANNEL } from "../shared/channels.ts"
+import type {
+  PushEvent,
+  RendererStall,
+  RpcEnvelope,
+  RpcMethod,
+  RpcRequestEncoded,
+  RpcResponseEncoded,
+} from "../shared/contract.ts"
 import { TOOL_OUTPUT_PREVIEW_CHARS } from "../shared/compactTranscript.ts"
 import {
   CLOSE_AUTH_TIMEOUT,
@@ -90,7 +97,10 @@ vi.mock("electron", () => ({
     }
   },
   app: { getPath: () => electron.userData, focus: () => {} },
-  ipcMain: { handle: (channel: string, handler: IpcHandler) => electron.handlers.set(channel, handler) },
+  ipcMain: {
+    handle: (channel: string, handler: IpcHandler) => electron.handlers.set(channel, handler),
+    on: (channel: string, handler: IpcHandler) => electron.handlers.set(channel, handler),
+  },
   BrowserWindow: {
     getAllWindows: () => [
       {
@@ -171,6 +181,7 @@ const turnHomes: Array<AccountHome | null> = []
 const turnResumes: Array<{ readonly resumeSessionId: string | null; readonly forkAt: string | null }> = []
 const turnPrompts: Array<string> = []
 const openedWindows: Array<{ readonly threadId: string; readonly url: string }> = []
+const rendererStalls: Array<RendererStall> = []
 const threadWindows = new Set<string>()
 
 let copySessionFails = false
@@ -408,12 +419,19 @@ beforeAll(async () => {
     "init",
   ])
   runtime = ManagedRuntime.make(makeLayer(join(dir, "hinacode.sqlite")))
-  registerIpc(runtime, appUrl, {
-    openPullRequest: (threadId, url) => openedWindows.push({ threadId, url }),
-    openThread: (threadId) => threadWindows.add(threadId),
-    closeThread: (threadId) => threadWindows.delete(threadId),
-    threadIds: () => [...threadWindows],
-  })
+  registerIpc(
+    runtime,
+    appUrl,
+    {
+      openPullRequest: (threadId, url) => openedWindows.push({ threadId, url }),
+      openThread: (threadId) => threadWindows.add(threadId),
+      closeThread: (threadId) => threadWindows.delete(threadId),
+      threadIds: () => [...threadWindows],
+    },
+    {
+      onRendererStall: (entry) => rendererStalls.push(entry),
+    },
+  )
 })
 
 afterAll(async () => {
@@ -440,6 +458,29 @@ describe("rpc trust boundary", () => {
     expect(electron.shown).toStrictEqual([])
     expect(await handler({ sender, senderFrame: mainFrame }, request)).toStrictEqual({ result: undefined })
     expect(electron.shown).toStrictEqual([sender])
+  })
+
+  test("renderer stall channel enforces sender trust and schema validation", async () => {
+    const handler = electron.handlers.get(RENDERER_STALL_CHANNEL)
+    if (!handler) throw new Error("Renderer stall handler is missing")
+    rendererStalls.length = 0
+    const valid: RendererStall = {
+      kind: "loaf",
+      at: "2026-12-29T00:00:00.000Z",
+      duration: 140,
+      blockingDuration: 90,
+      styleAndLayoutDuration: 20,
+      route: "/thread/t-1",
+      lastInteraction: "keydown [role=combobox]",
+      scripts: [],
+    }
+
+    await handler({ sender: {}, senderFrame: { url: "file:///tmp/probe.html", parent: null } }, valid)
+    await handler({ sender: {}, senderFrame: mainFrame }, { kind: "loaf", duration: "bad" })
+    expect(rendererStalls).toStrictEqual([])
+
+    await handler({ sender: {}, senderFrame: mainFrame }, valid)
+    expect(rendererStalls).toStrictEqual([valid])
   })
 
   test("an answer to a question that is not pending comes back as stale", async () => {

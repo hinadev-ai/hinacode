@@ -1,6 +1,15 @@
 import { randomUUID } from "node:crypto"
 import { subscribe, unsubscribe } from "node:diagnostics_channel"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "@effect/vitest"
@@ -83,6 +92,37 @@ describe("Attachments", () => {
       expect(yield* readable("shot.png")).toBe(true)
       expect(yield* readable("notes.txt")).toBe(false)
       expect(yield* readable("secrets/token.png")).toBe(false)
+    }).pipe(
+      Effect.provide(attachmentsLayer(mkdtempSync(join(roots, "root-")), { scratchRoot })),
+      Effect.provide(Db.layer(":memory:")),
+    )
+  })
+
+  it.effect("reads images saved anywhere, but no other file and no link into a private folder", () => {
+    const scratchRoot = mkdtempSync(join(roots, "scratch-"))
+    const secrets = join(scratchRoot, "20260101-000000-thread-id", "secrets")
+    const pictures = mkdtempSync(join(roots, "pictures-"))
+    mkdirSync(secrets, { recursive: true })
+    mkdirSync(join(pictures, "folder.png"))
+    for (const path of [
+      join(pictures, "card.png"),
+      join(pictures, "notes.txt"),
+      join(pictures, "huge.png"),
+      join(secrets, "token.png"),
+    ])
+      writeFileSync(path, "x")
+    truncateSync(join(pictures, "huge.png"), 20 * 1024 * 1024 + 1)
+    symlinkSync(join(pictures, "notes.txt"), join(pictures, "disguised.png"))
+    symlinkSync(join(secrets, "token.png"), join(pictures, "secret.png"))
+    const readable = (name: string) =>
+      Attachments.use((attachments) => attachments.read(join(pictures, name))).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      )
+    return Effect.gen(function* () {
+      expect(yield* readable("card.png")).toBe(true)
+      for (const name of ["notes.txt", "disguised.png", "secret.png", "folder.png", "huge.png", "missing.png"])
+        expect(yield* readable(name), name).toBe(false)
     }).pipe(
       Effect.provide(attachmentsLayer(mkdtempSync(join(roots, "root-")), { scratchRoot })),
       Effect.provide(Db.layer(":memory:")),

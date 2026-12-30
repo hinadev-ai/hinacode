@@ -1,6 +1,7 @@
 import { describe, expect, test } from "@effect/vitest"
 import { vi } from "vitest"
-import { selectSidePanelView, useUi } from "./ui.ts"
+import { selectProjectPanel, useProjectPanels } from "./projectPanels.ts"
+import { selectSidePanelView, shownPanelView, useUi } from "./ui.ts"
 
 vi.hoisted(() => {
   const values = new Map<string, string>()
@@ -26,5 +27,26 @@ describe("side panel views", () => {
     useUi.getState().showView("a", "browser")
     expect(viewOf("new")).toBe("changes")
     expect(viewOf("a")).toBe("browser")
+  })
+})
+
+describe("side panel views of a thread open beside its project", () => {
+  test("open in the project's panel, and leave the thread's own page alone", () => {
+    const leave = useProjectPanels.getState().visit("project")
+    useProjectPanels.getState().openThread("project", "worker")
+    useUi.getState().showView("project", "context")
+
+    useUi.getState().toggleView("worker", "changes")
+    expect(viewOf("project")).toBe("bot")
+    expect(shownPanelView("worker")).toBe("changes")
+    expect(useUi.getState().sidePanelViews["worker"]).toBeUndefined()
+
+    useUi.getState().toggleView("worker", "changes")
+    expect(shownPanelView("worker")).toBeNull()
+    expect(selectProjectPanel("project")(useProjectPanels.getState()).threadViews).toStrictEqual(["changes"])
+
+    leave()
+    useUi.getState().showView("worker", "files")
+    expect(viewOf("worker")).toBe("files")
   })
 })

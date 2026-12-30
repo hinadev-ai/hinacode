@@ -60,14 +60,16 @@ import * as SourceControl from "./services/SourceControl.ts"
 import * as Linear from "./services/Linear.ts"
 import * as Messages from "./services/Messages.ts"
 import * as Ports from "./services/Ports.ts"
-import * as BotConnectors from "./services/BotConnectors.ts"
 import * as ProjectWorkers from "./services/ProjectWorkers.ts"
 import * as Bots from "./services/Bots.ts"
 import * as Projects from "./services/Projects.ts"
 import * as PullRequestGuides from "./services/PullRequestGuides.ts"
 import * as PullRequestWatcher from "./services/PullRequestWatcher.ts"
 import * as RelayAccount from "./services/RelayAccount.ts"
+import * as RemoteServices from "./services/remoteServices/RemoteServices.ts"
 import * as Scratch from "./services/Scratch.ts"
+import * as MediaSources from "./services/MediaSources.ts"
+import * as SharedFiles from "./services/SharedFiles.ts"
 import * as Search from "./services/Search.ts"
 import * as Secrets from "./services/Secrets.ts"
 import * as Settings from "./services/Settings.ts"
@@ -99,6 +101,8 @@ export interface AppOptions {
   readonly serve?: ServeConfig
   readonly downloadsFolder?: string
   readonly artifactInspector?: Layer.Layer<ArtifactInspector.ArtifactInspector>
+  readonly onSuspend?: (listener: () => void) => () => void
+  readonly onResume?: (listener: () => void) => () => void
 }
 
 const simulatedClaude = (variable: "HINACODE_MOCK_AGENTS" | "HINACODE_MOCK_CLAUDE", env: NodeJS.ProcessEnv) => {
@@ -222,6 +226,8 @@ export const makeAppLayer = ({
   serve,
   downloadsFolder,
   artifactInspector = ArtifactInspector.unavailable,
+  onSuspend,
+  onResume,
 }: AppOptions) => {
   const providers = agentProviders(process.env)
   const settings = Settings.layer(userData, Settings.defaultsFor(process.env))
@@ -239,8 +245,11 @@ export const makeAppLayer = ({
     }),
   ).pipe(Layer.provide(settings))
   const spans = new SpanLedger(STALL_MS)
+  const store = threadStore(userData, settings)
   const domain = Layer.mergeAll(
-    threadStore(userData, settings),
+    store,
+    MediaSources.layer.pipe(Layer.provide(store)),
+    SharedFiles.layer.pipe(Layer.provide(store)),
     ClientSettings.layer(userData),
     artifactInspector,
     Search.layer,
@@ -293,6 +302,7 @@ export const makeAppLayer = ({
   const features = Layer.mergeAll(
     transfers,
     Mcp.credentialsLayer,
+    RemoteServices.layer.pipe(Layer.provide(Secrets.layer)),
     Ports.layer,
     Browser.layer,
     SystemResources.layer,
@@ -305,7 +315,7 @@ export const makeAppLayer = ({
     devices,
     linearLayer(process.env),
   ).pipe(Layer.provide(domain))
-  const agents = Layer.mergeAll(ProjectWorkers.layer, BotConnectors.layer(), Deliveries.layer).pipe(
+  const agents = Layer.mergeAll(ProjectWorkers.layer, Deliveries.layer).pipe(
     Layer.provideMerge(AgentRunner.layer.pipe(Layer.provideMerge(Layer.mergeAll(domain, features)))),
   )
   const relayAccount = RelayAccount.layer({ serviceUrl: relayServiceUrl }).pipe(Layer.provide(Secrets.layer))
@@ -351,7 +361,9 @@ export const makeAppLayer = ({
     Layer.provideMerge(makeEventsLayer(toWindows)),
     Layer.provide(Layer.mergeAll(Db.layer(join(userData, "hinacode.sqlite")), keyring)),
     Layer.provide(Layer.provideMerge(oneStartPerTurnLayer, NodeServices.layer)),
-    Layer.provideMerge(watchdogLayer(spans, appendStall(join(userData, "stalls.ndjson")))),
+    Layer.provideMerge(
+      watchdogLayer(spans, appendStall(join(userData, "stalls.ndjson")), undefined, { onSuspend, onResume }),
+    ),
     Layer.provideMerge(traceLayer(process.env["HINACODE_TRACE"], spans)),
   )
 }

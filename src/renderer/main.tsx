@@ -13,6 +13,7 @@ import { ImageEditorHost } from "./components/imageEditor/ImageEditorHost.tsx"
 import { Toaster } from "./components/ui/sonner.tsx"
 import { TooltipProvider } from "./components/ui/tooltip.tsx"
 import { applyAppearance, themes, useTheme } from "./lib/appearance.ts"
+import { startLoafMonitor } from "./lib/loafMonitor.ts"
 import { registry } from "./lib/registry.ts"
 import { artifactsAtom, callPromise, clientSettingsAtom, onPushEvent, projectsAtom, settingsAtom } from "./lib/rpc.ts"
 import { terminalExited, writeTerminal } from "./lib/terminalScreens.ts"
@@ -41,6 +42,7 @@ import { errorMessage } from "./lib/errorMessage.ts"
 import { openSidechat } from "./lib/sidechat.ts"
 import { useDeviceActivity } from "./stores/deviceActivity.ts"
 import { selectThread, useThreads } from "./stores/threads.ts"
+import { reloadProjectPanel, useProjectPanels } from "./stores/projectPanels.ts"
 import { reloadThreadSidePanelView } from "./stores/ui.ts"
 import { useUnseen } from "./stores/unseen.ts"
 import { useWorkspaceTabs } from "./stores/workspaceTabs.ts"
@@ -49,6 +51,7 @@ import { useWorktrees } from "./stores/worktrees.ts"
 if (window.hinacode.liquidGlass) document.documentElement.dataset.glass = ""
 
 const activeRouter = windowRole.kind === "pullRequest" ? pullRequestWindowRouter(windowRole.entry) : router
+startLoafMonitor(() => activeRouter.state.location.pathname)
 
 const setupNoticeMessage = {
   backgroundOutput: m.panel_setup_background_output,
@@ -97,7 +100,9 @@ async function revealArtifact(threadId: string, id: string) {
   if (!ownsThread(threadId)) return
   registry.refresh(artifactsAtom)
   await Effect.runPromise(Effect.ignore(AtomRegistry.getResult(registry, artifactsAtom, { suspendOnWaiting: true })))
-  const onScreen = router.matchRoute({ to: "/thread/$threadId", params: { threadId } }) !== false
+  const onScreen =
+    router.matchRoute({ to: "/thread/$threadId", params: { threadId } }) !== false ||
+    useProjectPanels.getState().visibleThreadId === threadId
   if (onScreen) openArtifact(threadId, id)
   else useArtifacts.getState().select(threadId, id)
 }
@@ -105,14 +110,20 @@ async function revealArtifact(threadId: string, id: string) {
 onPushEvent((event) => {
   switch (event.type) {
     case "thread.updated":
+      if (event.thread.status === "archived") useTerminals.getState().disposeThread(event.thread.id)
       return useThreads.getState().upsert(event.thread)
     case "thread.removed": {
       const sidechat = useThreads.getState().sidechats[event.id]
-      if (sidechat !== undefined) useDrafts.getState().discard(sidechat.id)
+      if (sidechat !== undefined) {
+        useDrafts.getState().discard(sidechat.id)
+        useTerminals.getState().disposeThread(sidechat.id)
+      }
       useDrafts.getState().discard(event.id)
+      useTerminals.getState().disposeThread(event.id)
       useActivity.getState().forget(event.id)
       useUnseen.getState().clear(event.id)
       useWorkspaceTabs.getState().removeThread(event.id)
+      useProjectPanels.getState().forget(event.id)
       useMessages.getState().unload(event.id)
       return useThreads.getState().remove(event.id)
     }
@@ -199,6 +210,7 @@ onPushEvent((event) => {
         reloadThreadDraft(threadId)
         reloadThreadTabs(threadId)
         reloadThreadSidePanelView(threadId)
+        reloadProjectPanel(threadId)
         reloadThreadArtifact(threadId)
         const sidechat = useThreads.getState().sidechats[threadId]
         if (sidechat !== undefined) reloadThreadDraft(sidechat.id)

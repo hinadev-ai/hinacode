@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react"
-import { useParams } from "@tanstack/react-router"
 import { Option } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { createContext, type ReactNode, useContext } from "react"
@@ -11,6 +10,7 @@ import {
   pullRequestLabel,
 } from "../lib/pullRequestRefs.ts"
 import { useOpenThreadEnvironment, usePullRequestHref } from "../lib/environments.ts"
+import { useShownThreadId } from "../lib/paneThread.ts"
 import { faviconAtom, issueAtom, pullRequestStatusAtom } from "../lib/rpc.ts"
 import { useThreadRepository } from "../lib/threadRepository.ts"
 import { WithLinkIcon } from "./LinkIcon.tsx"
@@ -46,7 +46,7 @@ function FetchedFavicon({ origin }: { origin: string }) {
 
 export function WebLink({ href, children }: { href: string; children: ReactNode }) {
   const repository = useThreadRepository()
-  const { threadId } = useParams({ strict: false })
+  const threadId = useShownThreadId()
   const pullRequestHref = usePullRequestHref(threadId, href)
   const pullRequest = parsePullRequestUrl(href)
   const issue = pullRequest ? null : parseIssueUrl(href)

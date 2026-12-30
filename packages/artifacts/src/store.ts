@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto"
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { lock } from "proper-lockfile"
@@ -324,6 +324,7 @@ const findComment = (current: ArtifactFeedback, artifact: Artifact, id: string) 
 
 export const openArtifactStore = (root: string, options: { now?: () => Date } = {}): ArtifactStore => {
   const now = options.now ?? (() => new Date())
+  const manifestCache = new Map<string, { readonly stamp: string; readonly artifact: Artifact }>()
 
   const withLock = async <T>(id: string, operation: (assertLocked: () => void) => Promise<T>): Promise<T> => {
     await mkdir(root, { recursive: true })
@@ -346,17 +347,33 @@ export const openArtifactStore = (root: string, options: { now?: () => Date } = 
 
   const get = async (id: string): Promise<Artifact | null> => {
     if (!isArtifactId(id)) return null
+    const manifestPath = join(root, id, "artifact.json")
     try {
-      const manifest = ArtifactSchema.safeParse(JSON.parse(await readFile(join(root, id, "artifact.json"), "utf8")))
-      return manifest.success && manifest.data.id === id ? manifest.data : null
+      const info = await stat(manifestPath, { bigint: true })
+      const stamp = `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`
+      const cached = manifestCache.get(id)
+      if (cached !== undefined && cached.stamp === stamp) return cached.artifact
+      const manifest = ArtifactSchema.safeParse(JSON.parse(await readFile(manifestPath, "utf8")))
+      if (!manifest.success || manifest.data.id !== id) {
+        manifestCache.delete(id)
+        return null
+      }
+      manifestCache.set(id, { stamp, artifact: manifest.data })
+      return manifest.data
     } catch {
+      manifestCache.delete(id)
       return null
     }
   }
 
   const list = async (threadId?: string) => {
     const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
-    const artifacts = await Promise.all(entries.filter((entry) => entry.isDirectory()).map((entry) => get(entry.name)))
+    const directories = entries.filter((entry) => entry.isDirectory())
+    const present = new Set(directories.map((entry) => entry.name))
+    for (const id of manifestCache.keys()) {
+      if (!present.has(id)) manifestCache.delete(id)
+    }
+    const artifacts = await Promise.all(directories.map((entry) => get(entry.name)))
     return artifacts
       .filter((artifact) => artifact !== null)
       .filter((artifact) => threadId === undefined || artifact.threadId === threadId)
@@ -547,6 +564,7 @@ export const openArtifactStore = (root: string, options: { now?: () => Date } = 
       if ((await get(id)) === null) return false
       assertLocked()
       await rm(join(root, id), { recursive: true, force: true })
+      manifestCache.delete(id)
       return true
     })
   }

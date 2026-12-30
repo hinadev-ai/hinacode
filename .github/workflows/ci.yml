@@ -18,6 +18,7 @@ jobs:
     outputs:
       app: ${{ steps.app.outputs.app }}
       desktop: ${{ steps.app.outputs.desktop }}
+      perf: ${{ steps.perf.outputs.perf }}
       site: ${{ steps.site.outputs.site }}
       relay: ${{ steps.relay.outputs.relay }}
       resource-monitor: ${{ steps.resource-monitor.outputs.resource-monitor }}
@@ -55,6 +56,14 @@ jobs:
               - '!.oxlintrc.json'
               - '!.oxfmtrc.json'
               - '!skills-lock.json'
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: perf
+        with:
+          filters: |
+            perf:
+              - 'scripts/perf/**'
+              - '.size-limit.ts'
+              - '.github/workflows/ci.yml'
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: site
         with:
@@ -104,7 +113,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm format --check
-      - run: node --test scripts/*.test.ts scripts/instance/*.test.ts
+      - run: node --test scripts/*.test.ts scripts/instance/*.test.ts scripts/dogfood/*.test.ts scripts/perf/*.test.ts
       - if: needs.changes.outputs.app == 'true'
         run: pnpm typecheck
       - if: needs.changes.outputs.site == 'true'
@@ -278,9 +287,15 @@ jobs:
       # The desktop scenarios need the display to themselves, so they run in their own job on one worker.
       - env:
           PART: ${{ matrix.part }}
+          HINACODE_E2E_STALLS_DIR: e2e/test-results/stalls
         run: |
           if [ "$PART" = desktop ]; then args="--project desktop --no-deps"; else args="--project parallel --workers 4 --shard $PART"; fi
           xvfb-run -a sh -c "openbox 2>/dev/null & pnpm exec playwright test -c e2e/playwright.config.ts $args"
+      - name: Summarize E2E stall logs
+        if: always()
+        run: |
+          set -o pipefail
+          node scripts/perf/stalls-report.ts e2e/test-results/stalls --markdown --heading "E2E stalls (linux ${{ matrix.part }})" | tee -a "$GITHUB_STEP_SUMMARY"
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -288,6 +303,44 @@ jobs:
           path: |
             e2e/playwright-report
             e2e/test-results
+
+  perf-counts:
+    name: perf counts and bundle size
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true' || needs.changes.outputs.perf == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Start installing xvfb and openbox
+        run: (status=0; sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list.d | sudo xargs -0r rm -f; sudo apt-get update && sudo apt-get install --yes xvfb openbox || status=$?; echo $status > "$RUNNER_TEMP/apt.exit") > "$RUNNER_TEMP/apt.log" 2>&1 &
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@v6
+        with:
+          path: node_modules/.cache/react-compiler/src/renderer
+          key: react-compiler-electron-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: react-compiler-electron-${{ hashFiles('pnpm-lock.yaml') }}-
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      # FIXME: GitHub's release downloads time out with a 504 now and then, and the Electron binary comes from there
+      - run: for attempt in 1 2 3 4 5; do pnpm exec install-electron && exit 0; sleep $((attempt * 15)); done; exit 1
+      - name: Build once with component names preserved
+        env:
+          HINACODE_KEEP_NAMES: "1"
+        run: pnpm build
+      - name: Check renderer and main bundle sizes
+        run: pnpm exec size-limit
+      - name: Wait for apt
+        run: until [ -s "$RUNNER_TEMP/apt.exit" ]; do sleep 1; done; cat "$RUNNER_TEMP/apt.log"; exit "$(cat "$RUNNER_TEMP/apt.exit")"
+      - name: Run deterministic perf count gates
+        run: xvfb-run -a sh -c "openbox 2>/dev/null & node scripts/perf/check-counts.ts"
 
   e2e-macos:
     name: e2e (macos)

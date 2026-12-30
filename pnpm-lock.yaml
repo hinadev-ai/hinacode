@@ -301,6 +301,9 @@ importers:
       '@hinacode/icons':
         specifier: workspace:*
         version: link:packages/icons
+      '@hinacode/message-ui':
+        specifier: workspace:*
+        version: link:packages/message-ui
       '@hinacode/sandbox':
         specifier: workspace:*
         version: link:packages/sandbox
@@ -436,6 +439,9 @@ importers:
       anser:
         specifier: 2.3.5
         version: 2.3.5
+      axe-core:
+        specifier: 4.14.1
+        version: 4.14.1
       babel-plugin-react-compiler:
         specifier: 1.0.0
         version: 1.0.0
@@ -621,6 +627,24 @@ importers:
   packages/document-view: {}
 
   packages/icons: {}
+
+  packages/message-ui:
+    dependencies:
+      '@jitl/quickjs-singlefile-mjs-release-sync':
+        specifier: 0.32.0
+        version: 0.32.0
+      acorn:
+        specifier: 8.19.0
+        version: 8.19.0
+      acorn-jsx:
+        specifier: 5.3.2
+        version: 5.3.2(acorn@8.19.0)
+      effect:
+        specifier: 4.0.3
+        version: 4.0.3
+      quickjs-emscripten-core:
+        specifier: 0.32.0
+        version: 0.32.0
 
   packages/oxlint-plugin-hinacode:
     dependencies:
@@ -4791,6 +4815,11 @@ packages:
     resolution: {integrity: sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng==}
     engines: {node: '>= 0.6'}
 
+  acorn-jsx@5.3.2:
+    resolution: {integrity: sha512-rq9s+JNhf0IChjtDXxllJ7g41oZk5SlXtp0LHwyA5cejwn7vKmKp4pPri6YEePv2PU65sAsegbXtIinmDFDXgQ==}
+    peerDependencies:
+      acorn: ^6.0.0 || ^7.0.0 || ^8.0.0
+
   acorn@8.19.0:
     resolution: {integrity: sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw==}
     engines: {node: '>=0.4.0'}
@@ -4948,6 +4977,10 @@ packages:
 
   aws4@1.13.2:
     resolution: {integrity: sha512-lHe62zvbTB5eEABUVi/AwVh0ZKY9rMMDhmm+eeyuuUQbQ3+J+fONVQOZyj+DdrvD4BY33uYniyRJ4UJIaSKAfw==}
+
+  axe-core@4.14.1:
+    resolution: {integrity: sha512-FHfa+lmNjQZfJz1q8wKqIDwC6DExcHt/pkjNQb09a3NPjCKg2rhu5qb2S4r76ASyFNNtuFooJpZe37OgudVGtQ==}
+    engines: {node: '>=4'}
 
   axobject-query@4.1.0:
     resolution: {integrity: sha512-qIj0G9wZbMGNLjLmg1PT6v2mE9AH2zlnADJD/2tC6E00hgmhUOfEB6greHPAfLRSufHqROIUTkw6E+M3lH0PTQ==}
@@ -13886,6 +13919,10 @@ snapshots:
       mime-types: 3.0.2
       negotiator: 1.1.0
 
+  acorn-jsx@5.3.2(acorn@8.19.0):
+    dependencies:
+      acorn: 8.19.0
+
   acorn@8.19.0: {}
 
   agent-base@7.1.4: {}
@@ -14165,6 +14202,8 @@ snapshots:
       possible-typed-array-names: 1.1.0
 
   aws4@1.13.2: {}
+
+  axe-core@4.14.1: {}
 
   axobject-query@4.1.0: {}
 

@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events"
 import { PassThrough } from "node:stream"
 import { expect, test } from "@effect/vitest"
 import { type McpServerConfig, query } from "@anthropic-ai/claude-agent-sdk"
-import { hinacodeMcpServer } from "./mcp.ts"
+import { relayedMcpServer } from "./mcp.ts"
 
 const cliInput = async (mcpServers: Record<string, McpServerConfig>) => {
   const abort = new AbortController()
@@ -40,7 +40,7 @@ const cliInput = async (mcpServers: Record<string, McpServerConfig>) => {
 test("the hinacode MCP credential reaches neither the Claude CLI's argv nor its stdin", async () => {
   const secret = "fixture-secret-0123456789"
   const connection = { url: "http://127.0.0.1:1/mcp", headers: { authorization: `Bearer thread-a.${secret}` } }
-  const { args, stdin } = await cliInput({ hinacode: hinacodeMcpServer(connection) })
+  const { args, stdin } = await cliInput({ hinacode: relayedMcpServer("hinacode", connection) })
   expect(stdin).toMatch(/"hinacode"/)
   expect(args.some((arg) => arg.includes(secret))).toBe(false)
   expect(stdin.includes(secret)).toBe(false)

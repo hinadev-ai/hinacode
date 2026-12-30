@@ -59,9 +59,8 @@ export function useArtifactData(frame: RefObject<HTMLIFrameElement | null>, arti
       if (refused !== undefined) page.postMessage(dataFailure(refused, DATA_REFUSAL), "*")
     }
     window.addEventListener("message", listener)
-    const stop = onPushEvent((event) => {
-      if (event.type === "artifact.data" && event.id === artifact.id)
-        frame.current?.contentWindow?.postMessage(dataChanged(), "*")
+    const stop = onPushEvent("artifact.data", (event) => {
+      if (event.id === artifact.id) frame.current?.contentWindow?.postMessage(dataChanged(), "*")
     })
     return () => {
       window.removeEventListener("message", listener)

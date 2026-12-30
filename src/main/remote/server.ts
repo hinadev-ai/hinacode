@@ -178,7 +178,7 @@ const make = Effect.fnUntraced(function* (features: ReadonlyArray<RemoteFeature>
         const responder = respond({ prologue: REMOTE_PROLOGUE, local: access.hostKey(), message: raw })
         const { message, channel: cipher } = responder.reply(new Uint8Array(0))
         socket.send(message)
-        const channel = socketChannel(socket, (json) => cipher.encrypt(utf8ToBytes(json)))
+        const channel = socketChannel(socket, (json) => cipher.encrypt(utf8ToBytes(json)), { sealOverheadBytes: 16 })
         phase = { step: "handshaken", cipher, channel, key: encodeKey(responder.remoteStatic) }
       } catch {
         close(CLOSE_HANDSHAKE_FAILED, "handshake failed")

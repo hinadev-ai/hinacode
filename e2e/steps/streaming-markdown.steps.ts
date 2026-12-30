@@ -1,5 +1,7 @@
 import { expect, type Page } from "@playwright/test"
 import { randomUUID } from "node:crypto"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { dirname } from "node:path"
 import { Schema } from "effect"
 import type { AgentEvent } from "../../src/shared/agent.ts"
 import type { TranscriptPush } from "../../src/shared/contract.ts"
@@ -58,9 +60,9 @@ const eventPush = (stream: Stream, event: AgentEvent): TranscriptPush => ({
   event,
 })
 
-When("the agent starts streaming in {string}", async ({ app, names }, title: string) => {
+const startStream = async (app: HinacodeApp, title: string, question?: string) => {
   await expect(app.page.getByRole("heading", { name: /^What do you want to (do in|ask on) / })).toBeVisible()
-  const listed = (await rpc(app.page, "threads.list", undefined)).find((item) => item.title === names.of(title))
+  const listed = (await rpc(app.page, "threads.list", undefined)).find((item) => item.title === title)
   if (!listed) throw new Error(`no seeded thread named ${title}`)
   const thread = Schema.decodeUnknownSync(Thread)(listed)
   const { seq } = await rpc(app.page, "threads.transcript", { threadId: thread.id })
@@ -77,17 +79,70 @@ When("the agent starts streaming in {string}", async ({ app, names }, title: str
   }
   const stream: Stream = { thread, message, seq, text: "" }
   streams.set(app, stream)
+  const asked: Message = {
+    ...message,
+    id: randomUUID(),
+    role: "user",
+    parts: [{ type: "text", text: question ?? "" }],
+    completedAt: message.createdAt,
+  }
   await app.pushEvents([
     { type: "thread.updated", thread: { ...thread, status: "running" } },
+    ...(question === undefined ? [] : [{ type: "message.created" as const, seq: ++stream.seq, message: asked }]),
     { type: "message.created", seq: ++stream.seq, message },
   ])
-  await expect(article(app.page)).toHaveAttribute("aria-busy", "true")
-})
+  await expect(article(app.page).last()).toHaveAttribute("aria-busy", "true")
+}
+
+When("the agent starts streaming in {string}", ({ app, names }, title: string) => startStream(app, names.of(title)))
+
+When("I ask {string} in {string} and the agent starts streaming", ({ app, names }, question: string, title: string) =>
+  startStream(app, names.of(title), question),
+)
 
 When("the agent appends Markdown", async ({ app }, text: string) => {
   const stream = streamOf(app)
   stream.text += text
   await app.pushEvents([eventPush(stream, { type: "text_delta", text })])
+})
+
+When("the agent links the image {string} saved outside the project", async ({ app, $testInfo }, name: string) => {
+  const path = $testInfo.outputPath("card.svg")
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(
+    path,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#2f6f4f"/><text x="160" y="98" fill="#fff" font-family="sans-serif" font-size="24" text-anchor="middle">${name}</text></svg>`,
+  )
+  const stream = streamOf(app)
+  const text = `Here is the card:\n\n![${name}](${encodeURI(path)})\n`
+  stream.text += text
+  await app.pushEvents([eventPush(stream, { type: "text_delta", text })])
+})
+
+Then("the reply shows the image {string}", async ({ app }, name: string) => {
+  const image = article(app.page).getByRole("img", { name, exact: true })
+  await image.scrollIntoViewIfNeeded()
+  await expect(image).toHaveJSProperty("complete", true)
+  await expect(image).toHaveJSProperty("naturalWidth", 320)
+})
+
+When("the agent writes {int} lines", async ({ app }, count: number) => {
+  const stream = streamOf(app)
+  const text = "Another line of the reply.\n\n".repeat(count)
+  stream.text += text
+  await app.pushEvents([eventPush(stream, { type: "text_delta", text })])
+})
+
+Then("the reply can be sent while the agent keeps writing", async ({ app }) => {
+  const stream = streamOf(app)
+  const send = app.page.getByRole("region", { name: "Interactive reply" }).getByRole("button", { name: "Send" })
+  await expect(send).toBeVisible()
+  await expect(async () => {
+    const text = "Another line of the reply.\n\n"
+    stream.text += text
+    await app.pushEvents([eventPush(stream, { type: "text_delta", text })])
+    await expect(send).toBeEnabled({ timeout: 50 })
+  }).toPass({ timeout: 8_000, intervals: [50] })
 })
 
 Then("the unresolved reference {string} is shown as text", async ({ app }, text: string) => {

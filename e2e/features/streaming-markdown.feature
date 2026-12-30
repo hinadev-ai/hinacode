@@ -69,6 +69,11 @@ Feature: Streaming Markdown
     And the Markdown table has a row "answer" with value "42"
     And the completed Markdown exactly matches its full snapshot
 
+  Scenario: An image saved outside the project shows in the reply
+    When the agent links the image "Weekly card" saved outside the project
+    And the agent finishes its reply
+    Then the reply shows the image "Weekly card"
+
   @desktop
   Scenario: Typing and scrolling remain usable during paced output
     When I type, scroll and resize while the agent streams many Markdown blocks
