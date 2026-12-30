@@ -681,7 +681,11 @@ const make = Effect.gen(function* () {
   const busyThreads = new Set<string>()
   const wakingThreads = new Map<
     string,
-    { isLifted: boolean; stoppedBy?: { readonly by: string; readonly at: number } }
+    {
+      isLifted: boolean
+      stoppedBy?: { readonly by: string; readonly at: number }
+      readonly settled: Deferred.Deferred<void>
+    }
   >()
   const warnedShortages = new Map<string, number>()
   const queuedLowMemory = new Map<string, StartOptions["lowMemory"]>()
@@ -1332,9 +1336,18 @@ const make = Effect.gen(function* () {
       ),
     )
 
-    const follow = (events: Stream.Stream<AgentEvent, AgentError | PersistenceError>) =>
+    const follow = (
+      events: Stream.Stream<AgentEvent, AgentError | PersistenceError>,
+      discardWake?: Effect.Effect<void>,
+    ) =>
       openSecrets(thread).pipe(
-        Effect.andThen(Stream.runForEach(events, handle)),
+        Effect.andThen(
+          Effect.suspend(() =>
+            Deferred.isDoneUnsafe(stop) && discardWake !== undefined
+              ? discardWake.pipe(Effect.andThen(handle(interruptedTurn)))
+              : Stream.runForEach(events, handle),
+          ),
+        ),
         Effect.catchTag("AgentError", ({ message, loginCommand }) =>
           handle({
             type: "turn_failed",
@@ -2506,15 +2519,18 @@ const make = Effect.gen(function* () {
     Effect.suspend(() => {
       let claimed = false
       let adopted = false
-      const waking: { isLifted: boolean; stoppedBy?: { readonly by: string; readonly at: number } } = {
-        isLifted: false,
-      }
+      let discarded = false
+      const waking: {
+        isLifted: boolean
+        stoppedBy?: { readonly by: string; readonly at: number }
+        readonly settled: Deferred.Deferred<void>
+      } = { isLifted: false, settled: Deferred.makeUnsafe<void>() }
       return Effect.gen(function* () {
         while (busyThreads.has(threadId)) yield* Effect.sleep("50 millis")
         busyThreads.add(threadId)
         wakingThreads.set(threadId, waking)
         claimed = true
-        const turn = yield* Effect.gen(function* () {
+        const prepared = yield* Effect.gen(function* () {
           if (waking.stoppedBy !== undefined) return null
           const thread = yield* threads.get(threadId)
           if (thread.status === "archived") return null
@@ -2523,52 +2539,66 @@ const make = Effect.gen(function* () {
           const { cwd } = yield* activeWorkspace(threadId)
           if (waking.stoppedBy !== undefined) return null
           const assistant = openAssistantMessage(threadId, yield* nowIso)
-          yield* insertMessage(assistant)
           const committed = yield* sql
             .withTransaction(
               Effect.gen(function* () {
                 if (waking.stoppedBy !== undefined) return null
                 const runId = pipelineIdOf(thread.createdBy) !== null ? yield* activePipelineRunId(thread.id) : null
+                yield* messages.insert(assistant)
                 const next = yield* threads.update({ id: threadId, status: "running", startsItself: true })
                 return { updated: next, pipelineRunId: runId }
               }),
             )
             .pipe(Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("agentRunner.startWake")(cause))))
           if (committed === null) return null
+          yield* publishTranscript({ type: "message.created", message: assistant })
           yield* push.publish({ type: "thread.updated", thread: committed.updated })
-          return makeTurn(
-            thread,
-            source,
-            cwd,
-            home,
+          return {
             assistant,
-            Deferred.makeUnsafe<void>(),
-            undefined,
-            committed.pipelineRunId,
-          )
+            turn: makeTurn(
+              thread,
+              source,
+              cwd,
+              home,
+              assistant,
+              Deferred.makeUnsafe<void>(),
+              undefined,
+              committed.pipelineRunId,
+            ),
+          }
         }).pipe(worktrees.exclusive, exclusive(threadId))
-        if (turn === null) return
-        activeTurns.set(threadId, turn)
+        if (prepared === null) return
+        if (waking.stoppedBy !== undefined) {
+          discarded = true
+          yield* discard
+          const completed: Message = { ...prepared.assistant, completedAt: yield* nowIso }
+          yield* messages.update(completed, prepared.assistant).pipe(Effect.ignore)
+          yield* publishTranscript({ type: "message.updated", message: completed }).pipe(Effect.ignore)
+          yield* saveStop(threadId, waking.stoppedBy).pipe(Effect.ignore)
+          yield* updateThread({ id: threadId, status: "idle", stop: "stopped" }).pipe(Effect.ignore)
+          return
+        }
+        activeTurns.set(threadId, prepared.turn)
         wakingThreads.delete(threadId)
-        if (waking.stoppedBy === undefined && waking.isLifted)
+        if (waking.isLifted)
           yield* liftStop(threadId).pipe(
             Effect.catch((error) => Effect.logWarning("could not lift a pressed Stop", threadId, error)),
           )
-        yield* FiberMap.run(turns, threadId, turn.follow(events))
+        yield* FiberMap.run(turns, threadId, prepared.turn.follow(events, discard))
         adopted = true
-        if (waking.stoppedBy !== undefined) {
-          yield* saveStop(threadId, waking.stoppedBy).pipe(Effect.ignore)
-          yield* turn.interrupt().pipe(Effect.ignore)
-        }
       }).pipe(
         Effect.ensuring(
           Effect.suspend(() => {
-            if (adopted) return Effect.void
-            if (claimed) {
-              wakingThreads.delete(threadId)
-              busyThreads.delete(threadId)
-            }
-            return discard
+            const cleanup = adopted
+              ? Effect.void
+              : Effect.gen(function* () {
+                  if (!discarded) yield* discard
+                  if (claimed) {
+                    wakingThreads.delete(threadId)
+                    busyThreads.delete(threadId)
+                  }
+                })
+            return cleanup.pipe(Effect.ensuring(Deferred.succeed(waking.settled, undefined)))
           }),
         ),
       )
@@ -2889,7 +2919,13 @@ const make = Effect.gen(function* () {
       ),
     steerWhen,
     interrupt,
-    stop: (threadId) => Effect.andThen(interrupt(threadId), turnEnded(threadId)),
+    stop: (threadId) =>
+      Effect.gen(function* () {
+        const waking = wakingThreads.get(threadId)
+        yield* interrupt(threadId)
+        if (waking !== undefined) yield* Deferred.await(waking.settled)
+        yield* turnEnded(threadId)
+      }),
     abort,
     isBusy: (threadId) => Effect.sync(() => isBusy(threadId)),
     isStopping: (threadId) =>
