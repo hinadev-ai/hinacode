@@ -852,7 +852,7 @@ const make = Effect.gen(function* () {
       return true
     })
 
-  const executeAgentStage = (run: PipelineRunRow, stage: AgentStage, stageIndex: number) =>
+  const executeAgentStage = (run: PipelineRunRow, stage: AgentStage, stageIndex: number, operatorResumed = false) =>
     Effect.gen(function* () {
       const startedMs = yield* Clock.currentTimeMillis
       const startedStage = yield* startOrAdoptStageRun(run.id, stage, stageIndex)
@@ -1010,12 +1010,12 @@ const make = Effect.gen(function* () {
             if (continued === "sent") autoResumedLimit = true
           }
         } else {
-          if (runStatus === "waiting_limit") {
-            if (!(yield* claimWaitingLimit)) return "stop" as const
-            continuationSkipped = true
-          } else {
+          if (runStatus === "waiting_limit" && !(yield* claimWaitingLimit)) return "stop" as const
+          if (operatorResumed && current.lastStop?.reason !== "finished") {
             if (!(yield* sendStagePrompt)) return "stop" as const
             yield* runner.turnEnded(thread.id)
+          } else {
+            continuationSkipped = true
           }
         }
       } else {
@@ -1033,6 +1033,7 @@ const make = Effect.gen(function* () {
           continue
         }
         if (yield* stageTurnFinished) {
+          if (latestRun.status === "waiting_limit" && !(yield* claimWaitingLimit)) return "stop" as const
           const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedMs)
           yield* commitStageTransition({
             runId: run.id,
@@ -1094,6 +1095,7 @@ const make = Effect.gen(function* () {
           after.lastStop != null &&
           (lastObservedLimitSeq === null || after.lastStop.seq > lastObservedLimitSeq)
         if (resumedTurnSucceeded) {
+          if (latestRun.status === "waiting_limit" && !(yield* claimWaitingLimit)) return "stop" as const
           yield* commitStageTransition({
             runId: run.id,
             stageRunId: stageRun.id,
@@ -1125,6 +1127,7 @@ const make = Effect.gen(function* () {
                 : continuationSkipped
                   ? "Agent turn did not complete after usage limit was cleared"
                   : "Agent turn failed"
+        if (latestRun.status === "waiting_limit" && !(yield* claimWaitingLimit)) return "stop" as const
         yield* commitStageTransition({
           runId: run.id,
           stageRunId: stageRun.id,
@@ -1469,8 +1472,9 @@ const make = Effect.gen(function* () {
       return "stop" as const
     })
 
-  const runLoop = (runId: string) =>
+  const runLoop = (runId: string, operatorResumed = false) =>
     Effect.gen(function* () {
+      let resumedStage = operatorResumed
       while (true) {
         let run = yield* getRunRow(runId)
         if (isRunTerminal(run.status) || run.status === "awaiting_decision") return
@@ -1497,10 +1501,12 @@ const make = Effect.gen(function* () {
         const ready = yield* ensureWorkspaceReady(run)
         if (ready === null) return
         run = ready
+        const isOperatorResumed = resumedStage
+        resumedStage = false
         const outcome = yield* (() => {
           switch (stage.kind) {
             case "agent":
-              return executeAgentStage(run, stage, run.currentStageIndex)
+              return executeAgentStage(run, stage, run.currentStageIndex, isOperatorResumed)
             case "gate":
               return executeGateStage(run, stage, run.currentStageIndex)
             case "proof":
@@ -1523,8 +1529,8 @@ const make = Effect.gen(function* () {
       ),
     )
 
-  const launchRun = (runId: string) =>
-    FiberMap.run(activeRuns, runId, runLoop(runId), { onlyIfMissing: true }).pipe(Effect.asVoid)
+  const launchRun = (runId: string, operatorResumed = false) =>
+    FiberMap.run(activeRuns, runId, runLoop(runId, operatorResumed), { onlyIfMissing: true }).pipe(Effect.asVoid)
 
   const create = (input: PipelineInput) =>
     Effect.gen(function* () {
@@ -1865,7 +1871,7 @@ const make = Effect.gen(function* () {
       }
       yield* FiberMap.remove(activeRuns, runId)
       const detail = yield* publishRun(runId)
-      yield* launchRun(runId)
+      yield* launchRun(runId, true)
       return detail
     })
 

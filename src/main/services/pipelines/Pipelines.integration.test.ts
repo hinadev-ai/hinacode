@@ -2712,4 +2712,148 @@ describe("Pipelines durable orchestration", () => {
       })
     },
   )
+
+  it.live(
+    "does not re-run a stopped or failed running stage after restart and skips re-prompting on Resume after a completed follow-up",
+    () => {
+      const repo = makeGitRepo()
+      const dataDir = makeTempDir("hinacode-pipeline-running-stop-restart-")
+      const dbPath = join(dataDir, "hinacode.sqlite")
+      const pushes: Array<PushEvent> = []
+
+      return Effect.gen(function* () {
+        const stopStarted = Deferred.makeUnsafe<void>()
+        const stopGate = Deferred.makeUnsafe<void>()
+        const crashStarted = Deferred.makeUnsafe<void>()
+        const crashGate = Deferred.makeUnsafe<void>()
+        const phase1Prompts: Array<string> = []
+
+        const phase1Layer = makePipelineReplayLayer({
+          dataDir,
+          dbPath,
+          pushes,
+          onTurn: (input) =>
+            Effect.gen(function* () {
+              phase1Prompts.push(input.prompt)
+              if (input.prompt.endsWith("finished-followup")) {
+                return [{ type: "text_delta", text: "Follow-up finished." }, { type: "turn_completed" }]
+              }
+              if (input.prompt.includes("running-stop-quit")) {
+                yield* Deferred.succeed(stopStarted, undefined)
+                yield* Deferred.await(stopGate)
+                return [{ type: "text_delta", text: "Should stop." }, { type: "turn_completed" }]
+              }
+              if (input.prompt.includes("running-stop-crash")) {
+                yield* Deferred.succeed(crashStarted, undefined)
+                yield* Deferred.await(crashGate)
+                return [{ type: "text_delta", text: "Should crash." }, { type: "turn_completed" }]
+              }
+              if (input.prompt.includes("running-fail-restart")) {
+                return [{ type: "turn_failed", message: "Stage failed" }]
+              }
+              if (input.prompt.includes("resume-after-finished")) {
+                return [{ type: "turn_limited", limit: { kind: "usage", message: "Manual limit", reset: null } }]
+              }
+              return [{ type: "text_delta", text: "Done." }, { type: "turn_completed" }]
+            }),
+        })
+
+        const ids = yield* Effect.gen(function* () {
+          const projects = yield* Projects
+          const pipelines = yield* Pipelines
+          const threads = yield* Threads
+          const runner = yield* AgentRunner
+          const sql = yield* SqlClient.SqlClient
+
+          const project = yield* projects.create({ name: "running-stop-edges", rootPath: repo, setupScript: null })
+          const pipeline = yield* pipelines.create({
+            projectId: project.id,
+            name: "Agent only",
+            description: "",
+            workspace: "local",
+            provider: "claude",
+            model: "claude-sonnet-5-5",
+            effort: null,
+            stages: [
+              {
+                id: "a1",
+                kind: "agent",
+                name: "Implement",
+                objective: "Complete task",
+                doNot: "",
+                verifyHint: "",
+                provider: null,
+                model: null,
+                effort: null,
+              },
+            ],
+          })
+
+          const resumeRun = yield* pipelines.startRun(pipeline.id, "resume-after-finished")
+          const resumeWaiting = yield* waitUntilRun(resumeRun.id, (run) => run.status === "waiting_limit")
+          yield* runner.send(resumeWaiting.threadId!, "finished-followup", [])
+          yield* runner.turnEnded(resumeWaiting.threadId!)
+          const promptsBeforeResume = phase1Prompts.length
+          yield* pipelines.resumeRun(resumeRun.id)
+          const resumeDone = yield* waitUntilRun(resumeRun.id, (run) => run.status === "completed")
+          expect(resumeDone.stages[0]?.status).toBe("passed")
+          expect(phase1Prompts).toHaveLength(promptsBeforeResume)
+
+          const quitRun = yield* pipelines.startRun(pipeline.id, "running-stop-quit")
+          yield* Deferred.await(stopStarted)
+          const quitLive = yield* pipelines.getRun(quitRun.id)
+          yield* runner.stop(quitLive.threadId!)
+          const quitFailed = yield* waitUntilRun(quitRun.id, (run) => run.status === "failed")
+          expect(quitFailed.error).toBe("Agent turn was stopped")
+          yield* sql`UPDATE pipeline_run SET status = 'running', error = NULL, finished_at = NULL WHERE id = ${quitRun.id}`
+          yield* sql`UPDATE pipeline_stage_run SET status = 'running', finished_at = NULL WHERE run_id = ${quitRun.id}`
+
+          const crashRun = yield* pipelines.startRun(pipeline.id, "running-stop-crash")
+          yield* Deferred.await(crashStarted)
+          const crashLive = yield* pipelines.getRun(crashRun.id)
+          yield* runner.stop(crashLive.threadId!)
+          yield* waitUntilRun(crashRun.id, (run) => run.status === "failed")
+          yield* sql`UPDATE thread SET status = 'running' WHERE id = ${crashLive.threadId!}`
+          yield* sql`UPDATE pipeline_run SET status = 'running', error = NULL, finished_at = NULL WHERE id = ${crashRun.id}`
+          yield* sql`UPDATE pipeline_stage_run SET status = 'running', finished_at = NULL WHERE run_id = ${crashRun.id}`
+
+          const failRun = yield* pipelines.startRun(pipeline.id, "running-fail-restart")
+          const failDone = yield* waitUntilRun(failRun.id, (run) => run.status === "failed")
+          expect((yield* threads.get(failDone.threadId!)).lastStop?.reason).toBe("failed")
+          yield* sql`UPDATE pipeline_run SET status = 'running', error = NULL, finished_at = NULL WHERE id = ${failRun.id}`
+          yield* sql`UPDATE pipeline_stage_run SET status = 'running', finished_at = NULL WHERE run_id = ${failRun.id}`
+
+          return { quitRunId: quitRun.id, crashRunId: crashRun.id, failRunId: failRun.id }
+        }).pipe(Effect.provide(phase1Layer))
+
+        const restartPrompts: Array<string> = []
+        const phase2Layer = makePipelineReplayLayer({
+          dataDir,
+          dbPath,
+          pushes: [],
+          onTurn: (input) =>
+            Effect.sync(() => {
+              restartPrompts.push(input.prompt)
+              return [{ type: "text_delta", text: "Should never run." }, { type: "turn_completed" }]
+            }),
+        })
+
+        yield* Effect.gen(function* () {
+          const quitFinal = yield* waitUntilRun(ids.quitRunId, (run) => run.status === "failed")
+          expect(quitFinal.error).toBe("Agent turn was stopped")
+          expect(quitFinal.stages[0]?.status).toBe("failed")
+
+          const crashFinal = yield* waitUntilRun(ids.crashRunId, (run) => run.status === "failed")
+          expect(crashFinal.error).toBe("Agent turn was stopped")
+          expect(crashFinal.stages[0]?.status).toBe("failed")
+
+          const failFinal = yield* waitUntilRun(ids.failRunId, (run) => run.status === "failed")
+          expect(failFinal.error).toBe("Agent turn failed")
+          expect(failFinal.stages[0]?.status).toBe("failed")
+
+          expect(restartPrompts).toHaveLength(0)
+        }).pipe(Effect.provide(phase2Layer))
+      })
+    },
+  )
 })
