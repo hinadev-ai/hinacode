@@ -1986,6 +1986,7 @@ const make = Effect.gen(function* () {
     usageLimit: NonNullable<Parameters<typeof threads.update>[0]["usageLimit"]>,
   ) =>
     Effect.gen(function* () {
+      const now = yield* nowIso
       const updated = yield* sql
         .withTransaction(
           Effect.gen(function* () {
@@ -2000,12 +2001,20 @@ const make = Effect.gen(function* () {
                 : stillActive
                   ? { ...usageLimit, reset: { ...usageLimit.reset, autoResume: false } }
                   : { ...usageLimit, reset: null }
-            return yield* threads.update({
+            const nextThread = yield* threads.update({
               id: threadId,
               status: "limited",
               stop,
               usageLimit: sanitizedLimit,
             })
+            if (runStatus === "running" || runStatus === "waiting_limit") {
+              yield* sql`
+                UPDATE pipeline_run
+                SET status = 'waiting_limit', updated_at = ${now}
+                WHERE id = ${pipelineRunId} AND status IN ('running', 'waiting_limit')
+              `
+            }
+            return nextThread
           }),
         )
         .pipe(Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("agentRunner.pipelineLimit")(cause))))

@@ -105,6 +105,7 @@ interface HostEntry {
 
 type Run = {
   readonly stop: Deferred.Deferred<void>
+  readonly fromWake: boolean
   entry?: HostEntry
   sessionId?: string
   turnStart?: Fiber.Fiber<string, AgentError>
@@ -381,13 +382,16 @@ const make = Effect.gen(function* () {
     const wakeTurn: WakeTurn = { entry, turnId, inbox: Effect.runSync(Queue.unbounded<Incoming>()), ended: false }
     wakeTurns.set(sessionId, wakeTurn)
     const release = Effect.sync(() => wakeTurns.get(sessionId) === wakeTurn && wakeTurns.delete(sessionId))
-    const events = turnStream(threadId, (run, emit) =>
-      Effect.gen(function* () {
-        if (wakeTurns.get(sessionId) !== wakeTurn) return
-        Object.assign(run, { entry, sessionId, turnId })
-        const { handle } = yield* followTurn(threadId, run, entry, sessionId, emit)
-        while (!(yield* Queue.take(wakeTurn.inbox).pipe(Effect.flatMap(handle)))) {}
-      }),
+    const events = turnStream(
+      threadId,
+      (run, emit) =>
+        Effect.gen(function* () {
+          if (wakeTurns.get(sessionId) !== wakeTurn) return
+          Object.assign(run, { entry, sessionId, turnId })
+          const { handle } = yield* followTurn(threadId, run, entry, sessionId, emit)
+          while (!(yield* Queue.take(wakeTurn.inbox).pipe(Effect.flatMap(handle)))) {}
+        }),
+      true,
     )
     Queue.offerUnsafe(wakes, {
       threadId,
@@ -929,11 +933,12 @@ const make = Effect.gen(function* () {
       run: Run,
       emit: (event: AgentEvent) => Effect.Effect<boolean>,
     ) => Effect.Effect<void, AgentError, Scope.Scope>,
+    fromWake = false,
   ) =>
     Stream.callback<AgentEvent, AgentError>((out) =>
       Effect.gen(function* () {
         const emit = (event: AgentEvent) => Queue.offer(out, event)
-        const run: Run = { stop: yield* Deferred.make<void>(), ended: false }
+        const run: Run = { stop: yield* Deferred.make<void>(), fromWake, ended: false }
         runs.set(threadId, run)
         yield* Effect.addFinalizer(() => Effect.sync(() => runs.get(threadId) === run && runs.delete(threadId)))
 
@@ -1035,7 +1040,10 @@ const make = Effect.gen(function* () {
       const run = runs.get(threadId)
       const stop = run === undefined ? Effect.void : Deferred.succeed(run.stop, undefined)
       if (run?.turnId && run.entry && run.sessionId) {
-        return interruptTurn(run.entry.host, run.sessionId, run.turnId).pipe(Effect.catch(() => stop))
+        const { entry, sessionId, turnId } = run
+        return interruptTurn(entry.host, sessionId, turnId).pipe(
+          Effect.catch(() => (run.fromWake && !run.ended && entry.host.isAlive() ? Effect.void : stop)),
+        )
       }
       const sessionId = threadSessions.get(threadId)
       const pendingWake = sessionId === undefined ? undefined : wakeTurns.get(sessionId)
@@ -1043,14 +1051,11 @@ const make = Effect.gen(function* () {
         return interruptTurn(pendingWake.entry.host, sessionId, pendingWake.turnId).pipe(
           Effect.tap(() => Effect.sync(() => wakeTurns.get(sessionId) === pendingWake && wakeTurns.delete(sessionId))),
           Effect.tap(() => stop),
-          Effect.catch(() =>
-            Effect.sync(
-              () =>
-                (pendingWake.ended || !pendingWake.entry.host.isAlive()) &&
-                wakeTurns.get(sessionId) === pendingWake &&
-                wakeTurns.delete(sessionId),
-            ).pipe(Effect.andThen(stop)),
-          ),
+          Effect.catch(() => {
+            const live = !pendingWake.ended && pendingWake.entry.host.isAlive()
+            if (!live && wakeTurns.get(sessionId) === pendingWake) wakeTurns.delete(sessionId)
+            return live ? Effect.void : stop
+          }),
         )
       }
       return stop

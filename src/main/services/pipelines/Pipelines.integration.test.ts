@@ -2322,4 +2322,56 @@ describe("Pipelines durable orchestration", () => {
       })
     },
   )
+
+  it.live("never auto-approves an if_flagged checkpoint when gate or proof stages were omitted", () => {
+    const repo = makeGitRepo()
+    const dataDir = makeTempDir("hinacode-pipeline-missing-evidence-")
+    const pushes: Array<PushEvent> = []
+
+    const layer = makePipelineReplayLayer({
+      dataDir,
+      pushes,
+      onTurn: (input) =>
+        Effect.sync(() => {
+          writeFileSync(join(input.cwd, "app.ts"), "export const v = 2\n")
+          return [{ type: "text_delta", text: "Updated app.ts." }, { type: "turn_completed" }]
+        }),
+    })
+
+    return Effect.gen(function* () {
+      const projects = yield* Projects
+      const pipelines = yield* Pipelines
+      const project = yield* projects.create({ name: "no-gate-proof", rootPath: repo, setupScript: null })
+
+      const pipeline = yield* pipelines.create({
+        projectId: project.id,
+        name: "Unverified agent edit",
+        description: "",
+        workspace: "local",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        effort: null,
+        stages: [
+          {
+            id: "a1",
+            kind: "agent",
+            name: "Edit",
+            objective: "Edit app.ts",
+            doNot: "",
+            verifyHint: "",
+            provider: null,
+            model: null,
+            effort: null,
+          },
+          { id: "c1", kind: "checkpoint", name: "Sign off", prompt: "Verify", policy: "if_flagged" },
+        ],
+      })
+
+      const started = yield* pipelines.startRun(pipeline.id, "update")
+      const paused = yield* waitUntilRun(started.id, (run) => run.status === "awaiting_decision")
+      expect(paused.flagged).toBe(true)
+      expect(paused.flagReasons).toContain("No fresh passing gate ran before checkpoint")
+      expect(paused.flagReasons).toContain("No clean proof bundle ran before checkpoint")
+    }).pipe(Effect.provide(layer))
+  })
 })

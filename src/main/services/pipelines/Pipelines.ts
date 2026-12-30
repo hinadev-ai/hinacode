@@ -463,27 +463,48 @@ const make = Effect.gen(function* () {
       const rawModel = override?.model ?? run.definition.model
       const model = yield* modelFor(provider, rawModel)
       const effort = override?.effort ?? run.definition.effort
-      if (run.threadId !== null) {
-        const existing = yield* threads.get(run.threadId)
-        if (existing.provider !== provider || existing.model !== model || existing.effort !== effort) {
-          const updated = yield* threads.update({ id: existing.id, provider, model, effort })
-          yield* events.publish({ type: "thread.updated", thread: updated })
-          return updated
-        }
-        return existing
-      }
-      const thread = yield* threads.create({
-        projectId: run.projectId,
-        title: `${run.definition.name} ${run.id.slice(0, 5)}`,
-        provider,
-        model,
-        effort,
-        createdBy: pipelineAuthor(run.pipelineId),
-      })
-      yield* events.publish({ type: "thread.updated", thread })
       const now = yield* nowIso
-      yield* sql`UPDATE pipeline_run SET thread_id = ${thread.id}, updated_at = ${now} WHERE id = ${run.id}`
-      return thread
+      const resolved = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const currentOption = yield* findRunRow(run.id)
+            if (Option.isNone(currentOption) || isRunTerminal(currentOption.value.status)) return null
+            const currentRun = currentOption.value
+            if (currentRun.threadId !== null) {
+              const existing = yield* threads.get(currentRun.threadId)
+              if (existing.provider !== provider || existing.model !== model || existing.effort !== effort) {
+                const updated = yield* threads.update({ id: existing.id, provider, model, effort })
+                return { thread: updated, publish: true }
+              }
+              return { thread: existing, publish: false }
+            }
+            const created = yield* threads.create({
+              projectId: currentRun.projectId,
+              title: `${currentRun.definition.name} ${currentRun.id.slice(0, 5)}`,
+              provider,
+              model,
+              effort,
+              createdBy: pipelineAuthor(currentRun.pipelineId),
+            })
+            const attached = yield* sql<{ readonly id: string }>`
+              UPDATE pipeline_run
+              SET thread_id = ${created.id}, updated_at = ${now}
+              WHERE id = ${currentRun.id} AND thread_id IS NULL AND status NOT IN ('completed', 'failed', 'cancelled')
+              RETURNING id
+            `
+            if (attached.length === 0) {
+              return yield* new PipelineError({ reason: "Pipeline run is no longer active." })
+            }
+            return { thread: created, publish: true }
+          }),
+        )
+        .pipe(
+          Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("pipelines.ensureThread")(cause))),
+          Effect.catchTag("SchemaError", (cause) => Effect.fail(persistence("pipelines.ensureThread")(cause))),
+        )
+      if (resolved === null) return null
+      if (resolved.publish) yield* events.publish({ type: "thread.updated", thread: resolved.thread })
+      return resolved.thread
     })
 
   const captureBaseTree = (run: PipelineRunRow, cwd: string) =>
@@ -521,6 +542,7 @@ const make = Effect.gen(function* () {
       }
       if (project.kind !== "folder") return run
       const thread = run.threadId === null ? yield* ensureRunThread(run) : yield* threads.get(run.threadId)
+      if (thread === null) return null
       let worktreeId = thread.worktreeId
       if (worktreeId === null) {
         const choice = yield* workspaceChoiceFor(run.projectId, "worktree")
@@ -621,7 +643,10 @@ const make = Effect.gen(function* () {
     runId: string,
     stage: PipelineStage,
     stageIndex: number,
-  ): Effect.Effect<{ readonly row: PipelineStageRun; readonly adopted: boolean } | null, PersistenceError> =>
+  ): Effect.Effect<
+    { readonly row: PipelineStageRun; readonly adopted: boolean; readonly runStatus: PipelineRunRow["status"] } | null,
+    PersistenceError
+  > =>
     Effect.gen(function* () {
       const now = yield* nowIso
       const result = yield* sql
@@ -640,7 +665,7 @@ const make = Effect.gen(function* () {
             const existing = yield* findStageRuns(runId)
             const forIndex = existing.filter((item) => item.stageIndex === stageIndex)
             const running = forIndex.findLast((item) => item.status === "running")
-            if (running !== undefined) return { row: running, adopted: true }
+            if (running !== undefined) return { row: running, adopted: true, runStatus: currentRun.status }
             const attempt = (forIndex.at(-1)?.attempt ?? 0) + 1
             const id = randomUUID()
             const row: PipelineStageRun = {
@@ -661,7 +686,7 @@ const make = Effect.gen(function* () {
               finishedAt: null,
             }
             yield* sql`INSERT INTO pipeline_stage_run ${sql.insert(row)}`
-            return { row, adopted: false }
+            return { row, adopted: false, runStatus: currentRun.status }
           }),
         )
         .pipe(
@@ -841,8 +866,9 @@ const make = Effect.gen(function* () {
       const startedMs = yield* Clock.currentTimeMillis
       const startedStage = yield* startOrAdoptStageRun(run.id, stage, stageIndex)
       if (startedStage === null) return "stop" as const
-      const { row: stageRun, adopted } = startedStage
+      const { row: stageRun, adopted, runStatus } = startedStage
       const thread = yield* ensureRunThread(run, stage)
+      if (thread === null) return "stop" as const
       const current = yield* threads.get(thread.id)
       let autoResumedLimit = false
 
@@ -872,7 +898,7 @@ const make = Effect.gen(function* () {
           yield* runner.continueInterrupted(thread.id)
           yield* runner.turnEnded(thread.id)
         } else if (current.status === "limited") {
-          if (run.status === "running") {
+          if (runStatus === "running") {
             yield* runner.send(thread.id, "Continue from where you hit the usage limit.", [])
             yield* runner.turnEnded(thread.id)
           } else {
@@ -881,7 +907,7 @@ const make = Effect.gen(function* () {
               thread.id,
               current.usageLimit?.reset?.at ?? null,
               autoResumedLimit,
-              run.status === "waiting_limit",
+              runStatus === "waiting_limit",
             )
             if (!canContinue) return "stop" as const
             autoResumedLimit = true
@@ -1234,6 +1260,8 @@ const make = Effect.gen(function* () {
       if (startedStage === null) return "stop" as const
       const { row: stageRun } = startedStage
       const refreshed = yield* getRunRow(run.id)
+      const history = yield* findStageRuns(run.id).pipe(Effect.mapError(persistence("pipelines.stageRuns")))
+      const latestRunAt = (idx: number) => history.findLast((item) => item.stageIndex === idx)
       const priorStages = refreshed.definition.stages.slice(0, stageIndex)
       let lastAgent = -1
       let lastProof = -1
@@ -1246,7 +1274,22 @@ const make = Effect.gen(function* () {
       }
       const unverifiedAfterEdit =
         lastAgent !== -1 && ((lastProof !== -1 && lastAgent > lastProof) || (lastGate !== -1 && lastAgent > lastGate))
-      const extraFlags = unverifiedAfterEdit ? ["Workspace was edited after the latest gate or proof stage"] : []
+      const hasCapturedBaseline = refreshed.baseTree !== null && refreshed.baseTree !== BASE_TREE_UNAVAILABLE
+      const hasFreshPassingGate =
+        lastGate !== -1 && (lastAgent === -1 || lastGate > lastAgent) && latestRunAt(lastGate)?.status === "passed"
+      const hasFreshCleanProof =
+        lastProof !== -1 &&
+        (lastAgent === -1 || lastProof > lastAgent) &&
+        refreshed.proof !== null &&
+        refreshed.proof.flags.length === 0 &&
+        latestRunAt(lastProof)?.status === "passed"
+      const extraFlags: Array<string> = []
+      if (unverifiedAfterEdit) extraFlags.push("Workspace was edited after the latest gate or proof stage")
+      if (stage.policy === "if_flagged") {
+        if (!hasCapturedBaseline) extraFlags.push("Baseline workspace snapshot was unavailable")
+        if (!hasFreshPassingGate && !unverifiedAfterEdit) extraFlags.push("No fresh passing gate ran before checkpoint")
+        if (!hasFreshCleanProof && !unverifiedAfterEdit) extraFlags.push("No clean proof bundle ran before checkpoint")
+      }
       const effectiveFlagged = refreshed.flagged || extraFlags.length > 0
       if (!shouldPauseAtCheckpoint(stage.policy, effectiveFlagged)) {
         yield* commitStageTransition({
@@ -1295,7 +1338,9 @@ const make = Effect.gen(function* () {
           run = { ...run, status: "running", updatedAt: now }
           yield* publishRun(runId)
         }
-        run = yield* ensureWorkspaceReady(run)
+        const ready = yield* ensureWorkspaceReady(run)
+        if (ready === null) return
+        run = ready
         const outcome = yield* (() => {
           switch (stage.kind) {
             case "agent":
