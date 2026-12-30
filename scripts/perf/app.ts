@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process"
+import { once } from "node:events"
 import { createRequire } from "node:module"
 import { join } from "node:path"
 import { WebSocket } from "ws"
@@ -104,6 +105,8 @@ export const launch = (
     },
   )
 
+const QUIT_TIMEOUT_MS = 12_000
+
 const killGroup = (leader: number) => {
   if (!Number.isSafeInteger(leader) || leader <= 1) throw new Error(`refusing to signal process group ${leader}`)
   try {
@@ -115,10 +118,12 @@ const killGroup = (leader: number) => {
 
 // FIXME: Electron aborts with a core dump when its GPU process dies first, so only the main process gets SIGTERM
 export const stop = async (child: ChildProcess) => {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return
-  const exited = new Promise((resolve) => child.once("exit", resolve))
-  child.kill("SIGTERM")
-  await Promise.race([exited, sleep(5000)])
+  if (child.pid === undefined) return
+  if (child.exitCode === null && child.signalCode === null) {
+    const exited = once(child, "exit", { signal: AbortSignal.timeout(QUIT_TIMEOUT_MS) }).catch(() => undefined)
+    child.kill("SIGTERM")
+    await exited
+  }
   killGroup(child.pid)
 }
 
