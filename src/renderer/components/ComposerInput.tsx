@@ -61,6 +61,7 @@ const mentionChips = (
 export interface ComposerInputHandle {
   focus(): void
   insertToken(token: string): void
+  insertAfterSelection(token: string): void
 }
 
 interface ComposerInputProps {
@@ -285,22 +286,30 @@ export function ComposerInput({
       viewRef.current = null
     }
   }, [attributes, historyCompartment])
-  useImperativeHandle(
-    ref,
-    () => ({
+  useImperativeHandle(ref, () => {
+    const insertAt = (view: EditorView, token: string, from: number, to: number) => {
+      const before = from === 0 ? "" : view.state.sliceDoc(from - 1, from)
+      const insert = `${before === "" || /\s/.test(before) ? "" : " "}${token} `
+      view.dispatch({
+        changes: { from, to, insert },
+        selection: { anchor: from + insert.length },
+        scrollIntoView: true,
+        userEvent: "input",
+      })
+      view.focus()
+    }
+    return {
       focus: () => viewRef.current?.focus(),
       insertToken: (token) => {
         const view = viewRef.current
-        if (view === null) return
-        const { from } = view.state.selection.main
-        const before = from === 0 ? "" : view.state.sliceDoc(from - 1, from)
-        const insert = `${before === "" || /\s/.test(before) ? "" : " "}${token} `
-        view.dispatch({ ...view.state.replaceSelection(insert), scrollIntoView: true, userEvent: "input" })
-        view.focus()
+        if (view !== null) insertAt(view, token, view.state.selection.main.from, view.state.selection.main.to)
       },
-    }),
-    [],
-  )
+      insertAfterSelection: (token) => {
+        const view = viewRef.current
+        if (view !== null) insertAt(view, token, view.state.selection.main.to, view.state.selection.main.to)
+      },
+    }
+  }, [])
 
   useEffect(() => {
     const view = viewRef.current
