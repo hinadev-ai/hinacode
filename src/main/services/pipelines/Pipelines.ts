@@ -1703,11 +1703,14 @@ const make = Effect.gen(function* () {
       const claimed = yield* sql<{ readonly id: string }>`
         UPDATE pipeline_run
         SET status = 'running', updated_at = ${now}
-        WHERE id = ${runId} AND status IN ('queued', 'running', 'waiting_limit')
+        WHERE id = ${runId} AND status = 'waiting_limit'
         RETURNING id
       `.pipe(Effect.mapError(persistence("pipelines.resumeRun")))
       if (claimed.length === 0) {
         const current = yield* getRunRow(runId)
+        if (current.status === "queued" || current.status === "running") {
+          return yield* buildRunDetail(current)
+        }
         if (current.status === "awaiting_decision") {
           return yield* new PipelineError({ reason: "This run is waiting for an explicit checkpoint decision" })
         }
