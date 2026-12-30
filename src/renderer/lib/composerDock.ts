@@ -3,8 +3,10 @@ import { createContext, type RefObject } from "react"
 export const ComposerDock = createContext<RefObject<HTMLElement | null> | null>(null)
 
 const scrollsItself = (element: Element, deltaY: number) => {
-  if (!/auto|scroll/.test(getComputedStyle(element).overflowY)) return false
+  const { overflowY, overscrollBehaviorY } = getComputedStyle(element)
   const room = element.scrollHeight - element.clientHeight
+  if (room <= 0 || !/auto|scroll/.test(overflowY)) return false
+  if (overscrollBehaviorY !== "auto") return true
   return deltaY < 0 ? element.scrollTop > 0 : element.scrollTop < room - 1
 }
 
