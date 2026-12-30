@@ -561,6 +561,11 @@ const make = (objectStoreRoot?: string) =>
           return yield* captureBaseTree(run, project.rootPath)
         }
         if (project.kind !== "folder") return run
+        if (run.threadId === null && (run.currentStageIndex > 0 || run.baseTree !== null)) {
+          return yield* new PipelineError({
+            reason: "The isolated worktree thread for this pipeline run was deleted.",
+          })
+        }
         const thread = run.threadId === null ? yield* ensureRunThread(run) : yield* threads.get(run.threadId)
         if (thread === null) return null
         let worktreeId = thread.worktreeId

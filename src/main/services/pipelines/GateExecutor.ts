@@ -143,9 +143,12 @@ const run = (request: GateCommandRequest): Effect.Effect<GateCommandResult> =>
 
       const timeoutTimer = setTimeout(() => {
         stopChild()
+        const captured = [decodeTail(stdout), decodeTail(stderr)].filter((part) => part.length > 0).join("\n")
+        const message = `Gate timed out after ${request.timeoutSeconds}s`
+        const output = captured.length > 0 ? truncateOutput(`${captured}\n${message}`, MAX_OUTPUT_BYTES) : message
         settle({
           exitCode: TIMED_OUT_EXIT_CODE,
-          output: `Gate timed out after ${request.timeoutSeconds}s`,
+          output,
           durationMs: Math.max(0, Date.now() - startedAt),
           timedOut: true,
         })
