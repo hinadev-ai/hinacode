@@ -87,7 +87,9 @@ export class Messages extends Context.Service<
     readonly has: (id: string) => Effect.Effect<boolean, PersistenceError>
     readonly hasUpTo: (threadId: string, at: string) => Effect.Effect<boolean, PersistenceError>
     readonly findInProject: (projectId: string, id: string) => Effect.Effect<Option.Option<Message>, PersistenceError>
-    readonly toolOutput: (call: ToolCallRef) => Effect.Effect<Option.Option<unknown>, PersistenceError>
+    readonly toolCall: (
+      call: ToolCallRef,
+    ) => Effect.Effect<Option.Option<{ readonly name: string; readonly output: unknown }>, PersistenceError>
     readonly insert: (message: Message) => Effect.Effect<void, PersistenceError>
     readonly update: (
       message: Message,
@@ -142,17 +144,17 @@ const make = Effect.gen(function* () {
     `,
   })
 
-  const findToolOutput = SqlSchema.findOneOption({
+  const findToolCall = SqlSchema.findOneOption({
     Request: Schema.Struct({
       threadId: Schema.String,
       messageId: Schema.optional(Schema.String),
       callId: Schema.String,
     }),
-    Result: Schema.Struct({ output: Schema.fromJsonString(Schema.Unknown) }),
+    Result: Schema.Struct({ name: Schema.String, output: Schema.fromJsonString(Schema.Unknown) }),
     execute: ({ threadId, messageId, callId }) => {
       const inMessage = messageId === undefined ? sql.literal("") : sql`AND message.id = ${messageId}`
       return sql`
-      SELECT part.value -> '$.output' AS output
+      SELECT json_extract(part.value, '$.name') AS name, part.value -> '$.output' AS output
       FROM message, json_each(message.parts) AS part
       WHERE message.thread_id = ${threadId}
         ${inMessage}
@@ -160,7 +162,7 @@ const make = Effect.gen(function* () {
         AND json_extract(part.value, '$.callId') = ${callId}
         AND part.value -> '$.output' IS NOT NULL
       UNION ALL
-      SELECT message_part.part -> '$.output' AS output
+      SELECT json_extract(message_part.part, '$.name') AS name, message_part.part -> '$.output' AS output
       FROM message JOIN message_part ON message_part.message_id = message.id
       WHERE message.thread_id = ${threadId}
         ${inMessage}
@@ -412,11 +414,7 @@ const make = Effect.gen(function* () {
         Effect.map(Option.map(toMessage)),
         Effect.mapError(persistence("messages.findInProject")),
       ),
-    toolOutput: (call) =>
-      findToolOutput(call).pipe(
-        Effect.map(Option.map((row) => row.output)),
-        Effect.mapError(persistence("messages.toolOutput")),
-      ),
+    toolCall: (call) => findToolCall(call).pipe(Effect.mapError(persistence("messages.toolCall"))),
     insert: (message) =>
       (message.completedAt === null ? insertOpen(message) : insertClosed(message)).pipe(
         Effect.mapError(persistence("messages.insert")),

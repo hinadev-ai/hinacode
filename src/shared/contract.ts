@@ -1,5 +1,13 @@
 import { Effect, Predicate, Schema, Struct } from "effect"
-import { FileTransfer, ReceiveBegin, ReceiveCancel, ReceiveChunk, ReceiveEnd, TransferRequest } from "./fileTransfer.ts"
+import {
+  FileTransfer,
+  ReceiveBegin,
+  ReceiveCancel,
+  ReceiveChunk,
+  ReceiveEnd,
+  SharedFileRef,
+  TransferRequest,
+} from "./fileTransfer.ts"
 import {
   Artifact,
   ArtifactExportRequest,
@@ -660,6 +668,7 @@ export const RpcMethods = {
     Schema.Struct({ root: Schema.String, path: Schema.String }),
     Schema.Struct({ path: Schema.String }),
   ),
+  "shell.downloadShared": rpc(SharedFileRef, Schema.Struct({ path: Schema.String })),
   "settings.get": rpc(Schema.Void, Settings),
   "notifications.permission": rpc(Schema.Void, NotificationPermission),
   "notifications.askPermission": rpc(
@@ -787,6 +796,12 @@ export const RpcMethods = {
       offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
       length: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
     }),
+    Schema.Struct({ data: Schema.String, size: Schema.Number }),
+  ),
+  "sharedFiles.find": rpc(SharedFileRef, Schema.NullOr(Schema.Struct({ name: Schema.String, bytes: Schema.Number }))),
+  "sharedFiles.open": rpc(SharedFileRef, Schema.NullOr(Schema.Struct({ name: Schema.String, bytes: Schema.Number }))),
+  "sharedFiles.readChunk": rpc(
+    Schema.Struct({ ...SharedFileRef.fields, offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
     Schema.Struct({ data: Schema.String, size: Schema.Number }),
   ),
   "files.receive.begin": rpc(ReceiveBegin, Schema.Struct({ id: Schema.String })),
@@ -1284,6 +1299,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "shell.openWith": "mutation",
   "shell.dragFile": "mutation",
   "shell.download": "mutation",
+  "shell.downloadShared": "mutation",
   "settings.get": "read",
   "notifications.permission": "read",
   "notifications.askPermission": "mutation",
@@ -1347,6 +1363,9 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "fs.read": "read",
   "fs.preview": "read",
   "fs.readChunk": "read",
+  "sharedFiles.find": "read",
+  "sharedFiles.open": "mutation",
+  "sharedFiles.readChunk": "read",
   "files.receive.begin": "mutation",
   "files.receive.chunk": "read",
   "files.receive.end": "mutation",
@@ -1531,6 +1550,7 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "shell.openWith",
   "shell.dragFile",
   "shell.download",
+  "shell.downloadShared",
   "fileTransfers.list",
   "fileTransfers.start",
   "fileTransfers.retry",

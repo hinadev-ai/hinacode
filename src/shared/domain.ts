@@ -9,6 +9,7 @@ import {
   isPublishArtifactTool,
   isRunAgentTool,
   isSaveRoutineTool,
+  isShareFileTool,
   isVmHandOverTool,
   isWriteProjectNoteTool,
   ProviderId,
@@ -711,6 +712,9 @@ export const spawnsSubagent = (call: { readonly name: string }) =>
 export const publishesArtifact = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
   isPublishArtifactTool(call.name) && call.status !== "error"
 
+export const sharesFile = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
+  isShareFileTool(call.name) && call.status === "done"
+
 export const createsThread = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
   isCreateThreadTool(call.name) && call.status !== "error"
 
@@ -740,6 +744,7 @@ export const rendersAsCard = (call: {
   readonly input: unknown
 }) =>
   publishesArtifact(call) ||
+  sharesFile(call) ||
   createsThread(call) ||
   rewritesInstructions(call) ||
   handsOverVm(call) ||
