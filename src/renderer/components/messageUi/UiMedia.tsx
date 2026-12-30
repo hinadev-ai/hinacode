@@ -60,32 +60,36 @@ function MediaNotice({
   return (
     <fieldset
       aria-label={label}
-      className={cn(
-        "flex min-h-fit w-full min-w-0 items-center justify-center gap-2 rounded-md bg-muted p-3 text-xs text-muted-foreground",
-        kind === "audio" ? "min-h-15" : "flex-col text-center",
-        frame,
-      )}
+      className="grid w-full min-w-0 grid-cols-1 rounded-md bg-muted text-xs text-muted-foreground *:col-start-1 *:row-start-1"
     >
-      <Icon aria-hidden className="size-5 shrink-0" />
-      <div className={cn("min-w-0", kind === "audio" && "flex-1")}>
-        <p className="line-clamp-2 font-medium wrap-anywhere">{label}</p>
-        <p className="line-clamp-3 wrap-anywhere">
-          {media.status === "loading"
-            ? m.message_ui_media_loading()
-            : media.status === "remote"
-              ? media.load === null
-                ? inBrowser()
-                  ? m.message_ui_media_remote_blocked({ host: media.host })
-                  : m.message_ui_media_remote_off({ host: media.host })
-                : m.message_ui_media_remote({ host: media.host })
-              : PROBLEMS[media.status]()}
-        </p>
+      <div aria-hidden className={cn("w-full", kind === "audio" ? "min-h-15" : frame)} />
+      <div
+        className={cn(
+          "flex min-w-0 items-center justify-center gap-2 p-3",
+          kind === "audio" ? "flex-wrap" : "flex-col text-center",
+        )}
+      >
+        <Icon aria-hidden className="size-5 shrink-0" />
+        <div className={cn("min-w-0", kind === "audio" ? "grow basis-32" : "max-w-full")}>
+          <p className="line-clamp-2 font-medium wrap-anywhere">{label}</p>
+          <p className={cn("wrap-anywhere", media.status !== "remote" && "line-clamp-3")}>
+            {media.status === "loading"
+              ? m.message_ui_media_loading()
+              : media.status === "remote"
+                ? media.load === null
+                  ? inBrowser()
+                    ? m.message_ui_media_remote_blocked({ host: media.host })
+                    : m.message_ui_media_remote_off({ host: media.host })
+                  : m.message_ui_media_remote({ host: media.host })
+                : PROBLEMS[media.status]()}
+          </p>
+        </div>
+        {action !== false && (
+          <Button variant="outline" size="sm" onClick={action.run}>
+            {action.text}
+          </Button>
+        )}
       </div>
-      {action !== false && (
-        <Button variant="outline" size="sm" onClick={action.run}>
-          {action.text}
-        </Button>
-      )}
     </fieldset>
   )
 }

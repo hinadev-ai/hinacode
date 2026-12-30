@@ -273,6 +273,30 @@ test("media from the web shows its host and loads only after a click", async () 
   observer.disconnect()
 })
 
+test("a long host is shown to its end in a narrow column before anything loads", async () => {
+  const host = `www.github.com.${["a", "b", "c"].map((letter) => letter.repeat(63)).join(".")}.evil.example`
+  const media = ["image alt", "video label", "audio label", 'image ratio="portrait" alt']
+    .map((tag, index) => `<${tag}="Clip ${index}" src="https://${host}/a" />`)
+    .join("\n")
+  await render(reply(`\`\`\`ui\n<box columns={4}>\n${media}\n</box>\n\`\`\``, { width: 720 }))
+  const hosts = page.getByText(`From ${host}.`, { exact: false })
+  await expect.poll(() => hosts.elements().length).toBe(4)
+  for (const element of hosts.elements()) {
+    const notice = element.closest("fieldset")!
+    const frame = notice.getBoundingClientRect()
+    expect(frame.width).toBeLessThan(160)
+    expect(element.scrollHeight).toBeLessThanOrEqual(element.clientHeight)
+    expect(element.clientWidth).toBeGreaterThan(frame.width / 2)
+    for (const part of notice.querySelectorAll("svg, p, button")) {
+      const box = part.getBoundingClientRect()
+      expect(box.top).toBeGreaterThanOrEqual(frame.top)
+      expect(box.bottom).toBeLessThanOrEqual(frame.bottom)
+      expect(box.left).toBeGreaterThanOrEqual(frame.left)
+      expect(box.right).toBeLessThanOrEqual(frame.right)
+    }
+  }
+})
+
 test("the web app keeps media from the web blocked", async () => {
   kind = "web"
   await render(reply('```ui\n<image alt="Still" src="https://cdn.example.com/a.png" />\n```'))
