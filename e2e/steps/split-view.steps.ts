@@ -147,6 +147,11 @@ When("I open {string} from the sidebar", async ({ approvalApp: app }, name: stri
   await expect(title(app.page.getByRole("main"), name)).toBeVisible()
 })
 
+When("I expand the side panel", async ({ approvalApp: app }) => {
+  await app.page.getByRole("button", { name: "Expand panel", exact: true }).click()
+  await expect(composer(app.page.getByRole("main"))).toBeHidden()
+})
+
 When("I click the link to {string} in that window", async ({ approvalApp: app }, name: string) => {
   await windows
     .get(app)!

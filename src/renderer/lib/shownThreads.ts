@@ -3,6 +3,7 @@ import { useProjectPanels } from "../stores/projectPanels.ts"
 import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { openBeside } from "./openBeside.ts"
+import { getPanelLayout } from "./panelLayout.ts"
 import { callPromise } from "./rpc.ts"
 import { hasWindowStatus } from "./threadWindow.ts"
 import { windowRole } from "./windowEntry.ts"
@@ -40,6 +41,7 @@ export function useShownThreads({ page, beside, pageHasComposer }: ShownThreads)
 export const focusShownThread = (threadId: string): boolean => {
   const onPage = threadId === shown.page && shown.pageHasComposer
   if (!onPage && threadId !== shown.beside) return false
+  if (getPanelLayout() !== "wide" && useUi.getState().sidePanelOverlayOpen) return false
   const { hostId, focusPane } = useProjectPanels.getState()
   if (hostId !== null && threadId !== hostId) return openBeside(threadId)
   focusPane(null)

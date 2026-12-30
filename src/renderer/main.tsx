@@ -44,7 +44,7 @@ import { openSidechat } from "./lib/sidechat.ts"
 import { useDeviceActivity } from "./stores/deviceActivity.ts"
 import { selectThread, useThreads } from "./stores/threads.ts"
 import { reloadProjectPanel, useProjectPanels } from "./stores/projectPanels.ts"
-import { reloadThreadSidePanelView } from "./stores/ui.ts"
+import { reloadThreadSidePanelView, useUi } from "./stores/ui.ts"
 import { useUnseen } from "./stores/unseen.ts"
 import { useWorkspaceTabs } from "./stores/workspaceTabs.ts"
 import { useWorktrees } from "./stores/worktrees.ts"
@@ -162,6 +162,8 @@ onPushEvent((event) => {
     case "thread.reveal":
       if (windowRole.kind !== "main") return
       if (!ownsThread(event.threadId)) return void callPromise("windows.openThread", { threadId: event.threadId })
+      if (router.matchRoute({ to: "/thread/$threadId", params: { threadId: event.threadId } }) !== false)
+        useUi.setState({ sidePanelExpanded: false })
       if (!focusShownThread(event.threadId))
         void router.navigate({ to: "/thread/$threadId", params: { threadId: event.threadId } })
       return void callPromise("app.focus", undefined)

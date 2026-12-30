@@ -55,3 +55,10 @@ Feature: Two threads side by side
     And I open "Fix webhooks" from the sidebar
     And I click the link to "Fix webhooks" in that window
     Then the main window has the focus and shows "Fix webhooks"
+
+  Scenario: A thread hidden behind its expanded side panel comes back into view
+    When I move the page's thread to its own window
+    And I open "Fix webhooks" from the sidebar
+    And I expand the side panel
+    And I click the link to "Fix webhooks" in that window
+    Then the main window has the focus and shows "Fix webhooks"
