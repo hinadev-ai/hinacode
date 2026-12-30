@@ -7,7 +7,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router"
 import { Schema } from "effect"
-import { beforeEach, expect, test } from "vitest"
+import { beforeEach, expect, onTestFinished, test } from "vitest"
 import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import { type HinacodeBridge, RpcMethods } from "../../shared/contract.ts"
@@ -424,6 +424,8 @@ test("a vertical wheel scrolls tabs that overflow sideways, and the selected tab
 })
 
 test("switching tabs starts no transition on the tabs or the sidebar rows", async () => {
+  document.documentElement.dataset["theme"] = "hina-dark"
+  onTestFinished(() => void delete document.documentElement.dataset["theme"])
   useWorkspaceTabs.setState({ tabs: [threadTab("t3"), threadTab("bot1")], activeId: "thread:t3", closed: [] })
   await render(<RouterProvider router={makeRouter("/thread/t3", { sidebar: true })} />)
   await expect.element(tabByName("Clean up logs")).toHaveAttribute("aria-selected", "true")
