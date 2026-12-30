@@ -486,6 +486,8 @@ test("switches between Preview and Code views, browses files and opens comments 
   await expect.element(page.getByRole("button", { name: "Comments" })).toHaveAttribute("aria-pressed", "true")
 })
 
+const SLOW_RUNNER = { timeout: 10_000 }
+
 const nextFrames = () =>
   new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
 
@@ -518,14 +520,14 @@ const listThousand = async (width: number) => {
       <ArtifactsView thread={thread} />
     </div>,
   )
-  await expect.poll(() => cardOf("Report 0")?.getAttribute("aria-setsize")).toBe("1000")
+  await expect.poll(() => cardOf("Report 0")?.getAttribute("aria-setsize"), SLOW_RUNNER).toBe("1000")
 }
 
 const settled = async (read: () => unknown) => {
   let last: string | undefined
   let same = 0
   for (let reading = 0; same < 6; reading++) {
-    if (reading === 300) throw new Error(`still changing after ${reading} readings: ${last}`)
+    if (reading === 150) throw new Error(`still changing after ${reading} readings: ${last}`)
     await nextFrames()
     const now = JSON.stringify(read())
     same = now === last ? same + 1 : 0
@@ -535,7 +537,7 @@ const settled = async (read: () => unknown) => {
 
 const scrolledTo = async (top: number) => {
   viewport().scrollTop = top
-  await expect.poll(() => cardOf("Report 0")).toBeUndefined()
+  await expect.poll(() => cardOf("Report 0"), SLOW_RUNNER).toBeUndefined()
   await settled(() => [viewport().scrollTop, cards().map((card) => card.getBoundingClientRect().top)])
   const box = viewport().getBoundingClientRect()
   return cards()
@@ -581,7 +583,7 @@ for (const width of [360, 900]) {
     const added = artifact("added", "Just published", 1, "2026-11-03T00:00:00.000Z")
     artifacts = [added, ...artifacts]
     publish(added)
-    await expect.poll(() => card.getAttribute("aria-setsize")).toBe("1001")
+    await expect.poll(() => card.getAttribute("aria-setsize"), SLOW_RUNNER).toBe("1001")
     await settled(() => card.getBoundingClientRect().top)
 
     expect(document.activeElement).toBe(button)
@@ -594,21 +596,22 @@ test("shows an artifact published while the list is at the top", async () => {
   const added = artifact("added", "Just published", 1, "2026-11-03T00:00:00.000Z")
   artifacts = [added, ...artifacts]
   publish(added)
-  await expect.poll(() => cardOf("Just published")).toBeDefined()
+  await expect.poll(() => cardOf("Just published"), SLOW_RUNNER).toBeDefined()
   await settled(() => viewport().scrollTop)
   expect(viewport().scrollTop).toBe(0)
 })
 
-const save = async (id: string, revision: number) => {
+const save = async (id: string, revision: number, version = 1) => {
   const listed = calls.filter((method) => method === "artifacts.list").length
   const saved = {
     ...artifacts.find((candidate) => candidate.id === id)!,
+    version,
     revision,
     updatedAt: `2026-11-03T00:00:0${revision}.000Z`,
   }
   artifacts = [saved, ...artifacts.filter((candidate) => candidate.id !== id)]
   publish(saved)
-  await expect.poll(() => calls.filter((method) => method === "artifacts.list").length).toBe(listed + 1)
+  await expect.poll(() => calls.filter((method) => method === "artifacts.list").length, SLOW_RUNNER).toBe(listed + 1)
   await nextFrames()
 }
 
@@ -628,7 +631,7 @@ for (const width of [360, 900]) {
     expect(Math.abs(viewport().scrollTop - scrollTop)).toBeLessThan(500)
 
     viewport().scrollTop = 0
-    await expect.poll(() => cardOf(`Report ${id.slice(5)}`)).toBeDefined()
+    await expect.poll(() => cardOf(`Report ${id.slice(5)}`), SLOW_RUNNER).toBeDefined()
     await settled(() => calls.length)
     expect(previewed.filter((shown) => shown === id)).toHaveLength(1)
   })
@@ -643,6 +646,25 @@ for (const width of [360, 900]) {
   })
 }
 
+for (const { change, index, saves, whileOpen } of [
+  { change: "three saves", index: 0, saves: [[1], [2], [3]], whileOpen: 0 },
+  { change: "a new version", index: 1, saves: [[1, 2]], whileOpen: 1 },
+] as const)
+  test(`previews an open artifact on screen once after ${change}`, async () => {
+    await listThousand(360)
+    await settled(() => previewed.length)
+    const requests = () => previewed.filter((shown) => shown === `many-${index}`).length
+    cardOf(`Report ${index}`)!.querySelector("button")!.click()
+    await expect.element(page.getByRole("button", { name: "Back to artifacts" })).toBeVisible()
+    previewed.length = 0
+    for (const [revision, version] of saves) await save(`many-${index}`, revision, version)
+    await settled(() => previewed.length)
+    expect(requests()).toBe(whileOpen)
+    await page.getByRole("button", { name: "Back to artifacts" }).click()
+    await settled(() => previewed.length)
+    expect(requests()).toBe(1)
+  })
+
 test("Tab brings a card back that was scrolled away with its neighbors", async () => {
   await listThousand(360)
   const card = await scrolledTo(20_000)
@@ -656,7 +678,9 @@ test("Tab brings a card back that was scrolled away with its neighbors", async (
   expect(next()).toBeNull()
   expect(card.isConnected).toBe(true)
   await userEvent.keyboard("{Tab}")
-  await expect.poll(() => document.activeElement?.closest("[role=listitem]") === next() && next() !== null).toBe(true)
+  await expect
+    .poll(() => document.activeElement?.closest("[role=listitem]") === next() && next() !== null, SLOW_RUNNER)
+    .toBe(true)
 })
 
 test("Tab and Shift+Tab visit every card in order", async () => {
