@@ -596,6 +596,10 @@ export const mediaStatusAtom = familyOf((threadId: string, source: string, kind:
   Atom.make(call("media.check", { threadId, source, kind })),
 )
 
+export const sharedFileAtom = familyOf((threadId: string, messageId: string, callId: string) =>
+  Atom.make(call("sharedFiles.find", { threadId, messageId, callId })),
+)
+
 export const captionsAtom = familyOf((threadId: string, source: string) =>
   Atom.make(call("media.read", { threadId, source, kind: "captions" })),
 )

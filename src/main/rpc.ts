@@ -30,7 +30,13 @@ import { type RpcEnvelope, type RpcMethod, RpcMethods, type RpcRequest, type Rpc
 import type { ArtifactExportRequest } from "../shared/artifact.ts"
 import { type ArtifactSnapshot, withEntry } from "../shared/artifactShare.ts"
 import type { BrowserProfile, BrowserTouch } from "../shared/browser.ts"
-import { downloadProjectFile, localFileOf } from "./projectFileCopy.ts"
+import {
+  downloadProjectFile,
+  downloadSharedFile,
+  findSharedFile,
+  localFileOf,
+  readSharedChunk,
+} from "./projectFileCopy.ts"
 import { AgentAccounts } from "./services/AgentAccounts.ts"
 import { AgentLogins } from "./services/AgentLogins.ts"
 import { AgentRunner } from "./services/AgentRunner.ts"
@@ -82,6 +88,7 @@ import { PullRequestGuides } from "./services/PullRequestGuides.ts"
 import { PullRequests } from "./services/PullRequests.ts"
 import { RelayAccount } from "./services/RelayAccount.ts"
 import { MediaSources } from "./services/MediaSources.ts"
+import type { SharedFiles } from "./services/SharedFiles.ts"
 import { Search } from "./services/Search.ts"
 import { Secrets } from "./services/Secrets.ts"
 import { Settings } from "./services/Settings.ts"
@@ -137,6 +144,7 @@ export type AppServices =
   | Linear
   | Files
   | MediaSources
+  | SharedFiles
   | FileReceiver
   | FileSender
   | Favicons
@@ -204,12 +212,14 @@ type Handlers = {
   ) => Effect.Effect<RpcResponse<M>, HandlerError, AppServices>
 }
 
-const rememberNewThreadOptions = (thread: Thread) =>
+const rememberNewThreadOptions = (thread: Thread, { account }: { readonly account: boolean }) =>
   Effect.gen(function* () {
     if (yield* Threads.use((threads) => threads.started(thread.id))) return
     if ((yield* Projects.use((projects) => projects.get(thread.projectId))).kind === "bot") return
     const settings = yield* Settings.use((service) => service.get)
     const provider = thread.provider
+    const remembersAccount =
+      account && (yield* Threads.use((threads) => threads.projectAccount(thread, provider))) === null
     yield* Settings.use((service) =>
       service.set({
         defaultProvider: provider,
@@ -217,7 +227,9 @@ const rememberNewThreadOptions = (thread: Thread) =>
         defaultEffort: { ...settings.defaultEffort, [provider]: thread.effort },
         defaultFastMode: { ...settings.defaultFastMode, [provider]: thread.fastMode },
         defaultAccessMode: thread.accessMode,
-        defaultAccount: { ...settings.defaultAccount, [provider]: thread.accountId },
+        ...(remembersAccount && {
+          defaultAccount: { ...settings.defaultAccount, [provider]: thread.accountId },
+        }),
       }),
     )
   })
@@ -495,7 +507,7 @@ const handlers: Handlers = {
       }
       const { provider, model, effort, fastMode, accessMode } = input
       if ([provider, model, effort, fastMode, accessMode].some((option) => option !== undefined)) {
-        yield* rememberNewThreadOptions(thread)
+        yield* rememberNewThreadOptions(thread, { account: false })
       }
       yield* Events.use((events) => events.publish({ type: "thread.updated", thread }))
       return thread
@@ -530,7 +542,7 @@ const handlers: Handlers = {
     }),
   "threads.switchAccount": ({ id, accountId, resend }) =>
     AgentRunner.use((runner) => runner.switchAccount(id, accountId, { resend: resend ?? false })).pipe(
-      Effect.tap(rememberNewThreadOptions),
+      Effect.tap((thread) => rememberNewThreadOptions(thread, { account: true })),
     ),
 
   "worktrees.list": () => Worktrees.use((worktrees) => worktrees.list),
@@ -618,6 +630,10 @@ const handlers: Handlers = {
       ? Effect.map(downloadProjectFile(root, path, desktop.downloadsFolder), (saved) => ({ path: saved }))
       : Effect.fail({ _tag: "DesktopOnly", message: "Downloads need the desktop app." }),
 
+  "shell.downloadShared": (ref, desktop) =>
+    desktop
+      ? Effect.map(downloadSharedFile(ref, desktop.downloadsFolder), (path) => ({ path }))
+      : Effect.fail({ _tag: "DesktopOnly", message: "Downloads need the desktop app." }),
   "settings.get": () => Settings.use((settings) => settings.get),
   "settings.set": (patch) => Settings.use((settings) => settings.set(patch)),
   "clientSettings.get": () => ClientSettings.use((settings) => settings.get),
@@ -721,6 +737,9 @@ const handlers: Handlers = {
   "search.files": ({ threadId, query, limit }) => Search.use((search) => search.files(threadId, query, limit)),
   "media.check": ({ threadId, source, kind }) => MediaSources.use((media) => media.check(threadId, source, kind)),
   "media.read": ({ threadId, source, kind }) => MediaSources.use((media) => media.read(threadId, source, kind)),
+  "sharedFiles.find": (ref) => findSharedFile(ref),
+  "sharedFiles.open": (ref) => findSharedFile(ref),
+  "sharedFiles.readChunk": ({ offset, ...ref }) => readSharedChunk(ref, offset),
   "fs.list": ({ root, path }) => Files.use((files) => files.list(root, path)),
   "fs.read": ({ root, path }) => Files.use((files) => files.read(root, path)),
   "fs.preview": ({ root, path }) => Files.use((files) => files.preview(root, path)),
@@ -747,7 +766,11 @@ const handlers: Handlers = {
       }),
     ),
   "threads.todos": ({ threadId }) => AgentRunner.use((runner) => runner.todos(threadId)),
-  "threads.toolOutput": (input) => AgentRunner.use((runner) => runner.toolOutput(input)),
+  "threads.toolOutput": (input) =>
+    Effect.map(
+      AgentRunner.use((runner) => runner.toolCall(input)),
+      ({ output }) => output,
+    ),
   "threads.send": (input, _, byUser) => sendMessage(input, byUser),
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
   "threads.steer": ({ threadId, text, attachments = [], by, queuedId }, _, byUser) =>

@@ -51,6 +51,7 @@ import * as GitHub from "./services/GitHub.ts"
 import * as SourceControl from "./services/SourceControl.ts"
 import * as Linear from "./services/Linear.ts"
 import * as MediaSources from "./services/MediaSources.ts"
+import * as SharedFiles from "./services/SharedFiles.ts"
 import * as Messages from "./services/Messages.ts"
 import * as Ports from "./services/Ports.ts"
 import * as SystemResources from "./services/SystemResources.ts"
@@ -118,6 +119,7 @@ export const makeTestAppLayer = (
   const domain = Layer.mergeAll(
     store,
     MediaSources.layer.pipe(Layer.provide(store)),
+    SharedFiles.layer.pipe(Layer.provide(store)),
     ClientSettings.layer(dirname(dbPath)),
     ArtifactInspector.unavailable,
     Search.layer,

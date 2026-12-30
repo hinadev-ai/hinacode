@@ -2022,6 +2022,30 @@ describe("agent accounts over rpc", () => {
     ).toBe("SchemaError")
   })
 
+  test("a folder's account starts its threads and never becomes the default account in Settings", async () => {
+    const work = result(await invoke("accounts.create", newAccount("claude", "Folder work")))
+    const personal = result(await invoke("accounts.create", newAccount("claude", "Folder personal")))
+    const project = result(await invoke("projects.list", undefined))[0]!
+    const defaultClaude = async () => result(await invoke("settings.get", undefined)).defaultAccount.claude
+    result(await invoke("projects.update", { id: project.id, defaultAccount: { claude: work.id } }))
+    const thread = await newClaudeThread()
+    expect(thread.accountId).toBe(work.id)
+
+    result(await invoke("threads.switchAccount", { id: thread.id, accountId: personal.id }))
+    expect(await defaultClaude()).toBeNull()
+    result(await invoke("projects.update", { id: project.id, defaultAccount: { claude: null } }))
+    result(await invoke("threads.update", { id: thread.id, effort: "high" }))
+    expect(await defaultClaude()).toBeNull()
+    result(await invoke("threads.switchAccount", { id: thread.id, accountId: work.id }))
+    expect(await defaultClaude()).toBe(work.id)
+
+    const settings = result(await invoke("settings.get", undefined))
+    result(await invoke("settings.set", { defaultAccount: { ...settings.defaultAccount, claude: null } }))
+    result(await invoke("threads.delete", { id: thread.id }))
+    result(await invoke("accounts.delete", { id: work.id }))
+    result(await invoke("accounts.delete", { id: personal.id }))
+  })
+
   test("runs a thread on its account and moves the thread to the CLI login when the account is removed", async () => {
     const account = result(await invoke("accounts.create", newAccount("codex", "Work")))
     expect(result(await invoke("accounts.rename", { id: account.id, name: "Client work" })).name).toBe("Client work")

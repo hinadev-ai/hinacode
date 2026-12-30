@@ -16,6 +16,7 @@ import {
   useConnection,
 } from "@/lib/connection"
 import { deviceName, provideRandomValues } from "@/lib/device"
+import { clearFiles } from "@/lib/file-store"
 import {
   clearAnswers,
   flushAnswers,
@@ -118,7 +119,11 @@ function saveServerChanges() {
   useConnection.subscribe(() => {
     const next = storedServers()
     if (JSON.stringify(next) === JSON.stringify(saved)) return
-    for (const { id } of saved) if (!next.some((server) => server.id === id)) void clearAnswers(id)
+    for (const { id } of saved) {
+      if (next.some((server) => server.id === id)) continue
+      void clearAnswers(id)
+      void clearFiles(id)
+    }
     saved = next
     void saveServers(next)
   })

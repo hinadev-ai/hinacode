@@ -40,6 +40,7 @@
     "resource-monitor": "tools/resource-monitor/bin/resource-monitor",
     "format": "oxfmt",
     "test": "vitest run",
+    "test:electron": "pnpm paraglide && ELECTRON_RUN_AS_NODE=1 electron node_modules/vitest/vitest.mjs run --project unit --project integration --exclude '**/memoryGuard.integration.test.ts' src/main src/shared src/cli packages/artifacts packages/sandbox",
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "test:e2e": "bddgen -c e2e/playwright.config.ts && playwright test -c e2e/playwright.config.ts",

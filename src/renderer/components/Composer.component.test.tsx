@@ -121,10 +121,10 @@ test("accepts files dropped on the toolbar, not only on the text line", async ()
   const toolbar = document.querySelector("[data-slot=composer-toolbar]")!
 
   dragFile("dragover", toolbar)
-  await expect.element(page.getByText("Drop files to attach")).toBeVisible()
+  await expect.element(page.getByText("Drop files to attach, or folders to add their paths")).toBeVisible()
 
   dragFile("drop", toolbar)
-  await expect.element(page.getByText("Drop files to attach")).not.toBeInTheDocument()
+  await expect.element(page.getByText("Drop files to attach, or folders to add their paths")).not.toBeInTheDocument()
   await expect.poll(() => useDrafts.getState().byThreadId[thread.id]?.attachments.length).toBe(1)
   expect(calls.find((call) => call.method === "attachments.stage")?.payload).toMatchObject({
     threadId: thread.id,

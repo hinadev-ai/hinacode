@@ -9,6 +9,7 @@ import {
   isPublishArtifactTool,
   isRunAgentTool,
   isSaveRoutineTool,
+  isShareFileTool,
   isVmHandOverTool,
   isWriteProjectNoteTool,
   ProviderId,
@@ -48,6 +49,34 @@ export const ProjectThreadModel = Schema.Struct({
 })
 export type ProjectThreadModel = typeof ProjectThreadModel.Type
 
+export const ProjectAccounts = Schema.Struct({
+  claude: Schema.optionalKey(Schema.String),
+  codex: Schema.optionalKey(Schema.String),
+})
+export type ProjectAccounts = typeof ProjectAccounts.Type
+
+export const ProjectAccountsPatch = Schema.Struct({
+  claude: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  codex: Schema.optionalKey(Schema.NullOr(Schema.String)),
+})
+export type ProjectAccountsPatch = typeof ProjectAccountsPatch.Type
+
+export const holdsPatch = (accounts: ProjectAccounts, patch: ProjectAccountsPatch) =>
+  AccountProviderId.literals.every((provider) => {
+    const value = patch[provider]
+    return value === undefined || (accounts[provider] ?? null) === value
+  })
+
+export const patchProjectAccounts = (current: ProjectAccounts, patch: ProjectAccountsPatch): ProjectAccounts => {
+  const next: { -readonly [K in AccountProviderId]?: string } = { ...current }
+  for (const provider of AccountProviderId.literals) {
+    const value = patch[provider]
+    if (value === null) delete next[provider]
+    else if (value !== undefined) next[provider] = value
+  }
+  return next
+}
+
 export const ProjectBrief = Schema.Struct({
   name: Schema.String,
   instructions: Schema.NullOr(Schema.String),
@@ -78,6 +107,7 @@ export const Project = Schema.Struct({
   peerMessages: Schema.optional(Schema.Boolean),
   placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
   threadModel: Schema.optional(Schema.NullOr(ProjectThreadModel)),
+  defaultAccount: Schema.optional(ProjectAccounts),
   archivedAt: Schema.optional(Schema.NullOr(Timestamp)),
   icon: Schema.optional(Schema.NullOr(Schema.String)),
 })
@@ -711,6 +741,9 @@ export const spawnsSubagent = (call: { readonly name: string }) =>
 export const publishesArtifact = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
   isPublishArtifactTool(call.name) && call.status !== "error"
 
+export const sharesFile = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
+  isShareFileTool(call.name) && call.status === "done"
+
 export const createsThread = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
   isCreateThreadTool(call.name) && call.status !== "error"
 
@@ -740,6 +773,7 @@ export const rendersAsCard = (call: {
   readonly input: unknown
 }) =>
   publishesArtifact(call) ||
+  sharesFile(call) ||
   createsThread(call) ||
   rewritesInstructions(call) ||
   handsOverVm(call) ||

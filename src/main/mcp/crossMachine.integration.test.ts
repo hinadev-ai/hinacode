@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { randomBytes } from "node:crypto"
+import { randomBytes, randomUUID } from "node:crypto"
 import {
   existsSync,
   mkdirSync,
@@ -9,6 +9,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -18,7 +19,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { Deferred, Effect, Layer, ManagedRuntime, Schema, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest"
-import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
+import { type AgentEvent, sharedFileIn, sharedFileResult, tooLargeToShare, unlistedModel } from "../../shared/agent.ts"
 import { isThreadBusy, threadAuthor, type ExperimentalSettings } from "../../shared/domain.ts"
 import { RPC_CHANNEL } from "../../shared/channels.ts"
 import {
@@ -28,6 +29,7 @@ import {
   type RpcRequestEncoded,
   type RpcResponseEncoded,
 } from "../../shared/contract.ts"
+import { MAX_SHARED_FILE_BYTES } from "../../shared/fileTransfer.ts"
 import { pairingUrl } from "../../shared/remote.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
@@ -37,6 +39,7 @@ import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
 import { GrokProvider } from "../agents/grok/index.ts"
+import { Attachments } from "../services/Attachments.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import { registerIpc } from "../ipc.ts"
@@ -52,6 +55,7 @@ import { seedThread } from "../db/testing.ts"
 import { Projects } from "../services/Projects.ts"
 import { Threads } from "../services/Threads.ts"
 import { CHUNK_BYTES } from "../services/Files.ts"
+import { SHARED_CHUNK_BYTES } from "../services/SharedFiles.ts"
 import { makeTestAppLayer } from "../testing.ts"
 import { AppConnections } from "../apps/AppConnections.ts"
 import { McpCredentials } from "./credentials.ts"
@@ -593,6 +597,172 @@ describe("downloading a file of a cloud project", () => {
     const download = await invoke("shell.download", { root: cloudRepo, path: "missing.zip" })
     expect("error" in download && download.error.tag).toBe("FsAccessError")
     expect(existsSync(join(dir, "missing.zip"))).toBe(false)
+  })
+})
+
+describe("share_file", () => {
+  const source = (name: string, contents: string | Buffer) => {
+    const path = join(dir, name)
+    writeFileSync(path, contents)
+    return path
+  }
+
+  const reply = async (runtime: Runtime, threadId: string, name: string, output: string) => {
+    const messageId = randomUUID()
+    await runtime.runPromise(
+      Messages.use((messages) =>
+        messages.insert({
+          id: messageId,
+          threadId,
+          role: "assistant",
+          parts: [{ type: "tool_call", callId: "share-1", name, input: {}, output, status: "done" }],
+          createdAt: "2026-10-27T00:00:00.000Z",
+          completedAt: "2026-10-27T00:00:00.000Z",
+          usage: null,
+          forkPoint: null,
+        }),
+      ),
+    )
+    return { threadId, messageId, callId: "share-1" }
+  }
+
+  const share = async (runtime: Runtime, threadId: string, path: string) => {
+    const { text, isError } = await callAs(runtime, threadId, "share_file", { path, name: "Readable name" })
+    expect(isError, text).toBe(false)
+    const file = sharedFileIn(text)!
+    return { file, ref: await reply(runtime, threadId, "mcp__hinacode__share_file", text) }
+  }
+
+  test.each(["desktop", "cloud"] as const)(
+    "a file shared on the %s downloads whole after the original is gone",
+    async (where) => {
+      const [runtime, threadId] = where === "desktop" ? [desktop, desktopThread] : [cloud, cloudThread]
+      const bytes = randomBytes(SHARED_CHUNK_BYTES * 2 + 77)
+      const path = source(`${where} 報告.zip`, bytes)
+      const { file, ref } = await share(runtime, threadId, path)
+      rmSync(path)
+      expect(result(await invoke("sharedFiles.find", ref))).toEqual({ name: `${where} 報告.zip`, bytes: bytes.length })
+      const saved = result(await invoke("shell.downloadShared", ref))
+      expect(saved.path).toBe(join(dir, `${where} 報告.zip`))
+      expect(readFileSync(saved.path).equals(bytes)).toBe(true)
+
+      rmSync(file.path)
+      expect(result(await invoke("sharedFiles.find", ref))).toBe(null)
+      expect(await invoke("shell.downloadShared", ref)).toMatchObject({ error: { tag: "SharedFileGoneError" } })
+      expect(existsSync(join(dir, `${where} 報告 (1).zip`))).toBe(false)
+    },
+  )
+
+  test("shares an empty file, and the file a link points to", async () => {
+    const empty = await share(desktop, desktopThread, source("empty.txt", ""))
+    rmSync(join(dir, "empty.txt"))
+    const saved = result(await invoke("shell.downloadShared", empty.ref))
+    expect(readFileSync(saved.path, "utf8")).toBe("")
+    const link = join(dir, "latest.zip")
+    symlinkSync(source("build-7.zip", "seven"), link)
+    const { file } = await share(desktop, desktopThread, link)
+    expect(file.name).toBe("latest.zip")
+    expect(readFileSync(file.path, "utf8")).toBe("seven")
+  })
+
+  test("refuses folders, devices, missing, oversized and private files", async () => {
+    const other = join(dir, "desktop", "scratch", "20260101-000000-peer-00000000-0000-4000-8000-000000000001")
+    const own = join(dir, "desktop", "scratch", `20260101-000000-own-${desktopThread}`)
+    for (const folder of [other, join(own, "secrets")]) mkdirSync(folder, { recursive: true })
+    writeFileSync(join(other, "note.txt"), "private")
+    writeFileSync(join(own, "secrets", "key.txt"), "private")
+    writeFileSync(join(own, "result.txt"), "fine")
+    const detour = join(dir, "detour.txt")
+    symlinkSync(join(other, "note.txt"), detour)
+    const huge = source("huge.zip", "")
+    truncateSync(huge, MAX_SHARED_FILE_BYTES + 1)
+    for (const [path, reason] of [
+      ["relative.zip", "is not an absolute path"],
+      [dir, "is a folder"],
+      ["/dev/null", "is not a regular file"],
+      [join(dir, "nowhere.zip"), "does not exist"],
+      [huge, tooLargeToShare(huge, "200 MB")],
+      [join(other, "note.txt"), "is private to HinaCode"],
+      [detour, "is private to HinaCode"],
+      [join(own, "secrets", "key.txt"), "is private to HinaCode"],
+    ] as const) {
+      const refused = await callAs(desktop, desktopThread, "share_file", { path })
+      expect(refused.isError, path).toBe(true)
+      expect(refused.text).toContain(reason)
+    }
+    await share(desktop, desktopThread, join(own, "result.txt"))
+  })
+
+  test("a script cannot share, because no card would show", async () => {
+    const code = `return await tools.share_file({ path: ${JSON.stringify(source("scripted.zip", "x"))} })`
+    const refused = await callAs(desktop, desktopThread, "run_script", { code })
+    expect(refused.isError).toBe(true)
+    expect(refused.text).toContain("Call share_file directly")
+  })
+
+  test("a client reads only the stored copy a call names", async () => {
+    const outside = source("outside-secret.txt", "secret")
+    const forged = await reply(
+      cloud,
+      cloudThread,
+      "mcp__hinacode__share_file",
+      sharedFileResult({ name: "x", bytes: 6, path: outside }),
+    )
+    const staged = await cloud.runPromise(
+      Attachments.use((attachments) => attachments.stage(cloudThread, { path: source("private-note.txt", "private") })),
+    )
+    const unshared = await reply(cloud, cloudThread, "mcp__hinacode__share_file", sharedFileResult(staged))
+    const { file: real } = await share(cloud, cloudThread, source("real.txt", "shared"))
+    const quoted = await reply(cloud, cloudThread, "Bash", sharedFileResult(real))
+    const { file, ref } = await share(cloud, cloudThread, source("swapped.txt", "shared"))
+    const { file: replaced, ref: replacedRef } = await share(cloud, cloudThread, source("replaced.txt", "shared"))
+    writeFileSync(replaced.path, "other contents")
+    rmSync(file.path)
+    symlinkSync(outside, file.path)
+    for (const each of [forged, unshared, quoted, replacedRef, ref]) {
+      expect(result(await invoke("sharedFiles.find", each))).toBe(null)
+      expect(await invoke("sharedFiles.readChunk", { ...each, offset: 0 })).toMatchObject({
+        error: { tag: "SharedFileGoneError" },
+      })
+    }
+    const unknown = await invoke("sharedFiles.readChunk", { ...ref, callId: "never", offset: 0 })
+    expect(unknown).toMatchObject({ error: { tag: "NotFoundError" } })
+  })
+
+  test.each(["desktop", "cloud"] as const)("files of one name from the %s download side by side", async (where) => {
+    const [runtime, threadId] = where === "desktop" ? [desktop, desktopThread] : [cloud, cloudThread]
+    const contents = ["one", "two", "three"]
+    const refs: Array<Awaited<ReturnType<typeof share>>["ref"]> = []
+    for (const content of contents)
+      refs.push((await share(runtime, threadId, source(`${where}-same.zip`, content))).ref)
+    rmSync(join(dir, `${where}-same.zip`))
+    const saved = await Promise.all(refs.map(async (ref) => result(await invoke("shell.downloadShared", ref)).path))
+    expect(new Set(saved).size).toBe(3)
+    expect(saved.map((path) => readFileSync(path, "utf8"))).toEqual(contents)
+  })
+
+  test("a download wakes a sleeping machine, and looking at the card does not", async () => {
+    const { ref } = await share(cloud, cloudThread, source("asleep.zip", "zipped"))
+    rmSync(join(dir, "asleep.zip"))
+    const woken: Array<string> = []
+    const slept = await desktop.runPromise(
+      Effect.gen(function* () {
+        const environments = yield* Environments
+        yield* environments.hook({
+          pushed: () => Effect.void,
+          answered: () => Effect.void,
+          offlineMutation: (id, method) =>
+            Effect.sync(() => void woken.push(method)).pipe(Effect.andThen(environments.reconnect(id))),
+        })
+        return yield* environments.sleep(cloudId, [{ method: "threads.list", payload: undefined }], () => true)
+      }),
+    )
+    expect(slept).toBe(true)
+    expect(await invoke("sharedFiles.find", ref)).toMatchObject({ error: { tag: "EnvironmentOffline" } })
+    expect(woken).toEqual([])
+    const saved = result(await invoke("shell.downloadShared", ref))
+    expect(woken).toEqual(["sharedFiles.open"])
+    expect(readFileSync(saved.path, "utf8")).toBe("zipped")
   })
 })
 

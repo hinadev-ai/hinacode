@@ -1,6 +1,6 @@
 import { sha256 } from "@noble/hashes/sha2.js"
 import { bytesToHex, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js"
-import { describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 import {
   approvalCode,
   type Channel,
@@ -291,12 +291,30 @@ describe("encodeKey and decodeKey", () => {
   })
 })
 
-describe("native node:crypto and @noble wire interoperability", () => {
-  test("selects native OpenSSL backend on Node", () => {
+describe("default backend", () => {
+  test.skipIf(process.versions["electron"])("selects native OpenSSL backend on Node", () => {
     expect(nativeBackend).not.toBeNull()
     expect(defaultBackend.name).toBe("native")
   })
 
+  test("falls back to noble when the runtime lacks ChaCha20-Poly1305, as Electron does", async () => {
+    const nodeCrypto = process.getBuiltinModule("node:crypto")
+    const lookup = vi
+      .spyOn(process, "getBuiltinModule")
+      .mockReturnValue({ ...nodeCrypto, getCiphers: () => ["aes-256-gcm"] })
+    vi.resetModules()
+    try {
+      const electron = await import("./noise.ts")
+      expect(electron.nativeBackend).toBeNull()
+      expect(electron.defaultBackend.name).toBe("noble")
+    } finally {
+      lookup.mockRestore()
+      vi.resetModules()
+    }
+  })
+})
+
+describe.skipIf(nativeBackend === null)("native node:crypto and @noble wire interoperability", () => {
   test.each([
     ["native initiator -> noble responder", nativeBackend!, nobleBackend],
     ["noble initiator -> native responder", nobleBackend, nativeBackend!],

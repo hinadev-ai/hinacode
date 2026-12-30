@@ -71,6 +71,7 @@ interface NativeDecipher {
 }
 
 interface NativeCryptoModule {
+  readonly getCiphers: () => ReadonlyArray<string>
   readonly createCipheriv: (
     algorithm: "chacha20-poly1305",
     key: Uint8Array,
@@ -111,6 +112,7 @@ const isNativeCryptoModule = (value: unknown): value is NativeCryptoModule => {
   if (typeof value !== "object" || value === null) return false
   const candidate = value as Record<string, unknown>
   return (
+    typeof candidate["getCiphers"] === "function" &&
     typeof candidate["createCipheriv"] === "function" &&
     typeof candidate["createDecipheriv"] === "function" &&
     typeof candidate["generateKeyPairSync"] === "function" &&
@@ -130,7 +132,7 @@ const loadNativeCrypto = (): NativeCryptoModule | null => {
   ).process?.getBuiltinModule
   if (typeof getBuiltinModule !== "function") return null
   const loaded = getBuiltinModule("node:crypto")
-  return isNativeCryptoModule(loaded) ? loaded : null
+  return isNativeCryptoModule(loaded) && loaded.getCiphers().includes("chacha20-poly1305") ? loaded : null
 }
 
 const toUint8Array = (bytes: Uint8Array): Uint8Array =>
