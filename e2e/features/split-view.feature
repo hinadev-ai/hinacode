@@ -81,3 +81,11 @@ Feature: Two threads side by side
     Then the command palette contains "audit"
     When I close the command palette
     Then the split shows "Import invoices" on the page and "Fix webhooks" beside it
+
+  Scenario: Typing stays in the palette over the side panel while a thread is revealed
+    When the window is too narrow to keep the side panel beside the page
+    And I open the side panel over the page
+    And I open the command palette over the split
+    And "Import invoices" is revealed
+    And I type "audit"
+    Then the command palette contains "audit"

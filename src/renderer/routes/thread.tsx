@@ -55,6 +55,11 @@ export function ThreadRoute() {
   const docked = usePanelLayout() === "wide"
   const expanded = useSidePanelExpanded()
   const toggleRef = useRef<HTMLButtonElement>(null)
+  const overlayRef = useRef<HTMLDivElement>(null)
+  const returnFocusToToggle = () => {
+    const focused = document.activeElement
+    return (focused === document.body || overlayRef.current?.contains(focused)) && toggleRef.current
+  }
   const inOtherWindow = useThreadWindows((state) => state.threadIds.has(threadId))
   const splitInOtherWindow = useThreadWindows((state) => splitThreadId !== null && state.threadIds.has(splitThreadId))
   const panelThreadId = useProjectPanels((state) => state.composerThreadId)
@@ -205,7 +210,8 @@ export function ThreadRoute() {
           <DialogPortal>
             <DialogPrimitive.Backdrop className="fixed inset-x-0 top-titlebar bottom-0 z-50 bg-background/60 transition-opacity duration-200 ease-out data-ending-style:opacity-0 data-ending-style:duration-150 data-starting-style:opacity-0" />
             <DialogPrimitive.Popup
-              finalFocus={toggleRef}
+              ref={overlayRef}
+              finalFocus={returnFocusToToggle}
               className="fixed top-titlebar right-0 bottom-0 z-50 flex w-[calc(24rem+2.75rem)] max-w-full flex-col overflow-hidden border-l border-border bg-background transition-transform duration-200 ease-drawer outline-none data-ending-style:translate-x-full data-ending-style:duration-150 data-starting-style:translate-x-full motion-reduce:transition-opacity motion-reduce:data-ending-style:translate-x-0 motion-reduce:data-ending-style:opacity-0 motion-reduce:data-starting-style:translate-x-0 motion-reduce:data-starting-style:opacity-0"
             >
               <DialogTitle className="sr-only">{m.panel_label()}</DialogTitle>
