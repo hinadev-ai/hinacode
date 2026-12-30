@@ -1,4 +1,4 @@
-import { type ReactNode, useId } from "react"
+import { type ReactNode, type Ref, useId } from "react"
 import { ScrollArea } from "../ui/scroll-area.tsx"
 
 export function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
@@ -16,9 +16,9 @@ export function Section({ title, action, children }: { title: string; action?: R
   )
 }
 
-export function ViewBody({ children }: { children: ReactNode }) {
+export function ViewBody({ viewportRef, children }: { viewportRef?: Ref<HTMLDivElement>; children: ReactNode }) {
   return (
-    <ScrollArea className="min-h-0 flex-1">
+    <ScrollArea viewportRef={viewportRef} className="min-h-0 flex-1">
       <div className="flex flex-col gap-6 p-4">{children}</div>
     </ScrollArea>
   )
