@@ -524,15 +524,13 @@ const listThousand = async (width: number) => {
 const settled = async (read: () => unknown) => {
   let last: string | undefined
   let same = 0
-  await expect
-    .poll(async () => {
-      await nextFrames()
-      const now = JSON.stringify(read())
-      same = now === last ? same + 1 : 0
-      last = now
-      return same
-    })
-    .toBeGreaterThan(5)
+  for (let reading = 0; same < 6; reading++) {
+    if (reading === 300) throw new Error(`still changing after ${reading} readings: ${last}`)
+    await nextFrames()
+    const now = JSON.stringify(read())
+    same = now === last ? same + 1 : 0
+    last = now
+  }
 }
 
 const scrolledTo = async (top: number) => {
@@ -540,10 +538,12 @@ const scrolledTo = async (top: number) => {
   await expect.poll(() => cardOf("Report 0")).toBeUndefined()
   await settled(() => [viewport().scrollTop, cards().map((card) => card.getBoundingClientRect().top)])
   const box = viewport().getBoundingClientRect()
-  return cards().find((card) => {
-    const { top: start, bottom } = card.getBoundingClientRect()
-    return start >= box.top && bottom <= box.bottom
-  })!
+  return cards()
+    .toSorted((a, b) => Number(a.getAttribute("aria-posinset")) - Number(b.getAttribute("aria-posinset")))
+    .find((card) => {
+      const { top: start, bottom } = card.getBoundingClientRect()
+      return start >= box.top && bottom <= box.bottom
+    })!
 }
 
 test("mounts and previews only the cards near the screen, and none again on the way back", async () => {
