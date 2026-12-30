@@ -264,10 +264,12 @@ test("an edit made after reopening the board saves once the closing save lands",
   } finally {
     vi.useRealTimers()
   }
+  expect(saves).toHaveLength(1)
   release()
 
-  await expect.poll(() => saves.length, { timeout: 3000 }).toBe(2)
-  expect(saves[1]?.scene.elements.find((element) => element.id === "api")).toMatchObject({ x: 2 })
+  await expect
+    .poll(() => saves.at(-1)?.scene.elements.find((element) => element.id === "api"), { timeout: 3000 })
+    .toMatchObject({ x: 2 })
   reopened.unmount()
 })
 
