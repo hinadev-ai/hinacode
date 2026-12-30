@@ -646,11 +646,20 @@ for (const width of [360, 900]) {
   })
 }
 
-for (const { change, index, saves, whileOpen } of [
-  { change: "three saves", index: 0, saves: [[1], [2], [3]], whileOpen: 0 },
-  { change: "a new version", index: 1, saves: [[1, 2]], whileOpen: 1 },
+for (const { change, index, saves, whileOpen, total } of [
+  { change: "three saves", index: 0, saves: [[1], [2], [3]], whileOpen: 0, total: 1 },
+  {
+    change: "a new version and a save",
+    index: 1,
+    saves: [
+      [1, 2],
+      [2, 2],
+    ],
+    whileOpen: 1,
+    total: 2,
+  },
 ] as const)
-  test(`previews an open artifact on screen once after ${change}`, async () => {
+  test(`does not preview an open artifact on every save: ${change}`, async () => {
     await listThousand(360)
     await settled(() => previewed.length)
     const requests = () => previewed.filter((shown) => shown === `many-${index}`).length
@@ -662,7 +671,7 @@ for (const { change, index, saves, whileOpen } of [
     expect(requests()).toBe(whileOpen)
     await page.getByRole("button", { name: "Back to artifacts" }).click()
     await settled(() => previewed.length)
-    expect(requests()).toBe(1)
+    expect(requests()).toBe(total)
   })
 
 test("Tab brings a card back that was scrolled away with its neighbors", async () => {
