@@ -104,20 +104,22 @@ export const launch = (
     },
   )
 
-const signalGroup = (pid: number, signal: NodeJS.Signals) => {
+const killGroup = (leader: number) => {
+  if (!Number.isSafeInteger(leader) || leader <= 1) throw new Error(`refusing to signal process group ${leader}`)
   try {
-    process.kill(-pid, signal)
+    process.kill(-leader, "SIGKILL")
   } catch {
     return
   }
 }
 
+// FIXME: Electron aborts with a core dump when its GPU process dies first, so only the main process gets SIGTERM
 export const stop = async (child: ChildProcess) => {
-  if (child.pid === undefined || child.exitCode !== null) return
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return
   const exited = new Promise((resolve) => child.once("exit", resolve))
-  signalGroup(child.pid, "SIGTERM")
+  child.kill("SIGTERM")
   await Promise.race([exited, sleep(5000)])
-  signalGroup(child.pid, "SIGKILL")
+  killGroup(child.pid)
 }
 
 export const transcriptShown = (click: string) => `(async () => {
