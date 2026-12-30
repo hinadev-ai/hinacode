@@ -328,7 +328,12 @@ export class Transport {
       },
       send: (data) => ws.send(data),
     })
-    if (!this.session.start()) return this.handshakeRefused(route)
+    try {
+      this.session.start()
+    } catch (error) {
+      if (this.triedRelayInstead(route)) return
+      return this.onLinkLost(error instanceof Error ? error.message : String(error))
+    }
     ws.onmessage = (message) => {
       if (this.socket === ws) this.receive(message.data, route)
     }
@@ -549,7 +554,7 @@ export class Transport {
     this.open(round)
   }
 
-  private onLinkLost() {
+  private onLinkLost(error: string | null = null) {
     this.dropSocket()
     const now = Date.now()
     for (const call of this.pending.values()) {
@@ -559,7 +564,7 @@ export class Transport {
       } else if (call.offlineSince === null) call.offlineSince = now
     }
     this.expireOfflineCalls()
-    this.setStatus("offline")
+    this.setStatus("offline", error)
     clearTimeout(this.retryTimer)
     this.retryTimer = undefined
     if (this.stopped || !this.foreground) return

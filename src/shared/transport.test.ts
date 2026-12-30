@@ -145,13 +145,20 @@ const relay = (url: string): Dial => ({ url, route: "relay", delayMs: RELAY_DELA
 interface Pairing {
   readonly compact?: boolean
   readonly hostKey?: string | null
+  readonly device?: KeyPair
   readonly secret?: string | null
   readonly verified?: boolean
 }
 
 function setup(
   dials: readonly [Dial, ...Dial[]] = [direct("ws://desktop/remote")],
-  { compact = true, hostKey = encodeKey(HOST.publicKey), secret = null, verified: pinned = true }: Pairing = {},
+  {
+    compact = true,
+    hostKey = encodeKey(HOST.publicKey),
+    device = DEVICE,
+    secret = null,
+    verified: pinned = true,
+  }: Pairing = {},
 ) {
   sockets = []
   statuses = []
@@ -166,7 +173,7 @@ function setup(
   const transport = new Transport({
     dials,
     hostKey,
-    device: DEVICE,
+    device,
     name: "Pixel",
     secret,
     verified: pinned,
@@ -1075,6 +1082,16 @@ describe("Transport", () => {
       handshake()
       expect(statuses.at(-1)).toBe("connected")
       expect(read).toEqual({})
+    })
+
+    it("goes offline with the cause and retries when this device cannot start the handshake", async () => {
+      setup([direct(LAN)], { device: { ...DEVICE, secretKey: DEVICE.secretKey.slice(1) } })
+      latest().open()
+      expect(statuses.at(-1)).toBe("offline")
+      expect(errors.at(-1)).toMatch(/32 bytes/)
+      expect(refusals.at(-1)).toBeNull()
+      await vi.advanceTimersByTimeAsync(500)
+      expect(urls()).toEqual([LAN, LAN])
     })
 
     it("stops with the refused message when the relay answers with another key", () => {
