@@ -1,6 +1,6 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router"
 import { beforeEach, expect, test } from "vitest"
-import { page } from "vitest/browser"
+import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import type { Thread } from "../../shared/domain.ts"
 import { InSplitPane } from "../lib/paneThread.ts"
@@ -9,6 +9,7 @@ import { useUi } from "../stores/ui.ts"
 import { useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { ThreadLink } from "./ThreadLink.tsx"
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog.tsx"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu.tsx"
 
 const thread = (id: string) => ({ id, projectId: "ledger", title: id, status: "idle" }) as Thread
 
@@ -105,4 +106,26 @@ test("a thread on screen does not take the focus from an open dialog", async () 
   await screen.unmount()
   expect(focusShownThread("second")).toBe(true)
   expect(useUi.getState().threadFocusRequest).toEqual({ threadId: "second" })
+})
+
+test("a thread on screen does not take the focus from a menu in a dialog", async () => {
+  const screen = await render(
+    <Dialog open>
+      <DialogContent>
+        <DialogTitle>Settings</DialogTitle>
+        <DropdownMenu>
+          <DropdownMenuTrigger>Model</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem>Sonnet</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </DialogContent>
+    </Dialog>,
+  )
+  await expect.element(page.getByRole("button", { name: "Model" })).toHaveFocus()
+  await userEvent.keyboard("{Enter}")
+  await expect.poll(() => document.activeElement?.closest('[role="menu"]')).toBeTruthy()
+  expect(focusShownThread("second")).toBe(true)
+  expect(useUi.getState().threadFocusRequest).toBeNull()
+  await screen.unmount()
 })

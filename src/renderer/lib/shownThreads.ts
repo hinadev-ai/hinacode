@@ -44,7 +44,8 @@ const isCovered = () => {
   return (layout !== "wide" && sidePanelOverlayOpen) || (layout === "compact" && sidebarOverlayOpen)
 }
 
-const dialogHasFocus = () => document.activeElement?.closest('[role="dialog"], [role="alertdialog"]') != null
+const dialogHasFocus = () =>
+  document.activeElement?.closest('[data-base-ui-portal]:has([role="dialog"], [role="alertdialog"])') != null
 
 export const focusShownThread = (threadId: string): boolean => {
   const onPage = threadId === shown.page && shown.pageHasComposer
