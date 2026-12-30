@@ -84,7 +84,7 @@ const makeThread = (id: string, title: string, status: Thread["status"] = "idle"
     updatedAt: "2026-11-01T00:00:00.000Z",
   }) as unknown as Thread
 
-function Shell({ sidebar }: { readonly sidebar: boolean }) {
+function Shell({ sidebar, reorderable }: { readonly sidebar: boolean; readonly reorderable: boolean }) {
   const thread = useThreads((state) => state.byId["t3"])
   const draft = useThreads((state) => state.drafts["draft"])
   const botThread = useThreads((state) => state.byId["bot1"])
@@ -92,7 +92,7 @@ function Shell({ sidebar }: { readonly sidebar: boolean }) {
     <div className="flex h-dvh flex-col">
       <WorkspaceTabBar />
       {sidebar && thread && botThread && (
-        <SidebarThreadList group="test" reorderable={false} threads={[thread, botThread]} />
+        <SidebarThreadList group="test" reorderable={reorderable} threads={[thread, botThread]} />
       )}
       {sidebar && draft && <DraftRows drafts={[{ thread: draft, title: draft.title }]} className="" />}
       <Outlet />
@@ -100,8 +100,8 @@ function Shell({ sidebar }: { readonly sidebar: boolean }) {
   )
 }
 
-const makeRouter = (initialPath: string, { sidebar = false } = {}) => {
-  const rootRoute = createRootRoute({ component: () => <Shell sidebar={sidebar} /> })
+const makeRouter = (initialPath: string, { sidebar = false, reorderable = false } = {}) => {
+  const rootRoute = createRootRoute({ component: () => <Shell sidebar={sidebar} reorderable={reorderable} /> })
   const homeRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/",
@@ -442,4 +442,20 @@ test("switching tabs starts no transition on the tabs or the sidebar rows", asyn
   document.removeEventListener("transitionrun", record)
 
   expect(started).toStrictEqual([])
+})
+
+test("a sidebar row moved with the keyboard glides to its new place", async () => {
+  await render(<RouterProvider router={makeRouter("/", { sidebar: true, reorderable: true })} />)
+  const handle = page.getByRole("button", { name: "Reorder Clean up logs" }).element() as HTMLElement
+  const row = handle.closest("li")!
+  handle.focus()
+  await userEvent.keyboard(" ")
+  await expect.poll(() => row.dataset["dragging"]).toBe("true")
+
+  const moved: Array<string> = []
+  row.addEventListener("transitionrun", (event) => event.target === row && moved.push(event.propertyName))
+  await userEvent.keyboard("{ArrowDown}")
+
+  await expect.poll(() => moved).toContain("translate")
+  await userEvent.keyboard("{Escape}")
 })
