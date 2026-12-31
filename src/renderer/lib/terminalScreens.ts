@@ -1,9 +1,11 @@
 import type { WTerm } from "@wterm/dom"
 import wasmUrl from "@wterm/ghostty/ghostty-vt.wasm?url"
 import { m } from "../paraglide/messages.js"
+import { onThemeChange } from "./artifactTheme.ts"
 import { callPromise } from "./rpc.ts"
 import { TerminalBacklog } from "./terminalBacklog.ts"
 import { TerminalStream } from "./terminalStream.ts"
+import { terminalColors } from "./terminalColors.ts"
 
 interface Screen {
   readonly element: HTMLDivElement
@@ -58,6 +60,18 @@ const screenFor = (id: string) => {
 
 const ignore = () => {}
 
+const recolor = () => {
+  const colors = terminalColors()
+  for (const { term } of screens.values()) term?.setThemeColors(colors)
+}
+
+let followsTheme = false
+const followTheme = () => {
+  if (followsTheme) return
+  followsTheme = true
+  onThemeChange(recolor)
+}
+
 const start = async (id: string, screen: Screen) => {
   const [{ WTerm }, { GhosttyCore }] = await Promise.all([import("@wterm/dom"), import("@wterm/ghostty")])
   const core = await GhosttyCore.load({ wasmPath: wasmUrl, scrollbackLimit: SCROLLBACK_BYTES })
@@ -90,6 +104,8 @@ const start = async (id: string, screen: Screen) => {
     onResize: resize,
   })
   await term.init()
+  term.setThemeColors(terminalColors())
+  followTheme()
   // FIXME: wterm init() does not report its first size through onResize
   void callPromise("terminal.resize", { id, cols: term.cols, rows: term.rows }).catch(ignore)
   if (!screens.has(id)) return term.destroy()

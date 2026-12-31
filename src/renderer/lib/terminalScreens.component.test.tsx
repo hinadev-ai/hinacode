@@ -1,6 +1,8 @@
 import { expect, test } from "vitest"
+import "../index.css"
 import type { HinacodeBridge } from "../../shared/contract.ts"
 import type { TerminalSession } from "../../shared/domain.ts"
+import { terminalColors } from "./terminalColors.ts"
 import { attachTerminal, attachTerminalOutput, showTerminal, writeTerminal } from "./terminalScreens.ts"
 
 const osc52 = (text: string) => `\x1b]52;c;${btoa(text)}\x07`
@@ -72,6 +74,38 @@ test("keeps protocol effects like OSC 52 active while hidden with rendering paus
 
   showTerminal(pausedSession.id, true)
   await expect.poll(() => container.textContent).toContain("hidden-output")
+  detach()
+  container.remove()
+})
+
+test("paints ANSI colors from the app theme, and repaints them when the theme changes", async () => {
+  const container = document.createElement("div")
+  container.style.cssText = "width: 640px; height: 320px; display: flex"
+  document.body.append(container)
+  const detach = attachTerminal("terminal-colors", container)
+  writeTerminal("terminal-colors", "\x1b[36mcyan path\x1b[0m \x1b[2mfaint\x1b[0m\r\n")
+  const painted = () => {
+    const cell = [...container.querySelectorAll("span")].find((span) => span.textContent.includes("cyan path"))
+    return cell && getComputedStyle(cell).color
+  }
+  const cyan = () => {
+    const value = terminalColors().palette[6]!
+    return `rgb(${value >> 16}, ${(value >> 8) & 255}, ${value & 255})`
+  }
+  const light = cyan()
+  await expect.poll(painted).toBe(light)
+  const faint = [...container.querySelectorAll("span")].find((span) => span.textContent.includes("faint"))
+  expect(faint && getComputedStyle(faint).opacity).toBe("1")
+  const muted = document.createElement("span")
+  muted.className = "text-muted-foreground"
+  container.append(muted)
+  expect(faint && getComputedStyle(faint).color).toBe(getComputedStyle(muted).color)
+
+  document.documentElement.classList.add("dark")
+  expect(cyan()).not.toBe(light)
+  await expect.poll(painted).toBe(cyan())
+
+  document.documentElement.classList.remove("dark")
   detach()
   container.remove()
 })
