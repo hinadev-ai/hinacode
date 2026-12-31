@@ -4442,5 +4442,10 @@
   "pipelines_error_gate_failed": "门禁“{name}”失败（{reason}）",
   "pipelines_error_cancelled_by_user": "已由用户取消",
   "pipelines_error_aborted_at_checkpoint": "已在检查点中止",
-  "pipelines_error_pipeline_deleted": "流水线已删除"
+  "pipelines_error_pipeline_deleted": "流水线已删除",
+  "pipelines_error_worktree_thread_deleted": "此流水线运行对应的独立工作树对话已被删除。",
+  "pipelines_error_worktree_provision_failed": "无法为此流水线运行准备独立工作树。",
+  "pipelines_error_worktree_unavailable": "此流水线运行的独立工作树已不可用。",
+  "pipelines_error_worktree_setup_failed": "在运行流水线阶段之前，工作树初始化脚本执行失败。",
+  "pipelines_error_worktree_not_ready": "独立工作树尚未就绪，无法运行此阶段。"
 }

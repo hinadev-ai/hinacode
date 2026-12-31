@@ -1310,7 +1310,7 @@ describe("Pipelines durable orchestration", () => {
       })
       const badRun = yield* pipelines.startRun(badPipeline.id, "")
       const badDone = yield* waitUntilRun(badRun.id, (run) => run.status === "failed")
-      expect(badDone.error?.code === "custom" ? badDone.error.message : "").toContain("Worktree setup script failed")
+      expect(badDone.error).toEqual({ code: "worktree_setup_failed" })
       expect(badDone.stages).toHaveLength(0)
     }).pipe(Effect.provide(layer))
   })

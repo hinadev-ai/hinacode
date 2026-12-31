@@ -12,7 +12,7 @@ import {
   encodePipelineRunError,
   encodePipelineStageSummary,
   evaluateProofFlags,
-  formatPipelineStageSummaryEnglish,
+  formatGateSummaryEnglish,
   type GateStage,
   hasDownstreamCheckpoint,
   isRunTerminal,
@@ -75,6 +75,7 @@ const SAFE_GIT_CAPTURE_ARGS = new Map<string, ReadonlyArray<string>>([
 
 export class PipelineError extends Schema.TaggedError<PipelineError>()("PipelineError", {
   reason: Schema.String,
+  runError: Schema.optionalKey(PipelineRunError),
 }) {
   override get message(): string {
     return this.reason
@@ -171,7 +172,11 @@ const describeError = (error: unknown): string => {
   return error.message
 }
 
-const describeCause = (cause: Cause.Cause<unknown>) => describeError(Cause.squash(cause))
+const runErrorOfCause = (cause: Cause.Cause<unknown>): PipelineRunError => {
+  const squashed = Cause.squash(cause)
+  if (squashed instanceof PipelineError && squashed.runError !== undefined) return squashed.runError
+  return { code: "custom", message: describeError(squashed) }
+}
 
 const validateInput = (input: Pick<PipelineInput, "name" | "stages">) => {
   if (input.name.trim() === "") return Effect.fail(new PipelineError({ reason: "Pipeline name is required" }))
@@ -596,6 +601,7 @@ const make = (objectStoreRoot?: string) =>
         if (run.threadId === null && (run.currentStageIndex > 0 || run.baseTree !== null)) {
           return yield* new PipelineError({
             reason: "The isolated worktree thread for this pipeline run was deleted.",
+            runError: { code: "worktree_thread_deleted" },
           })
         }
         const thread = run.threadId === null ? yield* ensureRunThread(run) : yield* threads.get(run.threadId)
@@ -612,6 +618,7 @@ const make = (objectStoreRoot?: string) =>
         if (worktreeId === null) {
           return yield* new PipelineError({
             reason: "The isolated worktree for this pipeline run could not be provisioned.",
+            runError: { code: "worktree_provision_failed" },
           })
         }
         let worktree = yield* worktrees
@@ -626,11 +633,13 @@ const make = (objectStoreRoot?: string) =>
         if (worktree === null || worktree.status === "removed") {
           return yield* new PipelineError({
             reason: "The isolated worktree for this pipeline run is no longer available.",
+            runError: { code: "worktree_unavailable" },
           })
         }
         if (worktree.status !== "ready") {
           return yield* new PipelineError({
             reason: "Worktree setup script failed before pipeline stages could run.",
+            runError: { code: "worktree_setup_failed" },
           })
         }
         return yield* captureBaseTree({ ...run, threadId: thread.id }, worktree.path)
@@ -640,22 +649,34 @@ const make = (objectStoreRoot?: string) =>
       Effect.gen(function* () {
         if (run.definition.workspace === "worktree") {
           if (run.threadId === null) {
-            return yield* new PipelineError({ reason: "Isolated worktree was not provisioned for this run." })
+            return yield* new PipelineError({
+              reason: "Isolated worktree was not provisioned for this run.",
+              runError: { code: "worktree_provision_failed" },
+            })
           }
           const thread = yield* threads
             .get(run.threadId)
             .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
           if (thread === null || thread.worktreeId === null) {
-            return yield* new PipelineError({ reason: "Isolated worktree is missing for this pipeline run." })
+            return yield* new PipelineError({
+              reason: "Isolated worktree is missing for this pipeline run.",
+              runError: { code: "worktree_provision_failed" },
+            })
           }
           const worktree = yield* worktrees
             .get(thread.worktreeId)
             .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
           if (worktree === null || worktree.status === "removed") {
-            return yield* new PipelineError({ reason: "Isolated worktree was removed before this stage ran." })
+            return yield* new PipelineError({
+              reason: "Isolated worktree was removed before this stage ran.",
+              runError: { code: "worktree_unavailable" },
+            })
           }
           if (worktree.status !== "ready") {
-            return yield* new PipelineError({ reason: "Isolated worktree is not ready for this stage to run." })
+            return yield* new PipelineError({
+              reason: "Isolated worktree is not ready for this stage to run.",
+              runError: { code: "worktree_not_ready" },
+            })
           }
           return worktree.path
         }
@@ -663,10 +684,10 @@ const make = (objectStoreRoot?: string) =>
         return project.rootPath
       })
 
-    const failRun = (runId: string, error: string) =>
+    const failRun = (runId: string, error: PipelineRunError) =>
       Effect.gen(function* () {
         const now = yield* nowIso
-        const encodedError = encodePipelineRunError({ code: "custom", message: error })
+        const encodedError = encodePipelineRunError(error)
         yield* sql.withTransaction(
           Effect.gen(function* () {
             const claimed = yield* sql<{ readonly id: string }>`
@@ -895,7 +916,7 @@ const make = (objectStoreRoot?: string) =>
         const failedGateSummary =
           failedGate === undefined
             ? undefined
-            : `${failedGate.stageName} (exit ${failedGate.exitCode ?? "unknown"}):\n${failedGate.output ?? (failedGate.summary === null ? "" : formatPipelineStageSummaryEnglish(failedGate.summary))}`
+            : `${failedGate.stageName} (exit ${failedGate.exitCode ?? "unknown"}):\n${failedGate.output ?? (failedGate.summary === null ? "" : formatGateSummaryEnglish(failedGate.summary))}`
         return {
           revisionNote: lastRevision.decisionNote ?? undefined,
           failedGateSummary,
@@ -1646,7 +1667,7 @@ const make = (objectStoreRoot?: string) =>
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.void
-            : failRun(runId, describeCause(cause)).pipe(
+            : failRun(runId, runErrorOfCause(cause)).pipe(
                 Effect.catchCause((inner) =>
                   Effect.logError("pipeline run failure could not be persisted", runId, inner),
                 ),

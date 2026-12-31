@@ -210,6 +210,11 @@ export const PipelineRunError = Schema.Union([
   Schema.Struct({ code: Schema.Literal("cancelled_by_user") }),
   Schema.Struct({ code: Schema.Literal("aborted_at_checkpoint") }),
   Schema.Struct({ code: Schema.Literal("pipeline_deleted") }),
+  Schema.Struct({ code: Schema.Literal("worktree_thread_deleted") }),
+  Schema.Struct({ code: Schema.Literal("worktree_provision_failed") }),
+  Schema.Struct({ code: Schema.Literal("worktree_unavailable") }),
+  Schema.Struct({ code: Schema.Literal("worktree_setup_failed") }),
+  Schema.Struct({ code: Schema.Literal("worktree_not_ready") }),
   Schema.Struct({ code: Schema.Literal("custom"), message: Schema.String }),
 ])
 export type PipelineRunError = typeof PipelineRunError.Type
@@ -221,6 +226,11 @@ export const PIPELINE_RUN_ERROR_CODES: ReadonlyArray<PipelineRunErrorCode> = [
   "cancelled_by_user",
   "aborted_at_checkpoint",
   "pipeline_deleted",
+  "worktree_thread_deleted",
+  "worktree_provision_failed",
+  "worktree_unavailable",
+  "worktree_setup_failed",
+  "worktree_not_ready",
   "custom",
 ]
 
@@ -228,77 +238,16 @@ export const encodePipelineRunError = Schema.encodeSync(Schema.fromJsonString(Pi
 
 export const pipelineFlagKey = (flag: PipelineFlag): string => JSON.stringify(flag)
 
-export const formatPipelineFlagEnglish = (flag: PipelineFlag): string => {
-  switch (flag.code) {
-    case "no_passing_gate_after_changes":
-      return "No passing deterministic gate ran after the latest changes"
-    case "gates_failed":
-      return `Deterministic gate failed: ${flag.names.join(", ")}`
-    case "no_repo_changes":
-      return "No repository changes detected"
-    case "missing_proof_artifact":
-      return "Required proof artifact was not published"
-    case "too_many_changed_files":
-      return `Changed ${flag.count} files (limit ${flag.limit})`
-    case "gate_timed_out":
-      return `Gate "${flag.name}": Timed out after ${flag.timeoutSeconds}s`
-    case "gate_exited":
-      return `Gate "${flag.name}": Exited with code ${flag.exitCode}`
-    case "capture_exited":
-      return `Proof capture command exited with code ${flag.exitCode}`
-    case "capture_snapshot_failed":
-      return "Could not snapshot workspace to capture diff stats"
-    case "capture_verify_failed":
-      return "Could not verify whether proof capture command modified workspace files"
-    case "capture_modified_workspace":
-      return "Proof capture command modified workspace files after gates ran"
-    case "capture_outside_gates":
-      return "Custom post-gate capture command ran outside deterministic gates"
-    case "dirty_submodule":
-      return `Submodule ${flag.path} has uncommitted changes`
-    case "diff_snapshot_failed":
-      return "Could not snapshot workspace to verify repository diff"
-    case "workspace_edited_after_verification":
-      return "Workspace was edited after the latest gate or proof stage"
-    case "baseline_snapshot_unavailable":
-      return "Baseline workspace snapshot was unavailable"
-    case "no_fresh_passing_gate":
-      return "No fresh passing gate ran before checkpoint"
-    case "no_clean_proof_bundle":
-      return "No clean proof bundle ran before checkpoint"
-  }
-}
-
-export const formatPipelineStageSummaryEnglish = (summary: PipelineStageSummary): string => {
+export const formatGateSummaryEnglish = (summary: PipelineStageSummary): string => {
   switch (summary.code) {
-    case "agent_completed":
-      return `Completed in thread ${summary.threadId}`
-    case "agent_usage_limit_outside_stage":
-      return "Agent turn hit a usage limit outside this stage"
-    case "agent_interrupted":
-      return "Agent turn was interrupted"
-    case "agent_stopped":
-      return "Agent turn was stopped"
-    case "agent_failed":
-      return "Agent turn failed"
-    case "agent_incomplete_after_limit":
-      return "Agent turn did not complete after usage limit was cleared"
     case "gate_passed":
       return `Passed in ${summary.durationMs}ms`
     case "gate_timed_out":
       return `Timed out after ${summary.timeoutSeconds}s`
     case "gate_exited":
       return `Exited with code ${summary.exitCode}`
-    case "proof_passed":
-      return `${summary.fileCount} ${summary.fileCount === 1 ? "file" : "files"} changed, ${summary.gatesPassed}/${summary.gatesTotal} gates passed, ${summary.artifactCount} ${summary.artifactCount === 1 ? "artifact" : "artifacts"}`
-    case "proof_flagged":
-      return summary.flags.map(formatPipelineFlagEnglish).join("; ")
-    case "proof_failed":
-      return `Proof requirements not met: ${summary.flags.map(formatPipelineFlagEnglish).join("; ")}`
-    case "checkpoint_auto_approved":
-      return "All deterministic checks passed; skipped human interruption"
-    case "checkpoint_prompt":
-      return summary.text
+    default:
+      return ""
   }
 }
 

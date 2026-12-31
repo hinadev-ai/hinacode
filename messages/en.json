@@ -4568,5 +4568,10 @@
   "pipelines_error_gate_failed": "Gate \"{name}\" failed ({reason})",
   "pipelines_error_cancelled_by_user": "Cancelled by user",
   "pipelines_error_aborted_at_checkpoint": "Aborted at checkpoint",
-  "pipelines_error_pipeline_deleted": "Pipeline deleted"
+  "pipelines_error_pipeline_deleted": "Pipeline deleted",
+  "pipelines_error_worktree_thread_deleted": "The isolated worktree thread for this pipeline run was deleted.",
+  "pipelines_error_worktree_provision_failed": "The isolated worktree for this pipeline run could not be provisioned.",
+  "pipelines_error_worktree_unavailable": "The isolated worktree for this pipeline run is no longer available.",
+  "pipelines_error_worktree_setup_failed": "Worktree setup script failed before pipeline stages could run.",
+  "pipelines_error_worktree_not_ready": "Isolated worktree is not ready for this stage to run."
 }

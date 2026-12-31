@@ -4293,7 +4293,7 @@
   "pipelines_gate_fail_checkpoint": "升級到人工決策檢查點",
   "pipelines_stage_require_gates": "要求前置閘門全部通過",
   "pipelines_stage_require_diff": "要求存在程式碼差異",
-  "pipelines_stage_require_artifact": "要求發佈證據產物",
+  "pipelines_stage_require_artifact": "要求發布證據產物",
   "pipelines_stage_max_files": "最大變更檔案數（選填）",
   "pipelines_stage_capture_command": "證據擷取指令（選填）",
   "pipelines_stage_capture_placeholder": "git diff --stat",
@@ -4323,7 +4323,7 @@
   "pipelines_flag_no_passing_gate_after_changes": "最新變更後沒有通過的確定性閘門紀錄",
   "pipelines_flag_gates_failed": "確定性閘門失敗：{names}",
   "pipelines_flag_no_repo_changes": "未偵測到儲存庫變更",
-  "pipelines_flag_missing_proof_artifact": "未發佈必需的證據產物",
+  "pipelines_flag_missing_proof_artifact": "未發布必需的證據產物",
   "pipelines_flag_too_many_changed_files": "已變更 {count} 個檔案（上限 {limit}）",
   "pipelines_flag_gate_timed_out": "閘門「{name}」：在 {timeoutSeconds} 秒後逾時",
   "pipelines_flag_gate_exited": "閘門「{name}」：以結束碼 {exitCode} 結束",
@@ -4378,5 +4378,10 @@
   "pipelines_error_gate_failed": "閘門「{name}」失敗（{reason}）",
   "pipelines_error_cancelled_by_user": "已由使用者取消",
   "pipelines_error_aborted_at_checkpoint": "已在檢查點中止",
-  "pipelines_error_pipeline_deleted": "管線已刪除"
+  "pipelines_error_pipeline_deleted": "管線已刪除",
+  "pipelines_error_worktree_thread_deleted": "此管線執行對應的獨立工作樹對話已被刪除。",
+  "pipelines_error_worktree_provision_failed": "無法為此管線執行建立獨立工作樹。",
+  "pipelines_error_worktree_unavailable": "此管線執行的獨立工作樹已無法使用。",
+  "pipelines_error_worktree_setup_failed": "在執行管線階段前，工作樹初始化腳本執行失敗。",
+  "pipelines_error_worktree_not_ready": "獨立工作樹尚未就緒，無法執行此階段。"
 }

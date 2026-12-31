@@ -4315,5 +4315,10 @@
   "pipelines_error_gate_failed": "ゲート「{name}」が失敗しました（{reason}）",
   "pipelines_error_cancelled_by_user": "ユーザーによってキャンセルされました",
   "pipelines_error_aborted_at_checkpoint": "チェックポイントで中止されました",
-  "pipelines_error_pipeline_deleted": "パイプラインが削除されました"
+  "pipelines_error_pipeline_deleted": "パイプラインが削除されました",
+  "pipelines_error_worktree_thread_deleted": "このパイプライン実行用の独立ワークツリースレッドは削除されました。",
+  "pipelines_error_worktree_provision_failed": "このパイプライン実行用の独立ワークツリーを作成できませんでした。",
+  "pipelines_error_worktree_unavailable": "このパイプライン実行用の独立ワークツリーは利用できなくなりました。",
+  "pipelines_error_worktree_setup_failed": "パイプラインステージを実行する前にワークツリーのセットアップスクリプトが失敗しました。",
+  "pipelines_error_worktree_not_ready": "独立ワークツリーはこのステージを実行できる状態ではありません。"
 }

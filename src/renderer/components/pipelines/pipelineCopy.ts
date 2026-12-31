@@ -123,6 +123,16 @@ export const formatPipelineRunError = (error: PipelineRunError, locale?: Locale)
       return m.pipelines_error_aborted_at_checkpoint({}, options)
     case "pipeline_deleted":
       return m.pipelines_error_pipeline_deleted({}, options)
+    case "worktree_thread_deleted":
+      return m.pipelines_error_worktree_thread_deleted({}, options)
+    case "worktree_provision_failed":
+      return m.pipelines_error_worktree_provision_failed({}, options)
+    case "worktree_unavailable":
+      return m.pipelines_error_worktree_unavailable({}, options)
+    case "worktree_setup_failed":
+      return m.pipelines_error_worktree_setup_failed({}, options)
+    case "worktree_not_ready":
+      return m.pipelines_error_worktree_not_ready({}, options)
     case "custom":
       return error.message
   }

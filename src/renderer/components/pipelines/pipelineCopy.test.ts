@@ -105,6 +105,16 @@ const sampleRunError = (code: PipelineRunErrorCode): PipelineRunError => {
       return { code }
     case "pipeline_deleted":
       return { code }
+    case "worktree_thread_deleted":
+      return { code }
+    case "worktree_provision_failed":
+      return { code }
+    case "worktree_unavailable":
+      return { code }
+    case "worktree_setup_failed":
+      return { code }
+    case "worktree_not_ready":
+      return { code }
     case "custom":
       return { code, message: "Operator supplied abort note" }
   }
