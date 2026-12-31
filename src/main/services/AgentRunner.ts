@@ -22,7 +22,7 @@ import {
 } from "effect"
 import { SqlClient } from "effect/sql"
 import { isStopped, senderMayNotStart } from "../../shared/threadLifecycle.ts"
-import { pipelineIdOf, pipelineStageRunIdOf } from "../../shared/pipeline.ts"
+import { encodePipelineStageSummary, pipelineIdOf, pipelineStageRunIdOf } from "../../shared/pipeline.ts"
 import { messageText } from "../../shared/turns.ts"
 import { isPeerMessageId, parsePeerMessage, peerMessageSender } from "../../shared/peerMessage.ts"
 import { type RpcResponse, type TranscriptPush, transcriptThreadId } from "../../shared/contract.ts"
@@ -1367,7 +1367,7 @@ const make = Effect.gen(function* () {
       if (pipelineRunId !== null && pipelineStageRunId !== null) {
         yield* sql`
           UPDATE pipeline_stage_run
-          SET summary = ${`Completed in thread ${thread.id}`}
+          SET summary = ${encodePipelineStageSummary({ code: "agent_completed", threadId: thread.id })}
           WHERE id = ${pipelineStageRunId}
             AND run_id = ${pipelineRunId}
             AND stage_kind = 'agent'
@@ -2662,6 +2662,7 @@ const make = Effect.gen(function* () {
         yield* FiberMap.run(turns, threadId, prepared.turn.follow(events))
         removeWaking(threadId, waking)
         adopted = true
+        yield* Deferred.succeed(waking.settled, undefined)
         const stoppedBy = wakeStoppedBy(waking)
         if (stoppedBy !== undefined) {
           yield* saveStop(threadId, stoppedBy)
@@ -2670,14 +2671,14 @@ const make = Effect.gen(function* () {
       }).pipe(
         Effect.ensuring(
           Effect.suspend(() => {
-            const cleanup = adopted
-              ? Effect.void
-              : Effect.gen(function* () {
-                  yield* discard
-                  removeWaking(threadId, waking)
-                  if (claimed) busyThreads.delete(threadId)
-                })
-            return cleanup.pipe(Effect.ensuring(Deferred.succeed(waking.settled, undefined)))
+            if (!adopted) {
+              removeWaking(threadId, waking)
+              if (claimed) busyThreads.delete(threadId)
+            }
+            return Deferred.succeed(waking.settled, undefined).pipe(
+              Effect.andThen(adopted ? Effect.void : Effect.forkDetach(discard.pipe(Effect.ignore))),
+              Effect.asVoid,
+            )
           }),
         ),
       )

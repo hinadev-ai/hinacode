@@ -96,6 +96,7 @@ interface Probe {
     events?: ReadonlyArray<AgentEvent>,
     after?: Promise<void>,
     closing?: Promise<void>,
+    discardHold?: Promise<void>,
   ) => Promise<void>
   readonly failClose: () => void
   readonly release: () => void
@@ -747,7 +748,14 @@ const withPreparingThread = async (
             limit: { kind: "org_spend", message: "Usage exhausted", reset: null },
           }),
         transcript,
-        wake: (agent, sessionId, events, after = Promise.resolve(), closing = Promise.resolve()) => {
+        wake: (
+          agent,
+          sessionId,
+          events,
+          after = Promise.resolve(),
+          closing = Promise.resolve(),
+          discardHold = Promise.resolve(),
+        ) => {
           const discarded = Promise.withResolvers<void>()
           Queue.offerUnsafe(wakes[agent], {
             threadId: thread.id,
@@ -764,7 +772,7 @@ const withPreparingThread = async (
                       ),
                     ),
                   ),
-            discard: Effect.sync(() => discarded.resolve()),
+            discard: Effect.sync(() => discarded.resolve()).pipe(Effect.andThen(Effect.promise(() => discardHold))),
           })
           return discarded.promise
         },
@@ -3657,5 +3665,62 @@ it("a restart right after a reset finds an empty idle thread", async () => {
     expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject({ status: "idle", providerSessionId: null })
     expect(await storedMessages(thread.id)).toStrictEqual([])
     expect((await storedMessages(archived!.id)).every(({ completedAt }) => completedAt !== null)).toBe(true)
+  })
+})
+
+it("does not block send or Stop when a discarded wake interrupt never resolves, and ignores a late answer", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, wake, calls }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await Effect.runPromise(runner.turnEnded(thread.id))
+
+    const neverResolves = new Promise<void>(() => {})
+    const firstDiscardStarted = wake(
+      "claude",
+      "stale-session-1",
+      undefined,
+      Promise.resolve(),
+      Promise.resolve(),
+      neverResolves,
+    )
+    await firstDiscardStarted
+
+    const stopped = await Effect.runPromise(runner.stop(thread.id).pipe(Effect.timeoutOption("500 millis")))
+    expect(Option.isSome(stopped)).toBe(true)
+
+    const sentAfterHungDiscard = await Effect.runPromise(
+      runner.send(thread.id, "accepted input", []).pipe(Effect.timeoutOption("500 millis")),
+    )
+    expect(Option.isSome(sentAfterHungDiscard)).toBe(true)
+    await Effect.runPromise(runner.turnEnded(thread.id))
+
+    const lateAnswer = Promise.withResolvers<void>()
+    const secondDiscardStarted = wake(
+      "claude",
+      "stale-session-2",
+      undefined,
+      Promise.resolve(),
+      Promise.resolve(),
+      lateAnswer.promise,
+    )
+    await secondDiscardStarted
+
+    const callsBeforeNewTurn = calls.length
+    await Effect.runPromise(runner.send(thread.id, "needs approval", []))
+    await vi.waitFor(async () =>
+      expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("awaiting_approval"),
+    )
+
+    lateAnswer.resolve()
+    await Effect.runPromise(Effect.sleep("50 millis"))
+
+    expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(true)
+    expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("awaiting_approval")
+    expect(calls.slice(callsBeforeNewTurn).some(({ call }) => call === "interrupt")).toBe(false)
+
+    await Effect.runPromise(runner.respondApproval("approval-1", "allow"))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(true)
+    expect(calls.slice(callsBeforeNewTurn).some(({ call }) => call === "interrupt")).toBe(false)
   })
 })
