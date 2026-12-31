@@ -121,6 +121,7 @@ const open = async () => {
 }
 
 const waiting = page.getByRole("list", { name: "Messages waiting to be sent" })
+const editorText = () => document.querySelector(".cm-line")?.textContent
 
 beforeEach(async () => {
   await clearOutbox()
@@ -174,10 +175,13 @@ test("keeps the text typed while the message is being saved", async () => {
   })
   const input = await open()
   await userEvent.type(input, "sent{Enter}")
-  useDrafts.getState().setText(thread.id, "sent and typed since")
+  await expect.poll(editorText).toBe("")
+  await userEvent.type(input, "sent again{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}")
   release()
   await expect.element(waiting.getByText("sent", { exact: true })).toBeVisible()
-  expect(useDrafts.getState().byThreadId[thread.id]?.text).toBe("and typed since")
+  await userEvent.keyboard("once ")
+  expect(editorText()).toBe("sent once again")
+  expect(useDrafts.getState().byThreadId[thread.id]?.text).toBe("sent once again")
 })
 
 test("keeps the text in the composer when it cannot be saved", async () => {
@@ -187,6 +191,7 @@ test("keeps the text in the composer when it cannot be saved", async () => {
   const input = await open()
   await userEvent.type(input, "precious{Enter}")
   await expect.element(page.getByText(/could not be saved, so it is still in the composer/)).toBeVisible()
+  await expect.poll(editorText).toBe("precious")
   expect(useDrafts.getState().byThreadId[thread.id]?.text).toBe("precious")
 })
 
@@ -290,6 +295,23 @@ test("a draft left behind by a crash after the save does not offer the same mess
 
   await expect.poll(() => useDrafts.getState().byThreadId[thread.id]?.text ?? "").toBe("")
   expect(useOutbox.getState().messages).toHaveLength(1)
+})
+
+test("a restart keeps a draft that repeats a waiting message but adds an attachment", async () => {
+  const input = await open()
+  await userEvent.type(input, "review{Enter}")
+  await expect.element(waiting.getByText("review")).toBeVisible()
+  const { setText, addAttachments } = useDrafts.getState()
+  setText(thread.id, "review")
+  addAttachments(thread.id, [
+    { id: "a-2", name: "plan.txt", path: "/srv/plan.txt", mime: "text/plain", kind: "file", bytes: 1 },
+  ])
+  const refresh = vi.spyOn(outbox, "keepMachines")
+
+  startOutbox()
+
+  await expect.poll(() => refresh.mock.calls.length).toBeGreaterThan(0)
+  expect(useDrafts.getState().byThreadId[thread.id]).toMatchObject({ text: "review", attachments: [{ id: "a-2" }] })
 })
 
 const queue = (text: string) =>

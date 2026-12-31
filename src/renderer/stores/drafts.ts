@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import { persist, type PersistStorage } from "zustand/middleware"
 import type { Attachment, LineComment, RaceContender, RunsOn } from "../../shared/domain.ts"
-import { isLocalFile, unsentText } from "../../shared/outbox.ts"
+import { isLocalFile } from "../../shared/outbox.ts"
 import { formatReplyQuote, type ReplyQuote } from "../lib/replyQuote.ts"
 import {
   debouncedThreadPersistStorage,
@@ -87,7 +87,6 @@ interface DraftsState {
   readonly toggleRaceContender: (threadId: string, contender: RaceContender) => void
   readonly removeRaceContender: (threadId: string, contender: RaceContender) => void
   readonly take: (threadId: string) => Draft
-  readonly clearSent: (threadId: string, sent: Draft) => void
   readonly place: <T>(threadId: string, sent: Draft, work: () => Promise<T>) => Promise<T>
   readonly restore: (
     threadId: string,
@@ -242,14 +241,6 @@ export const useDrafts = create<DraftsState>()(
           update(threadId, () => emptyDraft)
           return draft
         },
-        clearSent: (threadId, sent) =>
-          update(threadId, (draft) => ({
-            ...emptyDraft,
-            text: unsentText(draft.text, sent.text),
-            attachments: draft.attachments.filter(({ id }) => !sent.attachments.some((other) => other.id === id)),
-            comments: draft.comments.filter(({ id }) => !sent.comments.some((other) => other.id === id)),
-            quotes: draft.quotes.filter(({ id }) => !sent.quotes.some((other) => other.id === id)),
-          })),
         place: async (threadId, sent, work) => {
           set(({ placing }) => ({ placing: { ...placing, [threadId]: sent } }))
           try {

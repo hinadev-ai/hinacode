@@ -262,26 +262,29 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const canStop = (busy || isSending || isDelivering) && !isPlacing
   const sendMode: SendGlyphMode = !canStop ? "send" : hasDraft ? clickDelivery : "stop"
 
-  const sendToMachine = (machine: string, sent: Draft, text: string, delivery: Delivery) => {
+  const sendToMachine = (machine: string, text: string, delivery: Delivery) => {
+    const sent = useDrafts.getState().take(thread.id)
     const workspace = choosesWorkspace ? sent.workspace : null
     savingMessage.current.add(thread.id)
     void trackSending(async () => {
       try {
-        await outbox.enqueue({
-          machine,
-          threadId: thread.id,
-          text,
-          ...splitLocalFiles(sent.attachments),
-          workspace: workspace && { mode: workspace.mode, target: toCheckoutTarget(workspace.ref) },
-          steer: delivery === "steer",
-          seen: seenOf(thread),
-          reopen: thread.status === "archived",
-          access: accessToSend(thread),
-          stop: pressedStop(thread),
-        })
-        useDrafts.getState().clearSent(thread.id, sent)
+        await useDrafts.getState().place(thread.id, sent, () =>
+          outbox.enqueue({
+            machine,
+            threadId: thread.id,
+            text,
+            ...splitLocalFiles(sent.attachments),
+            workspace: workspace && { mode: workspace.mode, target: toCheckoutTarget(workspace.ref) },
+            steer: delivery === "steer",
+            seen: seenOf(thread),
+            reopen: thread.status === "archived",
+            access: accessToSend(thread),
+            stop: pressedStop(thread),
+          }),
+        )
         dropLocalFiles(sent.attachments)
       } catch (cause) {
+        useDrafts.getState().restore(thread.id, sent)
         const message =
           cause instanceof OutboxFilesTooLargeError
             ? m.outbox_files_too_large()
@@ -309,7 +312,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     const question = offersSidechat ? sidechatQuestion(prompt) : null
     const races = choosesWorkspace && draft.raceContenders.length > 0
     setError(null)
-    if (environment !== null && question === null && !races) return sendToMachine(environment, draft, prompt, delivery)
+    if (environment !== null && question === null && !races) return sendToMachine(environment, prompt, delivery)
     const sent = useDrafts.getState().take(thread.id)
     void trackSending(async () => {
       const chosen = choosesWorkspace ? sent.workspace : null
@@ -570,7 +573,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
             <OutboxBar threadId={thread.id} onEdit={() => inputRef.current?.focus()} onError={setError} />
             <QueueBar thread={thread} onEdit={() => inputRef.current?.focus()} onError={setError} />
             <ScheduledBar thread={thread} onEdit={() => inputRef.current?.focus()} onError={setError} />
-            {isPlacing && <PlacingNote />}
+            {isPlacing && environment === null && <PlacingNote />}
           </ActivityIndicator>
           <ComposerBar
             {...dropZone}

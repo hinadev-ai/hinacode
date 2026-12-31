@@ -18,7 +18,7 @@ import {
   stubClerk,
 } from "./support/app.ts"
 import { approveDevice, repoRoot } from "./support/stack.ts"
-import { expect, test } from "./support/fixtures.ts"
+import { expect, test, type WebStack } from "./support/fixtures.ts"
 
 const browserCredential = (page: Page) =>
   page.evaluate(
@@ -248,14 +248,32 @@ test("a message written while the machine is away survives a reload and arrives 
   }
 })
 
+const ownMessages = (page: Page) => page.getByRole("article", { name: "You", exact: true })
+
+const storedMessages = (web: WebStack, project: string) => {
+  const db = new DatabaseSync(join(web.machine.userData, "hinacode.sqlite"), { readOnly: true })
+  try {
+    return db
+      .prepare(
+        "SELECT m.parts FROM message m JOIN thread t ON t.id = m.thread_id JOIN project p ON p.id = t.project_id WHERE p.name = ? AND m.role = 'user'",
+      )
+      .all(project)
+      .map(({ parts }) => (JSON.parse(String(parts)) as [{ text: string }])[0].text)
+  } finally {
+    db.close()
+  }
+}
+
 test("Enter in a Project sends the message once and empties the box", async ({ page, web, uniqueName }) => {
   await openSignedIn(page, web)
-  await openProject(page, web, uniqueName("billing"))
+  const project = uniqueName("billing")
+  await openProject(page, web, project)
   await composer(page).click()
   await page.keyboard.type("Plan the migration")
   await page.keyboard.press("Enter")
   await expect(composer(page).locator(".cm-line")).toHaveText("")
-  await expect(page.getByRole("main").getByText("Plan the migration", { exact: true })).toHaveCount(1)
+  await expect(ownMessages(page)).toHaveCount(1)
+  expect(storedMessages(web, project)).toEqual(["Plan the migration"])
 })
 
 test("text typed after Enter stays when the machine answers late", async ({ page, web, uniqueName }) => {
@@ -269,18 +287,20 @@ test("text typed after Enter stays when the machine answers late", async ({ page
     })
   })
   await openSignedIn(page, web)
-  await openProject(page, web, uniqueName("billing"))
+  const project = uniqueName("billing")
+  await openProject(page, web, project)
   await composer(page).click()
   await page.keyboard.type("Plan the migration")
   holding = true
   await page.keyboard.press("Enter")
+  await expect.poll(() => storedMessages(web, project)).toEqual(["Plan the migration"])
+  await expect(ownMessages(page)).toHaveCount(0)
   await page.keyboard.type("Then the rollback")
   await expect(composer(page).locator(".cm-line")).toHaveText("Then the rollback")
-  await expect.poll(() => held.length).toBeGreaterThan(0)
   holding = false
   for (const release of held) release()
-  await expect(page.getByRole("list", { name: "Messages waiting to be sent" })).toHaveCount(0)
-  await expect(page.getByRole("main").getByText("Plan the migration", { exact: true })).toHaveCount(1)
+  await expect(ownMessages(page)).toHaveCount(1)
+  expect(storedMessages(web, project)).toEqual(["Plan the migration"])
   await expect(composer(page).locator(".cm-line")).toHaveText("Then the rollback")
 })
 

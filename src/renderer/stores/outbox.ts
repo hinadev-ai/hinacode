@@ -107,10 +107,15 @@ export const loadMachines = async () => {
 }
 
 const clearQueuedDrafts = () => {
-  const { byThreadId, clearSent } = useDrafts.getState()
-  for (const { threadId, text } of useOutbox.getState().messages) {
+  const { byThreadId, discard } = useDrafts.getState()
+  for (const { threadId, text, attachments } of useOutbox.getState().messages) {
     const draft = byThreadId[threadId]
-    if (draft !== undefined && text !== "" && draft.text.trim() === text.trim()) clearSent(threadId, draft)
+    if (draft === undefined || text === "" || draft.text.trim() !== text.trim()) continue
+    const addsNothing =
+      draft.comments.length === 0 &&
+      draft.quotes.length === 0 &&
+      draft.attachments.every(({ id }) => attachments.some((sent) => sent.id === id))
+    if (addsNothing) discard(threadId)
   }
 }
 
