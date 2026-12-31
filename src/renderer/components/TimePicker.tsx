@@ -126,7 +126,7 @@ export default function TimePicker({
               key={choice.id}
               value={choice}
               onClick={() => onChoose(choice.at)}
-              className="flex min-h-9 cursor-default items-center gap-2.5 rounded-lg px-2.5 text-sm outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-highlighted:inset-ring data-highlighted:inset-ring-ring/50"
+              className="flex min-h-9 cursor-default items-center gap-2.5 rounded-lg px-2.5 text-sm outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-highlighted:inset-ring data-highlighted:inset-ring-ring"
             >
               {choice.icon ? (
                 <choice.icon aria-hidden className="size-4 shrink-0" />

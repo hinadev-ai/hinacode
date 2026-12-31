@@ -459,3 +459,8 @@ test("a sidebar row moved with the keyboard glides to its new place", async () =
   await expect.poll(() => moved).toContain("translate")
   await userEvent.keyboard("{Escape}")
 })
+
+test("a tab describes its thread's status without changing its name", async () => {
+  await render(<RouterProvider router={makeRouter("/thread/t1")} />)
+  await expect.element(tabByName("Fix auth flow")).toHaveAccessibleDescription("Running")
+})

@@ -131,7 +131,7 @@ function MetadataRow({ url, field, title, selected, candidates, renderOption, re
           className="flex min-h-6 max-w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md px-1.5 py-1 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring hover:enabled:bg-muted/50"
         >
           <span className="shrink-0 text-muted-foreground">{title}</span>
-          {shown.length === 0 ? <span className="text-muted-foreground/70">{m.pr_meta_none()}</span> : shown}
+          {shown.length === 0 ? <span className="text-muted-foreground">{m.pr_meta_none()}</span> : shown}
         </PopoverTrigger>
         <PopoverContent align="start" className="w-64 gap-1.5 p-1.5">
           <MetadataPicker

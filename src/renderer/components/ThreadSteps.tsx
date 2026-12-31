@@ -53,7 +53,7 @@ const dialTone = {
   live: "text-working",
   unread: "text-success",
   resting: "text-muted-foreground",
-  past: "text-muted-foreground/60",
+  past: "text-muted-foreground",
 }
 
 export function StepDial({ steps, tone }: { steps: ReadonlyArray<ThreadTodo>; tone: keyof typeof dialTone }) {

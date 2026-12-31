@@ -79,7 +79,7 @@ export function DeviceControlsRail({
       aria-orientation="vertical"
       aria-label={m.devices_controls_rail()}
       className={cn(
-        "flex max-h-full shrink-0 scrollbar-none flex-col items-center gap-0.5 overflow-y-auto rounded-full border border-border/80 bg-popover/90 shadow-sm backdrop-blur-sm",
+        "flex max-h-full shrink-0 scrollbar-none flex-col items-center gap-0.5 overflow-y-auto rounded-full border border-border bg-popover/90 shadow-sm backdrop-blur-sm",
         compact ? "p-0.5" : "p-1",
       )}
     >

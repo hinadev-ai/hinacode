@@ -313,7 +313,7 @@ function TerminalScreen({ threadId, id, active }: { threadId: string; id: string
         render={
           <div
             ref={ref}
-            className="h-full focus-within:outline-1 focus-within:-outline-offset-1 focus-within:outline-ring/50"
+            className="h-full focus-within:outline-1 focus-within:-outline-offset-1 focus-within:outline-ring"
           />
         }
       />

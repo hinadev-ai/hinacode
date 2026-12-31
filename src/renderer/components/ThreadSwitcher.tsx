@@ -61,7 +61,7 @@ function SwitcherList({ switcher }: { switcher: Switcher }) {
     <div className="pointer-events-none fixed inset-0 z-50 flex items-start justify-center px-4 pt-[12dvh]">
       <ul
         aria-label={m.thread_switcher_label()}
-        className="pointer-events-auto w-full max-w-md animate-reveal rounded-xl bg-popover p-1.5 text-popover-foreground shadow-lg ring-1 ring-foreground/10"
+        className="pointer-events-auto w-full max-w-md animate-reveal rounded-xl bg-popover p-1.5 text-popover-foreground shadow-lg ring-1 ring-border"
       >
         {threads.map((thread) => (
           <SwitcherRow
@@ -100,7 +100,7 @@ function SwitcherRow({ thread, highlighted, current, onChoose }: SwitcherRowProp
         onClick={onChoose}
         className={cn(
           "flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm outline-none",
-          highlighted && "bg-accent text-accent-foreground inset-ring inset-ring-ring/50",
+          highlighted && "bg-accent text-accent-foreground inset-ring inset-ring-ring",
         )}
       >
         <ProviderIcon provider={thread.provider} />

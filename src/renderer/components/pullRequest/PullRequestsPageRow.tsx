@@ -37,8 +37,8 @@ const workspaceRefForPullRequest = (repository: RepositoryPullRequests, pullRequ
 }
 
 const reviewToneClass = {
-  approved: "bg-success/15 text-success",
-  changesRequested: "bg-destructive/15 text-destructive",
+  approved: "bg-success-tint text-success",
+  changesRequested: "bg-destructive-tint text-destructive",
   reviewRequired:
     "bg-muted text-muted-foreground group-hover/row:bg-background/70 group-has-aria-current/row:bg-background/70",
 } as const
@@ -72,7 +72,7 @@ export function PullRequestsPageRow({
     <li className="flex flex-col gap-0.5 [contain-intrinsic-size:auto_4.5rem] [content-visibility:auto]">
       <div
         className={cn(
-          "group/row @container/row relative flex flex-col rounded-lg px-2.5 py-2 transition-colors duration-100 hover:bg-muted has-aria-current:bg-muted motion-reduce:transition-none",
+          "group/row @container/row relative flex flex-col rounded-lg px-2.5 py-2 transition-colors duration-100 hover:bg-muted has-aria-current:selected-bar has-aria-current:bg-muted motion-reduce:transition-none",
           selected && "ring-1 ring-border",
         )}
       >
@@ -135,7 +135,7 @@ export function PullRequestsPageRow({
                   </span>
                 )}
                 {showReadyBadge ? (
-                  <span className="shrink-0 rounded-full bg-success/15 px-1.5 py-0.5 text-2xs font-medium whitespace-nowrap text-success">
+                  <span className="shrink-0 rounded-full bg-success-tint px-1.5 py-0.5 text-2xs font-medium whitespace-nowrap text-success">
                     {m.pr_page_ready_badge()}
                   </span>
                 ) : (
@@ -203,7 +203,7 @@ function LinkedThreadChip({ thread }: { thread: Thread }) {
       to="/thread/$threadId"
       params={{ threadId: thread.id }}
       title={thread.title}
-      className="relative z-10 inline-flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-full bg-muted/70 px-2 text-2xs text-muted-foreground ring-1 ring-border/70 transition-colors duration-100 outline-none group-hover/row:bg-background group-has-aria-current/row:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+      className="relative z-10 inline-flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-full bg-muted/70 px-2 text-2xs text-muted-foreground ring-1 ring-border transition-colors duration-100 outline-none group-hover/row:bg-background group-has-aria-current/row:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
     >
       {active || waiting ? (
         <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", active ? "bg-working" : "bg-attention")} />

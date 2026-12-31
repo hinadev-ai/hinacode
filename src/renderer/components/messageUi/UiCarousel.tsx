@@ -81,7 +81,7 @@ export function Carousel({
         onScrollEnd={(event) => {
           if (event.target === event.currentTarget) go(nearestSlide(event.currentTarget))
         }}
-        className="relative scrollbar-none flex min-w-0 snap-x snap-mandatory items-start overflow-x-auto overscroll-x-contain scroll-smooth rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:scroll-auto"
+        className="relative scrollbar-none flex min-w-0 snap-x snap-mandatory items-start overflow-x-auto overscroll-x-contain scroll-smooth rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:scroll-auto"
       >
         {slides.map(({ key, content }, position) => (
           <fieldset

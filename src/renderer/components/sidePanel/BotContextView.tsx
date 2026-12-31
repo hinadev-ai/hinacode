@@ -188,7 +188,7 @@ function BotVmSection({ threadId, environment }: { threadId: string; environment
   if (!experimental.tinyVm) {
     return (
       <Section title={m.bot_vm_title()}>
-        <div className="flex items-center gap-2 rounded-lg border border-border/60 px-2.5 py-2">
+        <div className="flex items-center gap-2 rounded-lg border border-border px-2.5 py-2">
           <ComputerIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <p className="min-w-0 flex-1 text-xs text-muted-foreground">{m.bot_vm_disabled_hint()}</p>
           <Link
@@ -238,7 +238,7 @@ function BotVmCard({ threadId }: { threadId: string }) {
       <div
         className={cn(
           "flex items-center gap-2.5 rounded-lg border px-2.5 py-2",
-          waiting ? "border-attention/40 bg-attention/5" : "border-border/60",
+          waiting ? "border-attention/40 bg-attention/5" : "border-border",
         )}
       >
         {vm.status === "starting" ? (
@@ -318,7 +318,7 @@ function BotRoutineRow({ routine }: { routine: Routine }) {
   }
 
   return (
-    <li className="flex items-center gap-2 rounded-lg border border-border/60 px-2.5 py-2">
+    <li className="flex items-center gap-2 rounded-lg border border-border px-2.5 py-2">
       <ClockIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       <div className="flex min-w-0 flex-1 flex-col">
         <span dir="auto" className="truncate text-sm font-medium" title={routine.name}>

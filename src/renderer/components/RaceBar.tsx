@@ -45,7 +45,7 @@ export function RaceBar({ thread }: { thread: Thread }) {
   return (
     <section
       aria-label={m.race_bar_label()}
-      className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 bg-muted/30 px-3 py-1.5"
+      className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-muted/30 px-3 py-1.5"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-1 rounded-lg bg-muted p-1">
         {contenders.map((candidate) => (

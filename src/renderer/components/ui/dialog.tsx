@@ -26,7 +26,7 @@ function DialogOverlay({ className, ...props }: DialogPrimitive.Backdrop.Props) 
   return (
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
-      className={cn("fixed inset-0 isolate z-50 bg-black/20", className)}
+      className={cn("fixed inset-0 isolate z-50 bg-black/35", className)}
       {...props}
     />
   )
@@ -46,7 +46,7 @@ function DialogContent({
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2*var(--spacing-titlebar))] w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 scrollbar-gutter-auto gap-4 overflow-y-auto rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 outline-none",
+          "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2*var(--spacing-titlebar))] w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 scrollbar-gutter-auto gap-4 overflow-y-auto rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-border outline-none",
           className,
         )}
         {...props}

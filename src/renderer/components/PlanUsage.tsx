@@ -192,7 +192,7 @@ function UsageEnvironmentView({
         {refreshError !== null && (
           <div
             role="alert"
-            className="mb-2.5 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            className="mb-2.5 rounded-lg border border-destructive/30 bg-destructive-tint px-3 py-2 text-xs text-destructive"
           >
             {m.usage_failed({ message: refreshError })}
           </div>
@@ -419,7 +419,7 @@ function UsageWindowRow({ window, now, locale }: { window: LimitWindow; now: num
 
   return (
     <div className="flex items-center gap-2.5 text-xs">
-      <span className="min-w-0 flex-1 truncate text-foreground/85" title={label}>
+      <span className="min-w-0 flex-1 truncate text-foreground" title={label}>
         {label}
       </span>
       {countdown !== null && (

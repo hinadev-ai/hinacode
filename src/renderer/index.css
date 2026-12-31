@@ -37,6 +37,21 @@
    scroller keeps the scrollbar at the window edge. */
 @custom-variant beside-overview (@container thread (width >= 67rem));
 
+/* Marks the open row or page, so selection never rests on a tint alone. */
+@utility selected-bar {
+  position: relative;
+  &::before {
+    content: "";
+    position: absolute;
+    inset-block: 0.375rem;
+    inset-inline-start: 0;
+    width: 3px;
+    border-radius: 9999px;
+    background: var(--primary);
+    pointer-events: none;
+  }
+}
+
 @utility clear-overview {
   @variant beside-overview {
     --tw-translate-x: min(0px, (100cqw - var(--container-3xl)) / 2 - 18.5rem);
@@ -198,9 +213,8 @@
   --font-sans: var(--app-font-sans);
   --font-mono: var(--app-font-mono);
   --color-sidebar-ring: var(--sidebar-ring);
-  /* The palettes' border colors read too sharp, so lines draw at 70% and blend into the surface under them. */
-  --color-border: color-mix(in oklab, var(--border) 70%, transparent);
-  --color-sidebar-border: color-mix(in oklab, var(--sidebar-border) 70%, transparent);
+  --color-border: var(--border);
+  --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-accent: var(--sidebar-accent);
   --color-sidebar-foreground: var(--sidebar-foreground);
@@ -218,6 +232,8 @@
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-destructive: var(--destructive);
+  --color-destructive-tint: var(--destructive-tint);
+  --color-success-tint: var(--success-tint);
   --color-attention: var(--attention);
   --color-success: var(--success);
   --color-pr-open: var(--pr-open);
@@ -247,10 +263,12 @@
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-working: var(--working);
   --color-vcs-modified: var(--vcs-modified);
   --color-vcs-added: var(--vcs-added);
   --color-syntax-token: var(--syntax-token);
+  --color-syntax-token-tint: var(--syntax-token-tint);
   /* Find matches tint the text background with the accent; the current one is stronger and outlined. */
   --color-find-match: color-mix(in oklab, var(--syntax-token) 22%, transparent);
   --color-find-match-current: color-mix(in oklab, var(--syntax-token) 45%, transparent);
@@ -280,7 +298,14 @@
   --diffs-font-size: 0.8125rem;
   --diffs-line-height: 1.25rem;
   --diffs-fg-number-override: var(--muted-foreground);
+  --diffs-fg-number-addition-override: var(--foreground);
+  --diffs-fg-number-deletion-override: var(--foreground);
   --diffs-bg-separator-override: var(--muted);
+  /* The viewer mixes 12% of these into the page in light themes and 20% in dark ones. */
+  --diffs-bg-addition-override: var(--vcs-added);
+  --diffs-bg-deletion-override: var(--destructive);
+  --diffs-bg-addition-emphasis-override: color-mix(in oklab, var(--vcs-added) 22%, var(--background));
+  --diffs-bg-deletion-emphasis-override: color-mix(in oklab, var(--destructive) 22%, var(--background));
 }
 
 /* Han and kana glyphs differ between regions, so the font follows the UI language. */
@@ -321,8 +346,8 @@
   --send-core: oklch(0.917 0.047 300.224);
   --send-ink: oklch(0.19 0.02 293.545);
   /* Changed files: amber modified, emerald added. Conflicts and deletions use --destructive. */
-  --vcs-modified: oklch(0.555 0.163 48.998);
-  --vcs-added: oklch(0.508 0.118 165.612);
+  --vcs-modified: oklch(0.5 0.145 48.998);
+  --vcs-added: oklch(0.475 0.11 165.612);
   /* Git graph lanes. Lane 0 is usually the main line, so it stays neutral; branches cycle through the rest. */
   --graph-lane-0: oklch(0.55 0 0);
   --graph-lane-1: oklch(0.55 0.13 250);
@@ -331,17 +356,16 @@
   --graph-lane-4: oklch(0.55 0.15 350);
   --graph-lane-5: oklch(0.56 0.12 130);
   --callout-important: oklch(0.52 0.16 300);
-  --secondary: oklch(0.97 0 0);
-  --muted: oklch(0.97 0 0);
-  --palette-muted-foreground: oklch(0.54 0 0);
-  --accent: oklch(0.97 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
+  --secondary: oklch(0.945 0 0);
+  --muted: oklch(0.945 0 0);
+  --palette-muted-foreground: oklch(0.475 0 0);
+  --destructive: oklch(0.52 0.215 27.325);
   --attention: oklch(0.473 0.137 46.201);
   /* Connected, signed in or done. It shares a value with --vcs-added, not a role. */
   --success: oklch(0.508 0.118 165.612);
   /* GitHub's pull request state colors, so a state reads the same here as on github.com. */
-  --pr-open: oklch(0.524 0.14 148.039);
-  --pr-merged: oklch(0.563 0.207 294.969);
+  --pr-open: oklch(0.5 0.135 148.039);
+  --pr-merged: oklch(0.54 0.207 294.969);
   /* Brand marks, darkened from the brand color where needed to clear 3:1 on the light surfaces. */
   --provider-boat: #263fa9;
   --provider-claude: oklch(0.597 0.135 39.865);
@@ -352,21 +376,20 @@
   --provider-qwen: oklch(0.55 0.19 278.7);
   --provider-gemini: oklch(0.59 0.17 260);
   --provider-mistral: oklch(0.61 0.19 37.6);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
   --ring: oklch(0.25 0 0);
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-border: oklch(0.922 0 0);
+  --sidebar: oklch(0.955 0 0);
+  --sidebar-accent: var(--sidebar-row-selected);
   --sidebar-ring: oklch(0.25 0 0);
 }
 
 .dark {
+  --diffs-bg-addition-override: color-mix(in oklab, var(--vcs-added) 65%, var(--background));
+  --diffs-bg-deletion-override: color-mix(in oklab, var(--destructive) 65%, var(--background));
   --background: oklch(0.145 0 0);
   /* Not white: near-white on near-black reads as glare. Still 15.6:1 on the background. */
   --palette-foreground: oklch(0.92 0 0);
-  --popover: oklch(0.205 0 0);
+  --popover: oklch(0.235 0 0);
   --primary: oklch(0.922 0 0);
   --primary-foreground: oklch(0.205 0 0);
   --working: oklch(0.702 0.183 293.541);
@@ -386,16 +409,14 @@
   --graph-lane-5: oklch(0.74 0.12 130);
   --callout-important: oklch(0.74 0.13 300);
   --syntax-token: oklch(0.709 0.159 293.541);
-  --secondary: oklch(0.269 0 0);
-  --muted: oklch(0.269 0 0);
-  /* Keeps the 2.5:1 step from foreground that the brighter palette had. 4.9:1 on muted surfaces. */
-  --palette-muted-foreground: oklch(0.66 0 0);
-  --accent: oklch(0.269 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
+  --secondary: oklch(0.29 0 0);
+  --muted: oklch(0.29 0 0);
+  --palette-muted-foreground: oklch(0.71 0 0);
+  --destructive: oklch(0.73 0.17 22.216);
   --attention: oklch(0.828 0.189 84.429);
   --success: oklch(0.765 0.177 163.223);
   --pr-open: oklch(0.695 0.181 145.621);
-  --pr-merged: oklch(0.661 0.193 298.138);
+  --pr-merged: oklch(0.74 0.15 298);
   --provider-boat: var(--foreground);
   --provider-claude: oklch(0.672 0.131 38.756);
   --provider-sakana: oklch(0.65 0.21 26);
@@ -405,13 +426,8 @@
   --provider-qwen: oklch(0.66 0.18 278.7);
   --provider-gemini: oklch(0.71 0.16 260);
   --provider-mistral: oklch(0.72 0.17 37.6);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  /* Focus rings draw this at 50% opacity, which still clears 3:1 against the background. */
   --ring: oklch(0.8 0 0);
   --sidebar: oklch(0.205 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.8 0 0);
 }
 
@@ -426,11 +442,15 @@
 [data-theme] {
   --contrast-ink: oklch(0 0 0);
   --glass-chrome-alpha: 80%;
+  --border-strength: 18%;
+  --input-strength: 64%;
 }
 /* A light wallpaper behind dark glass lifts the chrome toward grey; at 88% muted text still clears 4.5:1 over white. */
 .dark {
   --contrast-ink: oklch(1 0 0);
   --glass-chrome-alpha: 88%;
+  --border-strength: 16%;
+  --input-strength: 48%;
 }
 :root,
 [data-theme],
@@ -447,6 +467,16 @@
     var(--palette-muted-foreground),
     var(--contrast-ink) calc(var(--contrast-higher) * 60%)
   );
+  /* Lines are the palette's ink over whatever is under them: dividers stay quiet, field edges clear 3:1. */
+  --border: color-mix(in oklab, var(--palette-foreground) var(--border-strength), transparent);
+  --input: color-mix(in oklab, var(--palette-foreground) var(--input-strength), transparent);
+  --sidebar-border: var(--border);
+  --accent: color-mix(in oklab, var(--foreground) 10%, var(--popover));
+  /* Opaque, so a chip reads the same on a card as on the page. */
+  --destructive-tint: color-mix(in oklab, var(--destructive) 10%, var(--background));
+  --success-tint: color-mix(in oklab, var(--success) 10%, var(--background));
+  --syntax-token-tint: color-mix(in oklab, var(--syntax-token) 10%, var(--background));
+  --primary-hover: color-mix(in oklab, var(--primary), var(--foreground) 16%);
   --popover-foreground: var(--foreground);
   --secondary-foreground: var(--foreground);
   --accent-foreground: var(--foreground);
@@ -465,8 +495,8 @@
   --sidebar-meta: var(--muted-foreground);
   --sidebar-meta-raised: var(--muted-foreground);
   --sidebar-title-read: color-mix(in oklab, var(--sidebar-title) 60%, var(--sidebar-meta));
-  --sidebar-row-hover: color-mix(in oklab, var(--sidebar-foreground) 4%, var(--sidebar));
-  --sidebar-row-selected: color-mix(in oklab, var(--sidebar-foreground) 7%, var(--sidebar));
+  --sidebar-row-hover: color-mix(in oklab, var(--sidebar-foreground) 6%, var(--sidebar));
+  --sidebar-row-selected: color-mix(in oklab, var(--sidebar-foreground) 13%, var(--sidebar));
   /* OpenAI's, Kimi's, Grok's, opencode's, magpie's, pi's and Antigravity's marks are monochrome. */
   --provider-codex: var(--foreground);
   --provider-kimi: var(--foreground);
@@ -484,7 +514,7 @@
  */
 
 [data-theme]:not([data-theme="light"]) {
-  --syntax-token: var(--primary);
+  --syntax-token: color-mix(in oklab, var(--primary), var(--contrast-ink) 20%);
   /* The send button turns the primary's hue by +45° and -35°. */
   --send-a: var(--primary);
   --send-b: oklch(from var(--primary) calc(l + 0.08) calc(c * 1.1) calc(h + 45));
@@ -492,13 +522,16 @@
   --send-d: var(--primary);
   --send-core: var(--primary);
   --send-ink: var(--primary-foreground);
-  --popover: var(--surface);
+  --popover: var(--background);
   --secondary: var(--muted);
-  --accent: var(--muted);
   --sidebar: var(--surface);
-  --sidebar-accent: var(--muted);
-  --sidebar-border: var(--border);
+  --sidebar-accent: var(--sidebar-row-selected);
   --sidebar-ring: var(--ring);
+}
+
+/* Depth reads as light on a dark page, so popups lift off it. On a light page the shadow and border do that. */
+.dark[data-theme] {
+  --popover: color-mix(in oklab, var(--palette-foreground) 7%, var(--background));
 }
 
 [data-theme="catppuccin-mocha"] {
@@ -507,26 +540,23 @@
   --surface: oklch(0.216 0.025 284.065);
   --muted: oklch(0.324 0.032 281.978);
   --palette-muted-foreground: oklch(0.751 0.04 273.932);
-  --border: oklch(0.324 0.032 281.978);
-  --input: oklch(0.404 0.032 280.152);
   --primary: oklch(0.787 0.119 304.769);
   --primary-foreground: oklch(0.183 0.02 284.204);
   --ring: oklch(0.817 0.091 277.309);
-  --destructive: oklch(0.756 0.13 2.764);
+  --destructive: oklch(0.758 0.13 2.764);
 }
 
 [data-theme="catppuccin-latte"] {
   --background: oklch(0.958 0.006 264.532);
-  --palette-foreground: oklch(0.435 0.043 279.325);
+  --palette-foreground: oklch(0.395 0.043 279.325);
   --surface: oklch(0.933 0.009 264.521);
   --muted: oklch(0.906 0.012 264.507);
-  --palette-muted-foreground: oklch(0.492 0.038 279.299);
-  --border: oklch(0.857 0.014 268.476);
-  --input: oklch(0.808 0.017 271.198);
+  --palette-muted-foreground: oklch(0.468 0.038 279.299);
   --primary: oklch(0.555 0.25 297.016);
   --primary-foreground: oklch(0.958 0.006 264.532);
-  --ring: oklch(0.664 0.175 273.135);
-  --destructive: oklch(0.5505 0.2155 19.809);
+  --ring: oklch(0.6 0.175 273.135);
+  --destructive: oklch(0.5105 0.2155 19.809);
+  --success: oklch(0.478 0.118 165.612);
 }
 
 [data-theme="tokyo-night"] {
@@ -535,12 +565,10 @@
   --surface: oklch(0.204 0.016 284.91);
   --muted: oklch(0.306 0.037 273.227);
   --palette-muted-foreground: oklch(0.767 0.054 275.492);
-  --border: oklch(0.306 0.037 273.227);
-  --input: oklch(0.387 0.054 273.882);
   --primary: oklch(0.719 0.132 264.202);
   --primary-foreground: oklch(0.204 0.016 284.91);
   --ring: oklch(0.719 0.132 264.202);
-  --destructive: oklch(0.723 0.159 10.276);
+  --destructive: oklch(0.739 0.159 10.276);
 }
 
 [data-theme="rose-pine"] {
@@ -548,27 +576,23 @@
   --palette-foreground: oklch(0.909 0.03 289.969);
   --surface: oklch(0.241 0.032 289.136);
   --muted: oklch(0.271 0.042 289.233);
-  --palette-muted-foreground: oklch(0.654 0.044 291.232);
-  --border: oklch(0.271 0.042 289.233);
-  --input: oklch(0.372 0.036 291.097);
+  --palette-muted-foreground: oklch(0.698 0.044 291.232);
   --primary: oklch(0.776 0.095 304.994);
   --primary-foreground: oklch(0.213 0.025 291.131);
   --ring: oklch(0.776 0.095 304.994);
-  --destructive: oklch(0.698 0.156 4.224);
+  --destructive: oklch(0.704 0.156 4.224);
 }
 
 [data-theme="gruvbox-dark"] {
   --background: oklch(0.277 0 0);
   --palette-foreground: oklch(0.894 0.057 89.24);
   --surface: oklch(0.241 0.005 219.672);
-  --muted: oklch(0.344 0.007 48.523);
-  --palette-muted-foreground: oklch(0.69 0.035 76.307);
-  --border: oklch(0.344 0.007 48.523);
-  --input: oklch(0.411 0.012 51.866);
+  --muted: oklch(0.33 0.007 48.523);
+  --palette-muted-foreground: oklch(0.752 0.035 76.307);
   --primary: oklch(0.8325 0.1595 82.987);
   --primary-foreground: oklch(0.277 0 0);
   --ring: oklch(0.8325 0.1595 82.987);
-  --destructive: oklch(0.66 0.218 30.392);
+  --destructive: oklch(0.76 0.15 30.392);
 }
 
 [data-theme="github-dark"] {
@@ -576,9 +600,7 @@
   --palette-foreground: oklch(0.918 0.006 255.477);
   --surface: oklch(0.257 0.01 242.117);
   --muted: oklch(0.329 0.016 248.303);
-  --palette-muted-foreground: oklch(0.692 0.015 248.043);
-  --border: oklch(0.329 0.016 248.303);
-  --input: oklch(0.416 0.019 248.284);
+  --palette-muted-foreground: oklch(0.756 0.015 248.043);
   --primary: oklch(0.769 0.121 252.339);
   --primary-foreground: oklch(0.278 0.012 248.247);
   --ring: oklch(0.769 0.121 252.339);
@@ -591,54 +613,46 @@
   --surface: oklch(0.978 0.003 247.858);
   --muted: oklch(0.947 0.007 247.898);
   --palette-muted-foreground: oklch(0.485 0.018 251.313);
-  --border: oklch(0.918 0.006 255.477);
-  --input: oklch(0.871 0.008 253.86);
   --primary: oklch(0.5299 0.1896 257.41);
   --primary-foreground: oklch(1 0 0);
-  --ring: oklch(0.635 0.198 255.834);
+  --ring: oklch(0.625 0.198 255.834);
   --destructive: oklch(0.546 0.2 23.76);
 }
 
 [data-theme="one-dark-pro"] {
   --background: oklch(0.293 0.016 264.297);
-  --palette-foreground: oklch(0.762 0.02 262.987);
+  --palette-foreground: oklch(0.9 0.02 262.987);
   --surface: oklch(0.263 0.013 258.372);
   --muted: oklch(0.339 0.019 260.657);
-  --palette-muted-foreground: oklch(0.72 0.024 263.156);
-  --border: oklch(0.387 0.025 266.92);
-  --input: oklch(0.434 0.03 265.287);
+  --palette-muted-foreground: oklch(0.768 0.024 263.156);
   --primary: oklch(0.73 0.121 245.297);
   --primary-foreground: oklch(0.293 0.016 264.297);
   --ring: oklch(0.73 0.121 245.297);
-  --destructive: oklch(0.671 0.145 16.999);
+  --destructive: oklch(0.727 0.145 16.999);
 }
 
 [data-theme="dracula"] {
   --background: oklch(0.288 0.022 277.509);
   --palette-foreground: oklch(0.977 0.008 106.545);
   --surface: oklch(0.255 0.019 280.488);
-  --muted: oklch(0.403 0.032 277.832);
-  --palette-muted-foreground: oklch(0.747 0.048 275.759);
-  --border: oklch(0.403 0.032 277.832);
-  --input: oklch(0.444 0.033 278.275);
+  --muted: oklch(0.35 0.028 277.832);
+  --palette-muted-foreground: oklch(0.779 0.048 275.759);
   --primary: oklch(0.742 0.149 301.883);
   --primary-foreground: oklch(0.288 0.022 277.509);
   --ring: oklch(0.742 0.149 301.883);
-  --destructive: oklch(0.682 0.206 24.431);
+  --destructive: oklch(0.77 0.14 24.431);
 }
 
 [data-theme="material-theme"] {
   --background: oklch(0.309 0.019 229.784);
   --palette-foreground: oklch(0.988 0.018 196.869);
   --surface: oklch(0.289 0.018 227.335);
-  --muted: oklch(0.375 0.026 211.297);
-  --palette-muted-foreground: oklch(0.793 0.018 229.071);
-  --border: oklch(0.375 0.026 211.297);
-  --input: oklch(0.387 0.025 229.789);
+  --muted: oklch(0.355 0.025 211.297);
+  --palette-muted-foreground: oklch(0.803 0.018 229.071);
   --primary: oklch(0.791 0.075 188.238);
   --primary-foreground: oklch(0.309 0.019 229.784);
   --ring: oklch(0.791 0.075 188.238);
-  --destructive: oklch(0.701 0.157 18.621);
+  --destructive: oklch(0.751 0.157 18.621);
 }
 
 /* Ours, not a port: a sakura light theme. Muted text is 5.1:1 on --muted, white on --primary 4.6:1. */
@@ -648,33 +662,32 @@
   --surface: oklch(0.956 0.025 355.317);
   --muted: oklch(0.924 0.038 355.109);
   --palette-muted-foreground: oklch(0.495 0.099 352.631);
-  --border: oklch(0.895 0.047 354.5);
-  --input: oklch(0.847 0.065 353.597);
   --primary: oklch(0.588 0.201 5.248);
   --primary-foreground: oklch(1 0 0);
-  --ring: oklch(0.663 0.182 2.166);
+  --ring: oklch(0.623 0.182 2.166);
   --destructive: oklch(0.527 0.189 24.748);
+  --success: oklch(0.488 0.118 165.612);
 }
 
 /*
  * Ours: the HinaCode mark's palette. Paper, ink, coral for the brand and teal second.
  * Coral is 3:1 on paper, so the light theme deepens it to 4.7:1 for the primary and keeps it off body text.
+ * The dark page sits below the mark's ink, so the ink is free for raised surfaces and text gets the whole range.
  */
 [data-theme="hina-light"] {
   --background: oklch(0.975 0.007 106.521);
-  --palette-foreground: oklch(0.32 0.026 195.945);
-  --surface: oklch(0.955 0.009 106.5);
-  --muted: oklch(0.93 0.011 106.5);
-  --palette-muted-foreground: oklch(0.48 0.022 196);
-  --border: oklch(0.905 0.012 106.5);
-  --input: oklch(0.855 0.014 106.5);
+  --palette-foreground: oklch(0.26 0.026 195.945);
+  --surface: oklch(0.93 0.012 106.5);
+  --muted: oklch(0.915 0.013 106.5);
+  --palette-muted-foreground: oklch(0.45 0.024 196);
   --primary: oklch(0.56 0.16 34.263);
   --primary-foreground: oklch(0.975 0.007 106.521);
   --working: var(--primary);
-  /* Focus draws the ring at 50%, so it sits near the ink to clear 3:1 on every surface. */
   --ring: oklch(0.24 0.04 194);
-  --success: oklch(0.527 0.085 193.827);
-  --destructive: oklch(0.52 0.19 18);
+  /* Clear of coral, so waiting never reads as working. */
+  --attention: oklch(0.48 0.105 72);
+  --success: oklch(0.49 0.082 193.827);
+  --destructive: oklch(0.51 0.19 18);
   --vcs-added: oklch(0.48 0.11 165.6);
 }
 
@@ -715,38 +728,23 @@
   --sidebar-title: color-mix(in oklab, var(--sidebar-foreground) 96%, var(--sidebar));
 }
 
-[data-theme="hina-light"] {
-  --sidebar-title: color-mix(in oklab, var(--sidebar-foreground) 90%, var(--sidebar));
-  --sidebar-title-read: color-mix(in oklab, var(--sidebar-title) 2%, var(--sidebar-meta));
-  --sidebar-row-hover: color-mix(in oklab, var(--sidebar-foreground) 5%, var(--sidebar));
-}
-
 [data-theme="hina-dark"] {
-  /* Even white chat text cannot clear a full-strength title on this sidebar. A hovered or open row steps back up. */
-  --chat-ink: 73%;
-  /* Muted text sits only 2:1 below chat text here. Tool rows on the background drop to 2.6:1 below it and keep 4.7:1. */
-  --receding-foreground: color-mix(in oklab, var(--muted-foreground) 83%, var(--background));
-  --sidebar-title: color-mix(in oklab, var(--sidebar-foreground) 95%, var(--sidebar));
-  --sidebar-row-selected: color-mix(in oklab, var(--sidebar-foreground) 11%, var(--sidebar));
-  --background: oklch(0.32 0.026 195.945);
+  --background: oklch(0.255 0.022 195.945);
   --palette-foreground: oklch(0.975 0.007 106.521);
-  --surface: oklch(0.285 0.024 196);
-  --muted: oklch(0.385 0.028 196);
-  --palette-muted-foreground: oklch(0.78 0.014 106.5);
-  --border: oklch(0.385 0.028 196);
-  --input: oklch(0.45 0.03 196);
-  --primary: oklch(0.669 0.158 34.263);
-  --primary-foreground: oklch(0.22 0.022 196);
+  --surface: oklch(0.21 0.019 196);
+  --muted: oklch(0.335 0.026 196);
+  --palette-muted-foreground: oklch(0.76 0.014 106.5);
+  --primary: oklch(0.7 0.158 34.263);
+  --primary-foreground: oklch(0.19 0.022 196);
   --working: var(--primary);
   --ring: oklch(0.91 0.07 194);
-  --success: oklch(0.7 0.09 193.8);
-  --destructive: oklch(0.78 0.13 8);
-  --pr-merged: oklch(0.72 0.16 298);
+  --success: oklch(0.77 0.095 193.8);
+  --destructive: oklch(0.8 0.12 8);
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
   :focus-visible {
     scroll-margin: --spacing(2);
@@ -990,7 +988,7 @@
     }
 
     & :where(del) {
-      @apply opacity-60;
+      @apply text-muted-foreground;
     }
 
     & + .prose {
@@ -1314,7 +1312,7 @@
 
 /*
  * The integrated terminal (wterm). Background, foreground and font follow the app theme; the 16 ANSI colors
- * have a light and a dark set, tuned for 4.5:1 against the neutral backgrounds. Light "white" is a mid gray
+ * have a light and a dark set, tuned for 4.5:1 against every theme's background. Light "white" is a mid gray
  * because programs print it as ordinary text.
  */
 .terminal-screen.wterm {
@@ -1331,25 +1329,30 @@
   box-shadow: none;
 }
 
+.terminal-screen.wterm .term-row > span[style*="opacity"] {
+  color: var(--muted-foreground);
+  opacity: 1 !important;
+}
+
 /* Command output in the transcript (`AnsiText`) shares the terminal's colors. */
 .terminal-screen.wterm,
 .ansi-output {
   --term-color-0: oklch(0.2 0 0);
   --term-color-1: oklch(0.53 0.2 27);
   --term-color-2: oklch(0.5 0.13 150);
-  --term-color-3: oklch(0.55 0.12 80);
+  --term-color-3: oklch(0.525 0.12 80);
   --term-color-4: oklch(0.5 0.18 260);
   --term-color-5: oklch(0.5 0.2 320);
   --term-color-6: oklch(0.52 0.09 210);
   --term-color-7: oklch(0.45 0 0);
   --term-color-8: oklch(0.5 0 0);
   --term-color-9: oklch(0.56 0.21 27);
-  --term-color-10: oklch(0.54 0.14 150);
-  --term-color-11: oklch(0.56 0.13 80);
-  --term-color-12: oklch(0.55 0.18 260);
+  --term-color-10: oklch(0.515 0.14 150);
+  --term-color-11: oklch(0.525 0.13 80);
+  --term-color-12: oklch(0.53 0.18 260);
   --term-color-13: oklch(0.55 0.2 320);
-  --term-color-14: oklch(0.55 0.1 210);
-  --term-color-15: oklch(0.56 0 0);
+  --term-color-14: oklch(0.515 0.1 210);
+  --term-color-15: oklch(0.525 0 0);
 }
 
 .dark :is(.terminal-screen.wterm, .ansi-output) {
@@ -1361,7 +1364,7 @@
   --term-color-5: oklch(0.74 0.15 320);
   --term-color-6: oklch(0.8 0.1 200);
   --term-color-7: oklch(0.87 0 0);
-  --term-color-8: oklch(0.6 0 0);
+  --term-color-8: oklch(0.71 0 0);
   --term-color-9: oklch(0.77 0.15 25);
   --term-color-10: oklch(0.83 0.14 150);
   --term-color-11: oklch(0.89 0.12 95);
