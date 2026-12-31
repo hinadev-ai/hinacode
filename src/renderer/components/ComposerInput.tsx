@@ -324,10 +324,15 @@ export function ComposerInput({
     if (!switched && !needsDocUpdate) return
     const shown = lastDocTextRef.current
     const restoresBefore = !switched && shown !== "" && value.endsWith(shown)
+    const restored = value.length - shown.length
+    const { anchor, head } = view.state.selection.main
     lastDocTextRef.current = value
     view.dispatch({
       ...(restoresBefore
-        ? { changes: { from: 0, insert: value.slice(0, -shown.length) } }
+        ? {
+            changes: { from: 0, insert: value.slice(0, -shown.length) },
+            selection: { anchor: anchor + restored, head: head + restored },
+          }
         : needsDocUpdate
           ? { changes: { from: 0, to: view.state.doc.length, insert: value }, selection: { anchor: value.length } }
           : {}),

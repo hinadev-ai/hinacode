@@ -214,7 +214,6 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const isPlacing = useDrafts((state) => state.placing[thread.id] !== undefined)
   const follow = useFollowDraft(thread.id)
   const savingSecrets = useRef(new Set<string>())
-  const savingMessage = useRef(new Set<string>())
   const inputRef = useRef<ComposerInputHandle>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const key = completionKey(thread)
@@ -265,7 +264,6 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const sendToMachine = (machine: string, text: string, delivery: Delivery) => {
     const sent = useDrafts.getState().take(thread.id)
     const workspace = choosesWorkspace ? sent.workspace : null
-    savingMessage.current.add(thread.id)
     void trackSending(async () => {
       try {
         await useDrafts.getState().save(thread.id, sent, () => {
@@ -292,8 +290,6 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
             ? m.outbox_files_too_large()
             : m.outbox_not_saved({ message: errorMessage(cause) })
         setErrorState({ threadId: thread.id, message })
-      } finally {
-        savingMessage.current.delete(thread.id)
       }
     })
   }
@@ -302,7 +298,8 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const [resettingThreadId, setResettingThreadId] = useState<string | null>(null)
 
   const send = (delivery: Delivery) => {
-    if (!canSend || savingSecrets.current.has(thread.id) || savingMessage.current.has(thread.id)) return
+    if (!canSend || savingSecrets.current.has(thread.id)) return
+    if (useDrafts.getState().saving[thread.id] !== undefined) return
     if (isReset) {
       if (isSidechat) setError(m.reset_sidechat())
       else setResettingThreadId(thread.id)

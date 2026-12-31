@@ -2,7 +2,7 @@ import { Schema } from "effect"
 import { Toaster } from "sonner"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { page, userEvent } from "vitest/browser"
-import { render } from "vitest-browser-react"
+import { cleanup, render } from "vitest-browser-react"
 import { type HinacodeBridge, type PushEvent, type RpcEnvelope, RpcMethods } from "../../shared/contract.ts"
 import { defaultClientSettings, type EnvironmentStatus, type Project, type Thread } from "../../shared/domain.ts"
 import "../index.css"
@@ -199,6 +199,34 @@ test("a save that fails puts the text back before what was typed since", async (
   await expect.element(page.getByText(/could not be saved, so it is still in the composer/)).toBeVisible()
   await userEvent.keyboard("once ")
   expect(editorText()).toBe("precious\nsent once again")
+})
+
+test("a save that fails keeps the caret at the start of what was typed since", async () => {
+  const saving = holdSaves()
+  const input = await open()
+  await userEvent.type(input, "precious{Enter}")
+  await expect.poll(editorText).toBe("")
+  await userEvent.type(input, "second{Home}")
+  saving.fail()
+  await expect.element(page.getByText(/could not be saved, so it is still in the composer/)).toBeVisible()
+  await userEvent.keyboard("the ")
+  expect(editorText()).toBe("precious\nthe second")
+})
+
+test("a second composer on the thread cannot send while the first message is being saved", async () => {
+  const saving = holdSaves()
+  const input = await open()
+  await userEvent.type(input, "first{Enter}")
+  await expect.poll(editorText).toBe("")
+  await cleanup()
+  const reopened = await open()
+  await userEvent.type(reopened, "second{Enter}")
+  expect(editorText()).toBe("second")
+  saving.finish()
+  await expect.element(waiting.getByText("first")).toBeVisible()
+  await userEvent.keyboard("{Enter}")
+  await expect.element(waiting.getByText("second")).toBeVisible()
+  expect(useOutbox.getState().messages.map(({ text }) => text)).toEqual(["first", "second"])
 })
 
 test("the text is in storage until the message is saved, and gone right after", async () => {
