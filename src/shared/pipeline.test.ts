@@ -114,9 +114,9 @@ describe("pipeline domain helpers", () => {
       artifacts: [],
     })
     expect(empty).toEqual([
-      "Deterministic gate failed: Lint",
-      "No repository changes detected",
-      "Required proof artifact was not published",
+      { code: "gates_failed", names: ["Lint"] },
+      { code: "no_repo_changes" },
+      { code: "missing_proof_artifact" },
     ])
 
     const oversized = evaluateProofFlags(stage, {
@@ -137,13 +137,13 @@ describe("pipeline domain helpers", () => {
       ],
       artifacts: [{ id: "art-1", title: "Proof", kind: "document" }],
     })
-    expect(oversized).toEqual(["Changed 2 files (limit 1)"])
+    expect(oversized).toEqual([{ code: "too_many_changed_files", count: 2, limit: 1 }])
 
     const noGates = evaluateProofFlags(
       { ...stage, requireDiff: false, requireArtifact: false, maxChangedFiles: null },
       { diff: summarizeDiff([]), gates: [], artifacts: [] },
     )
-    expect(noGates).toEqual(["No passing deterministic gate ran after the latest changes"])
+    expect(noGates).toEqual([{ code: "no_passing_gate_after_changes" }])
   })
 
   it("compiles a narrow-scoped stage prompt with constraints and revision context", () => {

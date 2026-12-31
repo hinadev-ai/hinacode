@@ -116,6 +116,170 @@ export const ProofDiffSummary = Schema.Struct({
 })
 export type ProofDiffSummary = typeof ProofDiffSummary.Type
 
+export const PipelineFlag = Schema.Union([
+  Schema.Struct({ code: Schema.Literal("no_passing_gate_after_changes") }),
+  Schema.Struct({ code: Schema.Literal("gates_failed"), names: Schema.Array(Schema.String) }),
+  Schema.Struct({ code: Schema.Literal("no_repo_changes") }),
+  Schema.Struct({ code: Schema.Literal("missing_proof_artifact") }),
+  Schema.Struct({ code: Schema.Literal("too_many_changed_files"), count: Schema.Int, limit: Schema.Int }),
+  Schema.Struct({ code: Schema.Literal("gate_timed_out"), name: Schema.String, timeoutSeconds: Schema.Int }),
+  Schema.Struct({ code: Schema.Literal("gate_exited"), name: Schema.String, exitCode: Schema.Int }),
+  Schema.Struct({ code: Schema.Literal("capture_exited"), exitCode: Schema.Int }),
+  Schema.Struct({ code: Schema.Literal("capture_snapshot_failed") }),
+  Schema.Struct({ code: Schema.Literal("capture_verify_failed") }),
+  Schema.Struct({ code: Schema.Literal("capture_modified_workspace") }),
+  Schema.Struct({ code: Schema.Literal("capture_outside_gates") }),
+  Schema.Struct({ code: Schema.Literal("dirty_submodule"), path: Schema.String }),
+  Schema.Struct({ code: Schema.Literal("diff_snapshot_failed") }),
+  Schema.Struct({ code: Schema.Literal("workspace_edited_after_verification") }),
+  Schema.Struct({ code: Schema.Literal("baseline_snapshot_unavailable") }),
+  Schema.Struct({ code: Schema.Literal("no_fresh_passing_gate") }),
+  Schema.Struct({ code: Schema.Literal("no_clean_proof_bundle") }),
+])
+export type PipelineFlag = typeof PipelineFlag.Type
+export type PipelineFlagCode = PipelineFlag["code"]
+
+export const PIPELINE_FLAG_CODES: ReadonlyArray<PipelineFlagCode> = [
+  "no_passing_gate_after_changes",
+  "gates_failed",
+  "no_repo_changes",
+  "missing_proof_artifact",
+  "too_many_changed_files",
+  "gate_timed_out",
+  "gate_exited",
+  "capture_exited",
+  "capture_snapshot_failed",
+  "capture_verify_failed",
+  "capture_modified_workspace",
+  "capture_outside_gates",
+  "dirty_submodule",
+  "diff_snapshot_failed",
+  "workspace_edited_after_verification",
+  "baseline_snapshot_unavailable",
+  "no_fresh_passing_gate",
+  "no_clean_proof_bundle",
+]
+
+export const PipelineStageSummary = Schema.Union([
+  Schema.Struct({ code: Schema.Literal("agent_completed"), threadId: Schema.String }),
+  Schema.Struct({ code: Schema.Literal("agent_usage_limit_outside_stage") }),
+  Schema.Struct({ code: Schema.Literal("agent_interrupted") }),
+  Schema.Struct({ code: Schema.Literal("agent_stopped") }),
+  Schema.Struct({ code: Schema.Literal("agent_failed") }),
+  Schema.Struct({ code: Schema.Literal("agent_incomplete_after_limit") }),
+  Schema.Struct({ code: Schema.Literal("gate_passed"), durationMs: Schema.Int }),
+  Schema.Struct({ code: Schema.Literal("gate_timed_out"), timeoutSeconds: Schema.Int }),
+  Schema.Struct({ code: Schema.Literal("gate_exited"), exitCode: Schema.Int }),
+  Schema.Struct({
+    code: Schema.Literal("proof_passed"),
+    fileCount: Schema.Int,
+    gatesPassed: Schema.Int,
+    gatesTotal: Schema.Int,
+    artifactCount: Schema.Int,
+  }),
+  Schema.Struct({ code: Schema.Literal("proof_flagged"), flags: Schema.Array(PipelineFlag) }),
+  Schema.Struct({ code: Schema.Literal("proof_failed"), flags: Schema.Array(PipelineFlag) }),
+  Schema.Struct({ code: Schema.Literal("checkpoint_auto_approved") }),
+  Schema.Struct({ code: Schema.Literal("checkpoint_prompt"), text: Schema.String }),
+])
+export type PipelineStageSummary = typeof PipelineStageSummary.Type
+export type PipelineStageSummaryCode = PipelineStageSummary["code"]
+
+export const PIPELINE_STAGE_SUMMARY_CODES: ReadonlyArray<PipelineStageSummaryCode> = [
+  "agent_completed",
+  "agent_usage_limit_outside_stage",
+  "agent_interrupted",
+  "agent_stopped",
+  "agent_failed",
+  "agent_incomplete_after_limit",
+  "gate_passed",
+  "gate_timed_out",
+  "gate_exited",
+  "proof_passed",
+  "proof_flagged",
+  "proof_failed",
+  "checkpoint_auto_approved",
+  "checkpoint_prompt",
+]
+
+export const encodePipelineStageSummary = Schema.encodeSync(Schema.fromJsonString(PipelineStageSummary))
+
+export const pipelineFlagKey = (flag: PipelineFlag): string => JSON.stringify(flag)
+
+export const formatPipelineFlagEnglish = (flag: PipelineFlag): string => {
+  switch (flag.code) {
+    case "no_passing_gate_after_changes":
+      return "No passing deterministic gate ran after the latest changes"
+    case "gates_failed":
+      return `Deterministic gate failed: ${flag.names.join(", ")}`
+    case "no_repo_changes":
+      return "No repository changes detected"
+    case "missing_proof_artifact":
+      return "Required proof artifact was not published"
+    case "too_many_changed_files":
+      return `Changed ${flag.count} files (limit ${flag.limit})`
+    case "gate_timed_out":
+      return `Gate "${flag.name}": Timed out after ${flag.timeoutSeconds}s`
+    case "gate_exited":
+      return `Gate "${flag.name}": Exited with code ${flag.exitCode}`
+    case "capture_exited":
+      return `Proof capture command exited with code ${flag.exitCode}`
+    case "capture_snapshot_failed":
+      return "Could not snapshot workspace to capture diff stats"
+    case "capture_verify_failed":
+      return "Could not verify whether proof capture command modified workspace files"
+    case "capture_modified_workspace":
+      return "Proof capture command modified workspace files after gates ran"
+    case "capture_outside_gates":
+      return "Custom post-gate capture command ran outside deterministic gates"
+    case "dirty_submodule":
+      return `Submodule ${flag.path} has uncommitted changes`
+    case "diff_snapshot_failed":
+      return "Could not snapshot workspace to verify repository diff"
+    case "workspace_edited_after_verification":
+      return "Workspace was edited after the latest gate or proof stage"
+    case "baseline_snapshot_unavailable":
+      return "Baseline workspace snapshot was unavailable"
+    case "no_fresh_passing_gate":
+      return "No fresh passing gate ran before checkpoint"
+    case "no_clean_proof_bundle":
+      return "No clean proof bundle ran before checkpoint"
+  }
+}
+
+export const formatPipelineStageSummaryEnglish = (summary: PipelineStageSummary): string => {
+  switch (summary.code) {
+    case "agent_completed":
+      return `Completed in thread ${summary.threadId}`
+    case "agent_usage_limit_outside_stage":
+      return "Agent turn hit a usage limit outside this stage"
+    case "agent_interrupted":
+      return "Agent turn was interrupted"
+    case "agent_stopped":
+      return "Agent turn was stopped"
+    case "agent_failed":
+      return "Agent turn failed"
+    case "agent_incomplete_after_limit":
+      return "Agent turn did not complete after usage limit was cleared"
+    case "gate_passed":
+      return `Passed in ${summary.durationMs}ms`
+    case "gate_timed_out":
+      return `Timed out after ${summary.timeoutSeconds}s`
+    case "gate_exited":
+      return `Exited with code ${summary.exitCode}`
+    case "proof_passed":
+      return `${summary.fileCount} ${summary.fileCount === 1 ? "file" : "files"} changed, ${summary.gatesPassed}/${summary.gatesTotal} gates passed, ${summary.artifactCount} ${summary.artifactCount === 1 ? "artifact" : "artifacts"}`
+    case "proof_flagged":
+      return summary.flags.map(formatPipelineFlagEnglish).join("; ")
+    case "proof_failed":
+      return `Proof requirements not met: ${summary.flags.map(formatPipelineFlagEnglish).join("; ")}`
+    case "checkpoint_auto_approved":
+      return "All deterministic checks passed; skipped human interruption"
+    case "checkpoint_prompt":
+      return summary.text
+  }
+}
+
 export const ProofBundle = Schema.Struct({
   capturedAt: Timestamp,
   diff: ProofDiffSummary,
@@ -123,7 +287,7 @@ export const ProofBundle = Schema.Struct({
   artifacts: Schema.Array(ProofArtifactRef),
   captureCommand: Schema.NullOr(Schema.String),
   captureOutput: Schema.NullOr(Schema.String),
-  flags: Schema.Array(Schema.String),
+  flags: Schema.Array(PipelineFlag),
 })
 export type ProofBundle = typeof ProofBundle.Type
 
@@ -136,7 +300,7 @@ export const PipelineStageRun = Schema.Struct({
   stageName: Schema.String,
   attempt: Schema.Int,
   status: PipelineStageStatus,
-  summary: Schema.NullOr(Schema.String),
+  summary: Schema.NullOr(PipelineStageSummary),
   output: Schema.NullOr(Schema.String),
   exitCode: Schema.NullOr(Schema.Int),
   durationMs: Schema.NullOr(Schema.Int),
@@ -156,7 +320,7 @@ export const PipelineRunSummary = Schema.Struct({
   currentStageIndex: Schema.Int,
   revisionCount: Schema.Int,
   flagged: Schema.Boolean,
-  flagReasons: Schema.Array(Schema.String),
+  flagReasons: Schema.Array(PipelineFlag),
   error: Schema.NullOr(Schema.String),
   startedAt: Timestamp,
   updatedAt: Timestamp,
@@ -302,24 +466,24 @@ export const summarizeDiff = (
 export const evaluateProofFlags = (
   stage: ProofStage,
   bundle: Pick<ProofBundle, "diff" | "gates" | "artifacts">,
-): ReadonlyArray<string> => {
-  const flags: Array<string> = []
+): ReadonlyArray<PipelineFlag> => {
+  const flags: Array<PipelineFlag> = []
   if (stage.requirePassingGates) {
     if (bundle.gates.length === 0) {
-      flags.push("No passing deterministic gate ran after the latest changes")
+      flags.push({ code: "no_passing_gate_after_changes" })
     } else if (bundle.gates.some((gate) => !gate.passed)) {
       const failed = bundle.gates.filter((gate) => !gate.passed).map((gate) => gate.stageName)
-      flags.push(`Deterministic gate failed: ${failed.join(", ")}`)
+      flags.push({ code: "gates_failed", names: failed })
     }
   }
   if (stage.requireDiff && bundle.diff.fileCount === 0) {
-    flags.push("No repository changes detected")
+    flags.push({ code: "no_repo_changes" })
   }
   if (stage.requireArtifact && bundle.artifacts.length === 0) {
-    flags.push("Required proof artifact was not published")
+    flags.push({ code: "missing_proof_artifact" })
   }
   if (stage.maxChangedFiles !== null && bundle.diff.fileCount > stage.maxChangedFiles) {
-    flags.push(`Changed ${bundle.diff.fileCount} files (limit ${stage.maxChangedFiles})`)
+    flags.push({ code: "too_many_changed_files", count: bundle.diff.fileCount, limit: stage.maxChangedFiles })
   }
   return flags
 }

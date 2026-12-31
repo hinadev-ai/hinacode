@@ -28,6 +28,7 @@ import { Input } from "../ui/input.tsx"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx"
 import { Switch } from "../ui/switch.tsx"
 import { Textarea } from "../ui/textarea.tsx"
+import { localizeTemplateStages } from "./pipelineCopy.ts"
 
 export type PipelineDialogState =
   | {
@@ -159,7 +160,7 @@ const initialDraft = (state: PipelineDialogState, projects: ReadonlyArray<Projec
       workspace: state.template.workspace,
       provider: null,
       model: "",
-      stages: state.template.stages,
+      stages: localizeTemplateStages(state.template),
     }
   }
   return {

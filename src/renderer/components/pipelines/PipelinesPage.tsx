@@ -57,6 +57,7 @@ import { ScrollArea } from "../ui/scroll-area.tsx"
 import { SkeletonList } from "../ui/skeleton.tsx"
 import { Textarea } from "../ui/textarea.tsx"
 import { CheckpointCard } from "./CheckpointCard.tsx"
+import { formatPipelineStageSummary } from "./pipelineCopy.ts"
 import { PipelineDialog, type PipelineDialogState } from "./PipelineForm.tsx"
 import { ProofBundleView } from "./ProofBundleView.tsx"
 
@@ -647,8 +648,10 @@ function RunHistoryRow({
                     <Badge variant="secondary" className="text-[11px] font-normal">
                       {stageStatusLabel(stage.status)}
                     </Badge>
-                    {stage.summary && (
-                      <span className="min-w-0 flex-1 truncate text-muted-foreground">{stage.summary}</span>
+                    {stage.summary !== null && (
+                      <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                        {formatPipelineStageSummary(stage.summary)}
+                      </span>
                     )}
                     {stage.exitCode !== null && stage.durationMs !== null && (
                       <span className="ms-auto font-mono text-[11px] text-muted-foreground tabular-nums">

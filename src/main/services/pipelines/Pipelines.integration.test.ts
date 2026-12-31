@@ -252,7 +252,7 @@ describe("Pipelines durable orchestration", () => {
       const paused = yield* waitUntilRun(started.id, (run) => run.status === "awaiting_decision")
 
       expect(paused.flagged).toBe(true)
-      expect(paused.flagReasons.some((reason) => reason.includes("Exited with code 1"))).toBe(true)
+      expect(paused.flagReasons).toContainEqual({ code: "gate_exited", name: "Static & test gate", exitCode: 1 })
       expect(paused.proof?.gates[0]?.passed).toBe(false)
       expect(paused.proof?.gates[0]?.outputTail).toContain("Expected 42, received 40")
 
@@ -531,7 +531,7 @@ describe("Pipelines durable orchestration", () => {
       const run2 = yield* pipelines.startRun(staleGateAfterEdit.id, "")
       const paused2 = yield* waitUntilRun(run2.id, (run) => run.status === "awaiting_decision")
       expect(paused2.flagged).toBe(true)
-      expect(paused2.proof?.flags).toContain("No passing deterministic gate ran after the latest changes")
+      expect(paused2.proof?.flags).toContainEqual({ code: "no_passing_gate_after_changes" })
     }).pipe(Effect.provide(layer))
   })
 
@@ -603,7 +603,7 @@ describe("Pipelines durable orchestration", () => {
           `
           yield* sql`
             INSERT INTO pipeline_stage_run (id, run_id, stage_id, stage_index, stage_kind, stage_name, attempt, status, summary, output, exit_code, duration_ms, decision_note, started_at, finished_at)
-            VALUES ('stage-1-done', ${id}, 'step-1', 0, 'gate', 'First gate', 1, 'passed', 'Passed in 4ms', 'ok', 0, 4, NULL, ${now}, ${now})
+            VALUES ('stage-1-done', ${id}, 'step-1', 0, 'gate', 'First gate', 1, 'passed', '{"code":"gate_passed","durationMs":4}', 'ok', 0, 4, NULL, ${now}, ${now})
           `
           yield* sql`
             INSERT INTO pipeline_stage_run (id, run_id, stage_id, stage_index, stage_kind, stage_name, attempt, status, summary, output, exit_code, duration_ms, decision_note, started_at, finished_at)
@@ -1120,7 +1120,7 @@ describe("Pipelines durable orchestration", () => {
       const run1 = yield* pipelines.startRun(editAfterProof.id, "")
       const paused1 = yield* waitUntilRun(run1.id, (run) => run.status === "awaiting_decision")
       expect(paused1.flagged).toBe(true)
-      expect(paused1.flagReasons).toContain("Workspace was edited after the latest gate or proof stage")
+      expect(paused1.flagReasons).toContainEqual({ code: "workspace_edited_after_verification" })
 
       const mutatingCapture = yield* pipelines.create({
         projectId: project.id,
@@ -1160,7 +1160,7 @@ describe("Pipelines durable orchestration", () => {
       const run2 = yield* pipelines.startRun(mutatingCapture.id, "")
       const paused2 = yield* waitUntilRun(run2.id, (run) => run.status === "awaiting_decision")
       expect(paused2.flagged).toBe(true)
-      expect(paused2.proof?.flags).toContain("Proof capture command modified workspace files after gates ran")
+      expect(paused2.proof?.flags).toContainEqual({ code: "capture_modified_workspace" })
 
       const localMutatingCapture = yield* pipelines.create({
         projectId: project.id,
@@ -1189,7 +1189,7 @@ describe("Pipelines durable orchestration", () => {
       const run3 = yield* pipelines.startRun(localMutatingCapture.id, "")
       const paused3 = yield* waitUntilRun(run3.id, (run) => run.status === "awaiting_decision")
       expect(paused3.flagged).toBe(true)
-      expect(paused3.proof?.flags).toContain("Proof capture command modified workspace files after gates ran")
+      expect(paused3.proof?.flags).toContainEqual({ code: "capture_modified_workspace" })
 
       writeFileSync(join(repo, ".gitignore"), ".env.local\n")
       execFileSync("git", ["-C", repo, "add", ".gitignore"])
@@ -1235,7 +1235,7 @@ describe("Pipelines durable orchestration", () => {
       const run4 = yield* pipelines.startRun(ignoredCapture.id, "")
       const paused4 = yield* waitUntilRun(run4.id, (run) => run.status === "awaiting_decision")
       expect(paused4.flagged).toBe(true)
-      expect(paused4.proof?.flags).toContain("Custom post-gate capture command ran outside deterministic gates")
+      expect(paused4.proof?.flags).toContainEqual({ code: "capture_outside_gates" })
     }).pipe(Effect.provide(layer))
   })
 
@@ -1537,7 +1537,7 @@ describe("Pipelines durable orchestration", () => {
         const run2 = yield* pipelines.startRun(generatedDiffPipeline.id, "generate")
         const paused2 = yield* waitUntilRun(run2.id, (run) => run.status === "awaiting_decision")
         expect(paused2.proof?.diff.fileCount).toBe(7)
-        expect(paused2.proof?.flags).toContain("Changed 7 files (limit 5)")
+        expect(paused2.proof?.flags).toContainEqual({ code: "too_many_changed_files", count: 7, limit: 5 })
 
         const protoCapturePipeline = yield* pipelines.create({
           projectId: project.id,
@@ -1566,7 +1566,7 @@ describe("Pipelines durable orchestration", () => {
         const run3 = yield* pipelines.startRun(protoCapturePipeline.id, "")
         const paused3 = yield* waitUntilRun(run3.id, (run) => run.status === "awaiting_decision")
         expect(paused3.flagged).toBe(true)
-        expect(paused3.proof?.flags).toContain("Custom post-gate capture command ran outside deterministic gates")
+        expect(paused3.proof?.flags).toContainEqual({ code: "capture_outside_gates" })
       }).pipe(Effect.provide(layer))
     },
   )
@@ -1726,7 +1726,7 @@ describe("Pipelines durable orchestration", () => {
         const nestedRun = yield* pipelines.startRun(nestedPipeline.id, "edit")
         const nestedPaused = yield* waitUntilRun(nestedRun.id, (run) => run.status === "awaiting_decision")
         expect(nestedPaused.flagged).toBe(true)
-        expect(nestedPaused.proof?.flags).toContain("Could not snapshot workspace to verify repository diff")
+        expect(nestedPaused.proof?.flags).toContainEqual({ code: "diff_snapshot_failed" })
       }).pipe(Effect.provide(layer))
     },
   )
@@ -1832,7 +1832,7 @@ describe("Pipelines durable orchestration", () => {
       const run1 = yield* pipelines.startRun(baselinePipeline.id, "")
       const paused1 = yield* waitUntilRun(run1.id, (run) => run.status === "awaiting_decision")
       expect(paused1.flagged).toBe(true)
-      expect(paused1.proof?.flags).toContain("Could not snapshot workspace to verify repository diff")
+      expect(paused1.proof?.flags).toContainEqual({ code: "diff_snapshot_failed" })
 
       if (process.platform === "linux") {
         const nonUtf8Project = yield* projects.create({ name: "nonutf8", rootPath: nonUtf8Repo, setupScript: null })
@@ -1870,7 +1870,7 @@ describe("Pipelines durable orchestration", () => {
         const run2 = yield* pipelines.startRun(nonUtf8Pipeline.id, "")
         const paused2 = yield* waitUntilRun(run2.id, (run) => run.status === "awaiting_decision")
         expect(paused2.flagged).toBe(true)
-        expect(paused2.proof?.flags).toContain("Could not snapshot workspace to verify repository diff")
+        expect(paused2.proof?.flags).toContainEqual({ code: "diff_snapshot_failed" })
       }
 
       const transitionProject = yield* projects.create({ name: "swap", rootPath: transitionRepo, setupScript: null })
@@ -2390,8 +2390,8 @@ describe("Pipelines durable orchestration", () => {
       const started = yield* pipelines.startRun(pipeline.id, "update")
       const paused = yield* waitUntilRun(started.id, (run) => run.status === "awaiting_decision")
       expect(paused.flagged).toBe(true)
-      expect(paused.flagReasons).toContain("No fresh passing gate ran before checkpoint")
-      expect(paused.flagReasons).toContain("No clean proof bundle ran before checkpoint")
+      expect(paused.flagReasons).toContainEqual({ code: "no_fresh_passing_gate" })
+      expect(paused.flagReasons).toContainEqual({ code: "no_clean_proof_bundle" })
 
       const gateAfterProof = yield* pipelines.create({
         projectId: project.id,
@@ -2431,7 +2431,7 @@ describe("Pipelines durable orchestration", () => {
       const started2 = yield* pipelines.startRun(gateAfterProof.id, "update")
       const paused2 = yield* waitUntilRun(started2.id, (run) => run.status === "awaiting_decision")
       expect(paused2.flagged).toBe(true)
-      expect(paused2.flagReasons).toContain("No clean proof bundle ran before checkpoint")
+      expect(paused2.flagReasons).toContainEqual({ code: "no_clean_proof_bundle" })
     }).pipe(Effect.provide(layer))
   })
 
@@ -3031,7 +3031,7 @@ describe("Pipelines durable orchestration", () => {
         const subRun = yield* pipelines.startRun(subPipeline.id, "")
         const subPaused = yield* waitUntilRun(subRun.id, (run) => run.status === "awaiting_decision")
         expect(subPaused.flagged).toBe(true)
-        expect(subPaused.proof?.flags).toContain("Submodule vendor/sub has uncommitted changes")
+        expect(subPaused.proof?.flags).toContainEqual({ code: "dirty_submodule", path: "vendor/sub" })
         expect(existsSync(hookMarker)).toBe(false)
         expect(countLooseObjects()).toBe(objectsBefore)
       }).pipe(Effect.provide(layer))

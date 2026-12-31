@@ -1,7 +1,12 @@
 import { AlertIcon, ArrowUpRightIcon, CheckIcon, CloseIcon, ShieldUserIcon } from "@hinacode/icons"
 import { Link } from "@tanstack/react-router"
 import { startTransition, useEffect, useId, useRef, useState } from "react"
-import type { PipelineDecision, PipelineRunDetail, PipelineStageRun } from "../../../shared/pipeline.ts"
+import {
+  type PipelineDecision,
+  pipelineFlagKey,
+  type PipelineRunDetail,
+  type PipelineStageRun,
+} from "../../../shared/pipeline.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { callPromise } from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
@@ -9,6 +14,7 @@ import { Badge } from "../ui/badge.tsx"
 import { Button } from "../ui/button.tsx"
 import { Field, FieldError, FieldLabel } from "../ui/field.tsx"
 import { Textarea } from "../ui/textarea.tsx"
+import { formatPipelineFlag, formatPipelineStageSummary } from "./pipelineCopy.ts"
 import { ProofBundleView } from "./ProofBundleView.tsx"
 
 interface CheckpointCardProps {
@@ -93,7 +99,9 @@ export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardPr
             )}
           </div>
           {run.input !== "" && <p className="text-xs text-pretty text-muted-foreground">{run.input}</p>}
-          {waitingStage?.summary && <p className="text-sm text-pretty text-foreground">{waitingStage.summary}</p>}
+          {waitingStage?.summary !== null && waitingStage?.summary !== undefined && (
+            <p className="text-sm text-pretty text-foreground">{formatPipelineStageSummary(waitingStage.summary)}</p>
+          )}
         </div>
         {run.threadId !== null && (
           <Button
@@ -116,7 +124,7 @@ export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardPr
               <span className="font-medium">{m.pipelines_proof_flags()}</span>
               <ul className="list-disc space-y-0.5 ps-4">
                 {run.flagReasons.map((flag) => (
-                  <li key={flag}>{flag}</li>
+                  <li key={pipelineFlagKey(flag)}>{formatPipelineFlag(flag)}</li>
                 ))}
               </ul>
             </div>
@@ -126,7 +134,11 @@ export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardPr
               <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 text-xs">
                 <AlertIcon aria-hidden className="size-3.5 shrink-0 text-destructive" />
                 <span className="font-medium">{gate.stageName}</span>
-                {gate.summary && <span className="min-w-0 flex-1 truncate text-muted-foreground">{gate.summary}</span>}
+                {gate.summary !== null && (
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                    {formatPipelineStageSummary(gate.summary)}
+                  </span>
+                )}
                 {gate.exitCode !== null && gate.durationMs !== null && (
                   <span className="ms-auto font-mono text-[11px] text-muted-foreground tabular-nums">
                     {m.pipelines_gate_exit({

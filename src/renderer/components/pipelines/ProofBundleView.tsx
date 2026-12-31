@@ -8,19 +8,27 @@ import {
 } from "@hinacode/icons"
 import { cn } from "cn"
 import { useState } from "react"
-import type { ProofBundle, ProofGateEntry } from "../../../shared/pipeline.ts"
+import { type PipelineFlag, pipelineFlagKey, type ProofBundle, type ProofGateEntry } from "../../../shared/pipeline.ts"
 import { m } from "../../paraglide/messages.js"
 import { Badge } from "../ui/badge.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx"
+import { formatPipelineFlag } from "./pipelineCopy.ts"
 
 interface ProofBundleViewProps {
   readonly proof: ProofBundle
-  readonly flagReasons?: ReadonlyArray<string>
+  readonly flagReasons?: ReadonlyArray<PipelineFlag>
   readonly className?: string
 }
 
 export function ProofBundleView({ proof, flagReasons = [], className }: ProofBundleViewProps) {
-  const allFlags = [...new Set([...flagReasons, ...proof.flags])]
+  const seenFlags = new Set<string>()
+  const allFlags: Array<PipelineFlag> = []
+  for (const flag of [...flagReasons, ...proof.flags]) {
+    const key = pipelineFlagKey(flag)
+    if (seenFlags.has(key)) continue
+    seenFlags.add(key)
+    allFlags.push(flag)
+  }
   const passedGates = proof.gates.filter((gate) => gate.passed).length
 
   return (
@@ -55,7 +63,7 @@ export function ProofBundleView({ proof, flagReasons = [], className }: ProofBun
           <span className="font-medium">{m.pipelines_proof_flags()}</span>
           <ul className="list-disc space-y-0.5 ps-4">
             {allFlags.map((flag) => (
-              <li key={flag}>{flag}</li>
+              <li key={pipelineFlagKey(flag)}>{formatPipelineFlag(flag)}</li>
             ))}
           </ul>
         </div>

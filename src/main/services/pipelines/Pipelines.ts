@@ -9,7 +9,9 @@ import {
   type AgentStage,
   type CheckpointStage,
   compileAgentStagePrompt,
+  encodePipelineStageSummary,
   evaluateProofFlags,
+  formatPipelineStageSummaryEnglish,
   type GateStage,
   hasDownstreamCheckpoint,
   isRunTerminal,
@@ -18,8 +20,10 @@ import {
   type Pipeline,
   type PipelineDecision,
   PipelineDefinitionSnapshot,
+  PipelineFlag,
   type PipelineInput,
   pipelineAuthor,
+  pipelineFlagKey,
   pipelineStageMessageId,
   pipelineStageRunIdOf,
   type PipelineRunDetail,
@@ -29,6 +33,7 @@ import {
   PipelineStageKindSchema,
   PipelineStageRun,
   PipelineStageStatus,
+  PipelineStageSummary,
   ProofBundle,
   type ProofGateEntry,
   type ProofStage,
@@ -131,7 +136,7 @@ const PipelineRunRow = Schema.Struct({
   currentStageIndex: Schema.Int,
   revisionCount: Schema.Int,
   flagged: Schema.BooleanFromBit,
-  flagReasons: Schema.fromJsonString(Schema.Array(Schema.String)),
+  flagReasons: Schema.fromJsonString(Schema.Array(PipelineFlag)),
   proof: Schema.NullOr(Schema.fromJsonString(ProofBundle)),
   error: Schema.NullOr(Schema.String),
   startedAt: Timestamp,
@@ -149,7 +154,7 @@ const PipelineStageRunRow = Schema.Struct({
   stageName: Schema.String,
   attempt: Schema.Int,
   status: PipelineStageStatus,
-  summary: Schema.NullOr(Schema.String),
+  summary: Schema.NullOr(Schema.fromJsonString(PipelineStageSummary)),
   output: Schema.NullOr(Schema.String),
   exitCode: Schema.NullOr(Schema.Int),
   durationMs: Schema.NullOr(Schema.Int),
@@ -213,21 +218,46 @@ const snapshotOf = (pipeline: PipelineRow): PipelineDefinitionSnapshot => ({
 const preservedFlagsBefore = (
   stageRuns: ReadonlyArray<PipelineStageRun>,
   targetIndex: number,
-): ReadonlyArray<string> => {
+): ReadonlyArray<PipelineFlag> => {
   const latest = latestStagePerIndex(stageRuns)
-  const preserved: Array<string> = []
+  const preserved: Array<PipelineFlag> = []
   for (const [index, entry] of latest) {
     if (index >= targetIndex) continue
     if (entry.status !== "flagged" && entry.status !== "failed") continue
-    const detail = entry.summary ?? `Stage "${entry.stageName}" ${entry.status}`
-    preserved.push(entry.stageKind === "gate" ? `Gate "${entry.stageName}": ${detail}` : detail)
+    if (entry.stageKind === "gate") {
+      if (entry.summary?.code === "gate_timed_out") {
+        preserved.push({
+          code: "gate_timed_out",
+          name: entry.stageName,
+          timeoutSeconds: entry.summary.timeoutSeconds,
+        })
+      } else {
+        preserved.push({
+          code: "gate_exited",
+          name: entry.stageName,
+          exitCode: entry.exitCode ?? -1,
+        })
+      }
+      continue
+    }
+    if (entry.summary?.code === "proof_flagged" || entry.summary?.code === "proof_failed") {
+      preserved.push(...entry.summary.flags)
+    }
   }
-  return preserved
+  return mergeUniqueFlags([], preserved)
 }
 
-const mergeUniqueFlags = (existing: ReadonlyArray<string>, additions: ReadonlyArray<string>) => [
-  ...new Set([...existing, ...additions]),
-]
+const mergeUniqueFlags = (existing: ReadonlyArray<PipelineFlag>, additions: ReadonlyArray<PipelineFlag>) => {
+  const seen = new Set<string>()
+  const merged: Array<PipelineFlag> = []
+  for (const flag of [...existing, ...additions]) {
+    const key = pipelineFlagKey(flag)
+    if (seen.has(key)) continue
+    seen.add(key)
+    merged.push(flag)
+  }
+  return merged
+}
 
 const objectDirFor = (root: string | undefined, runId: string) => (root === undefined ? undefined : join(root, runId))
 
@@ -256,7 +286,7 @@ const make = (objectStoreRoot?: string) =>
     const encodePipeline = Schema.encodeEffect(PipelineRow)
     const encodeDefinition = Schema.encodeSync(Schema.fromJsonString(PipelineDefinitionSnapshot))
     const encodeProof = Schema.encodeSync(Schema.fromJsonString(ProofBundle))
-    const encodeStringArray = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)))
+    const encodeFlags = Schema.encodeSync(Schema.fromJsonString(Schema.Array(PipelineFlag)))
 
     const findPipelines = SqlSchema.findAll({
       Request: Schema.Void,
@@ -734,7 +764,7 @@ const make = (objectStoreRoot?: string) =>
       readonly runId: string
       readonly stageRunId: string
       readonly stageStatus: PipelineStageStatus
-      readonly summary?: string | null | undefined
+      readonly summary?: PipelineStageSummary | null | undefined
       readonly output?: string | null | undefined
       readonly exitCode?: number | null | undefined
       readonly durationMs?: number | null | undefined
@@ -743,7 +773,7 @@ const make = (objectStoreRoot?: string) =>
         | { readonly kind: "advance"; readonly nextIndex: number; readonly stageCount: number }
         | { readonly kind: "pause" }
         | { readonly kind: "fail"; readonly error: string }
-      readonly addFlags?: ReadonlyArray<string> | undefined
+      readonly addFlags?: ReadonlyArray<PipelineFlag> | undefined
       readonly proof?: ProofBundle | undefined
     }
 
@@ -757,7 +787,7 @@ const make = (objectStoreRoot?: string) =>
             yield* sql`
             UPDATE pipeline_stage_run
             SET status = ${commit.stageStatus},
-                summary = ${commit.summary ?? null},
+                summary = ${commit.summary == null ? null : encodePipelineStageSummary(commit.summary)},
                 output = ${commit.output ?? null},
                 exit_code = ${commit.exitCode ?? null},
                 duration_ms = ${commit.durationMs ?? null},
@@ -785,7 +815,7 @@ const make = (objectStoreRoot?: string) =>
                 SET current_stage_index = ${commit.outcome.nextIndex},
                     status = ${completed ? "completed" : "running"},
                     flagged = ${nextFlagged},
-                    flag_reasons = ${encodeStringArray(nextFlags)},
+                    flag_reasons = ${encodeFlags(nextFlags)},
                     proof = ${nextProof},
                     updated_at = ${now},
                     finished_at = ${completed ? now : null}
@@ -798,7 +828,7 @@ const make = (objectStoreRoot?: string) =>
                 UPDATE pipeline_run
                 SET status = 'awaiting_decision',
                     flagged = ${nextFlagged},
-                    flag_reasons = ${encodeStringArray(nextFlags)},
+                    flag_reasons = ${encodeFlags(nextFlags)},
                     proof = ${nextProof},
                     updated_at = ${now}
                 WHERE id = ${commit.runId} AND status NOT IN ('completed', 'failed', 'cancelled')
@@ -810,7 +840,7 @@ const make = (objectStoreRoot?: string) =>
                 UPDATE pipeline_run
                 SET status = 'failed',
                     flagged = ${nextFlagged},
-                    flag_reasons = ${encodeStringArray(nextFlags)},
+                    flag_reasons = ${encodeFlags(nextFlags)},
                     proof = ${nextProof},
                     error = ${commit.outcome.error},
                     updated_at = ${now},
@@ -862,7 +892,7 @@ const make = (objectStoreRoot?: string) =>
         const failedGateSummary =
           failedGate === undefined
             ? undefined
-            : `${failedGate.stageName} (exit ${failedGate.exitCode ?? "unknown"}):\n${failedGate.output ?? failedGate.summary ?? ""}`
+            : `${failedGate.stageName} (exit ${failedGate.exitCode ?? "unknown"}):\n${failedGate.output ?? (failedGate.summary === null ? "" : formatPipelineStageSummaryEnglish(failedGate.summary))}`
         return {
           revisionNote: lastRevision.decisionNote ?? undefined,
           failedGateSummary,
@@ -930,9 +960,10 @@ const make = (objectStoreRoot?: string) =>
 
         const stageTurnFinished = findStageRuns(run.id).pipe(
           Effect.mapError(persistence("pipelines.stageRuns")),
-          Effect.map(
-            (rows) => rows.find((row) => row.id === stageRun.id)?.summary === `Completed in thread ${thread.id}`,
-          ),
+          Effect.map((rows) => {
+            const summary = rows.find((row) => row.id === stageRun.id)?.summary
+            return summary?.code === "agent_completed" && summary.threadId === thread.id
+          }),
         )
 
         let lastObservedLimitSeq: number | null = null
@@ -1094,7 +1125,7 @@ const make = (objectStoreRoot?: string) =>
               runId: run.id,
               stageRunId: stageRun.id,
               stageStatus: "passed",
-              summary: `Completed in thread ${thread.id}`,
+              summary: { code: "agent_completed", threadId: thread.id },
               durationMs,
               outcome: { kind: "advance", nextIndex: stageIndex + 1, stageCount: run.definition.stages.length },
             })
@@ -1131,13 +1162,14 @@ const make = (objectStoreRoot?: string) =>
               continue
             }
             const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedMs)
+            const limitSummary: PipelineStageSummary = { code: "agent_usage_limit_outside_stage" }
             yield* commitStageTransition({
               runId: run.id,
               stageRunId: stageRun.id,
               stageStatus: "failed",
-              summary: "Agent turn hit a usage limit outside this stage",
+              summary: limitSummary,
               durationMs,
-              outcome: { kind: "fail", error: "Agent turn hit a usage limit outside this stage" },
+              outcome: { kind: "fail", error: formatPipelineStageSummaryEnglish(limitSummary) },
             })
             return "stop" as const
           }
@@ -1155,7 +1187,7 @@ const make = (objectStoreRoot?: string) =>
               runId: run.id,
               stageRunId: stageRun.id,
               stageStatus: "passed",
-              summary: `Completed in thread ${thread.id}`,
+              summary: { code: "agent_completed", threadId: thread.id },
               durationMs,
               outcome: { kind: "advance", nextIndex: stageIndex + 1, stageCount: run.definition.stages.length },
             })
@@ -1172,24 +1204,24 @@ const make = (objectStoreRoot?: string) =>
             yield* runner.turnEnded(thread.id)
             continue
           }
-          const reason =
+          const failureSummary: PipelineStageSummary =
             after.status === "interrupted"
-              ? "Agent turn was interrupted"
+              ? { code: "agent_interrupted" }
               : stopReason === "stopped"
-                ? "Agent turn was stopped"
+                ? { code: "agent_stopped" }
                 : stopReason === "failed"
-                  ? "Agent turn failed"
+                  ? { code: "agent_failed" }
                   : continuationSkipped
-                    ? "Agent turn did not complete after usage limit was cleared"
-                    : "Agent turn failed"
+                    ? { code: "agent_incomplete_after_limit" }
+                    : { code: "agent_failed" }
           if (latestRun.status === "waiting_limit" && !(yield* claimWaitingLimit)) return "stop" as const
           yield* commitStageTransition({
             runId: run.id,
             stageRunId: stageRun.id,
             stageStatus: "failed",
-            summary: reason,
+            summary: failureSummary,
             durationMs,
-            outcome: { kind: "fail", error: reason },
+            outcome: { kind: "fail", error: formatPipelineStageSummaryEnglish(failureSummary) },
           })
           return "stop" as const
         }
@@ -1213,7 +1245,7 @@ const make = (objectStoreRoot?: string) =>
             runId: run.id,
             stageRunId: stageRun.id,
             stageStatus: "passed",
-            summary: `Passed in ${result.durationMs}ms`,
+            summary: { code: "gate_passed", durationMs: result.durationMs },
             output: result.output,
             exitCode: 0,
             durationMs: result.durationMs,
@@ -1221,10 +1253,12 @@ const make = (objectStoreRoot?: string) =>
           })
           return "continue" as const
         }
-        const summary = result.timedOut
-          ? `Timed out after ${stage.timeoutSeconds}s`
-          : `Exited with code ${result.exitCode}`
-        const flag = `Gate "${stage.name}": ${summary}`
+        const summary: PipelineStageSummary = result.timedOut
+          ? { code: "gate_timed_out", timeoutSeconds: stage.timeoutSeconds }
+          : { code: "gate_exited", exitCode: result.exitCode }
+        const flag: PipelineFlag = result.timedOut
+          ? { code: "gate_timed_out", name: stage.name, timeoutSeconds: stage.timeoutSeconds }
+          : { code: "gate_exited", name: stage.name, exitCode: result.exitCode }
         if (stage.onFail === "checkpoint") {
           if (hasDownstreamCheckpoint(run.definition.stages, stageIndex)) {
             yield* commitStageTransition({
@@ -1261,7 +1295,10 @@ const make = (objectStoreRoot?: string) =>
           output: result.output,
           exitCode: result.exitCode,
           durationMs: result.durationMs,
-          outcome: { kind: "fail", error: `Gate "${stage.name}" failed (${summary})` },
+          outcome: {
+            kind: "fail",
+            error: `Gate "${stage.name}" failed (${formatPipelineStageSummaryEnglish(summary)})`,
+          },
         })
         return "stop" as const
       })
@@ -1330,7 +1367,7 @@ const make = (objectStoreRoot?: string) =>
         const captureCommand =
           stage.captureCommand !== null && stage.captureCommand.trim() !== "" ? stage.captureCommand : null
         let captureOutput: string | null = null
-        const captureFlags: Array<string> = []
+        const captureFlags: Array<PipelineFlag> = []
         let finalSnapshot: Option.Option<PipelineSnapshotResult> = Option.none()
         if (captureCommand !== null) {
           const safeGitArgs = SAFE_GIT_CAPTURE_ARGS.get(captureCommand.trim())
@@ -1373,10 +1410,10 @@ const make = (objectStoreRoot?: string) =>
                 )
               captureOutput = captured.output
               if (captured.exitCode !== 0) {
-                captureFlags.push(`Proof capture command exited with code ${captured.exitCode}`)
+                captureFlags.push({ code: "capture_exited", exitCode: captured.exitCode })
               }
             } else {
-              captureFlags.push("Could not snapshot workspace to capture diff stats")
+              captureFlags.push({ code: "capture_snapshot_failed" })
             }
           } else {
             const beforeSnapshot = yield* takeSnapshot
@@ -1385,14 +1422,14 @@ const make = (objectStoreRoot?: string) =>
             finalSnapshot = afterSnapshot
             captureOutput = captured.output
             if (captured.exitCode !== 0) {
-              captureFlags.push(`Proof capture command exited with code ${captured.exitCode}`)
+              captureFlags.push({ code: "capture_exited", exitCode: captured.exitCode })
             }
             if (Option.isNone(beforeSnapshot) || Option.isNone(afterSnapshot)) {
-              captureFlags.push("Could not verify whether proof capture command modified workspace files")
+              captureFlags.push({ code: "capture_verify_failed" })
             } else if (beforeSnapshot.value.tree !== afterSnapshot.value.tree) {
-              captureFlags.push("Proof capture command modified workspace files after gates ran")
+              captureFlags.push({ code: "capture_modified_workspace" })
             } else if (stage.requirePassingGates || gates.length > 0) {
-              captureFlags.push("Custom post-gate capture command ran outside deterministic gates")
+              captureFlags.push({ code: "capture_outside_gates" })
             }
           }
         } else {
@@ -1401,7 +1438,7 @@ const make = (objectStoreRoot?: string) =>
 
         if (Option.isSome(finalSnapshot)) {
           for (const subPath of finalSnapshot.value.dirtySubmodules) {
-            captureFlags.push(`Submodule ${subPath} has uncommitted changes`)
+            captureFlags.push({ code: "dirty_submodule", path: subPath })
           }
         }
 
@@ -1430,7 +1467,7 @@ const make = (objectStoreRoot?: string) =>
           !diffVerified &&
           (stage.requireDiff || stage.maxChangedFiles !== null || stage.requirePassingGates || gates.length > 0)
         ) {
-          captureFlags.push("Could not snapshot workspace to verify repository diff")
+          captureFlags.push({ code: "diff_snapshot_failed" })
         }
         const diff = summarizeDiff(afterChanges.files)
         const foundArtifacts = yield* collectArtifacts(refreshed.threadId)
@@ -1447,14 +1484,20 @@ const make = (objectStoreRoot?: string) =>
           flags: proofFlags,
         }
         const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedMs)
-        const summary = `${diff.fileCount} ${diff.fileCount === 1 ? "file" : "files"} changed, ${gates.filter((gate) => gate.passed).length}/${gates.length} gates passed, ${foundArtifacts.length} ${foundArtifacts.length === 1 ? "artifact" : "artifacts"}`
+        const passedSummary: PipelineStageSummary = {
+          code: "proof_passed",
+          fileCount: diff.fileCount,
+          gatesPassed: gates.filter((gate) => gate.passed).length,
+          gatesTotal: gates.length,
+          artifactCount: foundArtifacts.length,
+        }
 
         if (proofFlags.length === 0) {
           yield* commitStageTransition({
             runId: run.id,
             stageRunId: stageRun.id,
             stageStatus: "passed",
-            summary,
+            summary: passedSummary,
             output: captureOutput,
             durationMs,
             proof: bundle,
@@ -1467,7 +1510,7 @@ const make = (objectStoreRoot?: string) =>
             runId: run.id,
             stageRunId: stageRun.id,
             stageStatus: "flagged",
-            summary: proofFlags.join("; "),
+            summary: { code: "proof_flagged", flags: proofFlags },
             output: captureOutput,
             durationMs,
             proof: bundle,
@@ -1476,17 +1519,17 @@ const make = (objectStoreRoot?: string) =>
           })
           return "continue" as const
         }
-        const message = `Proof requirements not met: ${proofFlags.join("; ")}`
+        const failedSummary: PipelineStageSummary = { code: "proof_failed", flags: proofFlags }
         yield* commitStageTransition({
           runId: run.id,
           stageRunId: stageRun.id,
           stageStatus: "failed",
-          summary: message,
+          summary: failedSummary,
           output: captureOutput,
           durationMs,
           proof: bundle,
           addFlags: proofFlags,
-          outcome: { kind: "fail", error: message },
+          outcome: { kind: "fail", error: formatPipelineStageSummaryEnglish(failedSummary) },
         })
         return "stop" as const
       })
@@ -1521,14 +1564,12 @@ const make = (objectStoreRoot?: string) =>
           refreshed.proof !== null &&
           refreshed.proof.flags.length === 0 &&
           latestRunAt(lastProof)?.status === "passed"
-        const extraFlags: Array<string> = []
-        if (unverifiedAfterEdit) extraFlags.push("Workspace was edited after the latest gate or proof stage")
+        const extraFlags: Array<PipelineFlag> = []
+        if (unverifiedAfterEdit) extraFlags.push({ code: "workspace_edited_after_verification" })
         if (stage.policy === "if_flagged") {
-          if (!hasCapturedBaseline) extraFlags.push("Baseline workspace snapshot was unavailable")
-          if (!hasFreshPassingGate && !unverifiedAfterEdit)
-            extraFlags.push("No fresh passing gate ran before checkpoint")
-          if (!hasFreshCleanProof && !unverifiedAfterEdit)
-            extraFlags.push("No clean proof bundle ran before checkpoint")
+          if (!hasCapturedBaseline) extraFlags.push({ code: "baseline_snapshot_unavailable" })
+          if (!hasFreshPassingGate && !unverifiedAfterEdit) extraFlags.push({ code: "no_fresh_passing_gate" })
+          if (!hasFreshCleanProof && !unverifiedAfterEdit) extraFlags.push({ code: "no_clean_proof_bundle" })
         }
         const effectiveFlagged = refreshed.flagged || extraFlags.length > 0
         if (!shouldPauseAtCheckpoint(stage.policy, effectiveFlagged)) {
@@ -1536,7 +1577,7 @@ const make = (objectStoreRoot?: string) =>
             runId: run.id,
             stageRunId: stageRun.id,
             stageStatus: "auto_approved",
-            summary: "All deterministic checks passed; skipped human interruption",
+            summary: { code: "checkpoint_auto_approved" },
             durationMs: 0,
             outcome: { kind: "advance", nextIndex: stageIndex + 1, stageCount: run.definition.stages.length },
           })
@@ -1546,7 +1587,7 @@ const make = (objectStoreRoot?: string) =>
           runId: run.id,
           stageRunId: stageRun.id,
           stageStatus: "awaiting_decision",
-          summary: stage.prompt,
+          summary: { code: "checkpoint_prompt", text: stage.prompt },
           addFlags: extraFlags,
           outcome: { kind: "pause" },
         })
@@ -1849,7 +1890,7 @@ const make = (objectStoreRoot?: string) =>
                     current_stage_index = ${targetIndex},
                     revision_count = ${run.revisionCount + 1},
                     flagged = ${keptFlags.length > 0 ? 1 : 0},
-                    flag_reasons = ${encodeStringArray(keptFlags)},
+                    flag_reasons = ${encodeFlags(keptFlags)},
                     proof = CASE WHEN ${clearsProof ? 1 : 0} = 1 THEN NULL ELSE proof END,
                     error = NULL,
                     updated_at = ${now}
@@ -1890,7 +1931,10 @@ const make = (objectStoreRoot?: string) =>
 
         if (!shouldLaunch) yield* cleanupObjectDir(runId)
         const detail = yield* publishRun(runId)
-        if (shouldLaunch) yield* launchRun(runId)
+        if (shouldLaunch) {
+          yield* FiberMap.remove(activeRuns, runId)
+          yield* launchRun(runId)
+        }
         return detail
       })
 
