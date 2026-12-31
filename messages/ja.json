@@ -4287,7 +4287,8 @@
   "pipelines_summary_proof_passed": "{diff}・{gates}・{artifacts}",
   "pipelines_summary_proof_failed": "証跡の要件を満たしていません：{reasons}",
   "pipelines_summary_checkpoint_auto_approved": "すべての決定論的チェックに合格したため、確認をスキップしました",
-  "pipelines_summary_list_separator": "；",
+  "pipelines_list_separator": "、",
+  "pipelines_summary_list_separator": "、",
   "pipelines_template_bugfix_stage_implement_name": "修正を実装",
   "pipelines_template_bugfix_stage_implement_objective": "問題を再現し、最小限の根本修正を実装して、対象を絞った回帰テストを追加します。",
   "pipelines_template_bugfix_stage_implement_donot": "無関係なモジュールをリファクタリングしたり、既存テストを弱めたりしないでください。",
@@ -4320,5 +4321,11 @@
   "pipelines_error_worktree_provision_failed": "このパイプライン実行用の独立ワークツリーを作成できませんでした。",
   "pipelines_error_worktree_unavailable": "このパイプライン実行用の独立ワークツリーは利用できなくなりました。",
   "pipelines_error_worktree_setup_failed": "パイプラインステージを実行する前にワークツリーのセットアップスクリプトが失敗しました。",
-  "pipelines_error_worktree_not_ready": "独立ワークツリーはこのステージを実行できる状態ではありません。"
+  "pipelines_error_worktree_not_ready": "独立ワークツリーはこのステージを実行できる状態ではありません。",
+  "pipelines_error_limit_reached": "このマシンにはすでに {limit} 件のパイプラインがあります。新しく追加するには1件削除してください。",
+  "pipelines_error_not_awaiting_decision": "この実行はチェックポイントの判断待ちではありません。",
+  "pipelines_error_revision_limit_reached": "この実行の修正回数上限（{limit} 回）に達しました。",
+  "pipelines_error_checkpoint_stale": "このチェックポイントの判断は古いか、すでに処理されています。",
+  "pipelines_error_resume_awaiting_decision": "この実行はチェックポイントでの明示的な判断を待っています。",
+  "pipelines_error_resume_invalid_status": "「{status}」状態のパイプライン実行は再開できません。"
 }

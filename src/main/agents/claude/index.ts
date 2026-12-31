@@ -202,6 +202,7 @@ interface Session extends MapState, ApprovalSession {
   wakeupCall: WakeupCall | null
   wakeup: BackgroundTask | null
   reportsState: boolean
+  stampsPrompts: boolean
   heldEnd: AgentEvent | null
   abandonedWakes: number
   claims: number
@@ -686,12 +687,15 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
         if (message.state === "idle") {
           session.abandonedWakes = 0
           if (session.turn !== null && !awaitsAnswer(session))
-            emit(session, session.heldEnd ?? { type: "turn_completed" })
+            emit(session, session.heldEnd ?? (session.interrupted ? interruptedTurn : { type: "turn_completed" }))
         }
         return
       }
       const answered = answeredPrompts(message)
-      if (answered !== undefined) session.answering = answered
+      if (answered !== undefined) {
+        if (answered.length > 0) session.stampsPrompts = true
+        session.answering = answered
+      }
       const unstampedAbandoned = session.abandonedWakes > 0 && answered === undefined && session.answering.length === 0
       if (unstampedAbandoned) {
         if (message.type === "result") {
@@ -952,6 +956,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           wakeupCall: null,
           wakeup: null,
           reportsState: false,
+          stampsPrompts: false,
           heldEnd: null,
           abandonedWakes: 0,
           claims: 1,
@@ -1078,7 +1083,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
     const abandon = (session: Session, turn: TurnQueue) =>
       session.turn === turn
         ? Effect.sync(() => {
-            const unstampedWake = session.turnPrompts.size === 0
+            const unstampedWake = session.turnPrompts.size === 0 && (session.heldEnd === null || session.stampsPrompts)
             session.turn = null
             session.turnPrompts.clear()
             if (unstampedWake) session.abandonedWakes += 1

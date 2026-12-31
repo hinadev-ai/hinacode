@@ -10,11 +10,10 @@ import {
   type Pipeline,
   type PipelineStage,
   type PipelineStageKind,
-  type PipelineStageValidationError,
   type PipelineTemplate,
 } from "../../../shared/pipeline.ts"
 import { environmentOf } from "../../lib/environments.ts"
-import { errorMessage } from "../../lib/errorMessage.ts"
+import { errorMessage, formatPipelineStageError } from "../../lib/errorMessage.ts"
 import { projectName } from "../../lib/projectName.ts"
 import { callPromise, pipelinesAtom } from "../../lib/rpc.ts"
 import { useInstalledProviders, useSettings } from "../../lib/settings.ts"
@@ -67,30 +66,7 @@ const stageKindLabel = (kind: PipelineStageKind) => {
   }
 }
 
-const stageErrorText = (issue: PipelineStageValidationError) => {
-  switch (issue.code) {
-    case "empty":
-      return m.pipelines_stage_error_empty()
-    case "too_many":
-      return m.pipelines_stage_error_too_many({ max: String(issue.max) })
-    case "missing_id":
-      return m.pipelines_stage_error_missing_id()
-    case "duplicate_id":
-      return m.pipelines_stage_error_duplicate_id({ id: issue.id })
-    case "missing_name":
-      return m.pipelines_stage_error_missing_name()
-    case "missing_objective":
-      return m.pipelines_stage_error_missing_objective({ name: issue.name })
-    case "missing_command":
-      return m.pipelines_stage_error_missing_command({ name: issue.name })
-    case "invalid_timeout":
-      return m.pipelines_stage_error_invalid_timeout({ name: issue.name })
-    case "invalid_max_files":
-      return m.pipelines_stage_error_invalid_max_files({ name: issue.name })
-    case "missing_prompt":
-      return m.pipelines_stage_error_missing_prompt({ name: issue.name })
-  }
-}
+const stageErrorText = formatPipelineStageError
 
 const createStage = (kind: PipelineStageKind, existing: ReadonlyArray<PipelineStage>): PipelineStage => {
   const id = `${kind}-${existing.length + 1}-${Math.random().toString(36).slice(2, 6)}`

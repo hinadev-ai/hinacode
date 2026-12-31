@@ -19,7 +19,7 @@ export const formatPipelineFlag = (flag: PipelineFlag, locale?: Locale): string 
     case "no_passing_gate_after_changes":
       return m.pipelines_flag_no_passing_gate_after_changes({}, options)
     case "gates_failed":
-      return m.pipelines_flag_gates_failed({ names: flag.names.join(", ") }, options)
+      return m.pipelines_flag_gates_failed({ names: flag.names.join(m.pipelines_list_separator({}, options)) }, options)
     case "no_repo_changes":
       return m.pipelines_flag_no_repo_changes({}, options)
     case "missing_proof_artifact":

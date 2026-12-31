@@ -492,17 +492,45 @@ export const compileAgentStagePrompt = (input: {
   return sections.join("\n\n")
 }
 
-export type PipelineStageValidationError =
-  | { readonly code: "empty" }
-  | { readonly code: "too_many"; readonly max: number }
-  | { readonly code: "missing_id" }
-  | { readonly code: "duplicate_id"; readonly id: string }
-  | { readonly code: "missing_name" }
-  | { readonly code: "missing_objective"; readonly name: string }
-  | { readonly code: "missing_command"; readonly name: string }
-  | { readonly code: "invalid_timeout"; readonly name: string }
-  | { readonly code: "invalid_max_files"; readonly name: string }
-  | { readonly code: "missing_prompt"; readonly name: string }
+export const PipelineStageValidationErrorSchema = Schema.Union([
+  Schema.Struct({ code: Schema.Literal("empty") }),
+  Schema.Struct({ code: Schema.Literal("too_many"), max: Schema.Int }),
+  Schema.Struct({ code: Schema.Literal("missing_id") }),
+  Schema.Struct({ code: Schema.Literal("duplicate_id"), id: Schema.String }),
+  Schema.Struct({ code: Schema.Literal("missing_name") }),
+  Schema.Struct({ code: Schema.Literal("missing_objective"), name: Schema.String }),
+  Schema.Struct({ code: Schema.Literal("missing_command"), name: Schema.String }),
+  Schema.Struct({ code: Schema.Literal("invalid_timeout"), name: Schema.String }),
+  Schema.Struct({ code: Schema.Literal("invalid_max_files"), name: Schema.String }),
+  Schema.Struct({ code: Schema.Literal("missing_prompt"), name: Schema.String }),
+])
+export type PipelineStageValidationError = typeof PipelineStageValidationErrorSchema.Type
+
+export const PipelineActionError = Schema.Union([
+  Schema.Struct({ code: Schema.Literal("pipeline_limit_reached"), limit: Schema.Int }),
+  Schema.Struct({ code: Schema.Literal("pipeline_name_required") }),
+  Schema.Struct({ code: Schema.Literal("invalid_stage"), issue: PipelineStageValidationErrorSchema }),
+  Schema.Struct({ code: Schema.Literal("not_awaiting_decision") }),
+  Schema.Struct({ code: Schema.Literal("revision_note_required") }),
+  Schema.Struct({ code: Schema.Literal("revision_limit_reached"), limit: Schema.Int }),
+  Schema.Struct({ code: Schema.Literal("checkpoint_stale") }),
+  Schema.Struct({ code: Schema.Literal("resume_awaiting_decision") }),
+  Schema.Struct({ code: Schema.Literal("resume_invalid_status"), status: PipelineRunStatus }),
+])
+export type PipelineActionError = typeof PipelineActionError.Type
+export const PIPELINE_ACTION_ERROR_CODES = [
+  "pipeline_limit_reached",
+  "pipeline_name_required",
+  "invalid_stage",
+  "not_awaiting_decision",
+  "revision_note_required",
+  "revision_limit_reached",
+  "checkpoint_stale",
+  "resume_awaiting_decision",
+  "resume_invalid_status",
+] as const
+export type PipelineActionErrorCode = (typeof PIPELINE_ACTION_ERROR_CODES)[number]
+export const encodePipelineActionError = Schema.encodeSync(Schema.fromJsonString(PipelineActionError))
 
 export const findPipelineStageError = (stages: ReadonlyArray<PipelineStage>): PipelineStageValidationError | null => {
   if (stages.length === 0) return { code: "empty" }

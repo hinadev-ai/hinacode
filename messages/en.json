@@ -4540,6 +4540,7 @@
   "pipelines_summary_proof_passed": "{diff}, {gates}, {artifacts}",
   "pipelines_summary_proof_failed": "Proof requirements not met: {reasons}",
   "pipelines_summary_checkpoint_auto_approved": "All deterministic checks passed; skipped human interruption",
+  "pipelines_list_separator": ", ",
   "pipelines_summary_list_separator": "; ",
   "pipelines_template_bugfix_stage_implement_name": "Implement fix",
   "pipelines_template_bugfix_stage_implement_objective": "Reproduce the issue, implement the minimal root-cause fix, and add a focused regression test.",
@@ -4573,5 +4574,11 @@
   "pipelines_error_worktree_provision_failed": "The isolated worktree for this pipeline run could not be provisioned.",
   "pipelines_error_worktree_unavailable": "The isolated worktree for this pipeline run is no longer available.",
   "pipelines_error_worktree_setup_failed": "Worktree setup script failed before pipeline stages could run.",
-  "pipelines_error_worktree_not_ready": "Isolated worktree is not ready for this stage to run."
+  "pipelines_error_worktree_not_ready": "Isolated worktree is not ready for this stage to run.",
+  "pipelines_error_limit_reached": "This machine already has {limit} pipelines. Delete one to add another.",
+  "pipelines_error_not_awaiting_decision": "This run is not waiting for a checkpoint decision.",
+  "pipelines_error_revision_limit_reached": "Reached the limit of {limit} revisions for this run.",
+  "pipelines_error_checkpoint_stale": "This checkpoint decision is stale or was already handled.",
+  "pipelines_error_resume_awaiting_decision": "This run is waiting for an explicit checkpoint decision.",
+  "pipelines_error_resume_invalid_status": "Cannot resume a pipeline run in \"{status}\" state."
 }

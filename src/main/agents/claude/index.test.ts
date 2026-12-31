@@ -1798,6 +1798,13 @@ describe("Claude background sub-agents", () => {
     lifecycle(
       Effect.gen(function* () {
         const provider = yield* ClaudeProvider
+        sdk.respond = (cli) =>
+          cli.push(
+            sessionState("running"),
+            init("session-1"),
+            { ...succeeded, user_message_uuids: [cli.prompts[0]?.uuid] },
+            sessionState("idle"),
+          )
         yield* runTurn()
         const wake = yield* Stream.runHead(provider.wakes ?? Stream.empty).pipe(Effect.forkChild)
         latestCli().push(sessionState("running"))
@@ -1828,6 +1835,32 @@ describe("Claude background sub-agents", () => {
         )
         yield* Fiber.join(replacement.fiber)
         expect(reported(replacement.events)).toEqual(["replacement after held wake", "turn_completed"])
+      }),
+    ),
+  )
+
+  it.effect("completes an unstamped replacement turn after discarding a held-result wake with no idle in between", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        const provider = yield* ClaudeProvider
+        yield* runTurn()
+        const wake = yield* Stream.runHead(provider.wakes ?? Stream.empty).pipe(Effect.forkChild)
+        latestCli().push(sessionState("running"))
+        const woken = Option.getOrThrow(yield* Fiber.join(wake))
+
+        latestCli().push(succeeded)
+        yield* Effect.yieldNow
+
+        yield* woken.discard
+        expect(latestCli().interrupt).toHaveBeenCalledOnce()
+
+        sdk.respond = () => undefined
+        const replacement = yield* startTurn()
+        yield* until(() => latestCli().prompts.length === 2)
+
+        latestCli().push(textDelta("unstamped replacement"), succeeded, sessionState("idle"))
+        yield* Fiber.join(replacement.fiber)
+        expect(reported(replacement.events)).toEqual(["unstamped replacement", "turn_completed"])
       }),
     ),
   )

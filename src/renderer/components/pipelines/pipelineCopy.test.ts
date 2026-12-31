@@ -1,10 +1,14 @@
 import { describe, expect, test } from "vitest"
 import { Locale } from "../../../shared/domain.ts"
 import {
+  encodePipelineActionError,
+  PIPELINE_ACTION_ERROR_CODES,
   PIPELINE_FLAG_CODES,
   PIPELINE_RUN_ERROR_CODES,
   PIPELINE_STAGE_SUMMARY_CODES,
   PIPELINE_TEMPLATES,
+  type PipelineActionError,
+  type PipelineActionErrorCode,
   type PipelineFlag,
   type PipelineFlagCode,
   type PipelineRunError,
@@ -12,6 +16,7 @@ import {
   type PipelineStageSummary,
   type PipelineStageSummaryCode,
 } from "../../../shared/pipeline.ts"
+import { formatErrorTag } from "../../lib/errorMessage.ts"
 import {
   formatPipelineFlag,
   formatPipelineRunError,
@@ -122,6 +127,29 @@ const sampleRunError = (code: PipelineRunErrorCode): PipelineRunError => {
   }
 }
 
+const sampleActionError = (code: PipelineActionErrorCode): PipelineActionError => {
+  switch (code) {
+    case "pipeline_limit_reached":
+      return { code, limit: 100 }
+    case "pipeline_name_required":
+      return { code }
+    case "invalid_stage":
+      return { code, issue: { code: "missing_command", name: "Checks" } }
+    case "not_awaiting_decision":
+      return { code }
+    case "revision_note_required":
+      return { code }
+    case "revision_limit_reached":
+      return { code, limit: 10 }
+    case "checkpoint_stale":
+      return { code }
+    case "resume_awaiting_decision":
+      return { code }
+    case "resume_invalid_status":
+      return { code, status: "completed" }
+  }
+}
+
 describe("pipelineCopy translations", () => {
   test("translates every PipelineFlag code in all four locales", () => {
     for (const code of PIPELINE_FLAG_CODES) {
@@ -183,6 +211,21 @@ describe("pipelineCopy translations", () => {
       for (const locale of Locale.literals) {
         const text = formatPipelineRunError(error, locale)
         expect(text.trim().length).toBeGreaterThan(0)
+        if (locale !== "en") expect(text).not.toBe(english)
+      }
+    }
+  })
+
+  test("translates every PipelineActionError code over RPC in all four locales", () => {
+    for (const code of PIPELINE_ACTION_ERROR_CODES) {
+      const encoded = encodePipelineActionError(sampleActionError(code))
+      const english = formatErrorTag("PipelineError", encoded, "en")
+      expect(english.trim().length).toBeGreaterThan(0)
+      expect(english).not.toBe(encoded)
+      for (const locale of Locale.literals) {
+        const text = formatErrorTag("PipelineError", encoded, locale)
+        expect(text.trim().length).toBeGreaterThan(0)
+        expect(text).not.toBe(encoded)
         if (locale !== "en") expect(text).not.toBe(english)
       }
     }

@@ -9,9 +9,11 @@ import {
   type AgentStage,
   type CheckpointStage,
   compileAgentStagePrompt,
+  encodePipelineActionError,
   encodePipelineRunError,
   encodePipelineStageSummary,
   evaluateProofFlags,
+  findPipelineStageError,
   formatGateSummaryEnglish,
   type GateStage,
   hasDownstreamCheckpoint,
@@ -19,6 +21,7 @@ import {
   MAX_OUTPUT_BYTES,
   MAX_PIPELINE_REVISIONS,
   type Pipeline,
+  PipelineActionError,
   type PipelineDecision,
   PipelineDefinitionSnapshot,
   PipelineFlag,
@@ -75,10 +78,11 @@ const SAFE_GIT_CAPTURE_ARGS = new Map<string, ReadonlyArray<string>>([
 
 export class PipelineError extends Schema.TaggedError<PipelineError>()("PipelineError", {
   reason: Schema.String,
+  actionError: Schema.optionalKey(PipelineActionError),
   runError: Schema.optionalKey(PipelineRunError),
 }) {
   override get message(): string {
-    return this.reason
+    return this.actionError !== undefined ? encodePipelineActionError(this.actionError) : this.reason
   }
 }
 
@@ -182,9 +186,23 @@ const runErrorOfCause = (cause: Cause.Cause<unknown>): PipelineRunError => {
 }
 
 const validateInput = (input: Pick<PipelineInput, "name" | "stages">) => {
-  if (input.name.trim() === "") return Effect.fail(new PipelineError({ reason: "Pipeline name is required" }))
-  const stageIssue = validatePipelineStages(input.stages)
-  if (stageIssue !== null) return Effect.fail(new PipelineError({ reason: stageIssue }))
+  if (input.name.trim() === "") {
+    return Effect.fail(
+      new PipelineError({
+        reason: "Pipeline name is required",
+        actionError: { code: "pipeline_name_required" },
+      }),
+    )
+  }
+  const stageIssue = findPipelineStageError(input.stages)
+  if (stageIssue !== null) {
+    return Effect.fail(
+      new PipelineError({
+        reason: validatePipelineStages(input.stages) ?? "Invalid pipeline stages",
+        actionError: { code: "invalid_stage", issue: stageIssue },
+      }),
+    )
+  }
   return Effect.void
 }
 
@@ -807,11 +825,12 @@ const make = (objectStoreRoot?: string) =>
     const commitStageTransition = (commit: StageCommit) =>
       Effect.gen(function* () {
         const now = yield* nowIso
-        const committed = yield* sql.withTransaction(
-          Effect.gen(function* () {
-            const current = yield* getRunRow(commit.runId)
-            if (isRunTerminal(current.status)) return false
-            yield* sql`
+        const committed = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const current = yield* getRunRow(commit.runId)
+              if (isRunTerminal(current.status)) return false
+              yield* sql`
             UPDATE pipeline_stage_run
             SET status = ${commit.stageStatus},
                 summary = ${commit.summary == null ? null : encodePipelineStageSummary(commit.summary)},
@@ -822,22 +841,22 @@ const make = (objectStoreRoot?: string) =>
                 finished_at = ${now}
             WHERE id = ${commit.stageRunId}
           `
-            const nextFlags =
-              commit.addFlags !== undefined && commit.addFlags.length > 0
-                ? mergeUniqueFlags(current.flagReasons, commit.addFlags)
-                : current.flagReasons
-            const nextFlagged = current.flagged || nextFlags.length > 0 ? 1 : 0
-            const nextProof =
-              commit.proof === undefined
-                ? current.proof === null
-                  ? null
-                  : encodeProof(current.proof)
-                : encodeProof(commit.proof)
+              const nextFlags =
+                commit.addFlags !== undefined && commit.addFlags.length > 0
+                  ? mergeUniqueFlags(current.flagReasons, commit.addFlags)
+                  : current.flagReasons
+              const nextFlagged = current.flagged || nextFlags.length > 0 ? 1 : 0
+              const nextProof =
+                commit.proof === undefined
+                  ? current.proof === null
+                    ? null
+                    : encodeProof(current.proof)
+                  : encodeProof(commit.proof)
 
-            switch (commit.outcome.kind) {
-              case "advance": {
-                const completed = commit.outcome.nextIndex >= commit.outcome.stageCount
-                yield* sql`
+              switch (commit.outcome.kind) {
+                case "advance": {
+                  const completed = commit.outcome.nextIndex >= commit.outcome.stageCount
+                  yield* sql`
                 UPDATE pipeline_run
                 SET current_stage_index = ${commit.outcome.nextIndex},
                     status = ${completed ? "completed" : "running"},
@@ -848,10 +867,10 @@ const make = (objectStoreRoot?: string) =>
                     finished_at = ${completed ? now : null}
                 WHERE id = ${commit.runId} AND status NOT IN ('completed', 'failed', 'cancelled')
               `
-                return true
-              }
-              case "pause": {
-                yield* sql`
+                  return true
+                }
+                case "pause": {
+                  yield* sql`
                 UPDATE pipeline_run
                 SET status = 'awaiting_decision',
                     flagged = ${nextFlagged},
@@ -860,10 +879,10 @@ const make = (objectStoreRoot?: string) =>
                     updated_at = ${now}
                 WHERE id = ${commit.runId} AND status NOT IN ('completed', 'failed', 'cancelled')
               `
-                return true
-              }
-              case "fail": {
-                yield* sql`
+                  return true
+                }
+                case "fail": {
+                  yield* sql`
                 UPDATE pipeline_run
                 SET status = 'failed',
                     flagged = ${nextFlagged},
@@ -874,11 +893,14 @@ const make = (objectStoreRoot?: string) =>
                     finished_at = ${now}
                 WHERE id = ${commit.runId} AND status NOT IN ('completed', 'failed', 'cancelled')
               `
-                return true
+                  return true
+                }
               }
-            }
-          }),
-        )
+            }),
+          )
+          .pipe(
+            Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("pipelines.commitStageTransition")(cause))),
+          )
         if (committed) {
           const becameTerminal =
             commit.outcome.kind === "fail" ||
@@ -1691,6 +1713,7 @@ const make = (objectStoreRoot?: string) =>
         if ((existing?.count ?? 0) >= MAX_PIPELINES) {
           return yield* new PipelineError({
             reason: `This machine already has ${MAX_PIPELINES} pipelines. Delete one to add another.`,
+            actionError: { code: "pipeline_limit_reached", limit: MAX_PIPELINES },
           })
         }
         const now = yield* nowIso
@@ -1850,15 +1873,22 @@ const make = (objectStoreRoot?: string) =>
             Effect.gen(function* () {
               const run = yield* getRunRow(runId)
               if (run.status !== "awaiting_decision") {
-                return yield* new PipelineError({ reason: `Run ${runId} is not awaiting a decision` })
+                return yield* new PipelineError({
+                  reason: `Run ${runId} is not awaiting a decision`,
+                  actionError: { code: "not_awaiting_decision" },
+                })
               }
               if (decision.action === "revise") {
                 if (decision.note.trim() === "") {
-                  return yield* new PipelineError({ reason: "Revision feedback note is required" })
+                  return yield* new PipelineError({
+                    reason: "Revision feedback note is required",
+                    actionError: { code: "revision_note_required" },
+                  })
                 }
                 if (run.revisionCount >= MAX_PIPELINE_REVISIONS) {
                   return yield* new PipelineError({
                     reason: `Reached the limit of ${MAX_PIPELINE_REVISIONS} revisions for this run`,
+                    actionError: { code: "revision_limit_reached", limit: MAX_PIPELINE_REVISIONS },
                   })
                 }
               }
@@ -1881,7 +1911,10 @@ const make = (objectStoreRoot?: string) =>
             RETURNING id, stage_index
           `
               if (claimedStage.length === 0) {
-                return yield* new PipelineError({ reason: "This checkpoint decision is stale or was already handled." })
+                return yield* new PipelineError({
+                  reason: "This checkpoint decision is stale or was already handled.",
+                  actionError: { code: "checkpoint_stale" },
+                })
               }
 
               switch (decision.action) {
@@ -1900,6 +1933,7 @@ const make = (objectStoreRoot?: string) =>
                   if (claimedRun.length === 0) {
                     return yield* new PipelineError({
                       reason: "This checkpoint decision is stale or was already handled.",
+                      actionError: { code: "checkpoint_stale" },
                     })
                   }
                   return !completed
@@ -1927,6 +1961,7 @@ const make = (objectStoreRoot?: string) =>
                   if (claimedRun.length === 0) {
                     return yield* new PipelineError({
                       reason: "This checkpoint decision is stale or was already handled.",
+                      actionError: { code: "checkpoint_stale" },
                     })
                   }
                   return true
@@ -1948,6 +1983,7 @@ const make = (objectStoreRoot?: string) =>
                   if (claimedRun.length === 0) {
                     return yield* new PipelineError({
                       reason: "This checkpoint decision is stale or was already handled.",
+                      actionError: { code: "checkpoint_stale" },
                     })
                   }
                   return false
@@ -2031,9 +2067,15 @@ const make = (objectStoreRoot?: string) =>
             return yield* buildRunDetail(current)
           }
           if (current.status === "awaiting_decision") {
-            return yield* new PipelineError({ reason: "This run is waiting for an explicit checkpoint decision" })
+            return yield* new PipelineError({
+              reason: "This run is waiting for an explicit checkpoint decision",
+              actionError: { code: "resume_awaiting_decision" },
+            })
           }
-          return yield* new PipelineError({ reason: `Cannot resume a ${current.status} pipeline run` })
+          return yield* new PipelineError({
+            reason: `Cannot resume a ${current.status} pipeline run`,
+            actionError: { code: "resume_invalid_status", status: current.status },
+          })
         }
         yield* FiberMap.remove(activeRuns, runId)
         const detail = yield* publishRun(runId)

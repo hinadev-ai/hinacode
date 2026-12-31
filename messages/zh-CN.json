@@ -4414,6 +4414,7 @@
   "pipelines_summary_proof_passed": "{diff}，{gates}，{artifacts}",
   "pipelines_summary_proof_failed": "未满足证据要求：{reasons}",
   "pipelines_summary_checkpoint_auto_approved": "所有确定性检查均已通过，已跳过人工确认",
+  "pipelines_list_separator": "、",
   "pipelines_summary_list_separator": "；",
   "pipelines_template_bugfix_stage_implement_name": "实现修复",
   "pipelines_template_bugfix_stage_implement_objective": "复现问题，实现最小化的根因修复，并补充有针对性的回归测试。",
@@ -4447,5 +4448,11 @@
   "pipelines_error_worktree_provision_failed": "无法为此流水线运行准备独立工作树。",
   "pipelines_error_worktree_unavailable": "此流水线运行的独立工作树已不可用。",
   "pipelines_error_worktree_setup_failed": "在运行流水线阶段之前，工作树初始化脚本执行失败。",
-  "pipelines_error_worktree_not_ready": "独立工作树尚未就绪，无法运行此阶段。"
+  "pipelines_error_worktree_not_ready": "独立工作树尚未就绪，无法运行此阶段。",
+  "pipelines_error_limit_reached": "此机器已有 {limit} 条流水线。请先删除一条再添加。",
+  "pipelines_error_not_awaiting_decision": "此运行当前未在等待检查点决策。",
+  "pipelines_error_revision_limit_reached": "此运行已达到 {limit} 次返工上限。",
+  "pipelines_error_checkpoint_stale": "此检查点决策已过期或已被处理。",
+  "pipelines_error_resume_awaiting_decision": "此运行正在等待明确的检查点决策。",
+  "pipelines_error_resume_invalid_status": "无法恢复处于“{status}”状态的流水线运行。"
 }

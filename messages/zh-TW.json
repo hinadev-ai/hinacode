@@ -4350,6 +4350,7 @@
   "pipelines_summary_proof_passed": "{diff}、{gates}、{artifacts}",
   "pipelines_summary_proof_failed": "未符合證據要求：{reasons}",
   "pipelines_summary_checkpoint_auto_approved": "所有確定性檢查均已通過，已略過人工介入",
+  "pipelines_list_separator": "、",
   "pipelines_summary_list_separator": "；",
   "pipelines_template_bugfix_stage_implement_name": "實作修復",
   "pipelines_template_bugfix_stage_implement_objective": "重現問題、實作最小化的根因修復，並補上針對性的回歸測試。",
@@ -4383,5 +4384,11 @@
   "pipelines_error_worktree_provision_failed": "無法為此管線執行建立獨立工作樹。",
   "pipelines_error_worktree_unavailable": "此管線執行的獨立工作樹已無法使用。",
   "pipelines_error_worktree_setup_failed": "在執行管線階段前，工作樹初始化腳本執行失敗。",
-  "pipelines_error_worktree_not_ready": "獨立工作樹尚未就緒，無法執行此階段。"
+  "pipelines_error_worktree_not_ready": "獨立工作樹尚未就緒，無法執行此階段。",
+  "pipelines_error_limit_reached": "這台機器已有 {limit} 條管線。請先刪除一條再新增。",
+  "pipelines_error_not_awaiting_decision": "這次執行目前未在等待檢查點決策。",
+  "pipelines_error_revision_limit_reached": "這次執行已達到 {limit} 次修改上限。",
+  "pipelines_error_checkpoint_stale": "此檢查點決策已過期或已經處理。",
+  "pipelines_error_resume_awaiting_decision": "這次執行正在等待明確的檢查點決策。",
+  "pipelines_error_resume_invalid_status": "無法繼續處於「{status}」狀態的管線執行。"
 }
