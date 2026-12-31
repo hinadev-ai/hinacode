@@ -121,7 +121,7 @@ const open = async () => {
 }
 
 const waiting = page.getByRole("list", { name: "Messages waiting to be sent" })
-const editorText = () => document.querySelector(".cm-line")?.textContent
+const editorText = () => [...document.querySelectorAll(".cm-line")].map(({ textContent }) => textContent).join("\n")
 
 beforeEach(async () => {
   await clearOutbox()
@@ -163,25 +163,57 @@ test("pressing Enter twice queues one message", async () => {
   expect(useOutbox.getState().messages).toHaveLength(1)
 })
 
-test("keeps the text typed while the message is being saved", async () => {
+const holdSaves = () => {
   const add = outbox.enqueue.bind(outbox)
-  let release = () => {}
-  const saving = new Promise<void>((resolve) => {
-    release = resolve
-  })
+  const { promise, resolve, reject } = Promise.withResolvers<void>()
   vi.spyOn(outbox, "enqueue").mockImplementation(async (message) => {
-    await saving
+    await promise
     return add(message)
   })
-  const input = await open()
-  await userEvent.type(input, "sent{Enter}")
+  return { finish: () => resolve(), fail: () => reject(new Error("Storage is full")) }
+}
+
+const typeWithCaretInside = async (input: Awaited<ReturnType<typeof open>>) => {
   await expect.poll(editorText).toBe("")
   await userEvent.type(input, "sent again{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}")
-  release()
+}
+
+test("keeps the text typed while the message is being saved", async () => {
+  const saving = holdSaves()
+  const input = await open()
+  await userEvent.type(input, "sent{Enter}")
+  await typeWithCaretInside(input)
+  saving.finish()
   await expect.element(waiting.getByText("sent", { exact: true })).toBeVisible()
   await userEvent.keyboard("once ")
   expect(editorText()).toBe("sent once again")
   expect(useDrafts.getState().byThreadId[thread.id]?.text).toBe("sent once again")
+})
+
+test("a save that fails puts the text back before what was typed since", async () => {
+  const saving = holdSaves()
+  const input = await open()
+  await userEvent.type(input, "precious{Enter}")
+  await typeWithCaretInside(input)
+  saving.fail()
+  await expect.element(page.getByText(/could not be saved, so it is still in the composer/)).toBeVisible()
+  await userEvent.keyboard("once ")
+  expect(editorText()).toBe("precious\nsent once again")
+})
+
+test("the text is in storage until the message is saved, and gone right after", async () => {
+  const saving = holdSaves()
+  const input = await open()
+  await userEvent.type(input, "durable{Enter}")
+  await expect.poll(editorText).toBe("")
+  const stored = () =>
+    Object.values({ ...localStorage })
+      .join()
+      .includes("durable")
+  expect(stored()).toBe(true)
+  saving.finish()
+  await expect.element(waiting.getByText("durable")).toBeVisible()
+  expect(stored()).toBe(false)
 })
 
 test("keeps the text in the composer when it cannot be saved", async () => {
@@ -285,33 +317,17 @@ test("two tabs with the same waiting message send it once", async () => {
   expect(delivered.length + otherSends.length).toBe(1)
 })
 
-test("a draft left behind by a crash after the save does not offer the same message again", async () => {
-  const input = await open()
-  await userEvent.type(input, "already queued{Enter}")
-  await expect.element(waiting.getByText("already queued")).toBeVisible()
-  useDrafts.getState().setText(thread.id, "already queued")
-
-  startOutbox()
-
-  await expect.poll(() => useDrafts.getState().byThreadId[thread.id]?.text ?? "").toBe("")
-  expect(useOutbox.getState().messages).toHaveLength(1)
-})
-
-test("a restart keeps a draft that repeats a waiting message but adds an attachment", async () => {
+test("a restart keeps a draft that repeats a waiting message", async () => {
   const input = await open()
   await userEvent.type(input, "review{Enter}")
   await expect.element(waiting.getByText("review")).toBeVisible()
-  const { setText, addAttachments } = useDrafts.getState()
-  setText(thread.id, "review")
-  addAttachments(thread.id, [
-    { id: "a-2", name: "plan.txt", path: "/srv/plan.txt", mime: "text/plain", kind: "file", bytes: 1 },
-  ])
-  const refresh = vi.spyOn(outbox, "keepMachines")
+  await userEvent.type(input, "review")
+  const restarted = vi.spyOn(outbox, "keepMachines")
 
   startOutbox()
 
-  await expect.poll(() => refresh.mock.calls.length).toBeGreaterThan(0)
-  expect(useDrafts.getState().byThreadId[thread.id]).toMatchObject({ text: "review", attachments: [{ id: "a-2" }] })
+  await expect.poll(() => restarted.mock.calls.length).toBeGreaterThan(0)
+  expect(useDrafts.getState().byThreadId[thread.id]?.text).toBe("review")
 })
 
 const queue = (text: string) =>

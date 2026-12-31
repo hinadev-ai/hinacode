@@ -322,11 +322,15 @@ export function ComposerInput({
     if (!switched && !propChanged) return
     const needsDocUpdate = view.state.doc.toString() !== value
     if (!switched && !needsDocUpdate) return
+    const shown = lastDocTextRef.current
+    const restoresBefore = !switched && shown !== "" && value.endsWith(shown)
     lastDocTextRef.current = value
     view.dispatch({
-      ...(needsDocUpdate
-        ? { changes: { from: 0, to: view.state.doc.length, insert: value }, selection: { anchor: value.length } }
-        : {}),
+      ...(restoresBefore
+        ? { changes: { from: 0, insert: value.slice(0, -shown.length) } }
+        : needsDocUpdate
+          ? { changes: { from: 0, to: view.state.doc.length, insert: value }, selection: { anchor: value.length } }
+          : {}),
       ...(switched ? { effects: historyCompartment.reconfigure(history()) } : {}),
     })
   }, [threadId, value, valueVersion, historyCompartment])

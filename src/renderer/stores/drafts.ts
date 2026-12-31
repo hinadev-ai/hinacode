@@ -66,9 +66,12 @@ const MAX_RACE_CONTENDERS = 3
 export const hasContent = (draft: Draft) =>
   draft.text.trim() !== "" || draft.attachments.length > 0 || draft.comments.length > 0 || draft.quotes.length > 0
 
+type KeepDraft = <T>(threadId: string, sent: Draft, work: () => Promise<T>) => Promise<T>
+
 interface DraftsState {
   readonly byThreadId: Readonly<Record<string, Draft>>
   readonly placing: Readonly<Record<string, Draft>>
+  readonly saving: Readonly<Record<string, Draft>>
   readonly revisionByThreadId: Readonly<Record<string, number>>
   readonly setText: (threadId: string, text: string, options?: { readonly fromEditor?: boolean }) => void
   readonly appendText: (threadId: string, text: string) => void
@@ -87,7 +90,8 @@ interface DraftsState {
   readonly toggleRaceContender: (threadId: string, contender: RaceContender) => void
   readonly removeRaceContender: (threadId: string, contender: RaceContender) => void
   readonly take: (threadId: string) => Draft
-  readonly place: <T>(threadId: string, sent: Draft, work: () => Promise<T>) => Promise<T>
+  readonly place: KeepDraft
+  readonly save: KeepDraft
   readonly restore: (
     threadId: string,
     draft: Omit<Draft, "raceContenders"> & { readonly raceContenders?: Draft["raceContenders"] },
@@ -121,8 +125,8 @@ const joined = (
   ...((draft.runOn ?? sent.runOn) && { runOn: draft.runOn ?? sent.runOn }),
 })
 
-const withPlacing = ({ byThreadId, placing }: Pick<DraftsState, "byThreadId" | "placing">) =>
-  Object.entries(placing).reduce(
+const withKept = ({ byThreadId, placing, saving }: Pick<DraftsState, "byThreadId" | "placing" | "saving">) =>
+  [...Object.entries(placing), ...Object.entries(saving)].reduce(
     (drafts, [threadId, sent]) => withDraft(drafts, threadId, joined(sent, drafts[threadId] ?? emptyDraft)),
     byThreadId,
   )
@@ -171,9 +175,23 @@ export const useDrafts = create<DraftsState>()(
           }
         })
 
+      const keepingDraft =
+        (field: "placing" | "saving"): KeepDraft =>
+        async (threadId, sent, work) => {
+          const keep = (change: (kept: DraftsState[typeof field]) => DraftsState[typeof field]) =>
+            set((state) => ({ ...state, [field]: change(state[field]) }))
+          keep((kept) => ({ ...kept, [threadId]: sent }))
+          try {
+            return await work()
+          } finally {
+            keep(({ [threadId]: _done, ...kept }) => kept)
+          }
+        }
+
       return {
         byThreadId: {},
         placing: {},
+        saving: {},
         revisionByThreadId: {},
         setText: (threadId, text, options) => update(threadId, (draft) => ({ ...draft, text }), options?.fromEditor),
         appendText: (threadId, text) =>
@@ -241,14 +259,8 @@ export const useDrafts = create<DraftsState>()(
           update(threadId, () => emptyDraft)
           return draft
         },
-        place: async (threadId, sent, work) => {
-          set(({ placing }) => ({ placing: { ...placing, [threadId]: sent } }))
-          try {
-            return await work()
-          } finally {
-            set(({ placing: { [threadId]: _placed, ...placing } }) => ({ placing }))
-          }
-        },
+        place: keepingDraft("placing"),
+        save: keepingDraft("saving"),
         restore: (threadId, sent) => update(threadId, (draft) => joined(sent, draft)),
         discard: (threadId) => update(threadId, () => emptyDraft),
       }
@@ -256,7 +268,7 @@ export const useDrafts = create<DraftsState>()(
     {
       name: STORAGE_KEY,
       storage: storage ?? notStored,
-      partialize: (state): PersistedDrafts => ({ byThreadId: withPlacing(state) }),
+      partialize: (state): PersistedDrafts => ({ byThreadId: withKept(state) }),
       merge: (persisted, current) => ({ ...current, byThreadId: restoredDrafts(persisted) }),
     },
   ),

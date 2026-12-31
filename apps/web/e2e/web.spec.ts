@@ -252,17 +252,37 @@ const ownMessages = (page: Page) => page.getByRole("article", { name: "You", exa
 
 const storedMessages = (web: WebStack, project: string) => {
   const db = new DatabaseSync(join(web.machine.userData, "hinacode.sqlite"), { readOnly: true })
+  const inProject = "FROM thread t JOIN project p ON p.id = t.project_id"
   try {
-    return db
-      .prepare(
-        "SELECT m.parts FROM message m JOIN thread t ON t.id = m.thread_id JOIN project p ON p.id = t.project_id WHERE p.name = ? AND m.role = 'user'",
-      )
+    const queued = db.prepare(`SELECT t.queue ${inProject} WHERE p.name = ?`).all(project)
+    const sent = db
+      .prepare(`SELECT m.parts ${inProject} JOIN message m ON m.thread_id = t.id WHERE p.name = ? AND m.role = 'user'`)
       .all(project)
-      .map(({ parts }) => (JSON.parse(String(parts)) as [{ text: string }])[0].text)
+    return [
+      ...sent.flatMap(({ parts }) => JSON.parse(String(parts)) as Array<{ text: string }>),
+      ...queued.flatMap(({ queue }) => JSON.parse(String(queue)) as Array<{ text: string }>),
+    ].map(({ text }) => text)
   } finally {
     db.close()
   }
 }
+
+const unsentMessages = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<number>((done, fail) => {
+        const opening = indexedDB.open("hinacode.outbox")
+        opening.onerror = () => fail(opening.error)
+        opening.onsuccess = () => {
+          const count = opening.result.transaction("messages").objectStore("messages").count()
+          count.onerror = () => fail(count.error)
+          count.onsuccess = () => {
+            opening.result.close()
+            done(count.result)
+          }
+        }
+      }),
+  )
 
 test("Enter in a Project sends the message once and empties the box", async ({ page, web, uniqueName }) => {
   await openSignedIn(page, web)
@@ -273,6 +293,7 @@ test("Enter in a Project sends the message once and empties the box", async ({ p
   await page.keyboard.press("Enter")
   await expect(composer(page).locator(".cm-line")).toHaveText("")
   await expect(ownMessages(page)).toHaveCount(1)
+  await expect.poll(() => unsentMessages(page)).toBe(0)
   expect(storedMessages(web, project)).toEqual(["Plan the migration"])
 })
 
@@ -300,6 +321,7 @@ test("text typed after Enter stays when the machine answers late", async ({ page
   holding = false
   for (const release of held) release()
   await expect(ownMessages(page)).toHaveCount(1)
+  await expect.poll(() => unsentMessages(page)).toBe(0)
   expect(storedMessages(web, project)).toEqual(["Plan the migration"])
   await expect(composer(page).locator(".cm-line")).toHaveText("Then the rollback")
 })

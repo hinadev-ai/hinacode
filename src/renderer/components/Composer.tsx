@@ -62,7 +62,7 @@ import { askSidechat, sidechatCommand, sidechatQuestion } from "../lib/sidechat.
 import { useIsChat } from "../lib/useIsChat.ts"
 import { m } from "../paraglide/messages.js"
 import { saveOpenEdits } from "../stores/changes.ts"
-import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
+import { type Draft, emptyDraft, flushDrafts, useDrafts } from "../stores/drafts.ts"
 import { placeDraft } from "../lib/startThread.ts"
 import { stopThread } from "../lib/stopThread.ts"
 import { useFollowDraft } from "../lib/useFollowDraft.ts"
@@ -268,8 +268,9 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     savingMessage.current.add(thread.id)
     void trackSending(async () => {
       try {
-        await useDrafts.getState().place(thread.id, sent, () =>
-          outbox.enqueue({
+        await useDrafts.getState().save(thread.id, sent, () => {
+          flushDrafts()
+          return outbox.enqueue({
             machine,
             threadId: thread.id,
             text,
@@ -280,8 +281,9 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
             reopen: thread.status === "archived",
             access: accessToSend(thread),
             stop: pressedStop(thread),
-          }),
-        )
+          })
+        })
+        flushDrafts()
         dropLocalFiles(sent.attachments)
       } catch (cause) {
         useDrafts.getState().restore(thread.id, sent)
@@ -573,7 +575,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
             <OutboxBar threadId={thread.id} onEdit={() => inputRef.current?.focus()} onError={setError} />
             <QueueBar thread={thread} onEdit={() => inputRef.current?.focus()} onError={setError} />
             <ScheduledBar thread={thread} onEdit={() => inputRef.current?.focus()} onError={setError} />
-            {isPlacing && environment === null && <PlacingNote />}
+            {isPlacing && <PlacingNote />}
           </ActivityIndicator>
           <ComposerBar
             {...dropZone}
