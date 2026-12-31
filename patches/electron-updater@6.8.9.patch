@@ -1,5 +1,5 @@
 diff --git a/out/AppImageUpdater.js b/out/AppImageUpdater.js
-index 452e93f819eaeb5e6532a831255adc70d854df4b..0061f7586f180b481f2c09632f983f239b22e8d8 100644
+index 452e93f819eaeb5e6532a831255adc70d854df4b..4cc8569abe047fba758ed772ba1bfdc6b1806217 100644
 --- a/out/AppImageUpdater.js
 +++ b/out/AppImageUpdater.js
 @@ -77,8 +77,6 @@ class AppImageUpdater extends BaseUpdater_1.BaseUpdater {
@@ -11,7 +11,7 @@ index 452e93f819eaeb5e6532a831255adc70d854df4b..0061f7586f180b481f2c09632f983f23
          let destination;
          const existingBaseName = path.basename(appImageFile);
          const installerPath = this.installerPath;
-@@ -95,9 +93,28 @@ class AppImageUpdater extends BaseUpdater_1.BaseUpdater {
+@@ -95,9 +93,27 @@ class AppImageUpdater extends BaseUpdater_1.BaseUpdater {
          else {
              destination = path.join(path.dirname(appImageFile), path.basename(installerPath));
          }
@@ -27,7 +27,6 @@ index 452e93f819eaeb5e6532a831255adc70d854df4b..0061f7586f180b481f2c09632f983f23
 +            catch {
 +                (0, fs_1.copyFileSync)(installerPath, staged);
 +            }
-+            (0, fs_1.chmodSync)(staged, 0o755);
 +            (0, fs_1.renameSync)(staged, destination);
 +        }
 +        catch (e) {
@@ -41,7 +40,7 @@ index 452e93f819eaeb5e6532a831255adc70d854df4b..0061f7586f180b481f2c09632f983f23
          }
          const env = {
              ...process.env,
-@@ -113,6 +130,14 @@ class AppImageUpdater extends BaseUpdater_1.BaseUpdater {
+@@ -113,6 +129,14 @@ class AppImageUpdater extends BaseUpdater_1.BaseUpdater {
          }
          return true;
      }

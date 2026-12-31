@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
@@ -69,7 +69,7 @@ describe.skipIf(process.platform === "win32")("hydratePath", () => {
   it("drops a dead mount before the login shell runs, whichever AppImage left it", async () => {
     const dir = mkdtempSync(join(tmpdir(), "kk-shell-path-"))
     const dead = join(dir, ".mount_EditorDeAd12")
-    symlinkSync(dead, dead)
+    writeFileSync(dead, "passes existsSync and cannot be opened as a folder, like a dead FUSE mount")
     const env = { SHELL: join(dir, "missing-shell"), PATH: `${dead}:${dead}/usr/sbin:/usr/bin` }
 
     const { refreshed } = hydratePath(env)

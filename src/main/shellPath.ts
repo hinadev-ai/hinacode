@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
+import { opendirSync, readFileSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import { promisify } from "node:util"
 
@@ -45,13 +45,23 @@ export const dropAppImageArgv0 = (env: NodeJS.ProcessEnv) => {
   if (env["APPIMAGE"] !== undefined) delete env["ARGV0"]
 }
 
+// FIXME: the kernel caches access() and stat() on an AppImage mount, so both still succeed after the mount dies
+const isReadable = (dir: string) => {
+  try {
+    opendirSync(dir).closeSync()
+    return true
+  } catch {
+    return false
+  }
+}
+
 // FIXME: the AppImage launcher prepends its random mount folder to PATH, relaunches and the cache keep it, and a dead one fails every later command lookup with ENOTCONN
 const dropStaleMounts = (entries: ReadonlyArray<string>, appDir: string | undefined) =>
   entries.filter((entry) => {
     const mount = /^.*?\/\.mount_[^/]+/.exec(entry)?.[0]
     if (mount === undefined || mount === appDir) return true
     const fromEarlierRun = mount.slice(0, -RANDOM_SUFFIX) === appDir?.slice(0, -RANDOM_SUFFIX)
-    return !fromEarlierRun && existsSync(mount)
+    return !fromEarlierRun && isReadable(mount)
   })
 
 // FIXME: an app opened from the Dock or Finder gets launchd's PATH, without Homebrew, mise or nvm
