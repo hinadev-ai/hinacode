@@ -5,9 +5,11 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import {
   addProject,
+  composer,
   endClerkSession,
   openFile,
   openMachineResources,
+  openProject,
   openSignedIn,
   sendMessage,
   sidebar,
@@ -244,6 +246,42 @@ test("a message written while the machine is away survives a reload and arrives 
     await expect(waiting(tab)).toHaveCount(0, { timeout: 25_000 })
     await expect(transcript(tab).getByText("Written while away", { exact: true })).toHaveCount(1)
   }
+})
+
+test("Enter in a Project sends the message once and empties the box", async ({ page, web, uniqueName }) => {
+  await openSignedIn(page, web)
+  await openProject(page, web, uniqueName("billing"))
+  await composer(page).click()
+  await page.keyboard.type("Plan the migration")
+  await page.keyboard.press("Enter")
+  await expect(composer(page).locator(".cm-line")).toHaveText("")
+  await expect(page.getByRole("main").getByText("Plan the migration", { exact: true })).toHaveCount(1)
+})
+
+test("text typed after Enter stays when the machine answers late", async ({ page, web, uniqueName }) => {
+  const held: Array<() => void> = []
+  let holding = false
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1/, (socket) => {
+    const server = socket.connectToServer()
+    server.onMessage((message) => {
+      if (holding) held.push(() => socket.send(message))
+      else socket.send(message)
+    })
+  })
+  await openSignedIn(page, web)
+  await openProject(page, web, uniqueName("billing"))
+  await composer(page).click()
+  await page.keyboard.type("Plan the migration")
+  holding = true
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("Then the rollback")
+  await expect(composer(page).locator(".cm-line")).toHaveText("Then the rollback")
+  await expect.poll(() => held.length).toBeGreaterThan(0)
+  holding = false
+  for (const release of held) release()
+  await expect(page.getByRole("list", { name: "Messages waiting to be sent" })).toHaveCount(0)
+  await expect(page.getByRole("main").getByText("Plan the migration", { exact: true })).toHaveCount(1)
+  await expect(composer(page).locator(".cm-line")).toHaveText("Then the rollback")
 })
 
 test("a browser the relay does not list joins once its code is entered on the machine, with no question after", async ({
