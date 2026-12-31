@@ -150,13 +150,13 @@ export const debouncedThreadPersistStorage = <S extends object>(
       if (threadId in mine) merged[threadId] = mine[threadId]
       else delete merged[threadId]
     }
+    if (changed) {
+      const serialized = JSON.stringify({ ...value, state: { ...stateRecord, [field]: merged } })
+      backing.setItem(name, serialized)
+      lastBackingTextByName.set(name, serialized)
+      cachedBackingEntriesByName.set(name, merged)
+    }
     writtenByName.set(name, mine)
-    if (!changed) return
-
-    const serialized = JSON.stringify({ ...value, state: { ...stateRecord, [field]: merged } })
-    lastBackingTextByName.set(name, serialized)
-    cachedBackingEntriesByName.set(name, merged)
-    backing.setItem(name, serialized)
   }
 
   const flush = () => {

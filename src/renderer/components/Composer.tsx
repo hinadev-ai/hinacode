@@ -62,7 +62,7 @@ import { askSidechat, sidechatCommand, sidechatQuestion } from "../lib/sidechat.
 import { useIsChat } from "../lib/useIsChat.ts"
 import { m } from "../paraglide/messages.js"
 import { saveOpenEdits } from "../stores/changes.ts"
-import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
+import { type Draft, emptyDraft, flushDrafts, useDrafts } from "../stores/drafts.ts"
 import { placeDraft } from "../lib/startThread.ts"
 import { stopThread } from "../lib/stopThread.ts"
 import { useFollowDraft } from "../lib/useFollowDraft.ts"
@@ -212,9 +212,9 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const [isSending, trackSending] = usePending(thread.id)
   const [isStaging, trackStaging] = usePending(thread.id)
   const isPlacing = useDrafts((state) => state.placing[thread.id] !== undefined)
+  const isSaving = useDrafts((state) => state.saving[thread.id] !== undefined)
   const follow = useFollowDraft(thread.id)
   const savingSecrets = useRef(new Set<string>())
-  const savingMessage = useRef(new Set<string>())
   const inputRef = useRef<ComposerInputHandle>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const key = completionKey(thread)
@@ -242,7 +242,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const refreshRootBranch = useAtomRefresh(currentBranchAtom(thread.projectId))
   const busy = isThreadBusy(thread.status)
   const hasDraft = hasText || attachments.length > 0 || comments.length > 0 || quotes.length > 0
-  const canSend = hasDraft && !isSending && !isStaging && !isPlacing
+  const canSend = hasDraft && !isSending && !isStaging && !isPlacing && !isSaving
   const steers = providerInfo[thread.provider].steersRunningTurn
   const placeholder =
     !steers && busy
@@ -262,33 +262,35 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const canStop = (busy || isSending || isDelivering) && !isPlacing
   const sendMode: SendGlyphMode = !canStop ? "send" : hasDraft ? clickDelivery : "stop"
 
-  const sendToMachine = (machine: string, sent: Draft, text: string, delivery: Delivery) => {
+  const sendToMachine = (machine: string, text: string, delivery: Delivery) => {
+    const sent = useDrafts.getState().take(thread.id)
     const workspace = choosesWorkspace ? sent.workspace : null
-    savingMessage.current.add(thread.id)
     void trackSending(async () => {
       try {
-        await outbox.enqueue({
-          machine,
-          threadId: thread.id,
-          text,
-          ...splitLocalFiles(sent.attachments),
-          workspace: workspace && { mode: workspace.mode, target: toCheckoutTarget(workspace.ref) },
-          steer: delivery === "steer",
-          seen: seenOf(thread),
-          reopen: thread.status === "archived",
-          access: accessToSend(thread),
-          stop: pressedStop(thread),
+        await useDrafts.getState().save(thread.id, sent, () => {
+          flushDrafts()
+          return outbox.enqueue({
+            machine,
+            threadId: thread.id,
+            text,
+            ...splitLocalFiles(sent.attachments),
+            workspace: workspace && { mode: workspace.mode, target: toCheckoutTarget(workspace.ref) },
+            steer: delivery === "steer",
+            seen: seenOf(thread),
+            reopen: thread.status === "archived",
+            access: accessToSend(thread),
+            stop: pressedStop(thread),
+          })
         })
-        useDrafts.getState().clearSent(thread.id, sent)
+        flushDrafts()
         dropLocalFiles(sent.attachments)
       } catch (cause) {
+        useDrafts.getState().restore(thread.id, sent)
         const message =
           cause instanceof OutboxFilesTooLargeError
             ? m.outbox_files_too_large()
             : m.outbox_not_saved({ message: errorMessage(cause) })
         setErrorState({ threadId: thread.id, message })
-      } finally {
-        savingMessage.current.delete(thread.id)
       }
     })
   }
@@ -297,7 +299,8 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const [resettingThreadId, setResettingThreadId] = useState<string | null>(null)
 
   const send = (delivery: Delivery) => {
-    if (!canSend || savingSecrets.current.has(thread.id) || savingMessage.current.has(thread.id)) return
+    if (!canSend || savingSecrets.current.has(thread.id)) return
+    if (useDrafts.getState().saving[thread.id] !== undefined) return
     if (isReset) {
       if (isSidechat) setError(m.reset_sidechat())
       else setResettingThreadId(thread.id)
@@ -309,7 +312,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     const question = offersSidechat ? sidechatQuestion(prompt) : null
     const races = choosesWorkspace && draft.raceContenders.length > 0
     setError(null)
-    if (environment !== null && question === null && !races) return sendToMachine(environment, draft, prompt, delivery)
+    if (environment !== null && question === null && !races) return sendToMachine(environment, prompt, delivery)
     const sent = useDrafts.getState().take(thread.id)
     void trackSending(async () => {
       const chosen = choosesWorkspace ? sent.workspace : null
