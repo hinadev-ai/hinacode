@@ -9,6 +9,7 @@ import {
   type AgentStage,
   type CheckpointStage,
   compileAgentStagePrompt,
+  encodePipelineRunError,
   encodePipelineStageSummary,
   evaluateProofFlags,
   formatPipelineStageSummaryEnglish,
@@ -27,6 +28,7 @@ import {
   pipelineStageMessageId,
   pipelineStageRunIdOf,
   type PipelineRunDetail,
+  PipelineRunError,
   PipelineRunStatus,
   PipelineRunSummary,
   PipelineStage,
@@ -138,7 +140,7 @@ const PipelineRunRow = Schema.Struct({
   flagged: Schema.BooleanFromBit,
   flagReasons: Schema.fromJsonString(Schema.Array(PipelineFlag)),
   proof: Schema.NullOr(Schema.fromJsonString(ProofBundle)),
-  error: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.fromJsonString(PipelineRunError)),
   startedAt: Timestamp,
   updatedAt: Timestamp,
   finishedAt: Schema.NullOr(Timestamp),
@@ -664,11 +666,12 @@ const make = (objectStoreRoot?: string) =>
     const failRun = (runId: string, error: string) =>
       Effect.gen(function* () {
         const now = yield* nowIso
+        const encodedError = encodePipelineRunError({ code: "custom", message: error })
         yield* sql.withTransaction(
           Effect.gen(function* () {
             const claimed = yield* sql<{ readonly id: string }>`
             UPDATE pipeline_run
-            SET status = 'failed', error = ${error}, updated_at = ${now}, finished_at = ${now}
+            SET status = 'failed', error = ${encodedError}, updated_at = ${now}, finished_at = ${now}
             WHERE id = ${runId} AND status NOT IN ('completed', 'failed', 'cancelled')
             RETURNING id
           `
@@ -772,7 +775,7 @@ const make = (objectStoreRoot?: string) =>
       readonly outcome:
         | { readonly kind: "advance"; readonly nextIndex: number; readonly stageCount: number }
         | { readonly kind: "pause" }
-        | { readonly kind: "fail"; readonly error: string }
+        | { readonly kind: "fail"; readonly error: PipelineRunError }
       readonly addFlags?: ReadonlyArray<PipelineFlag> | undefined
       readonly proof?: ProofBundle | undefined
     }
@@ -842,7 +845,7 @@ const make = (objectStoreRoot?: string) =>
                     flagged = ${nextFlagged},
                     flag_reasons = ${encodeFlags(nextFlags)},
                     proof = ${nextProof},
-                    error = ${commit.outcome.error},
+                    error = ${encodePipelineRunError(commit.outcome.error)},
                     updated_at = ${now},
                     finished_at = ${now}
                 WHERE id = ${commit.runId} AND status NOT IN ('completed', 'failed', 'cancelled')
@@ -1169,7 +1172,7 @@ const make = (objectStoreRoot?: string) =>
               stageStatus: "failed",
               summary: limitSummary,
               durationMs,
-              outcome: { kind: "fail", error: formatPipelineStageSummaryEnglish(limitSummary) },
+              outcome: { kind: "fail", error: { code: "stage_failed", summary: limitSummary } },
             })
             return "stop" as const
           }
@@ -1221,7 +1224,7 @@ const make = (objectStoreRoot?: string) =>
             stageStatus: "failed",
             summary: failureSummary,
             durationMs,
-            outcome: { kind: "fail", error: formatPipelineStageSummaryEnglish(failureSummary) },
+            outcome: { kind: "fail", error: { code: "stage_failed", summary: failureSummary } },
           })
           return "stop" as const
         }
@@ -1297,7 +1300,7 @@ const make = (objectStoreRoot?: string) =>
           durationMs: result.durationMs,
           outcome: {
             kind: "fail",
-            error: `Gate "${stage.name}" failed (${formatPipelineStageSummaryEnglish(summary)})`,
+            error: { code: "gate_failed", name: stage.name, summary },
           },
         })
         return "stop" as const
@@ -1529,7 +1532,7 @@ const make = (objectStoreRoot?: string) =>
           durationMs,
           proof: bundle,
           addFlags: proofFlags,
-          outcome: { kind: "fail", error: formatPipelineStageSummaryEnglish(failedSummary) },
+          outcome: { kind: "fail", error: { code: "stage_failed", summary: failedSummary } },
         })
         return "stop" as const
       })
@@ -1732,7 +1735,7 @@ const make = (objectStoreRoot?: string) =>
               `
                 const cancelledRuns = yield* sql<{ readonly id: string }>`
                 UPDATE pipeline_run
-                SET status = 'cancelled', error = 'Pipeline deleted', updated_at = ${now}, finished_at = ${now}
+                SET status = 'cancelled', error = ${encodePipelineRunError({ code: "pipeline_deleted" })}, updated_at = ${now}, finished_at = ${now}
                 WHERE pipeline_id = ${id} AND status NOT IN ('completed', 'failed', 'cancelled')
                 RETURNING id
               `
@@ -1905,10 +1908,14 @@ const make = (objectStoreRoot?: string) =>
                   return true
                 }
                 case "abort": {
+                  const abortError: PipelineRunError =
+                    decision.note !== undefined && decision.note.trim() !== ""
+                      ? { code: "custom", message: decision.note }
+                      : { code: "aborted_at_checkpoint" }
                   const claimedRun = yield* sql<{ readonly id: string }>`
                 UPDATE pipeline_run
                 SET status = 'cancelled',
-                    error = ${decision.note ?? "Aborted at checkpoint"},
+                    error = ${encodePipelineRunError(abortError)},
                     updated_at = ${now},
                     finished_at = ${now}
                 WHERE id = ${runId} AND status = 'awaiting_decision'
@@ -1948,7 +1955,7 @@ const make = (objectStoreRoot?: string) =>
             Effect.gen(function* () {
               const rows = yield* sql<{ readonly id: string; readonly threadId: string | null }>`
               UPDATE pipeline_run
-              SET status = 'cancelled', error = 'Cancelled by user', updated_at = ${now}, finished_at = ${now}
+              SET status = 'cancelled', error = ${encodePipelineRunError({ code: "cancelled_by_user" })}, updated_at = ${now}, finished_at = ${now}
               WHERE id = ${runId} AND status NOT IN ('completed', 'failed', 'cancelled')
               RETURNING id, thread_id
             `

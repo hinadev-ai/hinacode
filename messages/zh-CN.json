@@ -4389,8 +4389,8 @@
   "pipelines_flag_no_repo_changes": "未检测到仓库改动",
   "pipelines_flag_missing_proof_artifact": "未发布必需的证据产物",
   "pipelines_flag_too_many_changed_files": "改动了 {count} 个文件（上限 {limit}）",
-  "pipelines_flag_gate_timed_out": "门禁「{name}」：在 {timeoutSeconds} 秒后超时",
-  "pipelines_flag_gate_exited": "门禁「{name}」：以退出码 {exitCode} 退出",
+  "pipelines_flag_gate_timed_out": "门禁“{name}”：在 {timeoutSeconds} 秒后超时",
+  "pipelines_flag_gate_exited": "门禁“{name}”：以退出码 {exitCode} 退出",
   "pipelines_flag_capture_exited": "证据采集命令以退出码 {exitCode} 退出",
   "pipelines_flag_capture_snapshot_failed": "无法创建工作区快照以采集差异统计",
   "pipelines_flag_capture_verify_failed": "无法确认证据采集命令是否修改了工作区文件",
@@ -4402,7 +4402,7 @@
   "pipelines_flag_baseline_snapshot_unavailable": "无法获取基线工作区快照",
   "pipelines_flag_no_fresh_passing_gate": "检查点之前没有重新通过的门禁",
   "pipelines_flag_no_clean_proof_bundle": "检查点之前没有无异常的证据包",
-  "pipelines_summary_agent_completed": "已在会话 {threadId} 中完成",
+  "pipelines_summary_agent_completed": "已在对话 {threadId} 中完成",
   "pipelines_summary_agent_usage_limit_outside_stage": "智能体轮次在本阶段之外触发了额度上限",
   "pipelines_summary_agent_interrupted": "智能体轮次被中断",
   "pipelines_summary_agent_stopped": "智能体轮次已停止",
@@ -4438,5 +4438,9 @@
   "pipelines_template_refactor_stage_gate_name": "回归门禁",
   "pipelines_template_refactor_stage_proof_name": "差异与影响面证据",
   "pipelines_template_refactor_stage_checkpoint_name": "影响面审阅",
-  "pipelines_template_refactor_stage_checkpoint_prompt": "批准此次重构，或将修改意见退回智能体阶段。"
+  "pipelines_template_refactor_stage_checkpoint_prompt": "批准此次重构，或将修改意见退回智能体阶段。",
+  "pipelines_error_gate_failed": "门禁“{name}”失败（{reason}）",
+  "pipelines_error_cancelled_by_user": "已由用户取消",
+  "pipelines_error_aborted_at_checkpoint": "已在检查点中止",
+  "pipelines_error_pipeline_deleted": "流水线已删除"
 }

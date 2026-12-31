@@ -4311,5 +4311,9 @@
   "pipelines_template_refactor_stage_gate_name": "回帰テストゲート",
   "pipelines_template_refactor_stage_proof_name": "差分・影響範囲の証跡",
   "pipelines_template_refactor_stage_checkpoint_name": "影響範囲レビュー",
-  "pipelines_template_refactor_stage_checkpoint_prompt": "リファクタリングを承認するか、修正指示をエージェントステージに差し戻してください。"
+  "pipelines_template_refactor_stage_checkpoint_prompt": "リファクタリングを承認するか、修正指示をエージェントステージに差し戻してください。",
+  "pipelines_error_gate_failed": "ゲート「{name}」が失敗しました（{reason}）",
+  "pipelines_error_cancelled_by_user": "ユーザーによってキャンセルされました",
+  "pipelines_error_aborted_at_checkpoint": "チェックポイントで中止されました",
+  "pipelines_error_pipeline_deleted": "パイプラインが削除されました"
 }

@@ -57,7 +57,7 @@ import { ScrollArea } from "../ui/scroll-area.tsx"
 import { SkeletonList } from "../ui/skeleton.tsx"
 import { Textarea } from "../ui/textarea.tsx"
 import { CheckpointCard } from "./CheckpointCard.tsx"
-import { formatPipelineStageSummary } from "./pipelineCopy.ts"
+import { formatPipelineRunError, formatPipelineStageSummary } from "./pipelineCopy.ts"
 import { PipelineDialog, type PipelineDialogState } from "./PipelineForm.tsx"
 import { ProofBundleView } from "./ProofBundleView.tsx"
 
@@ -597,7 +597,7 @@ function RunHistoryRow({
               )}
             </div>
             {run.input !== "" && <p className="truncate text-xs text-muted-foreground">{run.input}</p>}
-            {run.error !== null && <p className="text-xs text-destructive">{run.error}</p>}
+            {run.error !== null && <p className="text-xs text-destructive">{formatPipelineRunError(run.error)}</p>}
           </div>
           <div className="flex shrink-0 items-center gap-1">
             {run.threadId !== null && (

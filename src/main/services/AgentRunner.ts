@@ -2676,7 +2676,9 @@ const make = Effect.gen(function* () {
               if (claimed) busyThreads.delete(threadId)
             }
             return Deferred.succeed(waking.settled, undefined).pipe(
-              Effect.andThen(adopted ? Effect.void : Effect.forkDetach(discard.pipe(Effect.ignore))),
+              Effect.andThen(
+                adopted ? Effect.void : Effect.forkDetach(discard.pipe(Effect.ignore), { startImmediately: true }),
+              ),
               Effect.asVoid,
             )
           }),

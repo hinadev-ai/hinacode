@@ -2,14 +2,22 @@ import { describe, expect, test } from "vitest"
 import { Locale } from "../../../shared/domain.ts"
 import {
   PIPELINE_FLAG_CODES,
+  PIPELINE_RUN_ERROR_CODES,
   PIPELINE_STAGE_SUMMARY_CODES,
   PIPELINE_TEMPLATES,
   type PipelineFlag,
   type PipelineFlagCode,
+  type PipelineRunError,
+  type PipelineRunErrorCode,
   type PipelineStageSummary,
   type PipelineStageSummaryCode,
 } from "../../../shared/pipeline.ts"
-import { formatPipelineFlag, formatPipelineStageSummary, localizeTemplateStages } from "./pipelineCopy.ts"
+import {
+  formatPipelineFlag,
+  formatPipelineRunError,
+  formatPipelineStageSummary,
+  localizeTemplateStages,
+} from "./pipelineCopy.ts"
 
 const sampleFlag = (code: PipelineFlagCode): PipelineFlag => {
   switch (code) {
@@ -85,6 +93,23 @@ const sampleSummary = (code: PipelineStageSummaryCode): PipelineStageSummary => 
   }
 }
 
+const sampleRunError = (code: PipelineRunErrorCode): PipelineRunError => {
+  switch (code) {
+    case "stage_failed":
+      return { code, summary: { code: "agent_failed" } }
+    case "gate_failed":
+      return { code, name: "Lint", summary: { code: "gate_exited", exitCode: 1 } }
+    case "cancelled_by_user":
+      return { code }
+    case "aborted_at_checkpoint":
+      return { code }
+    case "pipeline_deleted":
+      return { code }
+    case "custom":
+      return { code, message: "Operator supplied abort note" }
+  }
+}
+
 describe("pipelineCopy translations", () => {
   test("translates every PipelineFlag code in all four locales", () => {
     for (const code of PIPELINE_FLAG_CODES) {
@@ -108,6 +133,21 @@ describe("pipelineCopy translations", () => {
         const text = formatPipelineStageSummary(summary, locale)
         expect(text.trim().length).toBeGreaterThan(0)
         if (locale !== "en" && code !== "checkpoint_prompt") {
+          expect(text).not.toBe(english)
+        }
+      }
+    }
+  })
+
+  test("translates every PipelineRunError code in all four locales", () => {
+    for (const code of PIPELINE_RUN_ERROR_CODES) {
+      const error = sampleRunError(code)
+      const english = formatPipelineRunError(error, "en")
+      expect(english.trim().length).toBeGreaterThan(0)
+      for (const locale of Locale.literals) {
+        const text = formatPipelineRunError(error, locale)
+        expect(text.trim().length).toBeGreaterThan(0)
+        if (locale !== "en" && code !== "custom") {
           expect(text).not.toBe(english)
         }
       }

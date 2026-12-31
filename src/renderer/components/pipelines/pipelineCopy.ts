@@ -1,5 +1,11 @@
 import type { Locale } from "../../../shared/domain.ts"
-import type { PipelineFlag, PipelineStage, PipelineStageSummary, PipelineTemplate } from "../../../shared/pipeline.ts"
+import type {
+  PipelineFlag,
+  PipelineRunError,
+  PipelineStage,
+  PipelineStageSummary,
+  PipelineTemplate,
+} from "../../../shared/pipeline.ts"
 import { m } from "../../paraglide/messages.js"
 
 type MessageOptions = { readonly locale: Locale } | undefined
@@ -98,6 +104,27 @@ export const formatPipelineStageSummary = (summary: PipelineStageSummary, locale
       return m.pipelines_summary_checkpoint_auto_approved({}, options)
     case "checkpoint_prompt":
       return summary.text
+  }
+}
+
+export const formatPipelineRunError = (error: PipelineRunError, locale?: Locale): string => {
+  const options = optionsOf(locale)
+  switch (error.code) {
+    case "stage_failed":
+      return formatPipelineStageSummary(error.summary, locale)
+    case "gate_failed":
+      return m.pipelines_error_gate_failed(
+        { name: error.name, reason: formatPipelineStageSummary(error.summary, locale) },
+        options,
+      )
+    case "cancelled_by_user":
+      return m.pipelines_error_cancelled_by_user({}, options)
+    case "aborted_at_checkpoint":
+      return m.pipelines_error_aborted_at_checkpoint({}, options)
+    case "pipeline_deleted":
+      return m.pipelines_error_pipeline_deleted({}, options)
+    case "custom":
+      return error.message
   }
 }
 

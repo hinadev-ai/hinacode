@@ -4564,5 +4564,9 @@
   "pipelines_template_refactor_stage_gate_name": "Regression gate",
   "pipelines_template_refactor_stage_proof_name": "Diff & blast-radius proof",
   "pipelines_template_refactor_stage_checkpoint_name": "Blast-radius review",
-  "pipelines_template_refactor_stage_checkpoint_prompt": "Approve the refactor or send revision feedback back to the agent stage."
+  "pipelines_template_refactor_stage_checkpoint_prompt": "Approve the refactor or send revision feedback back to the agent stage.",
+  "pipelines_error_gate_failed": "Gate \"{name}\" failed ({reason})",
+  "pipelines_error_cancelled_by_user": "Cancelled by user",
+  "pipelines_error_aborted_at_checkpoint": "Aborted at checkpoint",
+  "pipelines_error_pipeline_deleted": "Pipeline deleted"
 }

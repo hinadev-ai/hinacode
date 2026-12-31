@@ -4323,7 +4323,7 @@
   "pipelines_flag_no_passing_gate_after_changes": "最新變更後沒有通過的確定性閘門紀錄",
   "pipelines_flag_gates_failed": "確定性閘門失敗：{names}",
   "pipelines_flag_no_repo_changes": "未偵測到儲存庫變更",
-  "pipelines_flag_missing_proof_artifact": "未發布必需的證據成品",
+  "pipelines_flag_missing_proof_artifact": "未發佈必需的證據產物",
   "pipelines_flag_too_many_changed_files": "已變更 {count} 個檔案（上限 {limit}）",
   "pipelines_flag_gate_timed_out": "閘門「{name}」：在 {timeoutSeconds} 秒後逾時",
   "pipelines_flag_gate_exited": "閘門「{name}」：以結束碼 {exitCode} 結束",
@@ -4374,5 +4374,9 @@
   "pipelines_template_refactor_stage_gate_name": "回歸閘門",
   "pipelines_template_refactor_stage_proof_name": "差異與影響範圍證據",
   "pipelines_template_refactor_stage_checkpoint_name": "影響範圍審查",
-  "pipelines_template_refactor_stage_checkpoint_prompt": "核准此次重構，或將修改建議退回代理階段。"
+  "pipelines_template_refactor_stage_checkpoint_prompt": "核准此次重構，或將修改建議退回代理階段。",
+  "pipelines_error_gate_failed": "閘門「{name}」失敗（{reason}）",
+  "pipelines_error_cancelled_by_user": "已由使用者取消",
+  "pipelines_error_aborted_at_checkpoint": "已在檢查點中止",
+  "pipelines_error_pipeline_deleted": "管線已刪除"
 }

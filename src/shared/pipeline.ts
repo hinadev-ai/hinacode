@@ -204,6 +204,28 @@ export const PIPELINE_STAGE_SUMMARY_CODES: ReadonlyArray<PipelineStageSummaryCod
 
 export const encodePipelineStageSummary = Schema.encodeSync(Schema.fromJsonString(PipelineStageSummary))
 
+export const PipelineRunError = Schema.Union([
+  Schema.Struct({ code: Schema.Literal("stage_failed"), summary: PipelineStageSummary }),
+  Schema.Struct({ code: Schema.Literal("gate_failed"), name: Schema.String, summary: PipelineStageSummary }),
+  Schema.Struct({ code: Schema.Literal("cancelled_by_user") }),
+  Schema.Struct({ code: Schema.Literal("aborted_at_checkpoint") }),
+  Schema.Struct({ code: Schema.Literal("pipeline_deleted") }),
+  Schema.Struct({ code: Schema.Literal("custom"), message: Schema.String }),
+])
+export type PipelineRunError = typeof PipelineRunError.Type
+export type PipelineRunErrorCode = PipelineRunError["code"]
+
+export const PIPELINE_RUN_ERROR_CODES: ReadonlyArray<PipelineRunErrorCode> = [
+  "stage_failed",
+  "gate_failed",
+  "cancelled_by_user",
+  "aborted_at_checkpoint",
+  "pipeline_deleted",
+  "custom",
+]
+
+export const encodePipelineRunError = Schema.encodeSync(Schema.fromJsonString(PipelineRunError))
+
 export const pipelineFlagKey = (flag: PipelineFlag): string => JSON.stringify(flag)
 
 export const formatPipelineFlagEnglish = (flag: PipelineFlag): string => {
@@ -321,7 +343,7 @@ export const PipelineRunSummary = Schema.Struct({
   revisionCount: Schema.Int,
   flagged: Schema.Boolean,
   flagReasons: Schema.Array(PipelineFlag),
-  error: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(PipelineRunError),
   startedAt: Timestamp,
   updatedAt: Timestamp,
   finishedAt: Schema.NullOr(Timestamp),

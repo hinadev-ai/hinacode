@@ -3695,13 +3695,16 @@ it("does not block send or Stop when a discarded wake interrupt never resolves, 
     await Effect.runPromise(runner.turnEnded(thread.id))
 
     const lateAnswer = Promise.withResolvers<void>()
+    let lateDiscardFinished = false
     const secondDiscardStarted = wake(
       "claude",
       "stale-session-2",
       undefined,
       Promise.resolve(),
       Promise.resolve(),
-      lateAnswer.promise,
+      lateAnswer.promise.then(() => {
+        lateDiscardFinished = true
+      }),
     )
     await secondDiscardStarted
 
@@ -3712,6 +3715,7 @@ it("does not block send or Stop when a discarded wake interrupt never resolves, 
     )
 
     lateAnswer.resolve()
+    await vi.waitFor(() => expect(lateDiscardFinished).toBe(true))
     await Effect.runPromise(Effect.sleep("50 millis"))
 
     expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(true)
