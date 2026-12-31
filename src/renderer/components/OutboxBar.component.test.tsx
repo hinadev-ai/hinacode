@@ -222,6 +222,7 @@ test("a second composer on the thread cannot send while the first message is bei
   const reopened = await open()
   await userEvent.type(reopened, "second{Enter}")
   expect(editorText()).toBe("second")
+  await expect.element(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled()
   saving.finish()
   await expect.element(waiting.getByText("first")).toBeVisible()
   await userEvent.keyboard("{Enter}")

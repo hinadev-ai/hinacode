@@ -212,6 +212,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const [isSending, trackSending] = usePending(thread.id)
   const [isStaging, trackStaging] = usePending(thread.id)
   const isPlacing = useDrafts((state) => state.placing[thread.id] !== undefined)
+  const isSaving = useDrafts((state) => state.saving[thread.id] !== undefined)
   const follow = useFollowDraft(thread.id)
   const savingSecrets = useRef(new Set<string>())
   const inputRef = useRef<ComposerInputHandle>(null)
@@ -241,7 +242,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const refreshRootBranch = useAtomRefresh(currentBranchAtom(thread.projectId))
   const busy = isThreadBusy(thread.status)
   const hasDraft = hasText || attachments.length > 0 || comments.length > 0 || quotes.length > 0
-  const canSend = hasDraft && !isSending && !isStaging && !isPlacing
+  const canSend = hasDraft && !isSending && !isStaging && !isPlacing && !isSaving
   const steers = providerInfo[thread.provider].steersRunningTurn
   const placeholder =
     !steers && busy
