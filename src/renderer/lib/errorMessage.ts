@@ -1,13 +1,17 @@
+import { Option, Schema } from "effect"
 import { toast } from "sonner"
 import type { Locale } from "../../shared/domain.ts"
-import type { PipelineActionError, PipelineRunStatus, PipelineStageValidationError } from "../../shared/pipeline.ts"
+import {
+  PipelineActionError,
+  type PipelineRunStatus,
+  type PipelineStageValidationError,
+} from "../../shared/pipeline.ts"
 import { m } from "../paraglide/messages.js"
 import { RpcError } from "./rpc.ts"
 
 type MessageOptions = { readonly locale: Locale } | undefined
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
+const decodePipelineActionErrorOption = Schema.decodeUnknownOption(Schema.fromJsonString(PipelineActionError))
 
 const formatPipelineRunStatus = (status: PipelineRunStatus, options?: MessageOptions): string => {
   switch (status) {
@@ -54,67 +58,6 @@ export function formatPipelineStageError(issue: PipelineStageValidationError, lo
   }
 }
 
-const parseStageValidationError = (raw: unknown): PipelineStageValidationError | null => {
-  if (!isRecord(raw) || typeof raw.code !== "string") return null
-  switch (raw.code) {
-    case "empty":
-    case "missing_id":
-    case "missing_name":
-      return { code: raw.code }
-    case "too_many":
-      return typeof raw.max === "number" ? { code: "too_many", max: raw.max } : null
-    case "duplicate_id":
-      return typeof raw.id === "string" ? { code: "duplicate_id", id: raw.id } : null
-    case "missing_objective":
-    case "missing_command":
-    case "invalid_timeout":
-    case "invalid_max_files":
-    case "missing_prompt":
-      return typeof raw.name === "string" ? { code: raw.code, name: raw.name } : null
-    default:
-      return null
-  }
-}
-
-const isPipelineRunStatus = (value: unknown): value is PipelineRunStatus =>
-  value === "queued" ||
-  value === "running" ||
-  value === "awaiting_decision" ||
-  value === "waiting_limit" ||
-  value === "completed" ||
-  value === "failed" ||
-  value === "cancelled"
-
-const parsePipelineActionError = (detail: string): PipelineActionError | null => {
-  if (!detail.startsWith("{")) return null
-  try {
-    const raw: unknown = JSON.parse(detail)
-    if (!isRecord(raw) || typeof raw.code !== "string") return null
-    switch (raw.code) {
-      case "pipeline_limit_reached":
-        return typeof raw.limit === "number" ? { code: "pipeline_limit_reached", limit: raw.limit } : null
-      case "pipeline_name_required":
-      case "not_awaiting_decision":
-      case "revision_note_required":
-      case "checkpoint_stale":
-      case "resume_awaiting_decision":
-        return { code: raw.code }
-      case "invalid_stage": {
-        const issue = parseStageValidationError(raw.issue)
-        return issue === null ? null : { code: "invalid_stage", issue }
-      }
-      case "revision_limit_reached":
-        return typeof raw.limit === "number" ? { code: "revision_limit_reached", limit: raw.limit } : null
-      case "resume_invalid_status":
-        return isPipelineRunStatus(raw.status) ? { code: "resume_invalid_status", status: raw.status } : null
-      default:
-        return null
-    }
-  } catch {
-    return null
-  }
-}
-
 export function formatPipelineActionError(error: PipelineActionError, locale?: Locale): string {
   const options = locale === undefined ? undefined : { locale }
   switch (error.code) {
@@ -143,8 +86,9 @@ export function formatPipelineActionError(error: PipelineActionError, locale?: L
 }
 
 const formatPipelineErrorDetail = (detail: string, options?: MessageOptions): string => {
-  const parsed = parsePipelineActionError(detail)
-  return parsed === null ? detail : formatPipelineActionError(parsed, options?.locale)
+  if (!detail.startsWith("{")) return detail
+  const parsed = decodePipelineActionErrorOption(detail)
+  return Option.isSome(parsed) ? formatPipelineActionError(parsed.value, options?.locale) : detail
 }
 
 const byTag: Readonly<Record<string, (detail: string, options?: MessageOptions) => string>> = {

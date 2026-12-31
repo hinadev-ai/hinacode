@@ -233,6 +233,31 @@ describe("pipelineCopy translations", () => {
         if (locale !== "en") expect(text).not.toBe(english)
       }
     }
+
+    const stageIssues = [
+      { code: "empty" },
+      { code: "too_many", max: 12 },
+      { code: "missing_id" },
+      { code: "duplicate_id", id: "gate-1" },
+      { code: "missing_name" },
+      { code: "missing_objective", name: "Implement" },
+      { code: "missing_command", name: "Checks" },
+      { code: "invalid_timeout", name: "Checks" },
+      { code: "invalid_max_files", name: "Proof" },
+      { code: "missing_prompt", name: "Sign-off" },
+    ] as const
+    for (const issue of stageIssues) {
+      const encoded = encodePipelineActionError({ code: "invalid_stage", issue })
+      const english = formatErrorTag("PipelineError", encoded, "en")
+      expect(english.trim().length).toBeGreaterThan(0)
+      expect(english).not.toBe(encoded)
+      for (const locale of Locale.literals) {
+        const text = formatErrorTag("PipelineError", encoded, locale)
+        expect(text.trim().length).toBeGreaterThan(0)
+        expect(text).not.toBe(encoded)
+        if (locale !== "en") expect(text).not.toBe(english)
+      }
+    }
   })
 
   test("translates every built-in template stage name, objective, and prompt in all four locales", () => {

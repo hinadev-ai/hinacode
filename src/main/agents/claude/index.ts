@@ -868,6 +868,12 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
                 thinking: { type: "adaptive", display: "summarized" },
                 agentProgressSummaries: true,
                 canUseTool: (toolName, toolInput, options) => {
+                  if (session.abandonedWakes > 0 && session.answering.length === 0) {
+                    return Promise.resolve({
+                      behavior: "deny" as const,
+                      message: "Turn interrupted",
+                    })
+                  }
                   if (coordinator && COORDINATOR_DISALLOWED_SET.has(toolName)) {
                     return Promise.resolve({
                       behavior: "deny" as const,
