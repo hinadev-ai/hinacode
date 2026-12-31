@@ -91,7 +91,7 @@ function ActivityTab({ view, threadId, chord, selected, focusable, panelId }: Ac
               else showView(threadId, view.id, { focus: view.id === "sidechat" })
             }}
             className={cn(
-              "relative flex size-9 items-center justify-center rounded-md text-muted-foreground pressable outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+              "relative flex size-9 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
               selected && "selected-bar bg-muted text-foreground",
             )}
           />

@@ -61,9 +61,10 @@ const screenFor = (id: string) => {
 const ignore = () => {}
 
 const recolor = () => {
-  if (screens.size === 0) return
+  const terms = [...screens.values()].flatMap(({ term }) => term ?? [])
+  if (terms.length === 0) return
   const colors = terminalColors()
-  for (const { term } of screens.values()) term?.setThemeColors(colors)
+  for (const term of terms) term.setThemeColors(colors)
 }
 
 let followsTheme = false

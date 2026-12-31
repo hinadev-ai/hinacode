@@ -19,10 +19,13 @@ export function ansiSegments(text: string): Array<AnsiSegment> {
   return Anser.ansiToJson(text, { use_classes: true, remove_empty: true }).flatMap((entry) => {
     const { decorations } = entry
     if (decorations.includes("hidden")) return []
+    const backgroundColor = color(entry.bg, entry.bg_truecolor)
+    const isPlainBlack = entry.fg === "ansi-black" && backgroundColor === undefined
     const style: CSSProperties = {
       color:
-        color(entry.fg, entry.fg_truecolor) ?? (decorations.includes("dim") ? "var(--muted-foreground)" : undefined),
-      backgroundColor: color(entry.bg, entry.bg_truecolor),
+        (isPlainBlack ? undefined : color(entry.fg, entry.fg_truecolor)) ??
+        (decorations.includes("dim") ? "var(--muted-foreground)" : undefined),
+      backgroundColor,
       fontWeight: decorations.includes("bold") ? "bold" : undefined,
       fontStyle: decorations.includes("italic") ? "italic" : undefined,
       textDecorationLine:

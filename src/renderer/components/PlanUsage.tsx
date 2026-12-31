@@ -178,7 +178,7 @@ function UsageEnvironmentView({
                 aria-pressed={active}
                 onClick={() => onSelectEnvironment(env.id)}
                 className={cn(
-                  "shrink-0 rounded-md px-2 py-1 text-xs font-medium transition-colors",
+                  "shrink-0 rounded-md px-2 py-1 text-xs font-medium",
                   active
                     ? "selected-bar bg-muted text-foreground"
                     : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",

@@ -127,7 +127,7 @@ export function SheetTabBar({
             <div
               key={tab.id}
               className={cn(
-                "flex h-7 shrink-0 items-center rounded-md transition-colors",
+                "flex h-7 shrink-0 items-center rounded-md",
                 active
                   ? "selected-bar bg-muted text-foreground"
                   : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
