@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import { promisify } from "node:util"
 
@@ -7,6 +7,7 @@ const execFileAsync = promisify(execFile)
 
 const START = "__HINACODE_PATH_START__"
 const END = "__HINACODE_PATH_END__"
+const RANDOM_SUFFIX = "XXXXXX".length
 
 const loginShellPath = async (shell: string): Promise<string | undefined> => {
   try {
@@ -44,12 +45,23 @@ export const dropAppImageArgv0 = (env: NodeJS.ProcessEnv) => {
   if (env["APPIMAGE"] !== undefined) delete env["ARGV0"]
 }
 
+// FIXME: the AppImage launcher prepends its random mount folder to PATH, relaunches and the cache keep it, and a dead one fails every later command lookup with ENOTCONN
+const dropStaleMounts = (entries: ReadonlyArray<string>, appDir: string | undefined) =>
+  entries.filter((entry) => {
+    const mount = /^.*?\/\.mount_[^/]+/.exec(entry)?.[0]
+    if (mount === undefined || mount === appDir) return true
+    const fromEarlierRun = mount.slice(0, -RANDOM_SUFFIX) === appDir?.slice(0, -RANDOM_SUFFIX)
+    return !fromEarlierRun && existsSync(mount)
+  })
+
 // FIXME: an app opened from the Dock or Finder gets launchd's PATH, without Homebrew, mise or nvm
 export const hydratePath = (env: NodeJS.ProcessEnv, cacheFile?: string): PathHydration => {
   if (process.platform === "win32") return { ready: Promise.resolve(), refreshed: Promise.resolve() }
-  const inherited = (env.PATH ?? "").split(":")
+  const inherited = dropStaleMounts((env.PATH ?? "").split(":"), env["APPDIR"])
+  if (env.PATH !== undefined) env.PATH = inherited.join(":")
   const apply = (shellPath: string) => {
-    env.PATH = [...new Set([...shellPath.split(":"), ...inherited].filter(Boolean))].join(":")
+    const entries = dropStaleMounts([...shellPath.split(":"), ...inherited], env["APPDIR"])
+    env.PATH = [...new Set(entries.filter(Boolean))].join(":")
   }
   const cached = cacheFile === undefined ? undefined : readCache(cacheFile)
   if (cached !== undefined) apply(cached)
