@@ -10,6 +10,7 @@ import { m } from "../../paraglide/messages.js"
 import { useThreads } from "../../stores/threads.ts"
 import { LineCounts } from "../LineCounts.tsx"
 import { Avatar } from "../PullRequestMetadata.tsx"
+import { StatusIndicator } from "../SidebarThreadList.tsx"
 import { Button } from "../ui/button.tsx"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu.tsx"
 import { ChecksIndicator, HostMark, pullRequestStatusLabel, reviewLabel, StatusIcon } from "./indicators.tsx"
@@ -196,8 +197,6 @@ export function PullRequestsPageRow({
 }
 
 function LinkedThreadChip({ thread }: { thread: Thread }) {
-  const active = thread.status === "running"
-  const waiting = thread.status === "awaiting_approval"
   return (
     <Link
       to="/thread/$threadId"
@@ -205,8 +204,8 @@ function LinkedThreadChip({ thread }: { thread: Thread }) {
       title={thread.title}
       className="relative z-10 inline-flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-full bg-muted/70 px-2 text-2xs text-muted-foreground ring-1 ring-border transition-colors duration-100 outline-none group-hover/row:bg-background group-has-aria-current/row:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
     >
-      {active || waiting ? (
-        <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", active ? "bg-working" : "bg-attention")} />
+      {thread.status === "running" || thread.status === "awaiting_approval" ? (
+        <StatusIndicator state={thread.status} />
       ) : (
         <ChatIcon aria-hidden className="size-3 shrink-0" />
       )}

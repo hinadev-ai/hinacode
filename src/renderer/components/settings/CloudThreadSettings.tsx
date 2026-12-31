@@ -174,7 +174,7 @@ function WholeNumberField({
       <div
         className={cn(
           CONTROL,
-          "flex h-8 items-center gap-1.5 rounded-lg border border-input px-2.5 text-sm transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring has-aria-invalid:border-destructive has-aria-invalid:ring-2 has-aria-invalid:ring-destructive/20 dark:bg-foreground/5",
+          "flex h-8 items-center gap-1.5 rounded-lg border border-input px-2.5 text-sm transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring has-aria-invalid:border-destructive dark:bg-foreground/5",
         )}
       >
         <Input

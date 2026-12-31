@@ -4,6 +4,7 @@ import { page } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import type { ThemeId } from "../../shared/domain.ts"
 import { Button } from "../components/ui/button.tsx"
+import { Input } from "../components/ui/input.tsx"
 import "../index.css"
 import { applyAppearance, themes } from "./appearance.ts"
 import "./codeThemes.ts"
@@ -38,7 +39,7 @@ const TEXT = [
   ["destructive", "destructive-tint"],
   ["success", "success-tint"],
   ...on(["pr-open", "pr-merged"], ["background"]),
-  ...on(["syntax-token"], ["background", "syntax-token-tint"]),
+  ...on(["syntax-token"], [...SURFACES, "syntax-token-tint"]),
   ...on(ANSI_TEXT_COLORS, ["background"]),
 ] satisfies ReadonlyArray<Pair>
 
@@ -146,12 +147,22 @@ describe.each(THEMES)("theme %s", (theme) => {
 
   test("draws a visible keyboard focus ring", async () => {
     apply(theme, 0)
-    await render(<Button>Focus target</Button>)
-    const button = page.getByRole("button", { name: "Focus target" }).element() as HTMLElement
-    button.focus({ focusVisible: true })
-    expect(button.matches(":focus-visible")).toBe(true)
-    const ring = getComputedStyle(button).getPropertyValue("--tw-ring-color")
-    expect(ring).not.toBe("")
-    expect(below(on([ring], SURFACES), 3)).toStrictEqual([])
+    await render(
+      <>
+        <Button>Focus target</Button>
+        <Input aria-label="Invalid target" aria-invalid />
+      </>,
+    )
+    for (const locator of [
+      page.getByRole("button", { name: "Focus target" }),
+      page.getByRole("textbox", { name: "Invalid target" }),
+    ]) {
+      const target = locator.element() as HTMLElement
+      target.focus({ focusVisible: true })
+      expect(target.matches(":focus-visible")).toBe(true)
+      const ring = getComputedStyle(target).getPropertyValue("--tw-ring-color")
+      expect(ring).not.toBe("")
+      expect(below(on([ring], SURFACES), 3)).toStrictEqual([])
+    }
   })
 })

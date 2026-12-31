@@ -271,7 +271,7 @@ function RunList({ thread, routineId }: { thread: Thread; routineId: string }) {
               params={{ threadId: run.id }}
               className={cn(
                 rowClassName,
-                "text-muted-foreground hover:bg-muted hover:text-foreground aria-[current=page]:bg-muted aria-[current=page]:text-foreground",
+                "text-muted-foreground hover:bg-muted hover:text-foreground aria-[current=page]:selected-bar aria-[current=page]:bg-muted aria-[current=page]:text-foreground",
               )}
             >
               <RunLabel run={run} />

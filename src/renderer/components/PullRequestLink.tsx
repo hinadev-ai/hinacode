@@ -56,7 +56,7 @@ export function PullRequestLink({
         rel="noreferrer"
         onClick={openInApp}
         delay={300}
-        className="text-primary underline underline-offset-2"
+        className="text-syntax-token underline underline-offset-2"
       >
         <WithLinkIcon icon={<RiGithubFill className="block size-full" />}>{children}</WithLinkIcon>
       </HoverCardTrigger>

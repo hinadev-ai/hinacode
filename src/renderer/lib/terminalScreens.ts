@@ -61,6 +61,7 @@ const screenFor = (id: string) => {
 const ignore = () => {}
 
 const recolor = () => {
+  if (screens.size === 0) return
   const colors = terminalColors()
   for (const { term } of screens.values()) term?.setThemeColors(colors)
 }

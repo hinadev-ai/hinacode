@@ -92,7 +92,7 @@ function ActivityTab({ view, threadId, chord, selected, focusable, panelId }: Ac
             }}
             className={cn(
               "relative flex size-9 items-center justify-center rounded-md text-muted-foreground pressable outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-              selected && "bg-muted text-foreground",
+              selected && "selected-bar bg-muted text-foreground",
             )}
           />
         }
