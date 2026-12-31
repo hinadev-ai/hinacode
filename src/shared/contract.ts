@@ -176,6 +176,7 @@ import {
   type SettingsPatch,
 } from "./domain.ts"
 import { GitHubRepository, GitRefName, RepositoryPath, RepositoryVisibility } from "./github.ts"
+import { Pipeline, PipelineDecision, PipelineInput, PipelineRunDetail, PipelineStage } from "./pipeline.ts"
 import { ProjectIconChoice } from "./projectIcons.ts"
 import { RelayHost } from "./relayMachines.ts"
 import { SECRET_NAME } from "./mentions.ts"
@@ -1173,6 +1174,37 @@ export const RpcMethods = {
     Schema.Struct({ url: Schema.String, hasSecret: Schema.Boolean, listenError: Schema.NullOr(Schema.String) }),
   ),
   "routines.rotateWebhookSecret": rpc(Schema.Struct({ id: Schema.String }), Schema.Struct({ secret: Schema.String })),
+  "pipelines.list": rpc(Schema.Void, Schema.Array(Pipeline)),
+  "pipelines.create": rpc(PipelineInput, Pipeline),
+  "pipelines.update": rpc(
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.optional(Schema.String),
+      description: Schema.optional(Schema.String),
+      workspace: Schema.optional(RoutineWorkspace),
+      provider: Schema.optional(ProviderId),
+      model: Schema.optional(Schema.String),
+      effort: Schema.optional(Schema.NullOr(Schema.String)),
+      stages: Schema.optional(Schema.Array(PipelineStage)),
+    }),
+    Pipeline,
+  ),
+  "pipelines.delete": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
+  "pipelines.run": rpc(Schema.Struct({ id: Schema.String, input: Schema.String }), PipelineRunDetail),
+  "pipelines.runs": rpc(
+    Schema.Struct({
+      limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
+    }),
+    Schema.Array(PipelineRunDetail),
+  ),
+  "pipelines.attention": rpc(Schema.Void, Schema.Array(PipelineRunDetail)),
+  "pipelines.getRun": rpc(Schema.Struct({ id: Schema.String }), PipelineRunDetail),
+  "pipelines.decide": rpc(
+    Schema.Struct({ id: Schema.String, stageRunId: Schema.String, decision: PipelineDecision }),
+    PipelineRunDetail,
+  ),
+  "pipelines.cancelRun": rpc(Schema.Struct({ id: Schema.String }), PipelineRunDetail),
+  "pipelines.resumeRun": rpc(Schema.Struct({ id: Schema.String }), PipelineRunDetail),
   "commands.forProject": rpc(
     Schema.Struct({ projectId: Schema.String, provider: ProviderId }),
     Schema.Array(AgentCommand),
@@ -1504,6 +1536,17 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "routines.runs": "read",
   "routines.webhook": "read",
   "routines.rotateWebhookSecret": "mutation",
+  "pipelines.list": "read",
+  "pipelines.create": "mutation",
+  "pipelines.update": "mutation",
+  "pipelines.delete": "mutation",
+  "pipelines.run": "mutation",
+  "pipelines.runs": "read",
+  "pipelines.attention": "read",
+  "pipelines.getRun": "read",
+  "pipelines.decide": "mutation",
+  "pipelines.cancelRun": "mutation",
+  "pipelines.resumeRun": "mutation",
   "commands.forProject": "read",
   "network.addresses": "read",
   "network.ssh": "read",
@@ -1718,6 +1761,8 @@ export const PushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("fs.changed"), root: Schema.String, path: Schema.String }),
   Schema.Struct({ type: Schema.Literal("routine.run"), run: RoutineRun }),
   Schema.Struct({ type: Schema.Literal("routines.changed") }),
+  Schema.Struct({ type: Schema.Literal("pipeline.run"), run: PipelineRunDetail }),
+  Schema.Struct({ type: Schema.Literal("pipelines.changed") }),
   Schema.Struct({ type: Schema.Literal("artifact.updated"), artifact: Artifact }),
   Schema.Struct({ type: Schema.Literal("artifact.removed"), id: Schema.String }),
   Schema.Struct({ type: Schema.Literal("artifact.feedback"), id: Schema.String }),

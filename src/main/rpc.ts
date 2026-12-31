@@ -69,6 +69,7 @@ import { GitHub, pullRequestFiles } from "./services/GitHub.ts"
 import { type RepositoryRoot, SourceControl } from "./services/SourceControl.ts"
 import { codeHostOfUrl } from "../shared/codeHost.ts"
 import { Routines } from "./services/routines/Routines.ts"
+import { Pipelines } from "./services/pipelines/Pipelines.ts"
 import { Linear } from "./services/Linear.ts"
 import { AppConnections } from "./apps/AppConnections.ts"
 import { McpCredentials } from "./mcp/index.ts"
@@ -136,6 +137,7 @@ export type AppServices =
   | ArtifactInspector
   | Browser
   | Routines
+  | Pipelines
   | Git
   | GitHub
   | SourceControl
@@ -1022,6 +1024,18 @@ const handlers: Handlers = {
   "routines.runs": ({ id, limit }) => Routines.use((routines) => routines.runs(id, limit)),
   "routines.webhook": ({ id }) => Routines.use((routines) => routines.webhook(id)),
   "routines.rotateWebhookSecret": () => Routines.use((routines) => routines.rotateWebhookSecret),
+  "pipelines.list": () => Pipelines.use((pipelines) => pipelines.list),
+  "pipelines.create": (input) => Pipelines.use((pipelines) => pipelines.create(input)),
+  "pipelines.update": (input) => Pipelines.use((pipelines) => pipelines.update(input)),
+  "pipelines.delete": ({ id }) => Pipelines.use((pipelines) => pipelines.remove(id)),
+  "pipelines.run": ({ id, input }) => Pipelines.use((pipelines) => pipelines.startRun(id, input)),
+  "pipelines.runs": ({ limit }) => Pipelines.use((pipelines) => pipelines.listRuns({ limit })),
+  "pipelines.attention": () => Pipelines.use((pipelines) => pipelines.attentionRuns),
+  "pipelines.getRun": ({ id }) => Pipelines.use((pipelines) => pipelines.getRun(id)),
+  "pipelines.decide": ({ id, stageRunId, decision }) =>
+    Pipelines.use((pipelines) => pipelines.decide(id, stageRunId, decision)),
+  "pipelines.cancelRun": ({ id }) => Pipelines.use((pipelines) => pipelines.cancelRun(id)),
+  "pipelines.resumeRun": ({ id }) => Pipelines.use((pipelines) => pipelines.resumeRun(id)),
   "commands.forProject": ({ projectId, provider }) =>
     AgentRunner.use((runner) => runner.listProjectCommands(projectId, provider)),
 
