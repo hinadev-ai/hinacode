@@ -215,6 +215,7 @@ export const PipelineRunError = Schema.Union([
   Schema.Struct({ code: Schema.Literal("worktree_unavailable") }),
   Schema.Struct({ code: Schema.Literal("worktree_setup_failed") }),
   Schema.Struct({ code: Schema.Literal("worktree_not_ready") }),
+  Schema.Struct({ code: Schema.Literal("tagged_error"), tag: Schema.String, detail: Schema.String }),
   Schema.Struct({ code: Schema.Literal("custom"), message: Schema.String }),
 ])
 export type PipelineRunError = typeof PipelineRunError.Type
@@ -231,6 +232,7 @@ export const PIPELINE_RUN_ERROR_CODES: ReadonlyArray<PipelineRunErrorCode> = [
   "worktree_unavailable",
   "worktree_setup_failed",
   "worktree_not_ready",
+  "tagged_error",
   "custom",
 ]
 

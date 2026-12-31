@@ -175,6 +175,9 @@ const describeError = (error: unknown): string => {
 const runErrorOfCause = (cause: Cause.Cause<unknown>): PipelineRunError => {
   const squashed = Cause.squash(cause)
   if (squashed instanceof PipelineError && squashed.runError !== undefined) return squashed.runError
+  if (typeof squashed === "object" && squashed !== null && "_tag" in squashed && typeof squashed._tag === "string") {
+    return { code: "tagged_error", tag: squashed._tag, detail: describeError(squashed) }
+  }
   return { code: "custom", message: describeError(squashed) }
 }
 

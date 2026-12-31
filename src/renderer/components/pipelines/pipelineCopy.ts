@@ -6,6 +6,7 @@ import type {
   PipelineStageSummary,
   PipelineTemplate,
 } from "../../../shared/pipeline.ts"
+import { formatErrorTag } from "../../lib/errorMessage.ts"
 import { m } from "../../paraglide/messages.js"
 
 type MessageOptions = { readonly locale: Locale } | undefined
@@ -133,6 +134,8 @@ export const formatPipelineRunError = (error: PipelineRunError, locale?: Locale)
       return m.pipelines_error_worktree_setup_failed({}, options)
     case "worktree_not_ready":
       return m.pipelines_error_worktree_not_ready({}, options)
+    case "tagged_error":
+      return formatErrorTag(error.tag, error.detail, locale)
     case "custom":
       return error.message
   }

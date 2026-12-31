@@ -1763,7 +1763,20 @@ describe("Claude background sub-agents", () => {
         const replacement = yield* startTurn()
         yield* until(() => latestCli().prompts.length === 2)
 
-        latestCli().push(textDelta("stale wake output"), succeeded, sessionState("idle"))
+        latestCli().push(
+          textDelta("stale wake output"),
+          {
+            type: "user",
+            message: {
+              role: "user",
+              content: [{ type: "tool_result", tool_use_id: "stale-tool", content: "ok" }],
+            },
+            parent_tool_use_id: null,
+            session_id: "session-1",
+          },
+          succeeded,
+          sessionState("idle"),
+        )
         yield* Effect.yieldNow
         expect(replacement.events).toEqual([])
 

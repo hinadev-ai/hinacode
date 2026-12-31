@@ -683,8 +683,11 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
       trackTask(session, message)
       if (message.type === "system" && message.subtype === "session_state_changed") {
         session.reportsState = true
-        if (message.state === "idle" && session.turn !== null && !awaitsAnswer(session))
-          emit(session, session.heldEnd ?? { type: "turn_completed" })
+        if (message.state === "idle") {
+          session.abandonedWakes = 0
+          if (session.turn !== null && !awaitsAnswer(session))
+            emit(session, session.heldEnd ?? { type: "turn_completed" })
+        }
         return
       }
       const answered = answeredPrompts(message)
@@ -697,7 +700,13 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           resetTurnLimits(session)
           return
         }
-        if (message.type === "stream_event" || message.type === "assistant") return
+        if (
+          message.type === "stream_event" ||
+          message.type === "assistant" ||
+          message.type === "user" ||
+          (message.type === "system" && message.subtype === "compact_boundary")
+        )
+          return
       }
       if (
         message.type === "stream_event" ||

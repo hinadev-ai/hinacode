@@ -1312,6 +1312,11 @@ describe("Pipelines durable orchestration", () => {
       const badDone = yield* waitUntilRun(badRun.id, (run) => run.status === "failed")
       expect(badDone.error).toEqual({ code: "worktree_setup_failed" })
       expect(badDone.stages).toHaveLength(0)
+
+      rmSync(join(badRepo, ".git"), { recursive: true, force: true })
+      const thrownRun = yield* pipelines.startRun(badPipeline.id, "")
+      const thrownDone = yield* waitUntilRun(thrownRun.id, (run) => run.status === "failed")
+      expect(thrownDone.error).toMatchObject({ code: "tagged_error" })
     }).pipe(Effect.provide(layer))
   })
 

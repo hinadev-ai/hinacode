@@ -115,6 +115,8 @@ const sampleRunError = (code: PipelineRunErrorCode): PipelineRunError => {
       return { code }
     case "worktree_not_ready":
       return { code }
+    case "tagged_error":
+      return { code, tag: "WorktreesChangingError", detail: "Worktrees are changing" }
     case "custom":
       return { code, message: "Operator supplied abort note" }
   }
