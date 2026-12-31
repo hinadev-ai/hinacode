@@ -1794,6 +1794,44 @@ describe("Claude background sub-agents", () => {
     ),
   )
 
+  it.effect("drops a late unstamped result when a wake is discarded after a held result", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        const provider = yield* ClaudeProvider
+        yield* runTurn()
+        const wake = yield* Stream.runHead(provider.wakes ?? Stream.empty).pipe(Effect.forkChild)
+        latestCli().push(sessionState("running"))
+        const woken = Option.getOrThrow(yield* Fiber.join(wake))
+
+        latestCli().push(succeeded)
+        yield* Effect.yieldNow
+
+        yield* woken.discard
+        expect(latestCli().interrupt).toHaveBeenCalledOnce()
+
+        sdk.respond = () => undefined
+        const replacement = yield* startTurn()
+        yield* until(() => latestCli().prompts.length === 2)
+
+        latestCli().push(
+          { type: "system", subtype: "status", status: "compacting", session_id: "session-1" },
+          succeeded,
+          sessionState("idle"),
+        )
+        yield* Effect.yieldNow
+        expect(replacement.events).toEqual([])
+
+        latestCli().push(
+          { ...textDelta("replacement after held wake"), user_message_uuids: [latestCli().prompts[1]?.uuid] },
+          { ...succeeded, user_message_uuids: [latestCli().prompts[1]?.uuid] },
+          sessionState("idle"),
+        )
+        yield* Fiber.join(replacement.fiber)
+        expect(reported(replacement.events)).toEqual(["replacement after held wake", "turn_completed"])
+      }),
+    ),
+  )
+
   it.effect("hands the runner a turn the CLI starts by itself after going idle", () =>
     lifecycle(
       Effect.gen(function* () {

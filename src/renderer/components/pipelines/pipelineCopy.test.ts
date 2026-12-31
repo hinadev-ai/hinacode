@@ -166,6 +166,28 @@ describe("pipelineCopy translations", () => {
     }
   })
 
+  test("translates every domain error tag a pipeline run can surface in all four locales", () => {
+    const tags = [
+      "WorktreesChangingError",
+      "WorktreeUnreachableError",
+      "CommandError",
+      "GitCommandError",
+      "NotFoundError",
+      "PersistenceError",
+      "AgentError",
+    ] as const
+    for (const tag of tags) {
+      const error: PipelineRunError = { code: "tagged_error", tag, detail: "detail" }
+      const english = formatPipelineRunError(error, "en")
+      expect(english.trim().length).toBeGreaterThan(0)
+      for (const locale of Locale.literals) {
+        const text = formatPipelineRunError(error, locale)
+        expect(text.trim().length).toBeGreaterThan(0)
+        if (locale !== "en") expect(text).not.toBe(english)
+      }
+    }
+  })
+
   test("translates every built-in template stage name, objective, and prompt in all four locales", () => {
     for (const template of PIPELINE_TEMPLATES) {
       const englishStages = localizeTemplateStages(template, "en")

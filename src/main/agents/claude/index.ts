@@ -700,11 +700,16 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           resetTurnLimits(session)
           return
         }
+        if (message.type === "system" && message.subtype === "compact_boundary") {
+          session.instructions.told = session.instructions.known
+          session.instructions.compactions++
+          return
+        }
         if (
           message.type === "stream_event" ||
           message.type === "assistant" ||
           message.type === "user" ||
-          (message.type === "system" && message.subtype === "compact_boundary")
+          (message.type === "system" && message.subtype === "status")
         )
           return
       }
@@ -1073,7 +1078,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
     const abandon = (session: Session, turn: TurnQueue) =>
       session.turn === turn
         ? Effect.sync(() => {
-            const unstampedWake = session.turnPrompts.size === 0 && session.heldEnd === null
+            const unstampedWake = session.turnPrompts.size === 0
             session.turn = null
             session.turnPrompts.clear()
             if (unstampedWake) session.abandonedWakes += 1

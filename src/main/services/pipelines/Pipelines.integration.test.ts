@@ -1316,7 +1316,7 @@ describe("Pipelines durable orchestration", () => {
       rmSync(join(badRepo, ".git"), { recursive: true, force: true })
       const thrownRun = yield* pipelines.startRun(badPipeline.id, "")
       const thrownDone = yield* waitUntilRun(thrownRun.id, (run) => run.status === "failed")
-      expect(thrownDone.error).toMatchObject({ code: "tagged_error" })
+      expect(thrownDone.error).toMatchObject({ code: "tagged_error", tag: "CommandError" })
     }).pipe(Effect.provide(layer))
   })
 
