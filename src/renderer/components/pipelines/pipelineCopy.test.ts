@@ -217,6 +217,10 @@ describe("pipelineCopy translations", () => {
   })
 
   test("translates every PipelineActionError code over RPC in all four locales", () => {
+    const _allActionCodesCovered: Exclude<PipelineActionError["code"], PipelineActionErrorCode> extends never
+      ? true
+      : never = true
+    expect(_allActionCodesCovered).toBe(true)
     for (const code of PIPELINE_ACTION_ERROR_CODES) {
       const encoded = encodePipelineActionError(sampleActionError(code))
       const english = formatErrorTag("PipelineError", encoded, "en")

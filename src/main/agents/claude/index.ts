@@ -699,7 +699,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
       const unstampedAbandoned = session.abandonedWakes > 0 && answered === undefined && session.answering.length === 0
       if (unstampedAbandoned) {
         if (message.type === "result") {
-          session.abandonedWakes -= 1
+          if (!session.stampsPrompts) session.abandonedWakes -= 1
           session.working = false
           resetTurnLimits(session)
           return

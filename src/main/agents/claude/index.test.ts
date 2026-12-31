@@ -1865,6 +1865,84 @@ describe("Claude background sub-agents", () => {
     ),
   )
 
+  it.effect("drops multiple late unstamped results from a discarded wake before idle on a stamping CLI", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        const provider = yield* ClaudeProvider
+        sdk.respond = (cli) =>
+          cli.push(
+            sessionState("running"),
+            init("session-1"),
+            { ...succeeded, user_message_uuids: [cli.prompts[0]?.uuid] },
+            sessionState("idle"),
+          )
+        yield* runTurn()
+        const wake = yield* Stream.runHead(provider.wakes ?? Stream.empty).pipe(Effect.forkChild)
+        latestCli().push(sessionState("running"))
+        const woken = Option.getOrThrow(yield* Fiber.join(wake))
+
+        yield* woken.discard
+        expect(latestCli().interrupt).toHaveBeenCalledOnce()
+
+        sdk.respond = () => undefined
+        const replacement = yield* startTurn()
+        yield* until(() => latestCli().prompts.length === 2)
+
+        latestCli().push(succeeded, textDelta("second stale wake frame"), succeeded, sessionState("idle"))
+        yield* Effect.yieldNow
+        expect(replacement.events).toEqual([])
+
+        latestCli().push(
+          { ...textDelta("clean replacement reply"), user_message_uuids: [latestCli().prompts[1]?.uuid] },
+          { ...succeeded, user_message_uuids: [latestCli().prompts[1]?.uuid] },
+          sessionState("idle"),
+        )
+        yield* Fiber.join(replacement.fiber)
+        expect(reported(replacement.events)).toEqual(["clean replacement reply", "turn_completed"])
+      }),
+    ),
+  )
+
+  it.effect("reports a stopped replacement turn as interrupted when idle follows a withdrawn prompt", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        const provider = yield* ClaudeProvider
+        sdk.respond = (cli) =>
+          cli.push(
+            sessionState("running"),
+            init("session-1"),
+            { ...succeeded, user_message_uuids: [cli.prompts[0]?.uuid] },
+            sessionState("idle"),
+          )
+        yield* runTurn()
+        const wake = yield* Stream.runHead(provider.wakes ?? Stream.empty).pipe(Effect.forkChild)
+        latestCli().push(sessionState("running"))
+        const woken = Option.getOrThrow(yield* Fiber.join(wake))
+        latestCli().push(textDelta("wake still working"))
+        yield* Effect.yieldNow
+
+        yield* woken.discard
+
+        sdk.respond = () => undefined
+        const replacement = yield* startTurn(turnInput({ onWithdrawn: Effect.void }))
+        yield* until(() => latestCli().prompts.length === 2)
+        const prompt2 = latestCli().prompts[1]?.uuid
+
+        latestCli().interrupt.mockImplementationOnce(() => Promise.resolve({ still_queued: [], cancelled: [prompt2] }))
+        yield* provider.interrupt("thread-1")
+        yield* Effect.yieldNow
+        expect(replacement.events).toEqual([])
+
+        latestCli().push(succeeded, sessionState("idle"))
+        yield* Fiber.join(replacement.fiber)
+        expect(replacement.events.at(-1)).toStrictEqual({
+          type: "turn_failed",
+          message: "Turn interrupted",
+        })
+      }),
+    ),
+  )
+
   it.effect("hands the runner a turn the CLI starts by itself after going idle", () =>
     lifecycle(
       Effect.gen(function* () {
