@@ -1,0 +1,58 @@
+diff --git a/out/AppImageUpdater.js b/out/AppImageUpdater.js
+index 452e93f819eaeb5e6532a831255adc70d854df4b..0061f7586f180b481f2c09632f983f239b22e8d8 100644
+--- a/out/AppImageUpdater.js
++++ b/out/AppImageUpdater.js
+@@ -77,8 +77,6 @@ class AppImageUpdater extends BaseUpdater_1.BaseUpdater {
+         if (!path.isAbsolute(appImageFile) || appImageFile.includes("\0")) {
+             throw (0, builder_util_runtime_1.newError)(`APPIMAGE env is not a valid absolute path: "${appImageFile}"`, "ERR_UPDATER_OLD_FILE_NOT_FOUND");
+         }
+-        // https://stackoverflow.com/a/1712051/1910191
+-        (0, fs_1.unlinkSync)(appImageFile);
+         let destination;
+         const existingBaseName = path.basename(appImageFile);
+         const installerPath = this.installerPath;
+@@ -95,9 +93,28 @@ class AppImageUpdater extends BaseUpdater_1.BaseUpdater {
+         else {
+             destination = path.join(path.dirname(appImageFile), path.basename(installerPath));
+         }
+-        (0, child_process_1.execFileSync)("mv", ["-f", installerPath, destination]);
++        // Backport of https://github.com/electron-userland/electron-builder/pull/10386, which only ships in electron-updater 7.
++        // The rename is atomic, so the installed AppImage is never missing, and no command is looked up in PATH.
++        const staged = path.join(path.dirname(destination), `.${existingBaseName}.update`);
++        (0, fs_1.rmSync)(staged, { force: true });
++        try {
++            try {
++                (0, fs_1.linkSync)(installerPath, staged);
++            }
++            catch {
++                (0, fs_1.copyFileSync)(installerPath, staged);
++            }
++            (0, fs_1.chmodSync)(staged, 0o755);
++            (0, fs_1.renameSync)(staged, destination);
++        }
++        catch (e) {
++            (0, fs_1.rmSync)(staged, { force: true });
++            throw e;
++        }
++        this.removeAfterInstall(installerPath);
+         if (destination !== appImageFile) {
+             this.emit("appimage-filename-updated", destination);
++            this.removeAfterInstall(appImageFile);
+         }
+         const env = {
+             ...process.env,
+@@ -113,6 +130,14 @@ class AppImageUpdater extends BaseUpdater_1.BaseUpdater {
+         }
+         return true;
+     }
++    removeAfterInstall(file) {
++        try {
++            (0, fs_1.rmSync)(file, { force: true });
++        }
++        catch (e) {
++            this._logger.warn(`Cannot remove ${file} after install: ${e.message || e}`);
++        }
++    }
+ }
+ exports.AppImageUpdater = AppImageUpdater;
+ //# sourceMappingURL=AppImageUpdater.js.map
