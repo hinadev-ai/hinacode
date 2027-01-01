@@ -142,6 +142,25 @@ test("creates a pipeline from a starter template and edits stage controls by acc
   expect(createdStages?.[1]?.command).toBe("pnpm typecheck && pnpm test")
 })
 
+test("the form's error goes away when a stage or a field is edited", async () => {
+  await renderPage()
+  await userEvent.click(page.getByRole("button", { name: "New pipeline" }))
+  const create = page.getByRole("button", { name: "Create pipeline" })
+  const error = page.getByText('Agent stage "Agent" needs an objective.')
+  await userEvent.fill(page.getByLabelText("Name", { exact: true }), "Ship it")
+
+  await userEvent.click(create)
+  await expect.element(error).toBeVisible()
+  await userEvent.fill(page.getByLabelText("Objective"), "Fix the header")
+  await expect.element(error).not.toBeInTheDocument()
+
+  await userEvent.clear(page.getByLabelText("Objective"))
+  await userEvent.click(create)
+  await expect.element(error).toBeVisible()
+  await userEvent.fill(page.getByLabelText("Description"), "Header work")
+  await expect.element(error).not.toBeInTheDocument()
+})
+
 test("renders decision checkpoint from dedicated attention queue and sends stageRunId on revision", async () => {
   const template = PIPELINE_TEMPLATES[0]!
   currentPipelines = [
@@ -240,7 +259,10 @@ test("renders decision checkpoint from dedicated attention queue and sends stage
   await expect.element(page.getByText("Before and after screenshot")).toBeVisible()
 
   await userEvent.click(page.getByRole("button", { name: "Request revision" }))
+  await userEvent.click(page.getByRole("button", { name: "Send revision" }))
+  await expect.element(page.getByText("Add a short revision note first.")).toBeVisible()
   await userEvent.fill(page.getByLabelText("Request revision"), "Clamp container width to 320px")
+  await expect.element(page.getByText("Add a short revision note first.")).not.toBeInTheDocument()
   await userEvent.click(page.getByRole("button", { name: "Send revision" }))
 
   await expect.poll(() => rpcCalls.some(([method]) => method === "pipelines.decide")).toBe(true)
