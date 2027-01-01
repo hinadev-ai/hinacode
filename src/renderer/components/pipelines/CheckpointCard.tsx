@@ -167,7 +167,10 @@ export function CheckpointCard({ run, projectName, onUpdated }: CheckpointCardPr
               id={revisionInputId}
               rows={3}
               value={note}
-              onChange={(event) => setNote(event.target.value)}
+              onChange={(event) => {
+                setNote(event.target.value)
+                setError(null)
+              }}
               placeholder={m.pipelines_revision_placeholder()}
             />
           </Field>

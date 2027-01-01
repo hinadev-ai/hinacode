@@ -226,9 +226,13 @@ function PipelineForm({
   const availableProviders = enabledProviders(settings, installed)
   const provider = draft.provider ?? startingProvider(settings, installed)
 
-  const patch = (next: Partial<Draft>) => setDraft((current) => ({ ...current, ...next }))
+  const edit = (change: (current: Draft) => Draft) => {
+    setDraft(change)
+    setError(null)
+  }
+  const patch = (next: Partial<Draft>) => edit((current) => ({ ...current, ...next }))
   const updateStage = (index: number, nextStage: PipelineStage) =>
-    setDraft((current) => ({
+    edit((current) => ({
       ...current,
       stages: current.stages.map((item, idx) => (idx === index ? nextStage : item)),
     }))
