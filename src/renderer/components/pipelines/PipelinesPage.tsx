@@ -10,6 +10,7 @@ import {
   PencilIcon,
   PlayIcon,
   PlusIcon,
+  QuestionFillIcon,
   ShieldIcon,
   SpinnerIcon,
   StopCircleIcon,
@@ -28,6 +29,7 @@ import {
   type Pipeline,
   type PipelineRunDetail,
   type PipelineRunStatus,
+  type PipelineRunSummary,
   type PipelineStageKind,
   type PipelineStageStatus,
   type PipelineTemplate,
@@ -36,6 +38,7 @@ import { errorMessage, toastError } from "../../lib/errorMessage.ts"
 import { projectName } from "../../lib/projectName.ts"
 import { callPromise, pipelineAttentionRunsAtom, pipelineRunsAtom, pipelinesAtom, projectsAtom } from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
+import { useThreads } from "../../stores/threads.ts"
 import { ErrorNotice } from "../ErrorNotice.tsx"
 import {
   AlertDialog,
@@ -143,6 +146,20 @@ const runStatusVariant = (status: PipelineRunStatus): "default" | "secondary" | 
     default:
       return "outline"
   }
+}
+
+const useAgentWaits = ({ status, threadId }: Pick<PipelineRunSummary, "status" | "threadId">) =>
+  useThreads(
+    (state) => status === "running" && threadId !== null && state.byId[threadId]?.status === "awaiting_approval",
+  )
+
+function RunStatusBadge({ run }: { readonly run: PipelineRunSummary }) {
+  const agentWaits = useAgentWaits(run)
+  return (
+    <Badge variant={agentWaits ? "default" : runStatusVariant(run.status)}>
+      {agentWaits ? m.project_threads_needs_you() : runStatusLabel(run.status)}
+    </Badge>
+  )
 }
 
 export function PipelinesPage() {
@@ -443,11 +460,7 @@ function PipelineRow({
               <BranchIcon aria-hidden className="size-3" />
               {pipeline.workspace === "worktree" ? m.pipelines_workspace_worktree() : m.pipelines_workspace_local()}
             </Badge>
-            {pipeline.lastRun !== null && (
-              <Badge variant={runStatusVariant(pipeline.lastRun.status)}>
-                {runStatusLabel(pipeline.lastRun.status)}
-              </Badge>
-            )}
+            {pipeline.lastRun !== null && <RunStatusBadge run={pipeline.lastRun} />}
           </div>
           {pipeline.description !== "" && (
             <p className="text-xs text-pretty text-muted-foreground">{pipeline.description}</p>
@@ -584,12 +597,12 @@ function RunHistoryRow({
     <li className="rounded-xl border border-border bg-background">
       <Collapsible open={open} onOpenChange={setOpen}>
         <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5">
-          <RunStatusIcon status={run.status} />
+          <RunStatusIcon run={run} />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="truncate text-sm font-medium">{run.pipelineName}</span>
               <Badge variant="outline">{projectLabel}</Badge>
-              <Badge variant={runStatusVariant(run.status)}>{runStatusLabel(run.status)}</Badge>
+              <RunStatusBadge run={run} />
               {run.revisionCount > 0 && (
                 <Badge variant="secondary" className="tabular-nums">
                   {m.pipelines_revisions_count({ count: run.revisionCount })}
@@ -678,7 +691,9 @@ function RunHistoryRow({
   )
 }
 
-function RunStatusIcon({ status }: { readonly status: PipelineRunStatus }) {
+function RunStatusIcon({ run }: { readonly run: PipelineRunSummary }) {
+  const { status } = run
+  if (useAgentWaits(run)) return <QuestionFillIcon aria-hidden className="size-4 shrink-0 text-attention" />
   switch (status) {
     case "completed":
       return <CheckCircleFillIcon aria-hidden className="size-4 shrink-0 text-success" />
