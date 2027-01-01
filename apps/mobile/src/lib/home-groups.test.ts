@@ -92,13 +92,14 @@ describe("homeGroups", () => {
 })
 
 describe("doneToday", () => {
-  it("counts turns that ended since local midnight and leaves out threads that need the user", () => {
+  it("counts turns that ended since local midnight and leaves out failed turns and threads that need the user", () => {
     const checks = thread("checks", "idle")
     const threads = [
       thread("midnight", "idle", { turnEndedAt: at(0) }),
       thread("yesterday", "idle", { turnEndedAt: at(23, 7) }),
       thread("never ran", "idle", { turnEndedAt: null }),
       thread("running", "running"),
+      thread("failed", "idle", { lastStop: { seq: 1, reason: "failed", askedBy: null, failures: 1 } }),
       checks,
     ]
     expect(doneToday(threads, [checks], Date.parse(at(15)))).toBe(1)
