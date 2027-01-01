@@ -5,13 +5,14 @@ import { beforeEach, expect, test } from "vitest"
 import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import type { HinacodeBridge } from "../../../shared/contract.ts"
-import { defaultSettings, type Project } from "../../../shared/domain.ts"
+import { defaultSettings, type Project, type Thread } from "../../../shared/domain.ts"
 import {
   PIPELINE_TEMPLATES,
   type Pipeline,
   type PipelineDecision,
   type PipelineRunDetail,
 } from "../../../shared/pipeline.ts"
+import { useThreads } from "../../stores/threads.ts"
 import "../../index.css"
 import { PipelinesPage } from "./PipelinesPage.tsx"
 
@@ -442,6 +443,58 @@ test("renders failing gate output when the gate itself pauses in awaiting_decisi
   await renderPage()
 
   await expect.element(page.getByText("FAIL src/parser.test.ts: expected 200 received 500")).toBeVisible()
+})
+
+test("a run whose agent waits for an answer says Needs you until the answer arrives", async () => {
+  const run: PipelineRunDetail = {
+    id: "run-asking",
+    pipelineId: "pipe-asking",
+    pipelineName: "Ship it",
+    projectId: "proj-1",
+    threadId: "thread-asking",
+    status: "running",
+    input: "",
+    currentStageIndex: 0,
+    stageCount: 1,
+    revisionCount: 0,
+    flagged: false,
+    flagReasons: [],
+    error: null,
+    startedAt: at,
+    updatedAt: at,
+    finishedAt: null,
+    proof: null,
+    stages: [],
+  }
+  currentRuns = [run]
+  currentPipelines = [
+    {
+      id: "pipe-asking",
+      projectId: "proj-1",
+      name: "Ship it",
+      description: "",
+      workspace: "worktree",
+      provider: "claude",
+      model: "claude-sonnet-5-5",
+      effort: null,
+      stages: PIPELINE_TEMPLATES[0]!.stages,
+      createdAt: at,
+      updatedAt: at,
+      lastRun: run,
+    },
+  ]
+  const setStatus = (status: Thread["status"]) =>
+    useThreads.setState({ byId: { "thread-asking": { id: "thread-asking", status } as Thread } })
+  setStatus("awaiting_approval")
+  await renderPage()
+
+  await expect.element(page.getByText("Needs you").first()).toBeVisible()
+  expect(page.getByText("Needs you").elements()).toHaveLength(2)
+  expect(page.getByText("Running", { exact: true }).elements()).toHaveLength(0)
+
+  setStatus("running")
+  await expect.element(page.getByText("Running", { exact: true }).first()).toBeVisible()
+  expect(page.getByText("Needs you").elements()).toHaveLength(0)
 })
 
 test("hides stale attempt 1 gate failure output after attempt 2 passes", async () => {
