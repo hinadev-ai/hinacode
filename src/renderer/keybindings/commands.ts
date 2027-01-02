@@ -887,6 +887,6 @@ export const conflictsOf = (keymap: Keymap, id: string, experimental: Experiment
   if (!chord) return []
   return commands.filter((command) => {
     const other = keymap[command.id]
-    return command.id !== id && isCommandAvailable(command, experimental) && !!other && sameChord(chord, other)
+    return command.id !== id && !!other && sameChord(chord, other) && isCommandAvailable(command, experimental)
   })
 }
