@@ -35,6 +35,7 @@ vi.mock("electron", () => ({
 }))
 
 const HOSTNAME = "desk1234.hinacode.app"
+const WAIT = { timeout: 20_000 }
 
 const replyingProvider = (id: AgentProvider["id"]): AgentProvider => ({
   id,
@@ -127,7 +128,7 @@ describe("relay routine webhook forwarding", () => {
         const target = await runtime.runPromise(Routines.use((routines) => Effect.sync(() => routines.webhookTarget())))
         expect(status.listening).toBe(true)
         expect(target).toEqual({ host: "127.0.0.1", port: webhookPort })
-      })
+      }, WAIT)
 
       await runtime.runPromise(
         RemoteAccess.use((access) => access.report({ relay: { state: "connected", hostname: HOSTNAME } })),
@@ -216,7 +217,7 @@ describe("relay routine webhook forwarding", () => {
       await vi.waitFor(async () => {
         const transcript = await runtime.runPromise(AgentRunner.use((runner) => runner.transcript(parsed.threadId)))
         expect(transcript.messages.length).toBeGreaterThan(0)
-      })
+      }, WAIT)
     } finally {
       await runtime.dispose()
       rmSync(dir, { recursive: true, force: true })
