@@ -226,3 +226,13 @@ test("names a filtered event in the curl example", async () => {
   )
   await expect.element(page.getByText("X-GitHub-Event: workflow_run", { exact: false })).toBeVisible()
 })
+
+test("escapes a quote in the event name of the curl example", async () => {
+  const webhookFilter = { kind: "github", events: ["it's"] } as const
+  render(
+    <RegistryProvider>
+      <RoutineDetails routine={{ ...saved, webhookFilter }} environment={null} machine="this machine" />
+    </RegistryProvider>,
+  )
+  await expect.element(page.getByText(String.raw`-H 'X-GitHub-Event: it'\''s'`, { exact: false })).toBeVisible()
+})

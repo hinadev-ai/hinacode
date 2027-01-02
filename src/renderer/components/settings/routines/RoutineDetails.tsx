@@ -3,6 +3,7 @@ import { cn } from "cn"
 import { Link } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import { useId, useState, useTransition } from "react"
+import { shellQuote } from "../../../../shared/agent.ts"
 import type { Routine, RoutineRun, RoutineWebhookFilter } from "../../../../shared/domain.ts"
 import { errorMessage } from "../../../lib/errorMessage.ts"
 import { type EnvironmentId, callPromise, routineRunsAtom, routineWebhookAtom } from "../../../lib/rpc.ts"
@@ -64,7 +65,7 @@ const curlExample = (url: string, filter: RoutineWebhookFilter | null) =>
     ...(filter === null
       ? [`  --data 'Extra context'`]
       : [
-          `  -H 'X-GitHub-Event: ${filter.events[0]}' \\`,
+          `  -H ${shellQuote(`X-GitHub-Event: ${filter.events[0]}`)} \\`,
           `  -H 'Content-Type: application/json' \\`,
           `  --data @payload.json`,
         ]),
