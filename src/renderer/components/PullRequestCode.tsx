@@ -606,7 +606,7 @@ function GuideJobNotice({ environment, url, currentHead, status, state }: GuideJ
     return (
       <div
         role="alert"
-        className="flex flex-col items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-2.5"
+        className="flex flex-col items-start gap-2 rounded-md border border-destructive/30 bg-destructive-tint p-2.5"
       >
         {outdated && state.guide && (
           <p className="text-xs">{m.guide_outdated({ commit: shortCommit(state.guide.head) })}</p>

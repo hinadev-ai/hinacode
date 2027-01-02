@@ -98,7 +98,7 @@ function Panel({ title, icon, className, ref, children }: PanelProps) {
       aria-labelledby={headingId}
       className={cn(settingsSurfaceClass, "flex min-h-0 flex-col", className)}
     >
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-foreground/8 px-4">
+      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4">
         {icon}
         <h2 id={headingId} className="min-w-0 truncate text-sm font-semibold">
           {title}
@@ -176,7 +176,7 @@ function AgentRow({ provider, selected, onSelect, onEnabledChange }: AgentRowPro
         type="button"
         aria-current={selected || undefined}
         onClick={onSelect}
-        className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-start outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
+        className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-start outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring"
       >
         <span className={cn("max-w-full truncate text-sm font-medium", !enabled && "text-muted-foreground")}>
           {label}
@@ -214,12 +214,12 @@ function AgentDetail({ provider, ref }: { provider: ProviderId; ref: Ref<HTMLEle
       className="self-start @4xl:max-h-full"
     >
       {binary?.installed === false ? (
-        <div className="flex min-h-0 scrollbar-gutter-stable flex-col divide-y divide-foreground/8 @4xl:overflow-y-auto">
+        <div className="flex min-h-0 scrollbar-gutter-stable flex-col divide-y divide-border @4xl:overflow-y-auto">
           <MissingAgentNotice provider={provider} />
           {owner === provider && <BinaryPathField provider={provider} />}
         </div>
       ) : providerEnabled[provider] ? (
-        <div className="flex min-h-0 scrollbar-gutter-stable flex-col divide-y divide-foreground/8 @4xl:overflow-y-auto">
+        <div className="flex min-h-0 scrollbar-gutter-stable flex-col divide-y divide-border @4xl:overflow-y-auto">
           {owner === provider && <BinaryPathField provider={provider} />}
           <AccountsSection provider={provider} />
           {provider === "magpie" && (

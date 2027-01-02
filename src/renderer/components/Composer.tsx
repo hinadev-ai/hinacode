@@ -568,7 +568,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
         onSubmit={onSubmit}
         className="pointer-events-auto flex max-h-[60cqh] min-h-0 shrink-0 flex-col"
       >
-        <ComposerRoot className="mx-auto flex min-h-0 max-w-3xl flex-col [--composer-edge:color-mix(in_oklab,var(--border)_60%,transparent)] has-[[data-slot=composer-bar]:focus-within]:[--composer-edge:var(--ring)]">
+        <ComposerRoot className="mx-auto flex min-h-0 max-w-3xl flex-col [--composer-edge:var(--input)] has-[[data-slot=composer-bar]:focus-within]:[--composer-edge:var(--ring)]">
           <ActivityIndicator thread={thread}>
             <OutboxBar threadId={thread.id} onEdit={() => inputRef.current?.focus()} onError={setError} />
             <QueueBar thread={thread} onEdit={() => inputRef.current?.focus()} onError={setError} />

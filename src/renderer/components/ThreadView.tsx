@@ -326,7 +326,7 @@ function SubagentCrumb({ threadId, callId }: { threadId: string; callId: string 
 }
 
 const Separator = () => (
-  <span aria-hidden className="text-muted-foreground/60">
+  <span aria-hidden className="text-muted-foreground">
     /
   </span>
 )

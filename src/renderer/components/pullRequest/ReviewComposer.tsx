@@ -132,7 +132,7 @@ export function ReviewComposer({
         <PopoverContent
           side="top"
           align="end"
-          className="w-md max-w-[calc(100vw-2rem)] gap-0 rounded-2xl p-0 has-[textarea:focus-visible]:ring-ring/60"
+          className="w-md max-w-[calc(100vw-2rem)] gap-0 rounded-2xl p-0 has-[textarea:focus-visible]:ring-ring"
         >
           <CommentComposer pullRequest={pullRequest} onSent={() => onOpenChange(false)} />
         </PopoverContent>
@@ -206,7 +206,7 @@ function CommentComposer({ pullRequest, onSent }: { pullRequest: PullRequestDeta
         }}
         placeholder={placeholder}
         aria-label={placeholder}
-        className="field-sizing-content max-h-64 min-h-[calc(3lh+1.25rem)] w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-sm outline-none placeholder:text-muted-foreground/70"
+        className="field-sizing-content max-h-64 min-h-[calc(3lh+1.25rem)] w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-sm outline-none placeholder:text-muted-foreground"
       />
       {error && (
         <p role="alert" className="px-3.5 pb-2 text-xs wrap-anywhere text-destructive">

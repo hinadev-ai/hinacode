@@ -49,7 +49,7 @@ export function RoutineCard({ call }: { call: ToolCall }) {
         onClick={() => startTransition(() => setOpen(true))}
         className="my-2 flex w-full max-w-md min-w-0 items-center gap-3.5 rounded-xl bg-muted/50 p-2.5 pe-4 text-start pressable outline-none focus-visible:ring-2 focus-visible:ring-ring hover:enabled:bg-muted"
       >
-        <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-background text-muted-foreground ring-1 ring-foreground/10 dark:bg-foreground/8">
+        <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-background text-muted-foreground ring-1 ring-border dark:bg-foreground/8">
           <BoltIcon aria-hidden className="size-5" />
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">

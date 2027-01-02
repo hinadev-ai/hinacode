@@ -74,11 +74,11 @@ function ProjectBarContent({
   return (
     <section
       aria-label={m.bot_bar_label()}
-      className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 bg-muted/25 px-3 py-1.5 text-xs"
+      className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-muted/25 px-3 py-1.5 text-xs"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         {archived && (
-          <span className="inline-flex h-6 items-center gap-1 rounded-md border border-border/70 bg-muted px-2 font-medium text-muted-foreground">
+          <span className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-muted px-2 font-medium text-muted-foreground">
             <ArchiveIcon aria-hidden className="size-3.5 shrink-0" />
             {m.bot_archived_badge()}
           </span>
@@ -93,7 +93,7 @@ function ProjectBarContent({
           <button
             type="button"
             onClick={() => openPanel("bot")}
-            className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border/70 bg-background/80 px-2 text-foreground tabular-nums transition-[background-color,transform] duration-150 ease-out outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98] motion-reduce:transition-none"
+            className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border bg-background/80 px-2 text-foreground tabular-nums transition-[background-color,transform] duration-150 ease-out outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98] motion-reduce:transition-none"
           >
             <span
               ref={observeVisibleAnimation}
@@ -111,7 +111,7 @@ function ProjectBarContent({
                   type="button"
                   aria-label={m.bot_bar_sleeping({ count: sleepingCount })}
                   onClick={() => openPanel("bot")}
-                  className="inline-flex h-6 items-center gap-1 rounded-md border border-border/70 bg-background/70 px-2 text-muted-foreground tabular-nums transition-[background-color,color,transform] duration-150 ease-out outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98] motion-reduce:transition-none"
+                  className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-background/70 px-2 text-muted-foreground tabular-nums transition-[background-color,color,transform] duration-150 ease-out outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98] motion-reduce:transition-none"
                 />
               }
             >

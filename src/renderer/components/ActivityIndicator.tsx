@@ -16,7 +16,7 @@ export function ActivityIndicator({ thread, children }: { thread: Thread; childr
         idleWhenOpened && "animate-fade-in",
       )}
     >
-      <div className="flex max-h-[35cqh] min-h-0 scrollbar-gutter-stable flex-col divide-y divide-border/60 overflow-y-auto overscroll-contain rounded-t-2xl border border-b-0 border-(--composer-edge) bg-(--tray) px-1.5 py-1">
+      <div className="flex max-h-[35cqh] min-h-0 scrollbar-gutter-stable flex-col divide-y divide-border overflow-y-auto overscroll-contain rounded-t-2xl border border-b-0 border-(--composer-edge) bg-(--tray) px-1.5 py-1">
         <TodoActivity thread={thread} />
         <SubagentActivity thread={thread} />
         <BackgroundTaskActivity threadId={thread.id} />

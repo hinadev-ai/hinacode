@@ -113,7 +113,7 @@ export function CommentInput({
   }
 
   return (
-    <div className="relative flex items-end gap-1.5 rounded-lg border border-input bg-transparent p-1 ps-2.5 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/30">
+    <div className="relative flex items-end gap-1.5 rounded-lg border border-input bg-transparent p-1 ps-2.5 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring dark:bg-foreground/5">
       <textarea
         ref={textarea}
         value={body}
