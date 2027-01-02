@@ -1,3 +1,5 @@
+import { threadTabOf } from "./thread-tabs"
+
 interface Route {
   readonly name: string
   readonly params?: object
@@ -11,8 +13,9 @@ export function screensAbove(routes: readonly Route[], threadId: string): number
   return index === -1 ? null : routes.length - 1 - index
 }
 
-export function chatOpenBelow(routes: readonly Route[], threadId: string): boolean {
+export function chatOpenBelow(routes: readonly Route[], threadId: string, inProject: boolean): boolean {
   const params = routes.findLast((route) => showsThread(route, threadId))?.params
   if (params === undefined) return false
-  return !("tab" in params) || params.tab === undefined || params.tab === "chat"
+  const tab = "tab" in params && typeof params.tab === "string" ? params.tab : undefined
+  return threadTabOf(tab, inProject) === "chat"
 }

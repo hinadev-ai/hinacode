@@ -2434,7 +2434,6 @@
   "mobile_mention_thread": "a thread",
   "mobile_mention_artifact": "an artifact",
   "mobile_mention_terminal": "a terminal",
-  "mobile_chat_earlier_updates": "Show {count} earlier updates",
   "mobile_chat_outline": "Conversation outline",
   "mobile_chat_outline_search": "Words in messages",
   "mobile_chat_outline_empty": "No messages match",
