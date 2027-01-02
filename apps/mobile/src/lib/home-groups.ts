@@ -1,4 +1,4 @@
-import { isThreadBusy, type Thread } from "@shared/domain.ts"
+import { isThreadBusy, type Project, type Thread } from "@shared/domain.ts"
 import { rowEmphasis } from "@shared/threadStatus.ts"
 import { type RowSignals, rowStatus } from "@/lib/row-reason"
 import { inboxThreads, newestFirst, pinnedThreads, settledThreads } from "@/stores/threads"
@@ -11,24 +11,33 @@ export interface HomeGroups {
   readonly running: readonly Thread[]
 }
 
-const needsYou = (thread: Thread, signals: RowSignals) =>
+export const needsYou = (thread: Thread, signals: RowSignals) =>
   (thread.settledAt === null || isThreadBusy(thread.status)) && rowStatus(thread, signals).reason !== null
 
-const isWorking = (thread: Thread, signals: RowSignals) => rowEmphasis[rowStatus(thread, signals).state] === "working"
+export const isWorking = (thread: Thread, signals: RowSignals) => rowEmphasis[rowStatus(thread, signals).state] === "working"
 
-export function homeGroups(threads: readonly Thread[], signals: RowSignals): HomeGroups {
+export function homeGroups(
+  threads: readonly Thread[],
+  signals: RowSignals,
+  places: ReadonlyMap<string, Project> = new Map(),
+): HomeGroups {
   const waiting = threads.filter((thread) => needsYou(thread, signals)).sort(newestFirst)
   const others = threads.filter((thread) => !needsYou(thread, signals))
-  const inbox = inboxThreads(others)
+  const isConversation = ({ id, projectId }: Thread) => {
+    const project = places.get(id)
+    return project !== undefined && project.id === projectId
+  }
+  const outsideProjects = others.filter(({ id }) => !places.has(id))
+  const inbox = inboxThreads(outsideProjects)
   return {
     needsYou: waiting,
-    pinned: pinnedThreads(others),
+    pinned: pinnedThreads(others.filter((thread) => !isConversation(thread))),
     inbox: [
       ...waiting,
       ...inbox.filter((thread) => isWorking(thread, signals)),
       ...inbox.filter((thread) => !isWorking(thread, signals)),
     ],
-    settled: settledThreads(threads).filter((thread) => !needsYou(thread, signals)),
+    settled: settledThreads(threads).filter((thread) => !needsYou(thread, signals) && !places.has(thread.id)),
     running: others.filter((thread) => isWorking(thread, signals)).sort(newestFirst),
   }
 }

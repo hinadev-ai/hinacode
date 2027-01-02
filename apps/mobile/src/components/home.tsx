@@ -13,6 +13,7 @@ import Animated, {
 } from "react-native-reanimated"
 import { Icon, type IconName } from "@/components/icon"
 import { Reveal, Rotate, Spinner } from "@/components/motion"
+import { ProjectRail } from "@/components/project-rail"
 import { SearchField } from "@/components/search-field"
 import { HomeOverview } from "@/components/home-summary"
 import { ServerMark } from "@/components/server-mark"
@@ -36,6 +37,7 @@ import { homeStatus } from "@/lib/home-status"
 import { openThread } from "@/lib/navigation"
 import type { HomeTab } from "@/lib/preferences"
 import { projectIcon } from "@/lib/projects"
+import { placesWithTile, type ProjectPlaces, projectPlaces, projectSummaries } from "@/lib/project-threads"
 import { type RowSignals, type RowStatus, rowStatus } from "@/lib/row-reason"
 import { createThread } from "@/lib/start-thread"
 import { withinFilter } from "@/lib/thread-filter"
@@ -272,11 +274,13 @@ type HomeItem =
 
 function homeItems(
   tab: HomeTab,
+  allProjects: readonly Project[],
   projects: readonly Project[],
   threads: readonly Thread[],
   collapsed: ReadonlySet<string>,
   groups: HomeGroups,
   signals: RowSignals,
+  places: ProjectPlaces,
 ): HomeItem[] {
   const threadItems = (prefix: string, listed: readonly Thread[], showProject: boolean): HomeItem[] =>
     listed.map((thread) => ({
@@ -325,20 +329,26 @@ function homeItems(
       })
     items.push(...threadItems("thread", archived, true))
   } else {
-    if (projects.length === 0)
+    const withThreads = new Set(threads.filter(({ id }) => !places.has(id)).map(({ projectId }) => projectId))
+    const folders = allProjects.filter(
+      (project) => project.kind !== "bot" && (projects.includes(project) || withThreads.has(project.id)),
+    )
+    if (folders.length === 0)
       items.push({
         kind: "empty",
         key: "empty:filtered",
         icon: "Filter",
-        title: copy("mobile_home_filter_empty"),
-        resettable: true,
+        title: copy(projects.length === 0 ? "mobile_home_filter_empty" : "mobile_home_project_empty"),
+        resettable: projects.length === 0,
       })
     const pinnedThreads = new Set(pinned)
-    for (const project of projects) {
+    for (const project of folders) {
       const open = !collapsed.has(project.id)
       items.push({ kind: "project", key: `project:${project.id}`, project, open })
       if (!open) continue
-      const active = threads.filter((thread) => thread.projectId === project.id && thread.status !== "archived")
+      const active = threads.filter(
+        ({ id, projectId, status }) => projectId === project.id && status !== "archived" && !places.has(id),
+      )
       if (active.length === 0)
         items.push({ kind: "note", key: `note:${project.id}`, text: copy("mobile_home_project_empty") })
       items.push(...threadItems("thread", sortThreads(active.filter((thread) => !pinnedThreads.has(thread))), false))
@@ -369,9 +379,24 @@ function HomeList({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const signals = useRowSignals()
   const { value: shown, histories, listProps } = useHeldWhileTouched({ projects, byId, signals })
-  const listed = withinFilter(useThreadFilter(), shown.projects, listedThreads(shown.byId))
-  const groups = homeGroups(listed.threads, shown.signals)
-  const items = homeItems(tab, listed.projects, listed.threads, collapsed, groups, shown.signals)
+  const threads = listedThreads(shown.byId)
+  const places = projectPlaces(shown.projects, threads)
+  const filter = useThreadFilter()
+  const listed = withinFilter(filter, shown.projects, threads, places)
+  const summaries = projectSummaries(listed.projects, listed.threads, places, shown.signals)
+  const tiled = placesWithTile(places, summaries, filter.projectIds)
+  const groups = homeGroups(listed.threads, shown.signals, tiled)
+  const rail = <ProjectRail summaries={summaries} />
+  const items = homeItems(
+    tab,
+    shown.projects,
+    listed.projects,
+    listed.threads,
+    collapsed,
+    groups,
+    shown.signals,
+    tiled,
+  )
   const list = useRef<FlatList<HomeItem>>(null)
   const scrollY = useSharedValue(0)
   const searchVisible = useSharedValue(1)
@@ -442,13 +467,17 @@ function HomeList({
         ListHeaderComponent={
           <HeldHistoriesContext value={histories}>
             {header}
-            {nativeHeader && (
+            {nativeHeader ? (
               <HomeOverview
                 threads={listed.threads}
                 groups={groups}
                 signals={shown.signals}
+                places={tiled}
                 onShowWaiting={showWaiting}
+                projects={rail}
               />
+            ) : (
+              rail
             )}
           </HeldHistoriesContext>
         }

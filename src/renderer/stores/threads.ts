@@ -1,5 +1,6 @@
 import { create } from "zustand"
-import { authorThreadIdOf, type Thread } from "../../shared/domain.ts"
+import type { Thread } from "../../shared/domain.ts"
+import { startingProjectId } from "../../shared/projectThreads.ts"
 import { earlierRunIds, routineRuns } from "../../shared/routineRuns.ts"
 
 export interface ThreadsState {
@@ -86,15 +87,11 @@ export const selectProjectChat = (projectId: string) => (state: Pick<ThreadsStat
 
 export const isProjectPinned = (chat: Thread | undefined) => chat !== undefined && isPinned(chat)
 
-export const startedByProjectId = (state: Pick<ThreadsState, "byId" | "sidechats">, thread: Thread) => {
-  const elsewhere = (projectId: string | null | undefined) =>
-    projectId === thread.projectId ? null : (projectId ?? null)
-  if (thread.ownerProjectId !== undefined) return elsewhere(thread.ownerProjectId)
-  const creatorId = authorThreadIdOf(thread)
-  if (creatorId === null) return null
-  const creator = state.byId[creatorId] ?? Object.values(state.sidechats).find((side) => side.id === creatorId)
-  return elsewhere(creator?.projectId)
-}
+export const startedByProjectId = (state: Pick<ThreadsState, "byId" | "sidechats">, thread: Thread) =>
+  startingProjectId(
+    thread,
+    (id) => (state.byId[id] ?? Object.values(state.sidechats).find((side) => side.id === id))?.projectId,
+  )
 
 export const isStartedByBot = (
   state: Pick<ThreadsState, "byId" | "sidechats">,
