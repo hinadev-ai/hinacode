@@ -34,7 +34,8 @@ export const threadRowId = (threadId: string) => `project-thread-${threadId}`
 
 export type ProjectThread = ReturnType<ReturnType<typeof useProjectThreads>>[number]
 
-export const isUnread = ({ state }: ProjectThread) => state === "unseen_completed" || state === "unseen_failed"
+export const isUnread = ({ state, group }: ProjectThread) =>
+  group !== "settled" && (state === "unseen_completed" || state === "unseen_failed")
 
 export const isInterrupted = ({ cause, group }: ProjectThread) => group === "needsYou" && cause === "interrupted"
 
@@ -229,7 +230,7 @@ export function ProjectThreadRow({
             )}
             {links.length > 0 && <SidebarPullRequests threadId={thread.id} links={links} environment={environment} />}
             {cloud && <CloudMark cloud={cloud} className="size-3" />}
-            {isUnread(row) && !settled ? (
+            {isUnread(row) ? (
               <UnreadDot state={row.state} />
             ) : (
               <ActivityTime updatedAt={lastActivity(thread)} snoozedUntil={null} />
