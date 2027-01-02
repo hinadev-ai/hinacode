@@ -37,15 +37,20 @@ interface MessagesState {
   readonly flush: (threadId: string) => void
 }
 
+const isEmptiedElsewhere = (messages: readonly Message[], pushes: readonly TranscriptPush[]) =>
+  pushes.some(
+    (push) => push.type === "transcript.truncated" && !messages.some((message) => message.id === push.beforeMessageId),
+  )
+
 export const useMessages = create<MessagesState>()((set, get) => {
   const pendingDeltas = new Map<
     string,
-    { pushes: [TranscriptPush, ...TranscriptPush[]]; timer: ReturnType<typeof setTimeout> | null }
+    { pushes: [TranscriptPush, ...TranscriptPush[]]; timer: ReturnType<typeof setTimeout> }
   >()
   const takePending = (threadId: string) => {
     const pending = pendingDeltas.get(threadId)
     if (pending === undefined) return []
-    if (pending.timer !== null) clearTimeout(pending.timer)
+    clearTimeout(pending.timer)
     pendingDeltas.delete(threadId)
     return pending.pushes
   }
@@ -68,6 +73,11 @@ export const useMessages = create<MessagesState>()((set, get) => {
       else refreshing.delete(threadId)
       return { refreshing }
     })
+
+  const rereadIfEmptied = (threadId: string, messages: readonly Message[], pushes: readonly TranscriptPush[]) => {
+    const history = get().byThread[threadId]
+    if (history !== undefined && isEmptiedElsewhere(messages, pushes)) refresh(threadId, history)
+  }
 
   const refresh = (threadId: string, history: ThreadHistory) => {
     if (history.status !== "ready") {
@@ -113,6 +123,11 @@ export const useMessages = create<MessagesState>()((set, get) => {
             byThread: next === undefined || next === current ? state.byThread : { ...state.byThread, [threadId]: next },
           }
         })
+        rereadIfEmptied(
+          threadId,
+          messages,
+          reload.pushes.filter((push) => push.seq > seq),
+        )
       },
       () => {
         if (pushesDuringReload.get(threadId) === reload) {
@@ -139,10 +154,10 @@ export const useMessages = create<MessagesState>()((set, get) => {
       }
       try {
         const { seq, messages, hasEarlier = false, approvals, questions, secretRequests } = await readPage(threadId)
-        settleIfStillCurrent((pending) =>
-          pending
-            .filter((push) => push.seq > seq)
-            .reduce<ReadyHistory>(applyPush, {
+        const arrived: TranscriptPush[] = []
+        settleIfStillCurrent((pending) => {
+          arrived.push(...pending.filter((push) => push.seq > seq))
+          return arrived.reduce<ReadyHistory>(applyPush, {
               status: "ready",
               messages,
               messageIds: buildMessageIds(messages),
@@ -153,8 +168,9 @@ export const useMessages = create<MessagesState>()((set, get) => {
               approvals,
               questions,
               secretRequests,
-            }),
-        )
+            })
+        })
+        rereadIfEmptied(threadId, messages, arrived)
       } catch (cause) {
         settleIfStillCurrent(() => ({ status: "error", message: cause instanceof Error ? cause.message : String(cause) }))
       }
@@ -256,18 +272,23 @@ export const useMessages = create<MessagesState>()((set, get) => {
           return
         }
         if (pending === undefined) {
-          const timer =
-            type === "text_delta" && isStreamingTextTail(current)
-              ? null
-              : setTimeout(() => {
-                  const pushes = takePending(threadId)
-                  setHistory(threadId, (history) =>
-                    history?.status === "ready" ? pushes.reduce(applyPush, history) : history,
-                  )
-                }, STREAM_PUBLICATION_INTERVAL_MS)
+          const timer = setTimeout(() => {
+            const pushes = takePending(threadId)
+            setHistory(threadId, (history) =>
+              history?.status === "ready" ? pushes.reduce(applyPush, history) : history,
+            )
+          }, STREAM_PUBLICATION_INTERVAL_MS)
           pendingDeltas.set(threadId, { pushes: [push], timer })
           return
         }
+      }
+      if (
+        push.type === "transcript.truncated" &&
+        current?.status === "ready" &&
+        current.byId[push.beforeMessageId] === undefined
+      ) {
+        takePending(threadId)
+        return refresh(threadId, current)
       }
       const pushes = takePending(threadId)
       setHistory(threadId, (history) => {
@@ -327,16 +348,6 @@ const deltaType = (push: TranscriptPush) =>
   push.type === "thread.event" && (push.event.type === "text_delta" || push.event.type === "reasoning_delta")
     ? push.event.type
     : undefined
-
-const isStreamingTextTail = (history: ReadyHistory) => {
-  const last = history.messages.at(-1)
-  return (
-    last !== undefined &&
-    last.role === "assistant" &&
-    last.completedAt === null &&
-    last.parts.at(-1)?.type === "text"
-  )
-}
 
 function buildMessageIds(messages: readonly Message[]): readonly string[] {
   const ids: string[] = []

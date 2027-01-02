@@ -3,6 +3,7 @@ import type { MessagePart } from "@shared/domain.ts"
 import { describe, expect, it } from "vitest"
 import { copy, formatConjunction } from "./copy"
 import {
+  describeToolCall,
   formatActivityDuration,
   runningActivityLabel,
   shownOutput,
@@ -84,6 +85,20 @@ describe("toolRowLabel", () => {
       failure: null,
       denied: null,
     })
+  })
+})
+
+describe("describeToolCall", () => {
+  it("labels every hinacode tool that has a catalog string", () => {
+    expect(describeToolCall(call("mcp__hinacode__manage_thread", { title: "Fix login" })).name).toBe(
+      copy("tool_own_manage_thread"),
+    )
+    const codexCall = { type: "mcpToolCall", server: "hinacode", tool: "save_routine", arguments: { name: "Standup" } }
+    expect(describeToolCall(call("save_routine", codexCall))).toEqual({
+      name: copy("tool_own_save_routine"),
+      summary: "Standup",
+    })
+    expect(describeToolCall(call("mcp__hinacode__not_a_tool", {})).name).toBe("hinacode/not_a_tool")
   })
 })
 

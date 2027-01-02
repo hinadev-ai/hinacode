@@ -26,7 +26,7 @@ Removal keeps the branch unless it is merged into the worktree's base ref. Uncom
 
 ### Threads
 
-A thread whose worktree is removed keeps its transcript and runs its next turn in the project root, the same as after archiving with worktree removal. A running thread blocks removal, since deleting the directory under a running agent would break the turn halfway.
+A thread whose worktree is removed keeps its transcript and runs its next turn in the project root. A running thread blocks removal, since deleting the directory under a running agent would break the turn halfway.
 
 ## Out of scope
 

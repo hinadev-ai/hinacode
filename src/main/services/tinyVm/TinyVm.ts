@@ -3,21 +3,55 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
 import type { Socket } from "node:net"
 import { join } from "node:path"
-import { Context, Deferred, type Duration, Effect, Exit, Fiber, Layer, Option, Schema, Semaphore, Stream } from "effect"
+import {
+  Cause,
+  Context,
+  Deferred,
+  type Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Schema,
+  Semaphore,
+  Stream,
+} from "effect"
 import type { PushEvent } from "../../../shared/contract.ts"
 import {
   BoatVmSize,
   defaultSettings,
   type ThreadVm,
+  type VmAudio,
+  type VmAudioChunk,
+  type VmAudioEncoding,
   type VmControl,
   type VmHostStatus,
   type VmProfile,
   type VmProvider,
   type VmScreenChunk,
 } from "../../../shared/domain.ts"
-import { Boat, type BoatClient, BoatError, BoatSnapshotExpiredError, isBoatReady } from "../boat/Boat.ts"
+import {
+  Boat,
+  type BoatClient,
+  BoatError,
+  BoatSnapshotExpiredError,
+  isBoatReady,
+  missingSnapshotMessage,
+} from "../boat/Boat.ts"
 import { Events, PushBroadcast } from "../Events.ts"
+import { Projects } from "../Projects.ts"
 import { Settings } from "../Settings.ts"
+import { Threads } from "../Threads.ts"
+import {
+  type BoatAudioEndpoint,
+  openBoatAudio,
+  openSbxAudio,
+  prepareBoatAudio,
+  VM_AUDIO_CHANNELS,
+  VM_AUDIO_RATE,
+  type VmAudioLink,
+} from "./audio.ts"
 import { encodeAction, handshake, type VmAction, VmInputError, writeSteps } from "./rfb.ts"
 import {
   type ExecInput,
@@ -54,6 +88,16 @@ interface SandboxClient {
 
 export class VmError extends Schema.TaggedError<VmError>()("VmError", { message: Schema.String }) {}
 
+export interface VmStartChoice {
+  readonly template?: string | undefined
+  readonly snapshot?: string | null | undefined
+}
+
+interface VmMachine {
+  readonly template: string
+  readonly snapshot: string | null
+}
+
 interface VmExec {
   readonly command: string
   readonly timeoutSeconds: number
@@ -65,7 +109,7 @@ export class TinyVm extends Context.Service<
   {
     readonly enabled: () => boolean
     readonly get: (threadId: string) => Effect.Effect<ThreadVm>
-    readonly start: (threadId: string, template?: string) => Effect.Effect<ThreadVm>
+    readonly start: (threadId: string, choice?: VmStartChoice) => Effect.Effect<ThreadVm>
     readonly stop: (threadId: string) => Effect.Effect<void>
     readonly setControl: (threadId: string, control: VmControl) => Effect.Effect<ThreadVm>
     readonly host: Effect.Effect<VmHostStatus>
@@ -85,6 +129,7 @@ export class TinyVm extends Context.Service<
     readonly readScreen: (streamId: string, offset: number) => Effect.Effect<VmScreenChunk, VmError>
     readonly sendScreen: (streamId: string, data: Uint8Array) => Effect.Effect<void>
     readonly closeScreen: (streamId: string) => Effect.Effect<void>
+    readonly audio: (threadId: string, after: number, encoding?: VmAudioEncoding) => Effect.Effect<VmAudio, VmError>
   }
 >()("hinacode/TinyVm") {}
 
@@ -156,6 +201,29 @@ const SCREEN_UNREAD_MAX = 2 * 1024 * 1024
 const SCREEN_READ_WAIT = "1 second"
 export const SCREEN_LEASE = "10 seconds"
 export const HAND_BACK_GRACE = "2 seconds"
+const AUDIO_WAIT_MS = 1000
+const AUDIO_RING_BYTES = 2 * VM_AUDIO_RATE * VM_AUDIO_CHANNELS * 2
+const AUDIO_RING_MAX_CHUNKS = 100
+export const AUDIO_LEASE: Duration.Input = "10 seconds"
+
+interface AudioSession {
+  readonly key: string
+  readonly owner: string
+  readonly sandboxId: string
+  readonly ring: Array<{ readonly sequence: number; readonly data: string; readonly bytes: number }>
+  readonly waiters: Set<() => void>
+  ringBytes: number
+  trimmedThrough: number
+  closed: boolean
+  endReason: string | undefined
+  readers: number
+  lease: Fiber.Fiber<void> | undefined
+  connectFiber: Fiber.Fiber<void> | undefined
+  readonly link: Deferred.Deferred<VmAudioLink, VmError>
+  opened: VmAudioLink | undefined
+}
+
+const audioKey = (owner: string, encoding: VmAudioEncoding) => `${owner}:${encoding}`
 
 const NONE: ThreadVm = { status: "none" }
 
@@ -208,9 +276,18 @@ const acknowledge = (screen: Screen, offset: number) => {
 
 const toVmError = (error: { readonly message: string }) => new VmError({ message: error.message })
 
-const releasedThreadOf = (event: typeof PushEvent.Encoded) => {
-  if (event.type === "thread.removed") return event.id
-  if (event.type === "thread.updated" && event.thread.status === "archived") return event.thread.id
+const BOT_OWNER_PREFIX = "bot-"
+
+const botOwnerOf = (projectId: string) => `${BOT_OWNER_PREFIX}${projectId}`
+
+const botProjectIdOf = (owner: string) =>
+  owner.startsWith(BOT_OWNER_PREFIX) ? owner.slice(BOT_OWNER_PREFIX.length) : null
+
+const releasedEventOf = (event: typeof PushEvent.Encoded) => {
+  if (event.type === "thread.removed") return { kind: "removed" as const, threadId: event.id }
+  if (event.type === "thread.updated" && event.thread.status === "archived") {
+    return { kind: "archived" as const, threadId: event.thread.id, projectId: event.thread.projectId }
+  }
   return undefined
 }
 
@@ -241,13 +318,15 @@ const writeStoredProfile = (dataDir: string, bytes: Uint8Array, template: string
     ),
   )
 
-const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
+const make = (source: LoginSource, dataDir: string, desktopRedirect = true, audioLease: Duration.Input = AUDIO_LEASE) =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope
     const events = yield* Events
     const broadcast = yield* PushBroadcast
     const settings = yield* Settings
     const boatService = yield* Effect.serviceOption(Boat)
+    const threadsService = yield* Effect.serviceOption(Threads)
+    const projectsService = yield* Effect.serviceOption(Projects)
 
     const vms = new Map<string, ThreadVm>()
     const creations = new Map<string, Deferred.Deferred<ThreadVm>>()
@@ -256,6 +335,9 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
     const handBacks = new Map<string, Deferred.Deferred<void>>()
     const screens = new Map<string, Screen>()
     const openingScreens = new Set<string>()
+    const audios = new Map<string, AudioSession>()
+    const boatAudioEndpoints = new Map<string, Deferred.Deferred<BoatAudioEndpoint, VmError>>()
+    let audioSequence = 0
     const experimental = yield* settings.get.pipe(
       Effect.map((value) => value.experimental),
       Effect.orElseSucceed(() => defaultSettings.experimental),
@@ -263,6 +345,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
     let enabled = experimental.tinyVm
     let provider: VmProvider = experimental.tinyVmProvider
     let boatSize: BoatVmSize = experimental.tinyVmBoatSize
+    let boatSnapshot = experimental.tinyVmBoatSnapshot
     let configuredTemplate = experimental.tinyVmTemplate.trim() || "default"
     let configuredEnv = experimental.tinyVmEnv
     let setupScript = experimental.tinyVmSetupScript
@@ -271,20 +354,64 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
     const profileSaves = yield* Semaphore.make(1)
     const boatMapLock = yield* Semaphore.make(1)
 
-    const current = (threadId: string) => vms.get(threadId) ?? NONE
+    const current = (owner: string) => vms.get(owner) ?? NONE
 
     const runFork = Effect.runForkWith(yield* Effect.context<never>())
 
-    const setVm = (threadId: string, vm: ThreadVm) =>
-      Effect.suspend(() => {
-        if (vm.status === "none") vms.delete(threadId)
-        else vms.set(threadId, vm)
+    const isBotProject = (projectId: string): Effect.Effect<boolean> =>
+      Option.match(projectsService, {
+        onNone: () => Effect.succeed(false),
+        onSome: (projects) =>
+          projects.get(projectId).pipe(
+            Effect.map((project) => project.kind === "bot"),
+            Effect.catch(() => Effect.succeed(false)),
+          ),
+      })
+
+    const ownerOf = (threadId: string): Effect.Effect<string> => {
+      if (Option.isNone(threadsService) || Option.isNone(projectsService)) return Effect.succeed(threadId)
+      const threads = threadsService.value
+      const projects = projectsService.value
+      return threads.get(threadId).pipe(
+        Effect.flatMap((thread) =>
+          projects
+            .get(thread.projectId)
+            .pipe(Effect.map((project) => (project.kind === "bot" ? botOwnerOf(project.id) : threadId))),
+        ),
+        Effect.catch(() => Effect.succeed(threadId)),
+      )
+    }
+
+    const activeThreadsOfBot = (projectId: string): Effect.Effect<ReadonlyArray<string>> =>
+      Option.match(threadsService, {
+        onNone: () => Effect.succeed([]),
+        onSome: (threads) =>
+          threads.list.pipe(
+            Effect.map((all) =>
+              all.filter((thread) => thread.projectId === projectId && thread.status !== "archived").map((t) => t.id),
+            ),
+            Effect.catch(() => Effect.succeed([])),
+          ),
+      })
+
+    const setVm = (owner: string, vm: ThreadVm) =>
+      Effect.gen(function* () {
+        if (vm.status === "none") vms.delete(owner)
+        else vms.set(owner, vm)
         if (!(vm.status === "running" && vm.control === "user")) {
-          const handBack = handBacks.get(threadId)
-          handBacks.delete(threadId)
+          const handBack = handBacks.get(owner)
+          handBacks.delete(owner)
           if (handBack) Deferred.doneUnsafe(handBack, Exit.void)
         }
-        return events.publish({ type: "vm.updated", threadId, vm })
+        const botProjectId = botProjectIdOf(owner)
+        if (botProjectId === null) {
+          yield* events.publish({ type: "vm.updated", threadId: owner, vm })
+          return
+        }
+        const activeThreads = yield* activeThreadsOfBot(botProjectId)
+        yield* Effect.forEach(activeThreads, (threadId) => events.publish({ type: "vm.updated", threadId, vm }), {
+          discard: true,
+        })
       })
 
     const sbxClientEffect = readLogin(source).pipe(Effect.map(sbxClient), Effect.mapError(toVmError))
@@ -388,15 +515,69 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
     const closeScreensOf = (threadId: string) =>
       screens.forEach((screen) => screen.threadId === threadId && screen.socket.destroy())
 
+    const closeAudio = (session: AudioSession, endReason?: string) => {
+      if (session.closed) return
+      session.closed = true
+      if (endReason !== undefined) session.endReason = endReason
+      if (audios.get(session.key) === session) audios.delete(session.key)
+      if (session.lease !== undefined) {
+        runFork(Fiber.interrupt(session.lease))
+        session.lease = undefined
+      }
+      if (session.connectFiber !== undefined) {
+        const fiber = session.connectFiber
+        session.connectFiber = undefined
+        runFork(Fiber.interrupt(fiber))
+      }
+      Deferred.doneUnsafe(
+        session.link,
+        Exit.fail(new VmError({ message: endReason ?? "The VM audio stream was closed." })),
+      )
+      session.opened?.close()
+      const waiters = [...session.waiters]
+      session.waiters.clear()
+      waiters.forEach((wake) => wake())
+    }
+
+    const hasOtherRunningSandbox = (sandboxId: string, excludingOwner?: string) => {
+      for (const [owner, vm] of vms) {
+        if (owner !== excludingOwner && vm.status === "running" && vm.sandboxId === sandboxId) return true
+      }
+      return false
+    }
+
+    const hasActiveAudioForSandbox = (sandboxId: string, excludingSession?: AudioSession) => {
+      for (const session of audios.values()) {
+        if (session !== excludingSession && !session.closed && session.sandboxId === sandboxId) return true
+      }
+      return false
+    }
+
+    const releaseBoatAudioEndpoint = (sandboxId: string, excludingOwner?: string) => {
+      if (!hasOtherRunningSandbox(sandboxId, excludingOwner) && !hasActiveAudioForSandbox(sandboxId)) {
+        boatAudioEndpoints.delete(sandboxId)
+      }
+    }
+
+    const closeAudioOf = (owner: string) => {
+      for (const session of audios.values()) {
+        if (session.owner === owner) closeAudio(session)
+      }
+    }
+
     const forget = (threadId: string, sandboxId: string) =>
-      Effect.suspend(() => {
-        const vm = current(threadId)
-        if (vm.status !== "running" || vm.sandboxId !== sandboxId) return Effect.void
-        closeScreensOf(threadId)
-        dropped.delete(threadId)
-        releaseProfileOwner(threadId)
-        return setVm(threadId, NONE)
-      })
+      Effect.uninterruptible(
+        Effect.suspend(() => {
+          const vm = current(threadId)
+          if (vm.status !== "running" || vm.sandboxId !== sandboxId) return Effect.void
+          closeScreensOf(threadId)
+          closeAudioOf(threadId)
+          boatAudioEndpoints.delete(sandboxId)
+          dropped.delete(threadId)
+          releaseProfileOwner(threadId)
+          return setVm(threadId, NONE)
+        }),
+      )
 
     const guardGone = <A, E extends { readonly _tag: string; readonly message: string }>(
       threadId: string,
@@ -493,7 +674,14 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
         })
       })
 
-    const boatStart = (boat: BoatClient, threadId: string, size: string) =>
+    const requireSnapshot = (boat: BoatClient, name: string) =>
+      Effect.gen(function* () {
+        const ready = yield* boat.readySnapshots().pipe(Effect.mapError(toVmError))
+        if (!ready.includes(name))
+          return yield* new VmError({ message: missingSnapshotMessage(name, ready, "Experimental") })
+      })
+
+    const boatStart = (boat: BoatClient, threadId: string, { template, snapshot }: VmMachine) =>
       Effect.gen(function* () {
         if (hostSandbox !== undefined) return { id: hostSandbox, fresh: false }
         const map = yield* readBoatMap
@@ -513,9 +701,11 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
           )
           if (adopted !== undefined) return adopted
         }
+        if (snapshot !== null) yield* requireSnapshot(boat, snapshot)
         const created = yield* boat
           .createSandbox({
-            type: size,
+            type: template,
+            ...(snapshot !== null && { from: snapshot }),
             env: configuredEnv,
             name: `hinacode-vm-${threadId}`.slice(0, 120),
             labels: { "hinacode-kind": "tiny-vm" },
@@ -525,10 +715,10 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
         return { id: created.id, fresh: true }
       })
 
-    const prepareBoatSandbox = (threadId: string, size: string) =>
+    const prepareBoatSandbox = (threadId: string, machine: VmMachine) =>
       Effect.gen(function* () {
         const boat = yield* boatClientEffect
-        const started = yield* boatStart(boat, threadId, size)
+        const started = yield* boatStart(boat, threadId, machine)
         if (started.fresh) {
           yield* runBoatPrepare(boat, started.id).pipe(
             Effect.andThen(runSetupScript(boat, started.id)),
@@ -561,7 +751,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
         return { sandboxId: sandbox.id, profile, dispose: Effect.ignore(sbx.remove(sandbox.id)) }
       })
 
-    const create = (threadId: string, done: Deferred.Deferred<ThreadVm>, template: string) =>
+    const create = (threadId: string, done: Deferred.Deferred<ThreadVm>, machine: VmMachine) =>
       Effect.suspend(() => {
         if (!enabled)
           return settle(threadId, done, {
@@ -570,7 +760,9 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
           })
         const startingProvider = provider
         const prepared =
-          startingProvider === "boat" ? prepareBoatSandbox(threadId, template) : prepareSbxSandbox(threadId, template)
+          startingProvider === "boat"
+            ? prepareBoatSandbox(threadId, machine)
+            : prepareSbxSandbox(threadId, machine.template)
         return prepared.pipe(
           Effect.matchEffect({
             onFailure: (error) => settle(threadId, done, { status: "failed", message: error.message }),
@@ -580,7 +772,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
                   status: "running",
                   provider: startingProvider,
                   sandboxId,
-                  template,
+                  template: machine.template,
                   profile,
                   control: "agent",
                 })
@@ -593,18 +785,19 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
         )
       })
 
-    const start = (threadId: string, templateOverride?: string) =>
+    const start = (threadId: string, choice: VmStartChoice = {}) =>
       Effect.suspend((): Effect.Effect<ThreadVm> => {
         const vm = current(threadId)
         if (vm.status === "running") return Effect.succeed(vm)
         const pending = creations.get(threadId)
         if (pending) return Deferred.await(pending)
-        const picked = templateOverride?.trim()
+        const picked = choice.template?.trim()
         const template = provider === "boat" ? (isBoatSize(picked) ? picked : boatSize) : picked || configuredTemplate
+        const snapshot = choice.snapshot === undefined ? boatSnapshot : choice.snapshot
         const done = Deferred.makeUnsafe<ThreadVm>()
         creations.set(threadId, done)
         return setVm(threadId, { status: "starting" }).pipe(
-          Effect.andThen(Effect.forkIn(create(threadId, done, template), scope)),
+          Effect.andThen(Effect.forkIn(create(threadId, done, { template, snapshot }), scope)),
           Effect.andThen(Deferred.await(done)),
         )
       })
@@ -638,6 +831,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
         creations.delete(threadId)
         dropped.delete(threadId)
         closeScreensOf(threadId)
+        closeAudioOf(threadId)
         if (vm.status === "none") return
         if (vm.status === "running" && vm.provider === "sbx" && vm.profile === "owner" && profileEnabled) {
           yield* sbxClientEffect.pipe(
@@ -663,7 +857,10 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
         releaseProfileOwner(threadId)
         yield* setVm(threadId, NONE)
         if (vm.status !== "running") return
-        if (vm.provider === "boat") return
+        if (vm.provider === "boat") {
+          releaseBoatAudioEndpoint(vm.sandboxId)
+          return
+        }
         yield* sbxClientEffect.pipe(
           Effect.flatMap((sbx) => sbx.remove(vm.sandboxId)),
           Effect.catch((error) =>
@@ -966,6 +1163,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
                 url: sbx.url,
                 ...status,
                 templates,
+                snapshots: null,
               })),
             ),
           ),
@@ -991,6 +1189,17 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
       }),
     )
 
+    const boatSnapshots = (client: BoatClient): Effect.Effect<ReadonlyArray<string> | null> =>
+      hostSandbox === undefined
+        ? client
+            .readySnapshots()
+            .pipe(
+              Effect.catch((error) =>
+                Effect.as(Effect.logWarning("tiny vm: cannot list boat snapshots", error.message), null),
+              ),
+            )
+        : Effect.succeed(null)
+
     const boatHost: Effect.Effect<VmHostStatus> = Option.match(boatService, {
       onNone: () => Effect.succeed<VmHostStatus>({ status: "notConfigured", provider: "boat" }),
       onSome: (boat) =>
@@ -998,14 +1207,14 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
           Effect.flatMap((client) =>
             client.status.pipe(
               Effect.flatMap((status) =>
-                client.templates.pipe(
-                  Effect.orElseSucceed(() => []),
-                  Effect.map((templates): VmHostStatus => ({
+                Effect.all([client.templates, boatSnapshots(client)], { concurrency: "unbounded" }).pipe(
+                  Effect.map(([templates, snapshots]): VmHostStatus => ({
                     status: "connected",
                     provider: "boat",
                     url: client.url,
                     ...status,
                     templates,
+                    snapshots,
                   })),
                 ),
               ),
@@ -1179,15 +1388,267 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
 
     const closeScreen = (streamId: string) => Effect.sync(() => finishScreen(streamId))
 
+    const renewAudioLease = (session: AudioSession) => {
+      if (session.lease !== undefined) runFork(Fiber.interrupt(session.lease))
+      session.lease = runFork(
+        Effect.sleep(audioLease).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              session.lease = undefined
+              closeAudio(session)
+            }),
+          ),
+        ),
+      )
+    }
+
+    const getBoatAudioEndpoint = (owner: string, sandboxId: string): Effect.Effect<BoatAudioEndpoint, VmError> =>
+      Effect.suspend(() => {
+        const existing = boatAudioEndpoints.get(sandboxId)
+        if (existing !== undefined) return Deferred.await(existing)
+        const pending = Deferred.makeUnsafe<BoatAudioEndpoint, VmError>()
+        boatAudioEndpoints.set(sandboxId, pending)
+        runFork(
+          Effect.forkIn(
+            boatClientEffect.pipe(
+              Effect.flatMap((boat) => guardGone(owner, sandboxId, prepareBoatAudio(boat, sandboxId))),
+              Effect.matchCauseEffect({
+                onFailure: (cause) =>
+                  Effect.sync(() => {
+                    if (boatAudioEndpoints.get(sandboxId) === pending) boatAudioEndpoints.delete(sandboxId)
+                    const failure = Cause.findErrorOption(cause)
+                    const error = Option.isSome(failure)
+                      ? failure.value
+                      : new VmError({ message: "Starting VM audio was interrupted." })
+                    Deferred.doneUnsafe(pending, Exit.fail(error))
+                  }),
+                onSuccess: (endpoint) =>
+                  Effect.sync(() => {
+                    Deferred.doneUnsafe(pending, Exit.succeed(endpoint))
+                  }),
+              }),
+            ),
+            scope,
+          ),
+        )
+        return Deferred.await(pending)
+      })
+
+    const openAudioSession = (
+      owner: string,
+      vm: Extract<ThreadVm, { status: "running" }>,
+      encoding: VmAudioEncoding,
+    ) => {
+      const key = audioKey(owner, encoding)
+      const existing = audios.get(key)
+      if (existing !== undefined && !existing.closed && existing.sandboxId === vm.sandboxId) return existing
+      if (existing !== undefined) closeAudio(existing)
+      const session: AudioSession = {
+        key,
+        owner,
+        sandboxId: vm.sandboxId,
+        ring: [],
+        waiters: new Set(),
+        ringBytes: 0,
+        trimmedThrough: audioSequence,
+        closed: false,
+        endReason: undefined,
+        readers: 0,
+        lease: undefined,
+        connectFiber: undefined,
+        link: Deferred.makeUnsafe<VmAudioLink, VmError>(),
+        opened: undefined,
+      }
+      audios.set(key, session)
+      const onFrame = (payload: Buffer) => {
+        if (session.closed || payload.length === 0) return
+        session.ring.push({ sequence: ++audioSequence, data: payload.toString("base64"), bytes: payload.length })
+        session.ringBytes += payload.length
+        while (
+          (session.ringBytes > AUDIO_RING_BYTES || session.ring.length > AUDIO_RING_MAX_CHUNKS) &&
+          session.ring.length > 1
+        ) {
+          const droppedChunk = session.ring.shift()!
+          session.ringBytes -= droppedChunk.bytes
+          session.trimmedThrough = droppedChunk.sequence
+        }
+        const waiters = [...session.waiters]
+        session.waiters.clear()
+        waiters.forEach((wake) => wake())
+      }
+      const connect =
+        vm.provider === "boat"
+          ? getBoatAudioEndpoint(owner, vm.sandboxId).pipe(
+              Effect.flatMap((endpoint) =>
+                openBoatAudio(endpoint, encoding, onFrame).pipe(
+                  Effect.tapError((error) =>
+                    Effect.sync(() => {
+                      if (error.authRejected || !hasActiveAudioForSandbox(vm.sandboxId, session)) {
+                        boatAudioEndpoints.delete(vm.sandboxId)
+                      }
+                    }),
+                  ),
+                  Effect.mapError(toVmError),
+                ),
+              ),
+            )
+          : sbxClientEffect.pipe(
+              Effect.flatMap((sbx) =>
+                guardGone(owner, vm.sandboxId, openSbxAudio(sbx, vm.sandboxId, encoding, onFrame)),
+              ),
+            )
+      const fiber = runFork(
+        connect.pipe(
+          Effect.matchCauseEffect({
+            onFailure: (cause) =>
+              Effect.sync(() => {
+                session.connectFiber = undefined
+                const failure = Cause.findErrorOption(cause)
+                const error = Option.isSome(failure)
+                  ? failure.value
+                  : new VmError({ message: "The VM audio stream was interrupted." })
+                Deferred.doneUnsafe(session.link, Exit.fail(error))
+                closeAudio(session, error.message)
+              }),
+            onSuccess: (opened) =>
+              Effect.sync(() => {
+                session.connectFiber = undefined
+                if (session.closed) {
+                  opened.close()
+                  Deferred.doneUnsafe(
+                    session.link,
+                    Exit.fail(new VmError({ message: "The VM audio stream was closed." })),
+                  )
+                  return
+                }
+                session.opened = opened
+                if (session.readers === 0) renewAudioLease(session)
+                void opened.ended.then((reason) => closeAudio(session, reason))
+                Deferred.doneUnsafe(session.link, Exit.succeed(opened))
+              }),
+          }),
+        ),
+      )
+      session.connectFiber = fiber
+      return session
+    }
+
+    const audioChunksAfter = (session: AudioSession, after: number): ReadonlyArray<VmAudioChunk> => {
+      const newer = session.ring.filter((chunk) => chunk.sequence > after)
+      const fellBehind = after < session.trimmedThrough
+      return (fellBehind ? newer.slice(-1) : newer).map(({ sequence, data }) => ({ sequence, data }))
+    }
+
+    const waitAudioChunks = (
+      session: AudioSession,
+      after: number,
+    ): Effect.Effect<ReadonlyArray<VmAudioChunk>, VmError> =>
+      Effect.suspend(() => {
+        const deliver = (): Effect.Effect<ReadonlyArray<VmAudioChunk>, VmError> => {
+          const chunks = audioChunksAfter(session, after)
+          if (chunks.length > 0) return Effect.succeed(chunks)
+          if (session.closed && session.endReason !== undefined) {
+            return Effect.fail(new VmError({ message: session.endReason }))
+          }
+          return Effect.succeed(chunks)
+        }
+        if ((session.ring.at(-1)?.sequence ?? 0) > after || session.closed) return deliver()
+        return Effect.callback<void>((resume) => {
+          const timer = setTimeout(() => {
+            session.waiters.delete(wake)
+            resume(Effect.void)
+          }, AUDIO_WAIT_MS)
+          const wake = () => {
+            clearTimeout(timer)
+            resume(Effect.void)
+          }
+          session.waiters.add(wake)
+          return Effect.sync(() => {
+            clearTimeout(timer)
+            session.waiters.delete(wake)
+          })
+        }).pipe(Effect.flatMap(deliver))
+      })
+
+    const audio = (owner: string, after: number, encoding: VmAudioEncoding = "opus"): Effect.Effect<VmAudio, VmError> =>
+      Effect.suspend(() => {
+        const vm = current(owner)
+        if (vm.status !== "running") return Effect.fail(new VmError({ message: "The VM is not running." }))
+        const key = audioKey(owner, encoding)
+        const existing = audios.get(key)
+        const fresh = existing === undefined || existing.closed || existing.sandboxId !== vm.sandboxId
+        const session = openAudioSession(owner, vm, encoding)
+        return Effect.acquireUseRelease(
+          Effect.sync(() => {
+            session.readers++
+            if (session.lease !== undefined) {
+              runFork(Fiber.interrupt(session.lease))
+              session.lease = undefined
+            }
+          }),
+          () =>
+            Effect.gen(function* () {
+              const opened = yield* Deferred.await(session.link)
+              const since =
+                after === -1
+                  ? fresh
+                    ? session.trimmedThrough
+                    : audioSequence
+                  : after > audioSequence
+                    ? audioSequence
+                    : after
+              const chunks = yield* waitAudioChunks(session, since)
+              return {
+                encoding: opened.encoding,
+                rate: opened.rate,
+                channels: opened.channels,
+                frameMs: opened.frameMs,
+                chunks,
+              }
+            }),
+          () =>
+            Effect.sync(() => {
+              session.readers--
+              if (session.readers === 0 && !session.closed && session.opened !== undefined) renewAudioLease(session)
+            }),
+        )
+      })
+
     const release = (threadId: string) =>
       Effect.tryPromise(() => rm(join(dataDir, PULLED_DIR, threadId), { recursive: true, force: true })).pipe(
         Effect.catch((error) => Effect.logWarning("tiny vm: cannot delete pulled files", String(error))),
         Effect.andThen(stop(threadId)),
       )
 
+    const releaseDeletedBots = Option.match(projectsService, {
+      onNone: () => Effect.void,
+      onSome: (projects) =>
+        Effect.gen(function* () {
+          const existing = new Set((yield* projects.list.pipe(Effect.catch(() => Effect.succeed([])))).map((p) => p.id))
+          const owners = [...new Set([...vms.keys(), ...creations.keys()])].filter((owner) => {
+            const botId = botProjectIdOf(owner)
+            return botId !== null && !existing.has(botId)
+          })
+          yield* Effect.forEach(owners, release, { concurrency: "unbounded", discard: true })
+        }),
+    })
+
     yield* broadcast.subscribe((event) => {
-      const threadId = releasedThreadOf(event)
-      if (threadId !== undefined) runFork(release(threadId))
+      if (event.type === "projects.changed") {
+        runFork(releaseDeletedBots)
+        return
+      }
+      const released = releasedEventOf(event)
+      if (released === undefined) return
+      if (released.kind === "archived") {
+        runFork(
+          isBotProject(released.projectId).pipe(
+            Effect.flatMap((isBot) => (isBot ? Effect.void : release(released.threadId))),
+          ),
+        )
+        return
+      }
+      runFork(release(released.threadId))
     })
 
     yield* (yield* settings.changes).pipe(
@@ -1198,6 +1659,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
           enabled = value.experimental.tinyVm
           provider = value.experimental.tinyVmProvider
           boatSize = value.experimental.tinyVmBoatSize
+          boatSnapshot = value.experimental.tinyVmBoatSnapshot
           configuredTemplate = value.experimental.tinyVmTemplate.trim() || "default"
           configuredEnv = value.experimental.tinyVmEnv
           setupScript = value.experimental.tinyVmSetupScript
@@ -1227,6 +1689,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
         screens.forEach((screen) => screen.socket.destroy())
+        audios.forEach((session) => closeAudio(session))
         desktopServer?.close()
         yield* stopAll(PROFILE_SAVE_ON_QUIT)
       }).pipe(Effect.ignore, Effect.timeoutOrElse({ duration: QUIT_TIMEOUT, orElse: () => Effect.void })),
@@ -1234,26 +1697,30 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
 
     return TinyVm.of({
       enabled: () => enabled,
-      get: (threadId) => Effect.sync(() => current(threadId)),
-      start,
-      stop,
-      setControl: (threadId, control) => setControl(threadId, control),
-      handOver,
+      get: (threadId) => Effect.map(ownerOf(threadId), current),
+      start: (threadId, choice) => Effect.flatMap(ownerOf(threadId), (owner) => start(owner, choice)),
+      stop: (threadId) => Effect.flatMap(ownerOf(threadId), stop),
+      setControl: (threadId, control) => Effect.flatMap(ownerOf(threadId), (owner) => setControl(owner, control)),
+      handOver: (threadId, request) => Effect.flatMap(ownerOf(threadId), (owner) => handOver(owner, request)),
       host,
-      desktopUrl,
-      screenshot,
-      act,
-      exec,
-      dropFiles,
-      takeDropped,
-      pullFiles,
-      saveProfile,
-      openScreen,
+      desktopUrl: (threadId) => Effect.flatMap(ownerOf(threadId), desktopUrl),
+      screenshot: (threadId) => Effect.flatMap(ownerOf(threadId), screenshot),
+      act: (threadId, actions) => Effect.flatMap(ownerOf(threadId), (owner) => act(owner, actions)),
+      exec: (threadId, input) => Effect.flatMap(ownerOf(threadId), (owner) => exec(owner, input)),
+      dropFiles: (threadId, hostPaths) => Effect.flatMap(ownerOf(threadId), (owner) => dropFiles(owner, hostPaths)),
+      takeDropped: (threadId) => Effect.flatMap(ownerOf(threadId), takeDropped),
+      pullFiles: (threadId, guestPath) => Effect.flatMap(ownerOf(threadId), (owner) => pullFiles(owner, guestPath)),
+      saveProfile: (threadId) => Effect.flatMap(ownerOf(threadId), saveProfile),
+      openScreen: (threadId, streamId) => Effect.flatMap(ownerOf(threadId), (owner) => openScreen(owner, streamId)),
       readScreen,
       sendScreen,
       closeScreen,
+      audio: (threadId, after, encoding) => Effect.flatMap(ownerOf(threadId), (owner) => audio(owner, after, encoding)),
     })
   })
 
-export const layer = (source: LoginSource, dataDir: string, options?: { readonly desktopRedirect?: boolean }) =>
-  Layer.effect(TinyVm, make(source, dataDir, options?.desktopRedirect ?? true))
+export const layer = (
+  source: LoginSource,
+  dataDir: string,
+  options?: { readonly desktopRedirect?: boolean; readonly audioLease?: Duration.Input },
+) => Layer.effect(TinyVm, make(source, dataDir, options?.desktopRedirect ?? true, options?.audioLease ?? AUDIO_LEASE))

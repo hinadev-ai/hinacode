@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test"
 
-export const sidebar = (page: Page) => page.getByRole("navigation", { name: "Projects and threads" })
+export const sidebar = (page: Page) => page.getByRole("navigation", { name: "Projects, folders and threads" })
 
 export const threadView = async (page: Page, name: "Details" | "Changes" | "Source control" | "Browser") => {
   const show = page.getByRole("button", { name: "Show thread details" })

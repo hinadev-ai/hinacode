@@ -117,6 +117,29 @@ describe("latestTodos", () => {
     expect(latestTodos(messages)).toEqual([{ text: "Keep", status: "pending" }])
   })
 
+  it("reads an Antigravity update_steps call, settling skipped and failed steps", () => {
+    const messages = [
+      message(
+        tool("update_steps", {
+          steps: [
+            { status: "done", title: "Prepare validator" },
+            { status: "skipped", title: "Curate clips" },
+            { status: "failed", title: "Update Studio UI" },
+            { status: "in_progress", title: "Batch render" },
+            { status: "pending", title: "Verify outputs" },
+          ],
+        }),
+      ),
+    ]
+    expect(latestTodos(messages)).toEqual([
+      { text: "Prepare validator", status: "completed" },
+      { text: "Curate clips", status: "cancelled" },
+      { text: "Update Studio UI", status: "cancelled" },
+      { text: "Batch render", status: "in_progress" },
+      { text: "Verify outputs", status: "pending" },
+    ])
+  })
+
   it("reads a Codex update_plan call", () => {
     const messages = [
       message(

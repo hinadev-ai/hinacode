@@ -8,8 +8,9 @@ import { windowRole } from "./windowEntry.ts"
 
 export const canOpenThreadWindow = () => windowRole.kind === "main" && !inBrowser()
 
-export const opensInWindow = (thread: Thread) =>
-  canOpenThreadWindow() && thread.status !== "draft" && thread.status !== "archived"
+export const hasWindowStatus = ({ status }: Thread) => status !== "draft" && status !== "archived"
+
+export const opensInWindow = (thread: Thread) => canOpenThreadWindow() && hasWindowStatus(thread)
 
 export const openThreadWindow = async (threadId: string) => {
   const thread = useThreads.getState().byId[threadId]

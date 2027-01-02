@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react"
 import { useRouter } from "@tanstack/react-router"
 import {
   type KeyboardEvent,
@@ -16,8 +17,8 @@ import type { ProviderId } from "../../shared/agent.ts"
 import { pullRequestNumberLabelOfUrl } from "../../shared/codeHost.ts"
 import { isThreadBusy, type PullRequestLink, type Thread } from "../../shared/domain.ts"
 import { errorMessage, toastError } from "../lib/errorMessage.ts"
-import { callPromise } from "../lib/rpc.ts"
-import { type Cloud, isStale, useCloud, useThreadEnvironment } from "../lib/environments.ts"
+import { activeBotProjectsAtom, callPromise } from "../lib/rpc.ts"
+import { type Cloud, environmentOf, isStale, useCloud, useThreadEnvironment } from "../lib/environments.ts"
 import { useSettings } from "../lib/settings.ts"
 import { useNow } from "../lib/useNow.ts"
 import { useBotName } from "../lib/useIsChat.ts"
@@ -28,6 +29,7 @@ import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { ArchiveDialog, useActiveWorktree } from "./ArchiveDialog.tsx"
+import { ProjectMark } from "./ProjectMark.tsx"
 import { snoozeThread } from "./SnoozeDialog.tsx"
 import { openThreadWindow, opensInWindow } from "../lib/threadWindow.ts"
 import { windowRole } from "../lib/windowEntry.ts"
@@ -39,6 +41,9 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu.tsx"
 import { Field, FieldLabel } from "./ui/field.tsx"
@@ -57,6 +62,7 @@ import {
   PlusIcon,
   RefreshIcon,
   SnoozeIcon,
+  StackIcon,
   TrashIcon,
   UnarchiveIcon,
   UnpinIcon,
@@ -73,6 +79,7 @@ export const forksSessions = {
   pi: false,
   antigravity: false,
   sakana: true,
+  grok: false,
 } satisfies Record<ProviderId, boolean>
 
 const noLinks: ReadonlyArray<PullRequestLink> = []
@@ -221,7 +228,9 @@ interface ThreadMenuProps {
 }
 
 export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide }: ThreadMenuProps) {
-  const cloud = useCloud(useThreadEnvironment(thread.id))
+  const threadEnv = useThreadEnvironment(thread.id)
+  const cloud = useCloud(threadEnv)
+  const botProjects = useAtomValue(activeBotProjectsAtom).filter((project) => environmentOf(project) === threadEnv)
   const links = usePullRequests((state) => state.byThreadId[thread.id]) ?? noLinks
   const snoozedUntil = useSnoozedUntil(thread)
   const busy = isThreadBusy(thread.status)
@@ -230,6 +239,15 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
   const watched = links.filter((link) => link.watch !== null)
   const enter = (next: ThreadMenuMode) => () => menu.setMode(next)
   const renameOnClose = useRef(false)
+  const currentOwner = thread.ownerProjectId ?? null
+
+  const moveToProject = async (ownerProjectId: string | null) => {
+    try {
+      useThreads.getState().upsert(await callPromise("threads.update", { id: thread.id, ownerProjectId }))
+    } catch (cause) {
+      toast.error(m.sidebar_thread_move_failed({ message: errorMessage(cause) }))
+    }
+  }
 
   // FIXME: Base UI returns focus a frame after the menu closes. The rename field replaces the trigger, so that focus would fall back to an element from an earlier popup and blur the field.
   const renameAfterClose = (open: boolean) => {
@@ -253,9 +271,7 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
               </DropdownMenuItem>
             )}
             {windowRole.kind === "main" && (
-              <DropdownMenuItem
-                onClick={() => useWorkspaceTabs.getState().open(threadTab(thread.id), { activate: false })}
-              >
+              <DropdownMenuItem onClick={() => useWorkspaceTabs.getState().open(threadTab(thread.id), "background")}>
                 <PlusIcon aria-hidden />
                 {m.workspace_tab_open_new()}
               </DropdownMenuItem>
@@ -277,6 +293,34 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
                 <ForkIcon aria-hidden />
                 {m.sidebar_thread_fork()}
               </DropdownMenuItem>
+            )}
+            {!isBot && botProjects.length > 0 && (
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>
+                  <StackIcon aria-hidden />
+                  {m.sidebar_thread_move_to_project()}
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="w-48">
+                  {botProjects.map((project) => (
+                    <DropdownMenuItem
+                      key={project.id}
+                      disabled={currentOwner === project.id}
+                      onClick={() => void moveToProject(project.id)}
+                    >
+                      <ProjectMark project={project} />
+                      <span className="truncate">{project.name}</span>
+                    </DropdownMenuItem>
+                  ))}
+                  {currentOwner !== null && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onClick={() => void moveToProject(null)}>
+                        {m.sidebar_thread_remove_from_project()}
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
             )}
             <DropdownMenuItem
               onClick={() =>
@@ -407,6 +451,7 @@ export function ThreadTitleInput({ thread, onDone, className, inputClassName }: 
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return
     if (event.key === "Enter") {
       event.preventDefault()
       void commit()
@@ -459,9 +504,22 @@ function DeleteThreadPopover({
   onOpenChange,
   focusAfterDelete,
 }: DeleteThreadPopoverProps) {
-  const worktree = useActiveWorktree(thread)
+  const activeWorktree = useActiveWorktree(thread)
+  const isShared = useThreads((state) =>
+    Object.values(state.byId).some((other) => other.id !== thread.id && other.worktreeId === thread.worktreeId),
+  )
+  const isNeededElsewhere = useThreads((state) =>
+    Object.values(state.byId).some(
+      (other) =>
+        other.id !== thread.id &&
+        other.worktreeId === thread.worktreeId &&
+        (other.status !== "archived" || thread.status === "archived"),
+    ),
+  )
+  const worktree = isNeededElsewhere ? undefined : activeWorktree
   const router = useRouter()
-  const [removeWorktree, setRemoveWorktree] = useState(true)
+  const [removeChoice, setRemoveChoice] = useState<boolean | null>(null)
+  const removeWorktree = removeChoice ?? !isShared
   const removeWorktreeId = useId()
   const offline = isStale(cloud)
 
@@ -499,7 +557,7 @@ function DeleteThreadPopover({
         </PopoverHeader>
         {worktree && (
           <Field orientation="horizontal">
-            <Checkbox id={removeWorktreeId} checked={removeWorktree} onCheckedChange={setRemoveWorktree} />
+            <Checkbox id={removeWorktreeId} checked={removeWorktree} onCheckedChange={setRemoveChoice} />
             <FieldLabel htmlFor={removeWorktreeId}>{m.delete_dialog_remove_worktree()}</FieldLabel>
           </Field>
         )}

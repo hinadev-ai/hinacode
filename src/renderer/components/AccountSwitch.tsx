@@ -7,7 +7,13 @@ import type { Thread } from "../../shared/domain.ts"
 import type { LimitWindowKind } from "../../shared/limits.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { useThreadEnvironment } from "../lib/environments.ts"
-import { type AccountOption, accountOptions, formatMinutes, formatResetIn } from "../../shared/planLimits.ts"
+import {
+  type AccountOption,
+  accountOptions,
+  compactWindowLabel,
+  formatMinutes,
+  formatResetIn,
+} from "../../shared/planLimits.ts"
 import { useDefaultAccountName, useProviderAccounts } from "../lib/accounts.ts"
 import { accountLimitsAtom, callPromise } from "../lib/rpc.ts"
 import { useNow } from "../lib/useNow.ts"
@@ -24,8 +30,12 @@ const windowLabel = (window: LimitWindowKind) => {
       return m.limits_session()
     case "weekly":
       return m.limits_weekly()
+    case "monthly":
+      return m.limits_monthly()
     case "model":
       return window.name
+    case "scoped":
+      return compactWindowLabel(window, getLocale())
     case "minutes":
       return formatMinutes(window.minutes, getLocale())
   }

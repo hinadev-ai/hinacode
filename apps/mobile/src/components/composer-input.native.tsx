@@ -1,5 +1,5 @@
 import { ComposerEditor, type ComposerEditorHandle, iconPaths } from "@hinacode/composer-editor"
-import { chatIconShape, skillIconShape, slashIconShape } from "@hinacode/icons"
+import { chatIconShape, keyIconShape, skillIconShape, slashIconShape } from "@hinacode/icons"
 import { useImperativeHandle, useRef, useState } from "react"
 import { StyleSheet } from "react-native"
 import type { ComposerInputProps } from "@/components/composer-input.types"
@@ -8,6 +8,7 @@ import { copy } from "@/lib/copy"
 import { composerDecorations, formatSelection, type TextFormat } from "@/lib/composer-text"
 
 const icons = {
+  secret: iconPaths(keyIconShape),
   skill: iconPaths(skillIconShape),
   slash: iconPaths(slashIconShape),
   thread: iconPaths(chatIconShape),

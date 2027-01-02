@@ -10,6 +10,7 @@ declare global {
 
 const native = window.ReactNativeWebView
 const post = (message: ScreenMessage) =>
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- ReactNativeWebView.postMessage takes no targetOrigin
   native === undefined ? window.parent.postMessage({ kkScreen: message }, "*") : native.postMessage(JSON.stringify(message))
 const run = mountScreen(RFB, document.getElementById("screen")!, post)
 window.kkScreen = run

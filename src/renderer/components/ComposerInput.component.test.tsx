@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { type Ref, Suspense, useState } from "react"
+import { type Ref, Profiler, Suspense, useState } from "react"
 import { expect, test } from "vitest"
 import { cdp, page } from "vitest/browser"
 import { render } from "vitest-browser-react"
@@ -395,6 +395,44 @@ test("unwraps the bold wrapper Google Docs puts around a copy", async () => {
   })
 
   await expect.poll(() => value).toBe("Plan\n\nShip it *soon*")
+})
+
+test("does not trigger extra ComposerInput renders on ordinary typing", async () => {
+  let commits = 0
+  let typed = ""
+  await render(
+    <Suspense>
+      <Profiler
+        id="composer-input"
+        onRender={() => {
+          commits++
+        }}
+      >
+        <ComposerInput
+          threadId="perf-thread"
+          value=""
+          onValueChange={(next) => {
+            typed = next
+          }}
+          commands={[]}
+          files={[]}
+          onMentionStart={() => {}}
+          threads={{ sameMachine: [], otherMachines: [] }}
+          terminals={[]}
+          artifacts={[]}
+          projectId="project"
+          placeholder={placeholder}
+          aria-label="Message"
+          onEnter={() => {}}
+        />
+      </Profiler>
+    </Suspense>,
+  )
+  await page.getByRole("combobox", { name: "Message" }).click()
+  const before = commits
+  await type("hello world")
+  await expect.poll(() => typed).toBe("hello world")
+  expect(commits).toBe(before)
 })
 
 const renderForDictation = async () => {

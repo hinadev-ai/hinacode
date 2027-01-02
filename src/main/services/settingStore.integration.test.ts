@@ -3,9 +3,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
-import { defaultClientSettings, defaultSettings } from "../../shared/domain.ts"
+import { defaultClientSettings, defaultSettings, ClientSettings as ClientSettingsSchema } from "../../shared/domain.ts"
 import * as ClientSettings from "./ClientSettings.ts"
 import * as Settings from "./Settings.ts"
+import { makeSettingStore } from "./settingStore.ts"
 
 const withDataDir = <A, E>(
   run: (dir: string) => Effect.Effect<A, E, Settings.Settings | ClientSettings.ClientSettings>,
@@ -167,5 +168,51 @@ describe("setting files", () => {
         })
       }),
     ),
+  )
+
+  it.effect("caches decoded settings across unchanged gets and invalidates on set or external edits", () =>
+    withDataDir((dir) =>
+      Effect.gen(function* () {
+        const settings = yield* Settings.Settings
+        const client = yield* ClientSettings.ClientSettings
+
+        const first = yield* settings.get
+        expect(yield* settings.get).toBe(first)
+
+        const updated = yield* settings.set({ textGenerationModel: "claude-opus-5-5" })
+        expect(updated).not.toBe(first)
+        expect(yield* settings.get).toBe(updated)
+
+        writeFileSync(join(dir, "settings.json"), JSON.stringify({ textGenerationModel: "claude-sonnet-5-5" }))
+        const reloaded = yield* settings.get
+        expect(reloaded).not.toBe(updated)
+        expect(reloaded.textGenerationModel).toBe("claude-sonnet-5-5")
+        expect(yield* settings.get).toBe(reloaded)
+
+        const firstClient = yield* client.get
+        expect(yield* client.get).toBe(firstClient)
+        writeFileSync(join(dir, "keybindings.json"), JSON.stringify({ "thread.new": "mod+n" }))
+        const reloadedClient = yield* client.get
+        expect(reloadedClient).not.toBe(firstClient)
+        expect(reloadedClient.keybindings).toEqual({ "thread.new": "mod+n" })
+      }),
+    ),
+  )
+
+  it.effect("falls back to defaults when stat fails on an own file without failing unrelated settings", () =>
+    Effect.gen(function* () {
+      const dir = mkdtempSync(join(tmpdir(), "kk-settings-stat-fail-"))
+      const mainPath = join(dir, "client-settings.json")
+      const blocker = join(dir, "not-a-dir")
+      writeFileSync(mainPath, JSON.stringify({ locale: "ja" }))
+      writeFileSync(blocker, "file")
+
+      const store = yield* makeSettingStore(ClientSettingsSchema, defaultClientSettings, {
+        path: mainPath,
+        own: { keybindings: join(blocker, "keybindings.json") },
+      })
+
+      expect(yield* store.get).toEqual({ ...defaultClientSettings, locale: "ja" })
+    }),
   )
 })

@@ -4,8 +4,15 @@ import { DEFAULT_RELAY_SERVICE_URL } from "../../remote/relay.ts"
 import { machineScript } from "./machineScript.ts"
 
 describe("machineScript", () => {
+  it("marks the machine as a cloud sandbox, whichever provider runs it", () => {
+    for (const serveHost of [null, "127.0.0.1"]) {
+      const script = machineScript({ devPackage: false, ownState: true, serveHost, relay: { mode: "off" } })
+      expect(script).toContain("Environment=HINACODE_SANDBOX=1\n")
+    }
+  })
+
   it("omits --relay when relay is off", () => {
-    const script = machineScript({ devPackage: false, serveHost: "127.0.0.1", relay: { mode: "off" } })
+    const script = machineScript({ devPackage: false, ownState: false, serveHost: "127.0.0.1", relay: { mode: "off" } })
     expect(script).toContain('ExecStart=/bin/bash -lc "exec hinacode serve --host 127.0.0.1 --port 48081"')
     expect(script).not.toContain("--relay")
     expect(script).not.toContain("HINACODE_RELAY_URL")
@@ -14,6 +21,7 @@ describe("machineScript", () => {
   it("passes --relay without HINACODE_RELAY_URL for the default relay", () => {
     const script = machineScript({
       devPackage: false,
+      ownState: false,
       serveHost: "127.0.0.1",
       relay: { mode: "relay", serviceUrl: DEFAULT_RELAY_SERVICE_URL },
     })
@@ -24,6 +32,7 @@ describe("machineScript", () => {
   it("passes HINACODE_RELAY_URL for a non-default relay service", () => {
     const script = machineScript({
       devPackage: false,
+      ownState: false,
       serveHost: "127.0.0.1",
       relay: { mode: "relay", serviceUrl: "https://relay.example.com" },
     })
@@ -34,6 +43,7 @@ describe("machineScript", () => {
   it("sanitizes and escapes HINACODE_MACHINE_NAME for systemd", () => {
     const script = machineScript({
       devPackage: false,
+      ownState: false,
       serveHost: "127.0.0.1",
       relay: { mode: "off" },
       machineName: 'box "a"\\b 100%\nExecStart=evil',
@@ -42,7 +52,12 @@ describe("machineScript", () => {
   })
 
   it("restarts the systemd unit only when its contents change or a dev package is installed", () => {
-    const script = machineScript({ devPackage: false, serveHost: "127.0.0.1", relay: { mode: "relay" } })
+    const script = machineScript({
+      devPackage: false,
+      ownState: false,
+      serveHost: "127.0.0.1",
+      relay: { mode: "relay" },
+    })
     expect(script).toContain("if ! sudo cmp -s")
     expect(script).toContain("sudo install -m 644")
     expect(script).toContain("restart=1")

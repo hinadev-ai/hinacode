@@ -11,6 +11,7 @@ import {
   HomeIcon,
   PinIcon,
   PlusIcon,
+  StackIcon,
   UnpinIcon,
 } from "@hinacode/icons"
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router"
@@ -20,23 +21,29 @@ import { type KeyboardEvent, type ReactNode, useEffect, useEffectEvent, useRef, 
 import { flushSync } from "react-dom"
 import { RiGitPullRequestLine, RiLayoutColumnFill, RiLayoutColumnLine } from "react-icons/ri"
 import type { Project, PullRequestLink, Thread } from "../../shared/domain.ts"
-import { type RowState, rowEmphasis } from "../../shared/threadStatus.ts"
+import type { RowState } from "../../shared/threadStatus.ts"
 import { keepSelectedTabInView } from "../lib/keepSelectedTabInView.ts"
+import { scrollSidewaysOnWheel } from "../lib/scrollSidewaysOnWheel.ts"
 import { projectName as projectLabel } from "../lib/projectName.ts"
 import { registry } from "../lib/registry.ts"
 import { rowDetail } from "../lib/rowDetail.ts"
+import { threadTitle } from "../lib/threadTitle.ts"
 import { projectsAtom, pullRequestAttentionAtom } from "../lib/rpc.ts"
 import { useThreadEnvironment } from "../lib/environments.ts"
 import { useModJumpActive } from "../lib/useModJump.ts"
 import { useNow } from "../lib/useNow.ts"
 import { cn } from "../lib/utils.ts"
+import { observeVisibleAnimation } from "../lib/visibleAnimation.ts"
 import { NEW_THREAD_PREFIX, usePalette } from "../palette/usePalette.ts"
+import { useThreadFitsBeside } from "../lib/panelLayout.ts"
+import { openToSide, splitWith, toggleBeside } from "../lib/openBeside.ts"
 import { m } from "../paraglide/messages.js"
 import { getLocale } from "../paraglide/runtime.js"
 import { useActivity } from "../stores/activity.ts"
 import { usePullRequests } from "../stores/pullRequests.ts"
+import { selectProjectPanel, useProjectPanels } from "../stores/projectPanels.ts"
 import { selectOpenableThread, useThreads } from "../stores/threads.ts"
-import { useUi } from "../stores/ui.ts"
+import { selectSidePanelShown, useUi } from "../stores/ui.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
 import {
   navigateToTab,
@@ -45,6 +52,7 @@ import {
   useWorkspaceTabs,
   type WorkspaceTab,
 } from "../stores/workspaceTabs.ts"
+import { BotMark } from "./ProjectMark.tsx"
 import { ThreadProviderIcon, providerLabel } from "./ProviderIcon.tsx"
 import { useThreadRowState } from "./SidebarThreadList.tsx"
 import { Button } from "./ui/button.tsx"
@@ -95,16 +103,17 @@ const focusTab = (id: string | undefined) => {
 
 const openNewWorkspaceTab = () =>
   Effect.runPromise(AtomRegistry.getResult(registry, projectsAtom).pipe(Effect.orElseSucceed(() => []))).then(
-    (projects) =>
-      projects.length > 0 ? usePalette.getState().show(NEW_THREAD_PREFIX) : useUi.getState().setAddProjectOpen(true),
+    (projects) => {
+      if (projects.length > 0) usePalette.getState().show(NEW_THREAD_PREFIX)
+      else useUi.getState().setAddProjectOpen(true)
+    },
   )
 
-const statusDotClass = (state: RowState): string => {
+const statusDotClass = (state: RowState): string | null => {
   switch (state) {
     case "running":
     case "background":
       return "animate-working-dot bg-working motion-reduce:animate-none"
-    case "needs_you":
     case "awaiting_approval":
     case "interrupted":
     case "limited":
@@ -119,15 +128,21 @@ const statusDotClass = (state: RowState): string => {
     case "idle":
     case "draft":
     case "archived":
-      return "bg-muted-foreground/40"
+      return null
   }
 }
 
-const attentionTintClass = (state: RowState): string | null => {
-  if (rowEmphasis[state] !== "attention") return null
-  if (state === "unseen_completed") return "bg-success/10 text-foreground hover:bg-success/15"
-  if (state === "unseen_failed") return "bg-destructive/10 text-foreground hover:bg-destructive/15"
-  return "bg-attention/10 text-foreground hover:bg-attention/15"
+function StatusDot({ state, className }: { readonly state: RowState; readonly className?: string }) {
+  const dotClass = statusDotClass(state)
+  if (dotClass === null) return null
+  const animated = state === "running" || state === "background"
+  return (
+    <span
+      ref={animated ? observeVisibleAnimation : undefined}
+      aria-hidden
+      className={cn("size-2 shrink-0 rounded-full", dotClass, className)}
+    />
+  )
 }
 
 const rowStateLabel = (state: RowState): string | null => {
@@ -136,7 +151,6 @@ const rowStateLabel = (state: RowState): string | null => {
       return m.thread_status_running()
     case "background":
       return m.thread_status_background()
-    case "needs_you":
     case "awaiting_approval":
       return m.thread_status_awaiting_approval()
     case "interrupted":
@@ -182,8 +196,7 @@ const pickSplitCandidate = (
 }
 
 function ThreadTabDot({ thread }: { readonly thread: Thread }) {
-  const state = useThreadRowState(thread)
-  return <span aria-hidden className={cn("size-2 shrink-0 rounded-full", statusDotClass(state))} />
+  return <StatusDot state={useThreadRowState(thread)} />
 }
 
 export function WorkspaceTabBar() {
@@ -192,22 +205,22 @@ export function WorkspaceTabBar() {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const tabs = useWorkspaceTabs((state) => state.tabs)
   const closed = useWorkspaceTabs((state) => state.closed)
-  const splitThreadId = useWorkspaceTabs((state) => state.splitThreadId)
+  const workspaceSplitId = useWorkspaceTabs((state) => state.splitThreadId)
+  const hostId = useProjectPanels((state) => state.hostId)
+  const besideId = useProjectPanels((state) => (hostId === null ? null : selectProjectPanel(hostId)(state).threadId))
+  const fitsBeside = useThreadFitsBeside()
+  const panelShown = useUi(selectSidePanelShown)
+  const splitThreadId = hostId === null ? workspaceSplitId : fitsBeside && panelShown ? besideId : null
   const recentThreadIds = useUi((state) => state.recentThreadIds)
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => noProjects)
   const modJumpActive = useModJumpActive()
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
-  const syncLocation = useEffectEvent((path: string) => {
-    const tab = tabForLocation(path)
-    if (tab !== null) useWorkspaceTabs.getState().follow(tab)
-  })
-
   useEffect(() => {
-    syncLocation(router.state.location.pathname)
-    return router.subscribe("onResolved", ({ toLocation }) => syncLocation(toLocation.pathname))
-  }, [router])
+    const tab = tabForLocation(pathname)
+    if (tab !== null) useWorkspaceTabs.getState().open(tab, "navigate")
+  }, [pathname])
 
   const handleThreadRemoved = useEffectEvent((threadId: string) => {
     const currentId = tabForLocation(router.state.location.pathname)?.id
@@ -241,7 +254,10 @@ export function WorkspaceTabBar() {
   const hasAnyClosable = tabs.some((tab) => !tab.pinned)
   const splitCandidate = pickSplitCandidate(tabs, activeThreadId, recentThreadIds)
   const canOpenSplit =
-    activeThreadId !== null ? splitCandidate !== null : tabs.filter((tab) => tab.kind === "thread").length >= 2
+    (hostId === null || fitsBeside) &&
+    (activeThreadId !== null
+      ? splitCandidate !== null || besideId !== null
+      : tabs.filter((tab) => tab.kind === "thread").length >= 2)
 
   const activateAndNavigate = (tab: WorkspaceTab) => {
     useWorkspaceTabs.getState().activate(tab.id)
@@ -249,7 +265,7 @@ export function WorkspaceTabBar() {
   }
 
   const reopenSpecific = (tab: WorkspaceTab) => {
-    useWorkspaceTabs.getState().open(tab, { activate: true })
+    useWorkspaceTabs.getState().open(tab)
     navigateToTab(navigate, tab)
   }
 
@@ -257,29 +273,27 @@ export function WorkspaceTabBar() {
     if (activeThreadId === null) {
       const other = pickSplitCandidate(tabs, threadId, recentThreadIds)
       if (other !== null) {
-        useWorkspaceTabs.getState().openSplit(threadId)
+        splitWith(other, threadId)
         void navigate({ to: "/thread/$threadId", params: { threadId: other } })
         return
       }
       void navigate({ to: "/thread/$threadId", params: { threadId } })
       return
     }
-    if (activeThreadId === threadId) return
-    useWorkspaceTabs.getState().openSplit(threadId)
+    if (activeThreadId === threadId || openToSide(threadId)) return
+    void navigate({ to: "/thread/$threadId", params: { threadId } })
   }
 
   const toggleSplit = () => {
-    if (splitThreadId !== null) {
-      useWorkspaceTabs.getState().closeSplit()
-      return
-    }
+    if (hostId !== null && toggleBeside(hostId)) return
+    if (hostId === null && splitThreadId !== null) return useWorkspaceTabs.getState().closeSplit()
     if (activeThreadId !== null) {
-      if (splitCandidate !== null) useWorkspaceTabs.getState().openSplit(splitCandidate)
+      if (splitCandidate !== null) openToSide(splitCandidate)
       return
     }
     const threadTabs = tabs.filter((tab): tab is Extract<WorkspaceTab, { kind: "thread" }> => tab.kind === "thread")
     if (threadTabs.length >= 2) {
-      useWorkspaceTabs.getState().openSplit(threadTabs[1]!.threadId)
+      splitWith(threadTabs[0]!.threadId, threadTabs[1]!.threadId)
       void navigate({ to: "/thread/$threadId", params: { threadId: threadTabs[0]!.threadId } })
     }
   }
@@ -347,7 +361,7 @@ export function WorkspaceTabBar() {
   const unpinnedTabs = tabs.filter((tab) => !tab.pinned)
 
   return (
-    <div className="relative flex h-titlebar shrink-0 items-end gap-1 bg-sidebar/40 px-1.5 select-none window-drag before:pointer-events-none before:absolute before:inset-x-0 before:bottom-0 before:h-px before:bg-border">
+    <div className="relative isolate flex h-titlebar shrink-0 gap-1 bg-sidebar pr-1.5 select-none window-drag after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:z-10 after:h-px after:bg-border">
       <DragDropProvider
         sensors={sensors}
         onDragEnd={(event) => {
@@ -373,11 +387,16 @@ export function WorkspaceTabBar() {
               <div
                 ref={(list) => {
                   listRef.current = list
-                  return keepSelectedTabInView(list)
+                  const stopKeepingInView = keepSelectedTabInView(list)
+                  const stopScrolling = scrollSidewaysOnWheel(list)
+                  return () => {
+                    stopKeepingInView?.()
+                    stopScrolling?.()
+                  }
                 }}
                 role="tablist"
                 aria-label={m.workspace_tabs_label()}
-                className="relative flex h-full min-w-0 flex-1 scrollbar-none items-end gap-0.5 overflow-x-auto pt-1.5"
+                className="relative flex min-w-0 flex-1 scrollbar-none overflow-x-auto overflow-y-hidden"
               />
             }
           >
@@ -447,7 +466,7 @@ export function WorkspaceTabBar() {
           )}
         </ContextMenu>
       </DragDropProvider>
-      <div className="mb-1 flex shrink-0 items-center gap-0.5">
+      <div className="flex shrink-0 items-center gap-0.5">
         <Tooltip>
           <TooltipTrigger
             render={
@@ -579,11 +598,6 @@ function AllTabsDropdown({
   )
 }
 
-function threadTabLabel(thread: Thread | undefined, project: Project | undefined) {
-  if (thread?.status === "draft") return project?.kind === "chats" ? m.new_chat() : m.thread_draft_title()
-  return thread?.title || m.mobile_notify_untitled()
-}
-
 function TabMenuRow({
   tab,
   projects,
@@ -604,7 +618,9 @@ function TabMenuRow({
       ? m.workspace_tab_home()
       : tab.kind === "pull-requests"
         ? m.workspace_tab_pull_requests()
-        : threadTabLabel(thread, project)
+        : tab.kind === "projects"
+          ? m.bots_title()
+          : threadTitle(thread, project)
 
   return (
     <DropdownMenuItem onClick={onClick} className="gap-2">
@@ -613,14 +629,17 @@ function TabMenuRow({
           <HomeIcon aria-hidden className="size-3.5" />
         ) : tab.kind === "pull-requests" ? (
           <RiGitPullRequestLine aria-hidden className="size-3.5" />
-        ) : thread ? (
-          <ThreadTabDot thread={thread} />
+        ) : tab.kind === "projects" ? (
+          <StackIcon aria-hidden className="size-3.5" />
         ) : (
-          <span aria-hidden className="size-2 rounded-full bg-muted-foreground/40" />
+          thread && <ThreadTabDot thread={thread} />
         )}
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-xs font-medium">{label}</span>
+        <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium">
+          <BotMark project={project} className="size-3.5 text-muted-foreground" />
+          <span className="truncate">{label}</span>
+        </span>
         {project && <span className="truncate text-2xs text-muted-foreground">{projectLabel(project)}</span>}
       </span>
       {isSplit && <RiLayoutColumnLine aria-hidden className="size-3.5 shrink-0 text-working" />}
@@ -656,23 +675,23 @@ function WorkspaceTabItem(props: WorkspaceTabItemProps) {
 function ThreadWorkspaceTabItem({ thread, ...props }: WorkspaceTabItemProps & { readonly thread: Thread }) {
   const rowState = useThreadRowState(thread)
   const project = props.projects.find((candidate) => candidate.id === thread.projectId)
-  const label = threadTabLabel(thread, project)
+  const label = threadTitle(thread, project)
   const projectName = project && projectLabel(project)
   const tooltip = projectName ? `${label} · ${projectName}` : label
-  const tint = !props.selected ? attentionTintClass(rowState) : null
 
   return (
     <TabShell
       {...props}
       label={label}
       tooltip={tooltip}
-      tintClass={tint}
-      leading={<span aria-hidden className={cn("size-2 shrink-0 rounded-full", statusDotClass(rowState))} />}
+      leading={statusDotClass(rowState) === null ? null : <StatusDot state={rowState} />}
+      mark={<BotMark project={project} className="size-3.5" />}
       hoverPreview={
         <ThreadTabHoverPreview
           label={label}
           thread={thread}
           rowState={rowState}
+          project={project}
           projectName={projectName}
           onSplit={props.onSplit}
         />
@@ -687,30 +706,34 @@ function StaticWorkspaceTabItem(props: WorkspaceTabItemProps) {
       ? m.workspace_tab_home()
       : props.tab.kind === "pull-requests"
         ? m.workspace_tab_pull_requests()
-        : m.mobile_notify_untitled()
+        : props.tab.kind === "projects"
+          ? m.bots_title()
+          : m.mobile_notify_untitled()
 
   const leading =
     props.tab.kind === "home" ? (
       <HomeIcon aria-hidden className="size-3.5 shrink-0" />
     ) : props.tab.kind === "pull-requests" ? (
       <RiGitPullRequestLine aria-hidden className="size-3.5 shrink-0" />
-    ) : (
-      <span aria-hidden className="size-2 shrink-0 rounded-full bg-muted-foreground/40" />
-    )
+    ) : props.tab.kind === "projects" ? (
+      <StackIcon aria-hidden className="size-3.5 shrink-0" />
+    ) : null
 
-  return <TabShell {...props} label={label} tooltip={label} tintClass={null} leading={leading} />
+  return <TabShell {...props} label={label} tooltip={label} leading={leading} />
 }
 
 function ThreadTabHoverPreview({
   label,
   thread,
   rowState,
+  project,
   projectName,
   onSplit,
 }: {
   readonly thread: Thread
   readonly label: string
   readonly rowState: RowState
+  readonly project: Project | undefined
   readonly projectName: string | undefined
   readonly onSplit: () => void
 }) {
@@ -740,12 +763,17 @@ function ThreadTabHoverPreview({
   return (
     <div className="flex flex-col gap-2.5">
       <div className="flex items-start gap-2">
-        <span aria-hidden className={cn("mt-1.5 size-2 shrink-0 rounded-full", statusDotClass(rowState))} />
+        <StatusDot state={rowState} className="mt-1.5" />
         <div className="min-w-0 flex-1">
           <p className="line-clamp-2 text-xs font-medium text-foreground">{label}</p>
           {(projectName || branch) && (
             <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
-              {projectName && <span className="truncate">{projectName}</span>}
+              {projectName && (
+                <span className="flex min-w-0 items-center gap-1">
+                  <BotMark project={project} className="size-3" />
+                  <span className="truncate">{projectName}</span>
+                </span>
+              )}
               {branch && (
                 <span className="inline-flex max-w-36 items-center gap-0.5 truncate font-mono">
                   <BranchIcon aria-hidden className="size-3 shrink-0" />
@@ -782,8 +810,8 @@ function ThreadTabHoverPreview({
 interface TabShellProps extends WorkspaceTabItemProps {
   readonly label: string
   readonly tooltip: string
-  readonly tintClass: string | null
   readonly leading: ReactNode
+  readonly mark?: ReactNode
   readonly hoverPreview?: ReactNode
 }
 
@@ -798,8 +826,8 @@ function TabShell({
   tabbable,
   label,
   tooltip,
-  tintClass,
   leading,
+  mark,
   hoverPreview,
   onSelect,
   onClose,
@@ -856,33 +884,19 @@ function TabShell({
         }
       }}
       onKeyDown={onKeyDown}
-      className={cn(
-        "flex h-full min-w-0 flex-1 items-center gap-1.5 pr-6.5 pl-2.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-        selected ? "rounded-t-lg font-medium" : "rounded-md",
-      )}
+      className="relative flex h-full min-w-0 flex-1 items-center gap-1.5 pr-6.5 pl-2.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
     >
-      <span className="grid shrink-0 place-items-center">
+      {leading !== null && <span className="flex size-3.5 shrink-0 items-center justify-center">{leading}</span>}
+      {mark}
+      <span className="min-w-0 truncate">{label}</span>
+      {showCap && (
         <span
-          className={cn(
-            "col-start-1 row-start-1 flex items-center justify-center transition-opacity duration-100 motion-reduce:transition-none",
-            showCap && "opacity-0",
-          )}
+          aria-hidden
+          className="absolute inset-e-1.5 grid size-4 place-items-center rounded bg-foreground text-2xs font-semibold text-background tabular-nums"
         >
-          {leading}
+          {jumpKey}
         </span>
-        {jumpKey !== null && (
-          <span
-            aria-hidden
-            className={cn(
-              "col-start-1 row-start-1 flex size-4 items-center justify-center rounded bg-foreground text-2xs font-semibold text-background tabular-nums transition-opacity duration-100 motion-reduce:transition-none",
-              showCap ? "opacity-100" : "pointer-events-none opacity-0",
-            )}
-          >
-            {jumpKey}
-          </span>
-        )}
-      </span>
-      <span className="truncate">{label}</span>
+      )}
       {isSplit && <RiLayoutColumnLine aria-hidden className="size-3 shrink-0 text-working" />}
     </button>
   )
@@ -895,14 +909,13 @@ function TabShell({
       data-split={isSplit || undefined}
       data-dragging={isDragSource || undefined}
       className={cn(
-        "group relative flex min-w-0 shrink-0 items-center transition-[color,background-color,border-color,scale] duration-150 ease-out active:scale-97 motion-reduce:transition-none",
+        "group relative flex h-full min-w-0 shrink-0 items-center border-r border-border transition-[color,background-color] duration-0 ease-out",
         tab.pinned ? "max-w-36" : "max-w-52 min-w-24",
         selected
-          ? "z-10 h-full rounded-t-lg border border-b-0 border-border bg-background text-foreground before:pointer-events-none before:absolute before:inset-x-2 before:top-0 before:h-0.5 before:rounded-b-full before:bg-working"
+          ? "z-20 bg-background text-foreground before:absolute before:inset-x-0 before:top-0 before:h-0.5 before:bg-primary"
           : cn(
-              "mb-1 h-7 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-              tintClass,
-              isSplit && "bg-working/8 text-foreground ring-1 ring-working/30 hover:bg-working/12",
+              "bg-sidebar text-sidebar-title-read hover:bg-sidebar-row-hover hover:text-sidebar-foreground motion-safe:hover:duration-150",
+              isSplit && "text-sidebar-foreground",
             ),
         isDragSource && "opacity-75",
       )}
@@ -927,7 +940,8 @@ function TabShell({
         onClick={onClose}
         className={cn(
           "absolute right-1 flex size-5 items-center justify-center rounded text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground motion-reduce:transition-none",
-          tab.pinned ? "visible" : !selected && "invisible group-hover:visible [@media(hover:none)]:visible",
+          !tab.pinned && !selected && "invisible group-hover:visible [@media(hover:none)]:visible",
+          showCap && "pointer-events-none opacity-0",
         )}
       >
         {tab.pinned && <PinIcon aria-hidden className="size-3 group-hover:hidden" />}

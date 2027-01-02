@@ -64,10 +64,8 @@ test("signs in from the menu, then shows who is signed in and asks before loggin
   status = signedIn
   await page.getByRole("menuitem", { name: "Sign in" }).click()
   await expect.poll(() => called).toContain("relayAccount.signIn")
-  await expect.element(page.getByRole("button", { name: "Account" })).toHaveTextContent("K")
-
-  await page.getByRole("button", { name: "Account" }).click()
-  await expect.element(page.getByText("Kalan")).toBeVisible()
+  await page.getByRole("button", { name: "Account Kalan" }).click()
+  await expect.element(page.getByRole("menu").getByText("Kalan")).toBeVisible()
   await expect.element(page.getByRole("menuitem", { name: "Sign in" })).not.toBeInTheDocument()
   await page.getByRole("menuitem", { name: "Sign out" }).click()
   await expect.element(page.getByRole("alertdialog")).toBeVisible()
@@ -78,7 +76,7 @@ test("shows the account's avatar in place of its initial", async () => {
   const avatar = "data:image/gif;base64,R0lGODlhAQABAAAAACw="
   status = { ...signedIn, avatar }
   await renderMenu()
-  const button = page.getByRole("button", { name: "Account" })
+  const button = page.getByRole("button", { name: "Account Kalan" })
   await expect.poll(() => button.element().querySelector("img")?.getAttribute("src")).toBe(avatar)
-  await expect.element(button).not.toHaveTextContent("K")
+  expect(button.element().textContent).toBe("Kalan")
 })

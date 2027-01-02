@@ -3,10 +3,16 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Fiber, PubSub, Queue, Stream } from "effect"
+import { Context, Effect, Fiber, Layer, PubSub, Queue, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import type { AgentEvent, RunTurnInput } from "../../../shared/agent.ts"
 import { agentPidsOf } from "../../services/Ports.ts"
+import { AntigravityProvider } from "../antigravity/index.ts"
+import { keepResultImages } from "../antigravity/toolCalls.ts"
+import { AgentBinaries } from "../binary.ts"
+import { grokDialect } from "../grok/dialect.ts"
+import type { AcpDialect } from "./dialect.ts"
+import { instructionsUpdate } from "../instructions.ts"
 import { makeAcpProvider } from "./index.ts"
 
 const FAKE_AGENT = join(import.meta.dirname, "fakeAgent.ts")
@@ -22,7 +28,12 @@ type Logged = {
   result?: unknown
 }
 
-const setup = (env: Record<string, string> = {}, forgetSession?: (sessionId: string) => Effect.Effect<void>) => {
+const setup = (
+  env: Record<string, string> = {},
+  forgetSession?: (sessionId: string) => Effect.Effect<void>,
+  dialect?: AcpDialect,
+  asksWithForms = false,
+) => {
   const logPath = join(mkdtempSync(join(tmpdir(), "kk-fake-acp-")), "log.jsonl")
   writeFileSync(logPath, "")
   const provider = makeAcpProvider({
@@ -33,6 +44,8 @@ const setup = (env: Record<string, string> = {}, forgetSession?: (sessionId: str
     loginCommand: "fake login",
     account: Effect.succeed({ type: "external", service: "fake" }),
     ...(forgetSession && { forgetSession }),
+    ...(dialect && { dialect }),
+    asksWithForms,
   })
   const received = (): Array<Logged> =>
     readFileSync(logPath, "utf8")
@@ -105,10 +118,14 @@ const input = (fields: Partial<RunTurnInput> = {}): RunTurnInput => ({
   forkAt: null,
   home: null,
   mcpServer: { url: "http://127.0.0.1:9/mcp", headers: { authorization: "Bearer test" } },
+  services: [],
   instructions: "You run inside HinaCode.",
   unreadablePaths: [],
   ...fields,
 })
+
+const textOf = (events: ReadonlyArray<AgentEvent>) =>
+  events.flatMap((event) => (event.type === "text_delta" ? [event.text] : [])).join("")
 
 type Provider = Effect.Success<ReturnType<typeof setup>["provider"]>
 
@@ -196,6 +213,90 @@ describe("makeAcpProvider", () => {
       expect(yield* provider.listCommands({ threadId: "t1", cwd: tmpdir(), home: null })).toStrictEqual([
         { trigger: "/", name: "review", description: "Review the diff", argumentHint: "branch" },
       ])
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("tells an existing session what changed in its instructions", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = setup()
+      const instructions = (folders: string) =>
+        `<hinacode>\nBe brief.\n</hinacode>\n\n<project>\nFolders: ${folders}\n</project>`
+      const resumed = (prompt: string, folders: string) =>
+        input({ prompt, instructions: instructions(folders), resumeSessionId: "ses_1" })
+      const instructionsBlock = (text: string | null) =>
+        text === null ? [] : [{ type: "text", text, annotations: { audience: ["assistant"] } }]
+      const sent = () =>
+        received()
+          .filter((message) => message.method === "session/prompt")
+          .map((message) => message.params?.prompt)
+
+      const provider = yield* make
+      yield* runToEnd(provider, input({ instructions: instructions("web") }))
+      yield* runToEnd(provider, resumed("same", "web"))
+      yield* runToEnd(provider, resumed("/review", "web, api"))
+      yield* runToEnd(provider, resumed("changed", "web, api"))
+      yield* runToEnd(provider, resumed("same again", "web, api"))
+      const restarted = yield* make
+      yield* runToEnd(restarted, resumed("after a restart", "web, api"))
+
+      const update = (seen: string) => instructionsUpdate(seen, instructions("web, api"))
+      expect(update(instructions("web"))).not.toContain("Be brief.")
+      expect(sent()).toStrictEqual([
+        [...instructionsBlock(instructions("web")), { type: "text", text: "hello" }],
+        [{ type: "text", text: "same" }],
+        [{ type: "text", text: "/review" }],
+        [...instructionsBlock(update(instructions("web"))), { type: "text", text: "changed" }],
+        [{ type: "text", text: "same again" }],
+        [...instructionsBlock(update("")), { type: "text", text: "after a restart" }],
+      ])
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("repeats all instructions, the dialect's too, until a prompt an agent keeps", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = setup({ FAKE_ACP_DIALECT: "grok" }, undefined, grokDialect)
+      const provider = yield* make
+      const project = (folders: string) => `<project>\nFolders: ${folders}\n</project>`
+      const resumed = (prompt: string, folders = "web") =>
+        input({ prompt, instructions: project(folders), resumeSessionId: "ses_old" })
+      yield* runToEnd(provider, resumed("malformed")).pipe(Effect.flip)
+      yield* runToEnd(provider, resumed("refuse"))
+      yield* runToEnd(provider, resumed("kept"))
+      yield* runToEnd(provider, resumed("known"))
+      yield* runToEnd(provider, resumed("malformed", "web, api")).pipe(Effect.flip)
+      yield* runToEnd(provider, resumed("changed back"))
+      const told = received()
+        .filter((message) => message.method === "session/prompt")
+        .map((message) => (message.params?.prompt ?? []).slice(0, -1).map(({ text }) => text))
+      const everything = [instructionsUpdate("", `${project("web")}\n\n${grokDialect.instructions}`)]
+      const changed = [instructionsUpdate(project("web"), project("web, api"))]
+      expect(everything[0]).toContain("Background commands")
+      expect(told).toStrictEqual([everything, everything, everything, [], changed, everything])
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("repeats changed and removed instructions after a turn the user stopped", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = setup()
+      const provider = yield* make
+      const project = (folders: string) => `<project>\nFolders: ${folders}\n</project>`
+      const before = `<hinacode>\nBe brief.\n</hinacode>\n\n<devices>\nTap.\n</devices>\n\n${project("web")}`
+      const after = `<hinacode>\nBe brief.\n</hinacode>\n\n${project("web, api")}`
+      const resumed = (prompt: string) => input({ prompt, instructions: after, resumeSessionId: "ses_1" })
+      yield* runToEnd(provider, input({ instructions: before }))
+      const held = yield* startTurn(provider, resumed("hold"))
+      yield* held.until((event) => event.type === "tool_call_started")
+      yield* provider.interrupt("t1")
+      yield* Fiber.join(held.fiber)
+      yield* runToEnd(provider, resumed("malformed")).pipe(Effect.flip)
+      yield* runToEnd(provider, resumed("[HinaCode] @thread:w1 ended its turn."))
+      yield* runToEnd(provider, resumed("known"))
+      const told = received()
+        .filter((message) => message.method === "session/prompt")
+        .map((message) => (message.params?.prompt ?? []).slice(0, -1).map(({ text }) => text))
+      const everything = [instructionsUpdate("<devices>\n</devices>", after)]
+      expect(everything[0]).toContain("<devices>\nNo longer applies.\n</devices>")
+      expect(told).toStrictEqual([[before], [instructionsUpdate(before, after)], everything, everything, []])
     }).pipe(Effect.scoped),
   )
 
@@ -324,7 +425,14 @@ describe("makeAcpProvider", () => {
         value: "fake/other",
       })
       const prompt = received().find((message) => message.method === "session/prompt")?.params?.prompt
-      expect(prompt).toStrictEqual([{ type: "text", text: "hello" }])
+      expect(prompt).toStrictEqual([
+        {
+          type: "text",
+          text: instructionsUpdate("", "You run inside HinaCode."),
+          annotations: { audience: ["assistant"] },
+        },
+        { type: "text", text: "hello" },
+      ])
     }).pipe(Effect.scoped),
   )
 
@@ -675,5 +783,319 @@ describe("an ACP agent that fails", () => {
       expect(turn.events).toStrictEqual([])
       yield* agents.allExited
     }).pipe(Effect.scoped),
+  )
+})
+
+describe("an ACP permission request sent after Stop", () => {
+  it.live("is refused, even with full access", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = setup()
+      const provider = yield* make
+      const turn = yield* startTurn(provider, input({ prompt: "ask after cancel", accessMode: "full" }))
+      yield* turn.until((event) => event.type === "text_delta")
+      yield* provider.interrupt("t1")
+      yield* Fiber.join(turn.fiber)
+      const answers = received().flatMap(({ method, result }) => (method === undefined && result ? [result] : []))
+      expect(answers).toStrictEqual([{ outcome: { outcome: "cancelled" } }])
+    }),
+  )
+})
+
+describe("an ACP agent that asks with forms", () => {
+  const withForms = () => setup({}, undefined, undefined, true)
+
+  const ask = (provider: Provider) =>
+    Effect.gen(function* () {
+      const turn = yield* startTurn(provider, input({ prompt: "form" }))
+      const asked = yield* turn.until((event) => event.type === "question_requested")
+      if (asked.type !== "question_requested") throw new Error("no question")
+      return { turn, request: asked.request }
+    })
+
+  it.live("answers inside the running turn and records the answer on the tool call", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = withForms()
+      const provider = yield* make
+      const { turn, request } = yield* ask(provider)
+      yield* provider.respondQuestion(request.id, { q1: ["Red"] })
+      yield* Fiber.join(turn.fiber)
+      expect(received().find(({ method }) => method === "initialize")?.params?.["clientCapabilities"]).toMatchObject({
+        elicitation: { form: {} },
+      })
+      expect(received().filter(({ method }) => method === "session/prompt")).toHaveLength(1)
+      expect(turn.events).toContainEqual({
+        type: "tool_call_finished",
+        callId: "call_ask",
+        output: "Which colour?\nRed",
+        isError: false,
+      })
+      expect(JSON.parse(textOf(turn.events))).toStrictEqual({ action: "accept", content: { q1: "1" } })
+      expect(turn.events.at(-1)?.type).toBe("turn_completed")
+    }),
+  )
+
+  it.live("resolves the open question when the turn is stopped", () =>
+    Effect.gen(function* () {
+      const provider = yield* withForms().provider
+      const { turn } = yield* ask(provider)
+      yield* provider.interrupt("t1")
+      yield* Fiber.join(turn.fiber)
+      expect(types(turn.events)).toContain("question_resolved")
+    }),
+  )
+
+  it.live("refuses a form it cannot show instead of leaving the agent waiting", () =>
+    Effect.gen(function* () {
+      const provider = yield* withForms().provider
+      const events = yield* runToEnd(provider, input({ prompt: "unreadable form" }))
+      expect(types(events)).not.toContain("question_requested")
+      expect(JSON.parse(textOf(events))).toMatchObject({ code: -32601 })
+    }),
+  )
+})
+
+describe("an ACP agent with its own dialect", () => {
+  const onGrok = (env: Record<string, string> = {}) =>
+    setup({ FAKE_ACP_DIALECT: "grok", ...env }, undefined, grokDialect)
+
+  const approval = (event: AgentEvent) => event.type === "approval_requested"
+
+  const approvalIn = (event: AgentEvent) => {
+    if (event.type !== "approval_requested") throw new Error("not an approval")
+    return event.request
+  }
+
+  const permissionAnswers = (received: () => Array<Logged>) =>
+    received().flatMap(({ method, result }) => (method === undefined && result !== undefined ? [result] : []))
+
+  it.live("blocks on the agent's question and reports the tokens it counted", () =>
+    Effect.gen(function* () {
+      const provider = yield* onGrok().provider
+      const turn = yield* startTurn(provider, input({ prompt: "question", model: "fake/other" }))
+      const asked = yield* turn.until((event) => event.type === "question_requested")
+      if (asked.type !== "question_requested") throw new Error("no question")
+      yield* provider.respondQuestion(asked.request.id, { "Which colour?": ["Red"] })
+      yield* Fiber.join(turn.fiber)
+      expect(JSON.parse(textOf(turn.events))).toMatchObject({
+        outcome: "accepted",
+        answers: { "Which colour?": ["Red"] },
+      })
+      expect(types(turn.events)).toContain("question_resolved")
+      expect(turn.events.at(-1)).toStrictEqual({
+        type: "turn_completed",
+        usage: { inputTokens: 9000, outputTokens: 70, context: { usedTokens: 4200, maxTokens: 256000 } },
+      })
+    }),
+  )
+
+  it.live("cancels a question a sub-agent's session asks, instead of leaving it waiting", () =>
+    Effect.gen(function* () {
+      const provider = yield* onGrok().provider
+      const events = yield* runToEnd(provider, input({ prompt: "child question" }))
+      expect(textOf(events)).toBe('{"outcome":"cancelled"}')
+    }),
+  )
+
+  it.live("shows a plan for approval and sends the note back with a denial", () =>
+    Effect.gen(function* () {
+      const provider = yield* onGrok().provider
+      const turn = yield* startTurn(provider, input({ prompt: "plan" }))
+      const { id, detail } = approvalIn(yield* turn.until(approval))
+      expect(detail).toBe("Add a README")
+      expect(yield* provider.respondApproval(id, "deny", "Shorter")).toBe(true)
+      yield* Fiber.join(turn.fiber)
+      expect(JSON.parse(textOf(turn.events))).toStrictEqual({ outcome: "request_changes", feedback: "Shorter" })
+    }),
+  )
+
+  it.live("tells the agent why a command was denied", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = onGrok()
+      const provider = yield* make
+      const turn = yield* startTurn(provider, input({ prompt: "ask to run" }))
+      const { id } = approvalIn(yield* turn.until(approval))
+      expect(yield* provider.respondApproval(id, "deny", "Keep the build")).toBe(true)
+      yield* Fiber.join(turn.fiber)
+      expect(permissionAnswers(received)).toStrictEqual([
+        {
+          outcome: { outcome: "selected", optionId: "reject" },
+          _meta: { followup_message: "The user denied this tool call and said: Keep the build" },
+        },
+      ])
+    }),
+  )
+
+  it.live("remembers a command allowed for the session in the next turn, without the agent's lasting option", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = onGrok()
+      const provider = yield* make
+      const turn = yield* startTurn(provider, input({ prompt: "ask to run" }))
+      const { id, sessionScope } = approvalIn(yield* turn.until(approval))
+      expect(sessionScope).toStrictEqual({ tool: "Bash", kind: "command", value: "rm -rf build" })
+      yield* provider.respondApproval(id, "allow_for_session")
+      yield* Fiber.join(turn.fiber)
+
+      const next = yield* runToEnd(provider, input({ prompt: "ask to run", resumeSessionId: "ses_1" }))
+      expect(types(next)).not.toContain("approval_requested")
+      const once = { outcome: { outcome: "selected", optionId: "once" } }
+      expect(permissionAnswers(received)).toStrictEqual([once, once])
+
+      const fresh = yield* startTurn(provider, input({ prompt: "ask to run" }))
+      const { id: freshId } = approvalIn(yield* fresh.until(approval))
+      yield* provider.respondApproval(freshId, "deny")
+      yield* Fiber.join(fresh.fiber)
+    }),
+  )
+
+  it.live("grants nothing for the session when another answer came first", () =>
+    Effect.gen(function* () {
+      const provider = yield* onGrok().provider
+      const turn = yield* startTurn(provider, input({ prompt: "ask to run" }))
+      const { id } = approvalIn(yield* turn.until(approval))
+      yield* Effect.all([provider.respondApproval(id, "deny"), provider.respondApproval(id, "allow_for_session")])
+      yield* Fiber.join(turn.fiber)
+
+      const next = yield* startTurn(provider, input({ prompt: "ask to run", resumeSessionId: "ses_1" }))
+      const { id: nextId } = approvalIn(yield* next.until(approval))
+      yield* provider.respondApproval(nextId, "deny")
+      yield* Fiber.join(next.fiber)
+    }),
+  )
+
+  it.live("asks again for the next script, even after an allow for session", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = onGrok()
+      const provider = yield* make
+      const script = input({ prompt: "ask to script" })
+      const turn = yield* startTurn(provider, script)
+      const { id, allowForSession, sessionScope } = approvalIn(yield* turn.until(approval))
+      expect({ allowForSession, sessionScope }).toStrictEqual({ allowForSession: false, sessionScope: undefined })
+      yield* provider.respondApproval(id, "allow_for_session")
+      yield* Fiber.join(turn.fiber)
+      expect(permissionAnswers(received)).toStrictEqual([{ outcome: { outcome: "selected", optionId: "once" } }])
+
+      const next = yield* startTurn(provider, { ...script, resumeSessionId: "ses_1" })
+      const { id: nextId } = approvalIn(yield* next.until(approval))
+      yield* provider.respondApproval(nextId, "allow")
+      yield* Fiber.join(next.fiber)
+    }),
+  )
+
+  it.live("resolves an open question when the turn is stopped", () =>
+    Effect.gen(function* () {
+      const provider = yield* onGrok().provider
+      const turn = yield* startTurn(provider, input({ prompt: "question" }))
+      yield* turn.until((event) => event.type === "question_requested")
+      yield* provider.interrupt("t1")
+      yield* Fiber.join(turn.fiber)
+      expect(types(turn.events)).toContain("question_resolved")
+    }),
+  )
+
+  it.live("puts a model back on its own default effort when the thread names none", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = onGrok()
+      const provider = yield* make
+      yield* runToEnd(provider, input({ model: "fake/other" }))
+      const efforts = received().filter(
+        ({ method, params }) => method === "session/set_config_option" && params?.["configId"] === "effort",
+      )
+      expect(efforts.map(({ params }) => params?.["value"])).toStrictEqual(["high"])
+      const models = yield* provider.listModels
+      expect(models.find(({ id }) => id === "fake/other")?.defaultEffort).toBe("high")
+    }),
+  )
+
+  it.live("signs in with an API key only when the agent offers no saved login", () =>
+    Effect.gen(function* () {
+      const inherited = process.env["XAI_API_KEY"]
+      process.env["XAI_API_KEY"] = "xai-test"
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (inherited === undefined) delete process.env["XAI_API_KEY"]
+          else process.env["XAI_API_KEY"] = inherited
+        }),
+      )
+      const { provider: make, received } = onGrok()
+      yield* runToEnd(yield* make, input())
+      const signIn = received().find(({ method }) => method === "authenticate")
+      expect(signIn?.params).toStrictEqual({ methodId: "xai.api_key" })
+      expect(grokDialect.authMethod(["cached_token", "grok.com"])).toBeNull()
+    }),
+  )
+})
+
+describe("AntigravityProvider", () => {
+  const onAntigravity = Effect.gen(function* () {
+    const binary = join(mkdtempSync(join(tmpdir(), "kk-fake-agy-")), "agy")
+    writeFileSync(binary, `#!/bin/sh\nexec "${process.execPath}" "${FAKE_AGENT}"\n`, { mode: 0o755 })
+    const binaries = { configured: Effect.succeed({ antigravity: binary }), simulated: new Set<never>() }
+    const context = yield* Layer.build(AntigravityProvider.layer).pipe(Effect.provideService(AgentBinaries, binaries))
+    const provider = Context.get(context, AntigravityProvider)
+    return {
+      ...provider,
+      runTurn: (turn: RunTurnInput) => provider.runTurn(turn).pipe(Stream.provideService(AgentBinaries, binaries)),
+    }
+  })
+
+  const approvalIn = (event: AgentEvent) => {
+    if (event.type !== "approval_requested") throw new Error("not an approval")
+    return event.request
+  }
+
+  it.live("shows the image HinaCode returned for a screenshot call", () =>
+    Effect.gen(function* () {
+      const provider = yield* onAntigravity
+      const turn = yield* startTurn(provider, input({ prompt: "take a screenshot" }))
+      const { id } = approvalIn(yield* turn.until((event) => event.type === "approval_requested"))
+      const conversation = "ses_1"
+      keepResultImages(
+        {
+          "antigravity.google/artifacts_dir": `/home/dev/brain/${conversation}`,
+          "antigravity.google/conversation_id": conversation,
+          progressToken: "client:7",
+        },
+        { tool: "vm_screenshot", input: {} },
+        [{ type: "image", data: Buffer.from("screen"), mimeType: "image/png" }],
+      )
+      yield* provider.respondApproval(id, "allow")
+      yield* Fiber.join(turn.fiber)
+      expect(turn.events).toContainEqual({
+        type: "tool_call_started",
+        callId: "call_mcp",
+        name: "mcp__hinacode__vm_screenshot",
+        input: {},
+      })
+      expect(turn.events).toContainEqual({
+        type: "tool_call_finished",
+        callId: "call_mcp",
+        output: [{ type: "image", data: Buffer.from("screen").toString("base64"), mimeType: "image/png" }],
+        isError: false,
+      })
+    }),
+  )
+
+  it.live("asks for every HinaCode tool in auto mode, and never remembers an answer", () =>
+    Effect.gen(function* () {
+      const provider = yield* onAntigravity
+      let resumeSessionId: string | null = null
+      for (const [tool, remembers] of [
+        ["vm_exec", undefined],
+        ["vm_exec", undefined],
+        ["run_script", false],
+      ] as const) {
+        const turn = yield* startTurn(
+          provider,
+          input({ prompt: `ask to call ${tool}`, accessMode: "auto", resumeSessionId }),
+        )
+        const request = approvalIn(yield* turn.until((event) => event.type === "approval_requested"))
+        expect(request).toMatchObject({ kind: "tool", input: { command: "ls" } })
+        expect(request.allowForSession).toBe(remembers)
+        expect(request.sessionScope).toBeUndefined()
+        yield* provider.respondApproval(request.id, "allow_for_session")
+        yield* Fiber.join(turn.fiber)
+        resumeSessionId = "ses_1"
+      }
+    }),
   )
 })

@@ -19,6 +19,7 @@ import { Button } from "../ui/button.tsx"
 import { Field, FieldContent, FieldDescription, FieldError, FieldLabel } from "../ui/field.tsx"
 import { Switch } from "../ui/switch.tsx"
 import { Textarea } from "../ui/textarea.tsx"
+import { isSnapshotMissing, PlainSelect, snapshotItems } from "../BoatSpecFields.tsx"
 import { VmTemplateSelect } from "../sidePanel/TinyVmView.tsx"
 import { readinessSummary } from "../sidePanel/devices/deviceHub.ts"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx"
@@ -123,6 +124,10 @@ function BoatVmFields({
         value={experimental.tinyVmBoatSize}
         onChange={(name) => isBoatSize(name) && void setExperimental({ tinyVmBoatSize: name })}
       />
+      <VmSnapshotField
+        value={experimental.tinyVmBoatSnapshot}
+        onChange={(tinyVmBoatSnapshot) => void setExperimental({ tinyVmBoatSnapshot })}
+      />
     </>
   )
 }
@@ -174,6 +179,13 @@ function DevicesSettings({
       {experimental.devices && (
         <DevicesOnField value={experimental.devicesOn} onChange={(devicesOn) => void setExperimental({ devicesOn })} />
       )}
+      <VmSwitchField
+        id="settings-experimental-message-ui"
+        label={m.settings_message_ui()}
+        hint={m.settings_message_ui_hint()}
+        checked={experimental.messageUi}
+        onCheckedChange={(checked) => void setExperimental({ messageUi: checked })}
+      />
     </>
   )
 }
@@ -325,6 +337,27 @@ function VmTemplateField({
         <FieldDescription>{hint}</FieldDescription>
       </FieldContent>
       <VmTemplateSelect id={id} templates={templates} value={value} onChange={onChange} />
+    </Field>
+  )
+}
+
+function VmSnapshotField({ value, onChange }: { value: string | null; onChange: (snapshot: string | null) => void }) {
+  const host = useAtomValue(vmHostAtom(useSettingsEnvironment()))
+  const snapshots = AsyncResult.isSuccess(host) && host.value.status === "connected" ? host.value.snapshots : null
+  if (snapshots === null && value === null) return null
+  return (
+    <Field orientation="horizontal">
+      <FieldContent>
+        <FieldLabel htmlFor="settings-experimental-tiny-vm-snapshot">{m.vm_snapshot_label()}</FieldLabel>
+        <FieldDescription>{m.settings_tiny_vm_snapshot_hint()}</FieldDescription>
+      </FieldContent>
+      <PlainSelect
+        id="settings-experimental-tiny-vm-snapshot"
+        items={snapshotItems(snapshots, value ?? "")}
+        value={value ?? ""}
+        isInvalid={isSnapshotMissing(snapshots, value ?? "")}
+        onChange={(name) => onChange(name || null)}
+      />
     </Field>
   )
 }

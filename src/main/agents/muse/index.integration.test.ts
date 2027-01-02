@@ -48,6 +48,7 @@ const input = (accessMode: AccessMode, marker: string): RunTurnInput => {
     forkAt: null,
     home: null,
     mcpServer: { url: mcp!.url, headers: { authorization: "Bearer test" } },
+    services: [],
     instructions: AGENT_INSTRUCTIONS,
     unreadablePaths: [],
   }
@@ -909,6 +910,7 @@ describe.skipIf(muse === undefined)("Muse Code against the real binary", () => {
               forkAt: null,
               home: null,
               mcpServer: { url: mcp!.url, headers: { authorization: "Bearer [REDACTED]" } },
+              services: [],
             })
             .pipe(Stream.runForEach((event) => Effect.sync(() => events.push(event))))
           yield* Effect.promise(() => endpoint.requested("PROBE-SKILL-BODY"))

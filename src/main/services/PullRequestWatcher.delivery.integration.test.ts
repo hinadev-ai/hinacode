@@ -13,6 +13,7 @@ import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
+import { GrokProvider } from "../agents/grok/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import * as Db from "../db/client.ts"
@@ -28,7 +29,9 @@ import { Messages, layer as messagesLayer } from "./Messages.ts"
 import * as Projects from "./Projects.ts"
 import { PullRequests, layer as pullRequestsLayer } from "./PullRequests.ts"
 import { PullRequestWatcher, layer as watcherLayer } from "./PullRequestWatcher.ts"
+import * as RemoteServices from "./remoteServices/RemoteServices.ts"
 import * as Secrets from "./Secrets.ts"
+import * as ThreadSecrets from "./ThreadSecrets.ts"
 import { layer as settingsLayer } from "./Settings.ts"
 import * as Terminals from "./Terminals.ts"
 import { ThreadNaming } from "./ThreadNaming.ts"
@@ -72,7 +75,7 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
     }),
   interrupt: () => Effect.void,
   respondApproval: () => Effect.succeed(false),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 
@@ -149,6 +152,7 @@ const core = Layer.mergeAll(
   Attachments.layer(join(base, "attachments")),
   pullRequestsLayer.pipe(Layer.provideMerge(domain)),
   McpCredentials.layer,
+  RemoteServices.layer.pipe(Layer.provide(Secrets.layer), Layer.provide(Secrets.noKeyring)),
 )
 const agents = runnerLayer.pipe(
   Layer.provideMerge(core),
@@ -162,7 +166,8 @@ const agents = runnerLayer.pipe(
       Layer.succeed(PiProvider, provider("pi")),
       Layer.succeed(AntigravityProvider, provider("antigravity")),
       Layer.succeed(SakanaProvider, provider("sakana")),
-      Secrets.layer.pipe(Layer.provide(Secrets.noKeyring)),
+      Layer.succeed(GrokProvider, provider("grok")),
+      ThreadSecrets.layer.pipe(Layer.provideMerge(Secrets.layer), Layer.provide(Secrets.noKeyring)),
       Layer.succeed(ThreadNaming, { nameFromPrompt: () => Effect.void, regenerateTitle: () => Effect.die("unused") }),
     ),
   ),

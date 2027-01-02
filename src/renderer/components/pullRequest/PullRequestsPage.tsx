@@ -122,8 +122,8 @@ export function PullRequestsPage({ url, onSelect }: PullRequestsPageProps) {
   }, [results])
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex shrink-0 flex-col gap-3 px-6 pt-5 pb-4 window-drag">
+    <div className="@container flex min-h-0 min-w-0 flex-1 flex-col">
+      <header className="flex shrink-0 flex-col gap-3 px-4 pt-5 pb-4 window-drag @sm:px-6">
         <div className="flex items-center gap-3">
           <h1 className="min-w-0 flex-1 truncate text-lg font-semibold">{m.pr_page_title()}</h1>
           <PullRequestsPageActions projectIds={projectIds} />
@@ -258,7 +258,7 @@ function PullRequestsBody({
     )
 
   return (
-    <div ref={bodyRef} className={cn("flex min-h-0 flex-1", !singlePane && "border-t border-border")}>
+    <div ref={bodyRef} className={cn("flex min-h-0 min-w-0 flex-1", !singlePane && "border-t border-border")}>
       {singlePane ? (
         url === undefined ? (
           list
@@ -454,10 +454,10 @@ function PullRequestList({
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Arrow keys bubble up from the rows.
     <section
       aria-label={m.pr_page_title()}
-      className="min-h-0 flex-1 scrollbar-gutter-both overflow-y-auto"
+      className="min-h-0 min-w-0 flex-1 scrollbar-gutter-stable overflow-y-auto"
       onKeyDown={moveFocus}
     >
-      <div className="flex flex-col gap-5 p-4">
+      <div className="flex flex-col gap-4 px-2.5 py-3">
         {groupBy === "triage" ? (
           <TriageSections
             projects={projects}
@@ -507,7 +507,7 @@ function TriageSections({
         const headingId = `pull-requests-triage-${key}`
         return (
           <section key={key} aria-labelledby={headingId} className="flex flex-col gap-1">
-            <div className="flex items-center gap-2 px-2">
+            <div className="flex items-center gap-2 px-2.5">
               <h2 id={headingId} className="truncate text-sm font-medium">
                 {label()}
               </h2>
@@ -581,13 +581,13 @@ function ProjectSection({
 
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-1">
-      <h2 id={headingId} className="truncate px-2 text-sm font-medium" title={project.name}>
+      <h2 id={headingId} className="truncate px-2.5 text-sm font-medium" title={project.name}>
         {project.name}
       </h2>
       {AsyncResult.builder(result)
-        .onInitial(() => <SkeletonList label={m.pr_page_loading()} rows={2} className="px-2" rowClassName="h-10" />)
+        .onInitial(() => <SkeletonList label={m.pr_page_loading()} rows={2} className="px-2.5" rowClassName="h-10" />)
         .onFailure((cause) => (
-          <div className="flex flex-col items-start gap-2 px-2 py-1">
+          <div className="flex flex-col items-start gap-2 px-2.5 py-1">
             <ErrorNotice cause={Cause.squash(cause)} describe={(message) => m.pr_page_load_failed({ message })} />
             <Button variant="outline" size="xs" onClick={retry}>
               {m.common_retry()}
@@ -599,7 +599,7 @@ function ProjectSection({
             matchesRepository(project.id, repository.folder, filters.repositories),
           )
           return visible.every((repository) => repository.pullRequests.length === 0) ? (
-            <p className="px-2 py-1 text-xs text-muted-foreground">{m.pr_page_none_open()}</p>
+            <p className="px-2.5 py-1 text-xs text-muted-foreground">{m.pr_page_none_open()}</p>
           ) : (
             visible.map((repository) => (
               <RepositoryRows
@@ -643,12 +643,12 @@ function RepositoryRows({
   return (
     <div className="flex flex-col gap-0.5">
       {repository.folder !== null && (
-        <h3 className="truncate px-2 pt-1 font-mono text-xs text-muted-foreground" title={repository.repository}>
+        <h3 className="truncate px-2.5 pt-1 font-mono text-xs text-muted-foreground" title={repository.repository}>
           {repository.folder}
         </h3>
       )}
       {rows.length === 0 ? (
-        <p className="px-2 py-1 text-xs text-muted-foreground">
+        <p className="px-2.5 py-1 text-xs text-muted-foreground">
           {repository.pullRequests.length === 0 ? m.pr_page_none_open() : m.pr_page_group_filtered()}
         </p>
       ) : (
@@ -667,6 +667,8 @@ function RepositoryRows({
   )
 }
 
+const MAX_INDENT_DEPTH = 3
+
 function StackRows({
   stacks,
   byUrl,
@@ -676,7 +678,7 @@ function StackRows({
   linkedThreads,
   onSelect,
   ariaLabel,
-  nested = false,
+  depth = 0,
 }: {
   stacks: ReadonlyArray<StackNode>
   byUrl: ReadonlyMap<string, PullRequestListItem>
@@ -686,10 +688,16 @@ function StackRows({
   linkedThreads: ReadonlyMap<string, string>
   onSelect: (url: string) => void
   ariaLabel?: string | undefined
-  nested?: boolean | undefined
+  depth?: number | undefined
 }) {
   return (
-    <ul aria-label={ariaLabel} className={cn("flex flex-col gap-0.5", nested && "ms-4 border-s border-border ps-2")}>
+    <ul
+      aria-label={ariaLabel}
+      className={cn(
+        "flex flex-col gap-0.5",
+        depth > 0 && depth <= MAX_INDENT_DEPTH && "ms-3.5 border-s border-border ps-1.5",
+      )}
+    >
       {stacks.map((node) => {
         const pullRequest = byUrl.get(node.url)
         if (!pullRequest) return null
@@ -701,7 +709,7 @@ function StackRows({
             pullRequest={pullRequest}
             selected={pullRequest.url === selected}
             linkedThreadId={linkedThreads.get(pullRequest.url)}
-            stacked={nested}
+            stacked={depth > 0}
             onSelect={onSelect}
           >
             {node.children.length > 0 && (
@@ -713,7 +721,7 @@ function StackRows({
                 selected={selected}
                 linkedThreads={linkedThreads}
                 onSelect={onSelect}
-                nested
+                depth={depth + 1}
               />
             )}
           </PullRequestsPageRow>

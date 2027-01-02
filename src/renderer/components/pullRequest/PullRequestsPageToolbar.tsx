@@ -202,8 +202,8 @@ export function PullRequestsPageFilters({
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-2">
-        <div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-input bg-transparent ps-2.5 pe-1.5 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/30">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex h-8 min-w-44 flex-1 items-center gap-1.5 rounded-lg border border-input bg-transparent ps-2.5 pe-1.5 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/30">
           <SearchIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <label htmlFor={searchId} className="sr-only">
             {m.pr_page_search_label()}

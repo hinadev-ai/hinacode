@@ -34,10 +34,17 @@ export interface FakeBoat {
     readonly stderr: string
     readonly exitCode: number
   }) => void
+  readonly answerScript: (including: string, stdout: string | (() => string), exitCode?: number) => void
+  readonly answerScriptOnce: (including: string, stdout: string, exitCode?: number) => void
   readonly desktopCalls: () => number
   readonly dropSignedFetches: (count: number) => void
   readonly failFileReads: (count: number) => void
   readonly breakNewSandboxes: () => void
+  readonly refuseStarts: (code: string, details: Readonly<Record<string, unknown>>) => void
+  readonly withholdLogins: () => void
+  readonly disconnectGitHub: () => void
+  readonly answerSetupStatus: (status: () => string) => void
+  readonly failLists: () => void
   readonly seedSandbox: (id: string, state: string, labels?: Record<string, string>) => void
   readonly lastCreatedId: () => string | undefined
   readonly sandboxIds: () => ReadonlyArray<string>
@@ -96,12 +103,19 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
     ]
     let savedSnapshotsRefused = false
     let machineOutput = { stdout: "", stderr: "", exitCode: 0 }
+    const scriptAnswers = new Map<string, { readonly stdout: string | (() => string); readonly exitCode: number }>()
+    const scriptAnswersOnce = new Map<string, { readonly stdout: string | (() => string); readonly exitCode: number }>()
     const sockets = new Set<Socket>()
     let desktopCallCount = 0
     let signedDrops = 0
     let failedFileReads = 0
     let createdCount = 0
     let newSandboxState = "provisioning"
+    let listsFail = false
+    let startRefusal: Record<string, unknown> | undefined
+    let holdsCreatorLogins = true
+    let githubAccess = true
+    let setupStatus: (() => string) | undefined
     let origin = ""
 
     const handleCommand = (sandboxId: string, body: Record<string, unknown>, response: ServerResponse) => {
@@ -139,6 +153,23 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
           return sendJson(response, 200, {
             success: exitCode === 0,
             exitCode,
+            timedOut: false,
+            stdout: reportSizes(),
+            stderr: "",
+          })
+        }
+        const [including, scripted] =
+          [...scriptAnswersOnce, ...scriptAnswers].find(([part]) => command.includes(part)) ?? []
+        if (including !== undefined) scriptAnswersOnce.delete(including)
+        if (scripted !== undefined) {
+          if (outMatch?.[1])
+            files.set(
+              outMatch[1],
+              Buffer.from(typeof scripted.stdout === "string" ? scripted.stdout : scripted.stdout()),
+            )
+          return sendJson(response, 200, {
+            success: scripted.exitCode === 0,
+            exitCode: scripted.exitCode,
             timedOut: false,
             stdout: reportSizes(),
             stderr: "",
@@ -232,12 +263,32 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
         })
       }
 
+      if (request.method === "GET" && route === "/me") {
+        return sendJson(response, 200, {
+          ok: true,
+          type: "user.info",
+          user: {
+            login: "octocat",
+            ...(requestUrl.searchParams.get("include") === "githubAccess" && { githubAccess }),
+          },
+        })
+      }
+
       if (request.method === "GET" && route === "/environments") {
         return sendJson(response, 200, {
           ok: true,
           environments: [
             { id: "env-1", name: "base", isDefault: true, envContents: "SECRET=1" },
-            { id: "env-2", name: "demo", isDefault: false },
+            { id: "env-2", name: "demo", isDefault: false, safeForThirdParties: false, passGithub: true },
+            { id: "env-3", name: "no-github", isDefault: false, safeForThirdParties: false, passGithub: false },
+            { id: "env-4", name: "customers", isDefault: false, safeForThirdParties: true, passGithub: true },
+            {
+              id: "env-5",
+              name: "own-token",
+              isDefault: false,
+              passGithub: false,
+              envContents: "GH_TOKEN=placeholder",
+            },
           ],
         })
       }
@@ -266,6 +317,7 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
       }
 
       if (request.method === "POST" && route === "/sandboxes") {
+        if (startRefusal !== undefined) return sendJson(response, 429, startRefusal)
         createdCount += 1
         const id = `sb-created-${createdCount}`
         createBodies.push(jsonBody)
@@ -281,6 +333,7 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
       }
 
       if (request.method === "GET" && route === "/sandboxes") {
+        if (listsFail) return sendJson(response, 400, errorEnvelope(400, "broken", "no list", "req_listfailed1"))
         const all = [...sandboxes.values()]
         const cursor = Number(requestUrl.searchParams.get("cursor") ?? "0")
         const page = all.slice(cursor, cursor + 2)
@@ -323,7 +376,13 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
         return sendJson(response, 200, {
           ok: true,
           type: "sandbox",
-          sandbox: { id: record.id, name: record.name, state: record.state },
+          sandbox: {
+            id: record.id,
+            name: record.name,
+            state: record.state,
+            holdsCreatorLogins,
+            setupStatus: setupStatus?.(),
+          },
         })
       }
 
@@ -345,6 +404,7 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
       }
 
       if (suffix === "/resume" && request.method === "POST") {
+        if (startRefusal !== undefined) return sendJson(response, 429, startRefusal)
         resumed.push(jsonBody)
         record.state = "provisioning"
         record.getCount = 0
@@ -421,6 +481,17 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
         })
       }
 
+      if (suffix === "/sshkey" && request.method === "POST") {
+        const hasOwnAddress = jsonBody["key"] === "ssh-ed25519 own-address"
+        return sendJson(response, 200, {
+          ok: true,
+          sshUser: "user",
+          machineIp: hasOwnAddress ? "203.0.113.8" : "fdb0::43",
+          sshEndpoint: hasOwnAddress ? null : "203.0.113.7:19067",
+          hostKey: "ssh-ed25519 AAAA",
+        })
+      }
+
       if (suffix === "/host" && request.method === "POST") {
         hostBodies.push(jsonBody)
         const port = typeof jsonBody["port"] === "number" ? jsonBody["port"] : 0
@@ -454,6 +525,9 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
         refuseSavedSnapshots: () => {
           savedSnapshotsRefused = true
         },
+        answerScript: (including, stdout, exitCode = 0) => void scriptAnswers.set(including, { stdout, exitCode }),
+        answerScriptOnce: (including, stdout, exitCode = 0) =>
+          void scriptAnswersOnce.set(including, { stdout, exitCode }),
         setMachineOutput: (output) => {
           machineOutput = output
         },
@@ -462,6 +536,21 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
           signedDrops = count
         },
         lastCreatedId: () => (createdCount === 0 ? undefined : `sb-created-${createdCount}`),
+        refuseStarts: (code, details) => {
+          startRefusal = { ...errorEnvelope(429, code, "no more starts", "req_startrefused1"), ...details }
+        },
+        failLists: () => {
+          listsFail = true
+        },
+        withholdLogins: () => {
+          holdsCreatorLogins = false
+        },
+        answerSetupStatus: (status) => {
+          setupStatus = status
+        },
+        disconnectGitHub: () => {
+          githubAccess = false
+        },
         breakNewSandboxes: () => {
           newSandboxState = "error"
         },
@@ -480,10 +569,10 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
     })
   })
 
-export const withFake = async (run: (fake: FakeBoat) => Promise<void>) => {
+export const withFake = async <A>(run: (fake: FakeBoat) => Promise<A>) => {
   const fake = await startFakeBoat()
   try {
-    await run(fake)
+    return await run(fake)
   } finally {
     await fake.close()
   }

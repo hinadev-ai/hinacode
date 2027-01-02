@@ -13,6 +13,7 @@ import { m } from "../paraglide/messages.js"
 import { getLocale } from "../paraglide/runtime.js"
 import { ArtifactPreviewThumb } from "./ArtifactPreviewThumb.tsx"
 import { Highlighted } from "./FindHighlight.tsx"
+import { ShimmerText } from "./ShimmerText.tsx"
 
 type ToolCall = Extract<MessagePart, { type: "tool_call" }>
 
@@ -63,7 +64,14 @@ const kindLabels = {
   page: m.artifact_card_page,
   document: m.artifact_card_document,
   whiteboard: m.artifact_card_whiteboard,
+  sheet: m.artifact_card_sheet,
 } satisfies Record<ArtifactKind, () => string>
+
+const sheetTabsSummary = (tabs: ReadonlyArray<{ readonly name: string }>) => {
+  const names = tabs.map((tab) => tab.name).filter((name) => name !== "")
+  if (names.length === 0) return null
+  return listFormat(getLocale()).format(names.slice(0, 3))
+}
 
 const cardContent = (call: ToolCall, result: string | null) => {
   const kind = publishedKind(call.name) ?? "page"
@@ -94,7 +102,7 @@ function CardMeta({ kind, publishing, version }: { kind: ArtifactKind; publishin
       <span>{kindLabels[kind]()}</span>
       {(publishing || version !== null) && <span aria-hidden>·</span>}
       {publishing ? (
-        <span className="text-shimmer">{m.artifact_card_publishing()}</span>
+        <ShimmerText as="span" text={m.artifact_card_publishing()} />
       ) : (
         version !== null && <span className="tabular-nums">{m.artifacts_version({ version })}</span>
       )}
@@ -131,7 +139,9 @@ function CardFrame({
       ? preview.summary
       : preview?.kind === "document"
         ? (preview.outline.lede ?? sectionsLine(preview.outline.blocks))
-        : null)
+        : preview?.kind === "sheet"
+          ? sheetTabsSummary(preview.tabs)
+          : null)
 
   return (
     <button

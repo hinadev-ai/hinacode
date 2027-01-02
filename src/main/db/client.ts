@@ -9,6 +9,10 @@ const setup = Layer.effectDiscard(
     const sql = yield* SqlClient.SqlClient
     yield* sql`PRAGMA foreign_keys = ON`
     yield* sql`PRAGMA synchronous = NORMAL`
+    yield* sql`PRAGMA cache_size = -65536`
+    yield* sql`PRAGMA temp_store = MEMORY`
+    yield* sql`PRAGMA journal_size_limit = 67108864`
+    yield* sql`PRAGMA wal_autocheckpoint = 16384`
     yield* runMigrations
   }),
 )

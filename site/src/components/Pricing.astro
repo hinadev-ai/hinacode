@@ -1,5 +1,5 @@
 ---
-import { RiClaudeFill, RiMetaFill, RiOpenaiFill } from "react-icons/ri"
+import { RiClaudeFill, RiGrokAiFill, RiMetaFill, RiOpenaiFill } from "react-icons/ri"
 import Layout from "../layouts/Layout.astro"
 import { AntigravityLogoIcon, CheckIcon, OpencodeLogoIcon, PiIcon, SakanaLogoIcon } from "../icons.ts"
 import { translator, type Locale, type StringKey } from "../i18n.ts"
@@ -22,6 +22,7 @@ const agents = [
   { Icon: PiIcon, name: t("provider_pi"), color: "text-ink" },
   { Icon: AntigravityLogoIcon, name: t("provider_antigravity"), color: "text-ink" },
   { Icon: SakanaLogoIcon, name: t("provider_sakana"), color: "text-provider-sakana" },
+  { Icon: RiGrokAiFill, name: t("provider_grok"), color: "text-ink" },
 ]
 ---
 

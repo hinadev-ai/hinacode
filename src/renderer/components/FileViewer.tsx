@@ -24,9 +24,10 @@ import { useTheme } from "../lib/appearance.ts"
 import { projectFileUrl } from "../../shared/channels.ts"
 import { errorMessage, toastError } from "../lib/errorMessage.ts"
 import { type FilePreview, hasSource, previewOf } from "../lib/filePreview.ts"
-import { callPromise, fileContentAtom, onPushEvent, RpcError } from "../lib/rpc.ts"
+import { callPromise, fileContentAtom, fileContentKey, onPushEvent, RpcError } from "../lib/rpc.ts"
 import { useClientSettings } from "../lib/settings.ts"
 import { m } from "../paraglide/messages.js"
+import { linesAround } from "../lib/patchLines.ts"
 import { emptyDraft, type LineComment, useDrafts } from "../stores/drafts.ts"
 import { emptyTree, isMissing, parentOf, useExplorer } from "../stores/explorer.ts"
 import { type FileSurface, selectThreadTabs, usePanelTabs } from "../stores/panelTabs.ts"
@@ -35,7 +36,7 @@ import { FilePath } from "./FilePatch.tsx"
 import { LineCommentCard, LineCommentForm } from "./LineComment.tsx"
 import { Markdown } from "./Markdown.tsx"
 import { Button } from "./ui/button.tsx"
-import { CloseIcon, FileDiffIcon } from "@hinacode/icons"
+import { CloseIcon, FileDiffIcon, UploadIcon } from "@hinacode/icons"
 import { resourceUrl, servedSandbox } from "../lib/resourceUrl.ts"
 import { inBrowser } from "../lib/runtime.ts"
 import { focusSidePanel, requestClose, surfacePanelId, surfaceTabId } from "./sidePanel/surfaces.ts"
@@ -47,6 +48,7 @@ interface FileViewerProps {
   readonly onEscape: () => void
   readonly onShowChanges?: () => void
   readonly onDownload?: (root: string, path: string) => Promise<void>
+  readonly onSend?: (path: string) => void
 }
 
 type FileBodyProps = Omit<FileViewerProps, "onEscape">
@@ -123,7 +125,7 @@ const createEditor = <EType extends "file" | "file-diff", LAnnotation, Caret>(
   editStateKey?: string,
 ) => new Editor<EType, LAnnotation, Caret>(type, options, editStateKey)
 
-export function FileViewer({ threadId, surface, onEscape, onShowChanges, onDownload }: FileViewerProps) {
+export function FileViewer({ threadId, surface, onEscape, onShowChanges, onDownload, onSend }: FileViewerProps) {
   const deferred = useDeferredValue(surface)
   const shown = deferred.id === surface.id ? surface : deferred
 
@@ -151,15 +153,17 @@ export function FileViewer({ threadId, surface, onEscape, onShowChanges, onDownl
           surface={shown}
           onShowChanges={shown === surface ? onShowChanges : undefined}
           onDownload={onDownload}
+          onSend={onSend}
         />
       </div>
     </section>
   )
 }
 
-function FileBody({ threadId, surface, onShowChanges, onDownload }: FileBodyProps) {
+function FileBody({ threadId, surface, onShowChanges, onDownload, onSend }: FileBodyProps) {
   const { root, path } = surface
   const download = onDownload && (() => onDownload(root, path))
+  const send = onSend && (() => onSend(path))
   const close = () => {
     flushSync(() => requestClose(threadId, [surface.id]))
     if (usePanelTabs.getState().closeRequest === null) focusSidePanel()
@@ -175,7 +179,7 @@ function FileBody({ threadId, surface, onShowChanges, onDownload }: FileBodyProp
   if (rendered) {
     return (
       <>
-        <ViewerHeader path={path} onClose={close} onShowChanges={onShowChanges} onDownload={download}>
+        <ViewerHeader path={path} onClose={close} onShowChanges={onShowChanges} onDownload={download} onSend={send}>
           {hasSource(preview) && (
             <Button variant="ghost" size="xs" onClick={() => updateFile(threadId, surface.id, { view: "source" })}>
               {m.viewer_source()}
@@ -203,7 +207,13 @@ function FileBody({ threadId, surface, onShowChanges, onDownload }: FileBodyProp
       <Suspense
         fallback={
           <>
-            <ViewerHeader path={path} onClose={close} onShowChanges={onShowChanges} onDownload={download} />
+            <ViewerHeader
+              path={path}
+              onClose={close}
+              onShowChanges={onShowChanges}
+              onDownload={download}
+              onSend={send}
+            />
             <Note text={m.viewer_loading()} className="animate-reveal" />
           </>
         }
@@ -214,6 +224,7 @@ function FileBody({ threadId, surface, onShowChanges, onDownload }: FileBodyProp
           onClose={close}
           onShowChanges={onShowChanges}
           onDownload={onDownload}
+          onSend={onSend}
           headerActions={backToPreview}
         />
       </Suspense>
@@ -227,8 +238,8 @@ function FilePreviewPane({ preview, root, path }: { preview: FilePreview; root: 
 
   useEffect(
     () =>
-      onPushEvent((event) => {
-        if (event.type !== "fs.changed" || event.root !== root || event.path !== parentOf(path)) return
+      onPushEvent("fs.changed", (event) => {
+        if (event.root !== root || event.path !== parentOf(path)) return
         setVersion((current) => current + 1)
         setFailed(false)
       }),
@@ -279,7 +290,7 @@ function FilePreviewPane({ preview, root, path }: { preview: FilePreview; root: 
 
 function MarkdownPreview({ threadId, surface }: { threadId: string; surface: FileSurface }) {
   const { root, path } = surface
-  const contentAtom = fileContentAtom(JSON.stringify([root, path]))
+  const contentAtom = fileContentAtom(fileContentKey(root, path))
   const content = useAtomSuspense(contentAtom, { includeFailure: true })
   const reload = useAtomRefresh(contentAtom)
   const scrollerRef = useRef<HTMLDivElement>(null)
@@ -287,8 +298,8 @@ function MarkdownPreview({ threadId, surface }: { threadId: string; surface: Fil
 
   useEffect(
     () =>
-      onPushEvent((event) => {
-        if (event.type === "fs.changed" && event.root === root && event.path === parentOf(path)) reload()
+      onPushEvent("fs.changed", (event) => {
+        if (event.root === root && event.path === parentOf(path)) reload()
       }),
     [reload, root, path],
   )
@@ -309,10 +320,11 @@ interface ViewerHeaderProps {
   readonly onClose: () => void
   readonly onShowChanges: (() => void) | undefined
   readonly onDownload: (() => Promise<void>) | undefined
+  readonly onSend: (() => void) | undefined
   readonly children?: ReactNode
 }
 
-function ViewerHeader({ path, onClose, onShowChanges, onDownload, children }: ViewerHeaderProps) {
+function ViewerHeader({ path, onClose, onShowChanges, onDownload, onSend, children }: ViewerHeaderProps) {
   return (
     <header className="flex h-8 shrink-0 items-center gap-1 border-b border-border pr-2 pl-3">
       <FilePath path={path} className="flex-1 text-xs" />
@@ -332,6 +344,17 @@ function ViewerHeader({ path, onClose, onShowChanges, onDownload, children }: Vi
           action={onDownload}
         >
           <RiDownload2Line aria-hidden />
+        </Button>
+      )}
+      {onSend && (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={m.send_files_action()}
+          title={m.send_files_action()}
+          onClick={onSend}
+        >
+          <UploadIcon aria-hidden />
         </Button>
       )}
       <CopyButton value={path} label={m.explorer_copy_path()} size="icon-xs" />
@@ -364,10 +387,19 @@ interface FileContentProps extends FileBodyProps {
   readonly headerActions: ReactNode
 }
 
-function FileContent({ threadId, surface, onClose, onShowChanges, onDownload, headerActions }: FileContentProps) {
+function FileContent({
+  threadId,
+  surface,
+  onClose,
+  onShowChanges,
+  onDownload,
+  onSend,
+  headerActions,
+}: FileContentProps) {
   const { root, path } = surface
   const download = onDownload && (() => onDownload(root, path))
-  const contentAtom = fileContentAtom(JSON.stringify([root, path]))
+  const send = onSend && (() => onSend(path))
+  const contentAtom = fileContentAtom(fileContentKey(root, path))
   const content = useAtomSuspense(contentAtom, { includeFailure: true })
   const reload = useAtomRefresh(contentAtom)
   const theme = useTheme(useClientSettings().appearance.theme)
@@ -386,8 +418,8 @@ function FileContent({ threadId, surface, onClose, onShowChanges, onDownload, he
 
   useEffect(
     () =>
-      onPushEvent((event) => {
-        if (event.type === "fs.changed" && event.root === root && event.path === parentOf(path)) reload()
+      onPushEvent("fs.changed", (event) => {
+        if (event.root === root && event.path === parentOf(path)) reload()
       }),
     [reload, root, path],
   )
@@ -395,7 +427,7 @@ function FileContent({ threadId, surface, onClose, onShowChanges, onDownload, he
   if (AsyncResult.isFailure(content)) {
     return (
       <>
-        <ViewerHeader path={path} onClose={onClose} onShowChanges={onShowChanges} onDownload={download}>
+        <ViewerHeader path={path} onClose={onClose} onShowChanges={onShowChanges} onDownload={download} onSend={send}>
           {headerActions}
         </ViewerHeader>
         <ReadFailure root={root} path={path} cause={content.cause} />
@@ -406,7 +438,7 @@ function FileContent({ threadId, surface, onClose, onShowChanges, onDownload, he
   if (binary) {
     return (
       <>
-        <ViewerHeader path={path} onClose={onClose} onShowChanges={onShowChanges} onDownload={download}>
+        <ViewerHeader path={path} onClose={onClose} onShowChanges={onShowChanges} onDownload={download} onSend={send}>
           {headerActions}
         </ViewerHeader>
         <Note text={m.viewer_binary()} />
@@ -463,7 +495,7 @@ function FileContent({ threadId, surface, onClose, onShowChanges, onDownload, he
     }
   }
 
-  const comments = allComments.filter((comment) => comment.path === path)
+  const comments = allComments.filter((comment) => comment.path === path && comment.side === undefined)
   const annotations: Array<LineAnnotation<Annotation>> = [
     ...comments.map((comment) => ({ lineNumber: comment.endLine, metadata: { kind: "comment" as const, comment } })),
     ...(form?.kind === "new" ? [{ lineNumber: form.endLine, metadata: form }] : []),
@@ -473,9 +505,7 @@ function FileContent({ threadId, surface, onClose, onShowChanges, onDownload, he
     if (metadata.kind === "new") {
       return (
         <LineCommentForm
-          path={path}
-          startLine={metadata.startLine}
-          endLine={metadata.endLine}
+          place={{ path, startLine: metadata.startLine, endLine: metadata.endLine }}
           onSubmit={(body) => {
             useDrafts.getState().addComment(threadId, {
               id: crypto.randomUUID(),
@@ -483,6 +513,7 @@ function FileContent({ threadId, surface, onClose, onShowChanges, onDownload, he
               startLine: metadata.startLine,
               endLine: metadata.endLine,
               code: linesOf(currentText(), metadata.startLine, metadata.endLine),
+              ...linesAround((line) => currentText().split("\n")[line - 1], metadata),
               body,
             })
             closeForm()
@@ -495,9 +526,7 @@ function FileContent({ threadId, surface, onClose, onShowChanges, onDownload, he
     if (form?.kind === "edit" && form.commentId === comment.id) {
       return (
         <LineCommentForm
-          path={path}
-          startLine={comment.startLine}
-          endLine={comment.endLine}
+          place={comment}
           initialBody={comment.body}
           onSubmit={(body) => {
             useDrafts.getState().updateComment(threadId, comment.id, body)
@@ -519,7 +548,7 @@ function FileContent({ threadId, surface, onClose, onShowChanges, onDownload, he
   return (
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- mod+s bubbles up from the editor.
     <div onKeyDown={onKeyDown} className="flex min-h-0 flex-1 flex-col">
-      <ViewerHeader path={path} onClose={onClose} onShowChanges={onShowChanges} onDownload={download}>
+      <ViewerHeader path={path} onClose={onClose} onShowChanges={onShowChanges} onDownload={download} onSend={send}>
         {headerActions}
         {base !== undefined && (
           <>
@@ -557,7 +586,7 @@ function FileContent({ threadId, surface, onClose, onShowChanges, onDownload, he
           <File
             file={{ name: path, contents: shown, lang: ansi ? "ansi" : plain ? "text" : undefined }}
             edit={editing}
-            editStateKey={JSON.stringify([root, path])}
+            editStateKey={fileContentKey(root, path)}
             editorOptions={{
               onAttach: (editor) => {
                 editorRef.current = editor

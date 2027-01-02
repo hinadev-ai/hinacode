@@ -8,7 +8,7 @@ const originalPrompt = "Check my usage limit"
 const callout = (app: HinacodeApp, message = limitMessage) => app.page.getByRole("status").filter({ hasText: message })
 
 const copy = {
-  navigation: "Projects and threads",
+  navigation: "Projects, folders and threads",
   limited: "Limited",
   message: "Message",
   send: "Send",

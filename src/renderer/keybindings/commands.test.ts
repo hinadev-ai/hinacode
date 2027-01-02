@@ -1,6 +1,11 @@
 import { describe, expect, test } from "@effect/vitest"
-import { vi } from "vitest"
-import { conflictsOf, resolveKeymap, whenHolds } from "./commands.ts"
+import { beforeEach, vi } from "vitest"
+import type { Project, Thread } from "../../shared/domain.ts"
+import { allEnvironments } from "../../shared/environmentFilter.ts"
+import type { Cloud } from "../lib/environments.ts"
+import { useThreads } from "../stores/threads.ts"
+import { useUi } from "../stores/ui.ts"
+import { type CommandContext, commands, conflictsOf, resolveKeymap, whenHolds } from "./commands.ts"
 
 vi.hoisted(() => {
   const values = new Map<string, string>()
@@ -51,5 +56,117 @@ describe("whenHolds", () => {
 
   test("no clause holds everywhere", () => {
     expect(whenHolds(undefined, { terminalFocus: true })).toBe(true)
+  })
+})
+
+describe("next and previous thread", () => {
+  const at = "2026-12-01T00:00:00.000Z"
+  const project = (id: string, patch: Partial<Project> = {}): Project => ({
+    id,
+    name: id,
+    rootPath: `/${id}`,
+    setupScript: null,
+    linearReview: false,
+    folderIds: [],
+    kind: "bot",
+    actions: [],
+    createdAt: at,
+    updatedAt: at,
+    ...patch,
+  })
+  const thread = (id: string, projectId: string, patch: Partial<Thread> = {}): Thread => ({
+    id,
+    projectId,
+    worktreeId: null,
+    title: id,
+    provider: "claude",
+    model: "m",
+    effort: null,
+    fastMode: false,
+    accessMode: "auto",
+    accountId: null,
+    providerSessionId: null,
+    forkedFrom: null,
+    sideOf: null,
+    parentId: null,
+    status: "idle",
+    usageLimit: null,
+    sortIndex: 0,
+    pinnedAt: null,
+    settledAt: null,
+    turnEndedAt: null,
+    snoozedUntil: null,
+    queue: [],
+    scheduled: [],
+    createdBy: "user",
+    createdAt: at,
+    updatedAt: at,
+    ...patch,
+  })
+  const pinnedOn = (day: number) => ({ pinnedAt: `2026-12-0${day}T00:00:00.000Z` })
+  const byId = (...threads: ReadonlyArray<Thread>) => Object.fromEntries(threads.map((item) => [item.id, item]))
+
+  const projects = [
+    project("billing"),
+    project("release"),
+    project("unpinned"),
+    project("fresh"),
+    project("remote", { environmentId: "studio" }),
+    project("web", { kind: "folder" }),
+  ]
+  const clouds = [{ id: "studio", name: "Studio", status: "connected" } as Cloud]
+
+  const walk = (id: "thread.next" | "thread.previous", from: string, steps: number) => {
+    const command = commands.find((candidate) => candidate.id === id)
+    const visited: Array<string> = []
+    for (let step = 0; step < steps; step += 1) {
+      command?.run({
+        threadId: visited.at(-1) ?? from,
+        routeThreadId: visited.at(-1) ?? from,
+        projects,
+        clouds,
+        navigate: async ({ params }: { params: { threadId: string } }) => void visited.push(params.threadId),
+      } as unknown as CommandContext)
+    }
+    return visited
+  }
+
+  beforeEach(() => {
+    useUi.setState({ sidebarEnvironmentFilter: allEnvironments, sidebarProjectIds: [] })
+    useThreads.setState({
+      sidechats: {},
+      byId: byId(
+        thread("billing-chat", "billing", pinnedOn(4)),
+        thread("release-chat", "release", pinnedOn(1)),
+        thread("unpinned-chat", "unpinned"),
+        thread("remote-chat", "remote", pinnedOn(5)),
+        thread("web-first", "web"),
+        thread("web-pinned", "web", { ...pinnedOn(2), sortIndex: 1 }),
+      ),
+      drafts: byId(thread("fresh-draft", "fresh", { ...pinnedOn(3), status: "draft" })),
+    })
+  })
+
+  test("follow the Pinned list, then the folders, and skip unpinned projects", () => {
+    const next = walk("thread.next", "release-chat", 6)
+    expect(next).toStrictEqual([
+      "web-pinned",
+      "fresh-draft",
+      "billing-chat",
+      "remote-chat",
+      "web-first",
+      "release-chat",
+    ])
+    expect(walk("thread.previous", "release-chat", 6)).toStrictEqual([
+      ...next.slice(0, -1).toReversed(),
+      "release-chat",
+    ])
+  })
+
+  test("skip what the machine filter hides", () => {
+    useUi.setState({ sidebarEnvironmentFilter: { environmentIds: [null], hideOffline: false } })
+    expect(walk("thread.next", "billing-chat", 2)).toStrictEqual(["web-first", "release-chat"])
+    useUi.setState({ sidebarEnvironmentFilter: { environmentIds: ["studio"], hideOffline: false } })
+    expect(walk("thread.next", "billing-chat", 2)).toStrictEqual(["remote-chat", "remote-chat"])
   })
 })

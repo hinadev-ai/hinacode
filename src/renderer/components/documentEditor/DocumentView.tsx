@@ -15,6 +15,7 @@ import { errorMessage } from "../../lib/errorMessage.ts"
 import { cn } from "../../lib/utils.ts"
 import { readAsDataUrl } from "../../lib/dataUrl.ts"
 import { callPromise, documentAtom, type EnvironmentId, onPushEvent } from "../../lib/rpc.ts"
+import { saveBeforeLeaving } from "../../lib/pendingSaves.ts"
 import { useClientSettings } from "../../lib/settings.ts"
 import { m } from "../../paraglide/messages.js"
 import { useDrafts } from "../../stores/drafts.ts"
@@ -148,12 +149,13 @@ function DocumentEditor({
   })
 
   useEffect(() => {
-    const stop = onPushEvent((event) => {
-      if (event.type === "artifact.updated" && event.artifact.id === artifact.id)
-        void sync.published(event.artifact.revision)
+    const stop = onPushEvent("artifact.updated", (event) => {
+      if (event.artifact.id === artifact.id) void sync.published(event.artifact.revision)
     })
+    const stopSaving = saveBeforeLeaving(sync.saveEdits)
     return () => {
       stop()
+      stopSaving()
       sync.flush()
     }
   }, [artifact.id, sync])
@@ -172,6 +174,7 @@ function DocumentEditor({
   }, [editor, codeTheme, scheme])
 
   const currentFeedback = loadedFeedback(feedback)
+  // oxlint-disable-next-line hinacode/no-json-stringify-in-render -- stable value key for document comment highlight sync
   const highlightsKey = JSON.stringify(highlightsOf(currentFeedback))
   useEffect(() => showHighlights(editor, JSON.parse(highlightsKey)), [editor, highlightsKey])
   const detached = new Set(
@@ -307,12 +310,12 @@ function DocumentFooter({
   sync: DocumentSync
   comments: ReactNode
 }) {
-  const draft = useDrafts((state) => state.byThreadId[threadId]?.text ?? "")
-  const setText = useDrafts((state) => state.setText)
   const askAgent = async () => {
     const revision = await sync.saveEdits()
     if (revision === null) return
     const prompt = m.documents_ask_prompt({ title: artifact.title, id: artifact.id, revision })
+    const { byThreadId, setText } = useDrafts.getState()
+    const draft = byThreadId[threadId]?.text ?? ""
     setText(threadId, draft.trim() === "" ? prompt : `${draft.trimEnd()}\n\n${prompt}`)
   }
   return (

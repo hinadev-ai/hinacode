@@ -1,6 +1,5 @@
-import { type ReactNode, useEffect, useState } from "react"
+import type { ReactNode } from "react"
 import {
-  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -26,30 +25,25 @@ import { scheduleOnRN } from "react-native-worklets"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { Icon, type IconName } from "@/components/icon"
 import { IconButton } from "@/components/ui"
-import { cssEase, duration, ease, listEntering, sheetEntering } from "@/constants/motion"
+import { cssEase, duration, ease, listEntering, project, rubberband, sheetEntering } from "@/constants/motion"
 import { HIT, mono, radius, subheading } from "@/constants/theme"
 import { GroupedCard } from "@/components/grouped-card"
+import { useKeyboard } from "@/hooks/use-keyboard"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
+import { impactLight } from "@/lib/haptics"
 
 const SHEET_PADDING = 12
 const SHEET_RADIUS = 28
 const SHEET_MAX_WIDTH = 640
-const DISMISS_SHARE = 0.35
-const DISMISS_VELOCITY = 900
-const PROJECTION = 0.2
-const SETTLE = { damping: 32, stiffness: 340, mass: 1 } as const
+const DISMISS_SHARE = 0.4
 const MAX_LIFT = 24
-
-const rubberBand = (distance: number) => {
-  "worklet"
-  return -Math.sqrt(-distance) * 4
-}
 
 export function Sheet({
   title,
   open,
   onClose,
+  leading,
   header,
   action,
   fit = false,
@@ -58,6 +52,7 @@ export function Sheet({
   title: string
   open: boolean
   onClose: () => void
+  leading?: ReactNode
   header?: ReactNode
   action?: ReactNode
   fit?: boolean
@@ -76,7 +71,7 @@ export function Sheet({
       {/* FIXME: A Modal is its own native root, so gestures inside it need their own GestureHandlerRootView. */}
       <GestureHandlerRootView style={styles.fill}>
         <SheetFrame>
-          <SheetBody title={title} onClose={onClose} header={header} action={action} fit={fit}>
+          <SheetBody title={title} onClose={onClose} leading={leading} header={header} action={action} fit={fit}>
             {children}
           </SheetBody>
         </SheetFrame>
@@ -88,6 +83,7 @@ export function Sheet({
 function SheetBody({
   title,
   onClose,
+  leading,
   header,
   action,
   fit,
@@ -95,6 +91,7 @@ function SheetBody({
 }: {
   title: string
   onClose: () => void
+  leading?: ReactNode
   header?: ReactNode
   action?: ReactNode
   fit: boolean
@@ -123,7 +120,7 @@ function SheetBody({
 
   const drag = usePanGesture({
     enabled: !fullScreen,
-    activeOffsetY: [-4, 4],
+    activeOffsetY: [-10, 10],
     onActivate: () => {
       "worklet"
       cancelAnimation(offset)
@@ -132,30 +129,33 @@ function SheetBody({
     onUpdate: (event) => {
       "worklet"
       const next = start.get() + event.translationY
-      offset.set(next < 0 ? rubberBand(next) : next)
+      offset.set(next < 0 ? rubberband(next, MAX_LIFT) : next)
     },
     onDeactivate: (event) => {
       "worklet"
-      const projected = offset.get() + event.velocityY * PROJECTION
-      if (projected > height.get() * DISMISS_SHARE || event.velocityY > DISMISS_VELOCITY) {
+      const projected = offset.get() + project(event.velocityY)
+      if (!event.canceled && projected > height.get() * DISMISS_SHARE) {
         if (reduced) {
           scheduleOnRN(onClose)
           return
         }
-        const remaining = Math.max(0, height.get() - offset.get())
-        const time = Math.min(duration.sheet, Math.max(120, (remaining / Math.max(event.velocityY, 1)) * 1000))
         offset.set(
-          withTiming(height.get(), { duration: time, easing: ease.out }, (finished) => {
-            if (finished) scheduleOnRN(onClose)
-          }),
+          withSpring(
+            height.get(),
+            { duration: duration.sheet, dampingRatio: 1, velocity: event.velocityY, overshootClamping: true },
+            (finished) => {
+              if (finished) scheduleOnRN(onClose)
+            },
+          ),
         )
       } else {
-        offset.set(reduced ? 0 : withSpring(0, { ...SETTLE, velocity: event.velocityY }))
+        if (offset.get() > 0) scheduleOnRN(impactLight)
+        offset.set(reduced ? 0 : withSpring(0, { duration: duration.sheet, dampingRatio: 0.8, velocity: event.velocityY }))
       }
     },
   })
 
-  const sheetMotion = useAnimatedStyle(() => ({ transform: [{ translateY: Math.max(offset.get(), -MAX_LIFT) }] }))
+  const sheetMotion = useAnimatedStyle(() => ({ transform: [{ translateY: offset.get() }] }))
   const scrimMotion = useAnimatedStyle(() => ({
     opacity: interpolate(offset.get(), [0, height.get()], [1, 0], "clamp"),
   }))
@@ -201,12 +201,14 @@ function SheetBody({
               />
             )}
             <View style={styles.sheetHeader}>
-              <IconButton
-                icon="Close"
-                accessibilityLabel={copy("mobile_sheet_close")}
-                onPress={dismiss}
-                style={[styles.round, { backgroundColor: theme.card, borderColor: theme.border }]}
-              />
+              {leading ?? (
+                <IconButton
+                  icon="Close"
+                  accessibilityLabel={copy("mobile_sheet_close")}
+                  onPress={dismiss}
+                  style={[styles.round, { backgroundColor: theme.card, borderColor: theme.border }]}
+                />
+              )}
               <Text
                 accessibilityRole="header"
                 {...subheading}
@@ -232,22 +234,12 @@ function SheetBody({
   )
 }
 
-const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow"
-const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide"
-
 // FIXME: A Modal draws edge to edge on Android, so its window does not shrink for the keyboard and this view lifts the sheet instead.
 function SheetFrame({ children }: { children: ReactNode }) {
   const insets = useSafeAreaInsets()
   const { height } = useWindowDimensions()
   const reduced = useReducedMotion()
-  const [keyboard, setKeyboard] = useState(0)
-  useEffect(() => {
-    const subscriptions = [
-      Keyboard.addListener(showEvent, (event) => setKeyboard(event.endCoordinates.height)),
-      Keyboard.addListener(hideEvent, () => setKeyboard(0)),
-    ]
-    return () => subscriptions.forEach((subscription) => subscription.remove())
-  }, [])
+  const keyboard = useKeyboard()?.height ?? 0
   // FIXME: iOS counts the bottom inset in the keyboard's height and Android does not, and the sheet already pads for that inset.
   const lift = Platform.OS === "ios" ? Math.max(0, keyboard - insets.bottom) : keyboard
   return (
@@ -288,6 +280,7 @@ export function Section({
 
 export function OptionRow({
   label,
+  accessibilityLabel = label,
   hint,
   icon,
   iconColor,
@@ -300,6 +293,7 @@ export function OptionRow({
   onPress,
 }: {
   label: string
+  accessibilityLabel?: string
   hint?: string
   icon?: IconName
   iconColor?: string
@@ -316,7 +310,7 @@ export function OptionRow({
   return (
     <Pressable
       accessibilityRole={role}
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel}
       accessibilityHint={hint}
       aria-checked={selected}
       aria-disabled={disabled}
@@ -346,27 +340,42 @@ export function OptionRow({
 export function ActionRow({
   testID,
   label,
+  hint,
   icon,
   color,
+  disabled = false,
   onPress,
 }: {
   testID: string
   label: string
+  hint?: string
   icon: IconName
   color?: string
+  disabled?: boolean
   onPress: () => void
 }) {
   const theme = useTheme()
-  const foreground = color ?? theme.text
+  const foreground = disabled ? theme.textMuted : (color ?? theme.text)
   return (
     <Pressable
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint={hint}
+      accessibilityState={{ disabled }}
+      aria-disabled={disabled}
+      disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [sheetStyles.option, pressed && { backgroundColor: theme.sheetRaised }]}
     >
-      <Text style={[sheetStyles.actionLabel, { color: foreground }]}>{label}</Text>
+      {hint === undefined ? (
+        <Text style={[sheetStyles.actionLabel, { color: foreground }]}>{label}</Text>
+      ) : (
+        <View style={sheetStyles.optionText}>
+          <Text style={[sheetStyles.optionLabel, { color: foreground }]}>{label}</Text>
+          <Text style={[sheetStyles.optionHint, { color: theme.textMuted }]}>{hint}</Text>
+        </View>
+      )}
       <Icon name={icon} size={20} color={foreground} />
     </Pressable>
   )

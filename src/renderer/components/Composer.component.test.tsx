@@ -1,18 +1,34 @@
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router"
 import { Schema } from "effect"
+import { Toaster } from "sonner"
 import { expect, test } from "vitest"
 import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
-import { type HinacodeBridge, RpcMethods } from "../../shared/contract.ts"
-import { defaultClientSettings, type Message, type Thread } from "../../shared/domain.ts"
+import { type HinacodeBridge, type RpcEnvelope, RpcMethods, type RpcRequest } from "../../shared/contract.ts"
+import {
+  defaultClientSettings,
+  type Message,
+  type PlacedDraft,
+  type Thread,
+  type ThreadReset,
+} from "../../shared/domain.ts"
 import "../index.css"
+import { selectCommentForms, useChanges } from "../stores/changes.ts"
 import { useDrafts } from "../stores/drafts.ts"
 import { useMessages } from "../stores/messages.ts"
+import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { Composer } from "./Composer.tsx"
 
 const calls: Array<{ method: string; payload: unknown }> = []
 let attachGate: Promise<void> = Promise.resolve()
 const missingFolder = "/tmp/repo/.hinacode-worktrees/repo/kk-fix-login-form-b21a5dbc"
+
+let place = async ({ threadId, ...draft }: RpcRequest<"threads.place">): Promise<RpcEnvelope<PlacedDraft>> => ({
+  result: { thread: { ...threadWith(threadId, "draft"), worktreeId: null }, ...draft },
+})
+
+let resetAnswer: RpcEnvelope<ThreadReset> = { error: { tag: "NotStubbed", message: "threads.reset" } }
 
 const bridge: HinacodeBridge = {
   rpc: async (method, payload) => {
@@ -26,6 +42,12 @@ const bridge: HinacodeBridge = {
           message: `The folder ${missingFolder} is missing. It was moved or deleted.`,
         },
       }
+    if (method === "projects.currentBranch") return { result: "main" }
+    if (method === "projects.branches") return { result: ["main", "feat/taken", "feat/free"] }
+    if (method === "projects.takenBranches") return { result: ["feat/taken"] }
+    if (method === "threads.place") return place(payload as RpcRequest<"threads.place">)
+    if (method === "threads.send") return { result: undefined }
+    if (method === "threads.reset") return resetAnswer
     if (method === "secrets.attach") {
       await attachGate
       return { result: null }
@@ -99,10 +121,10 @@ test("accepts files dropped on the toolbar, not only on the text line", async ()
   const toolbar = document.querySelector("[data-slot=composer-toolbar]")!
 
   dragFile("dragover", toolbar)
-  await expect.element(page.getByText("Drop files to attach")).toBeVisible()
+  await expect.element(page.getByText("Drop files to attach, or folders to add their paths")).toBeVisible()
 
   dragFile("drop", toolbar)
-  await expect.element(page.getByText("Drop files to attach")).not.toBeInTheDocument()
+  await expect.element(page.getByText("Drop files to attach, or folders to add their paths")).not.toBeInTheDocument()
   await expect.poll(() => useDrafts.getState().byThreadId[thread.id]?.attachments.length).toBe(1)
   expect(calls.find((call) => call.method === "attachments.stage")?.payload).toMatchObject({
     threadId: thread.id,
@@ -296,4 +318,241 @@ test("a pasted key's review stays with its thread when the composer switches thr
 
   await screen.rerender(<Composer thread={first} />)
   await expect.element(page.getByText("This looks like a secret")).toBeVisible()
+})
+
+const renderDraft = async (threadId: string, text: string) => {
+  const thread = { ...threadWith(threadId, "draft"), worktreeId: null }
+  useDrafts.getState().setText(threadId, text)
+  const root = createRootRoute()
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({ getParentRoute: () => root, path: "/", component: () => <Composer thread={thread} /> }),
+      createRoute({ getParentRoute: () => root, path: "/thread/$threadId", component: () => <p>moved</p> }),
+      createRoute({ getParentRoute: () => root, path: "/elsewhere", component: () => <Toaster /> }),
+    ]),
+    history: createMemoryHistory(),
+  })
+  await render(<RouterProvider router={router as never} />)
+  await page.getByRole("button", { name: "Send" }).click()
+  return router
+}
+
+test("a new thread that belongs in the cloud is sent there, and the window follows it", async () => {
+  const gate = Promise.withResolvers<void>()
+  place = async ({ threadId: _threadId, ...draft }) => {
+    await gate.promise
+    return { result: { thread: threadWith("on-a-sandbox", "draft"), ...draft } }
+  }
+  const router = await renderDraft("to-the-cloud", "Fix login")
+  await expect.element(page.getByText("Starting a cloud sandbox…")).toBeVisible()
+  expect(calls.some(({ method }) => method === "threads.send")).toBe(false)
+  useDrafts.getState().setText("to-the-cloud", "And the tests")
+  gate.resolve()
+  await expect.poll(() => router.state.location.pathname).toBe("/thread/on-a-sandbox")
+  expect(useDrafts.getState().byThreadId).toMatchObject({ "on-a-sandbox": { text: "And the tests" } })
+  await expect
+    .poll(() => calls.find(({ method }) => method === "threads.send")?.payload)
+    .toMatchObject({ threadId: "on-a-sandbox", prompt: "Fix login" })
+})
+
+test("a race that moves to the cloud leaves this machine's accounts behind", async () => {
+  calls.length = 0
+  place = async ({ threadId: _threadId, ...draft }) => ({
+    result: { thread: threadWith("racing-on-a-sandbox", "draft"), ...draft },
+  })
+  useMessages.setState((state) => ({
+    byThread: { ...state.byThread, "race-to-the-cloud": { status: "ready", messages: [] } as never },
+  }))
+  useDrafts.getState().toggleRaceContender("race-to-the-cloud", {
+    provider: "codex",
+    model: "gpt-6.3-astra",
+    accountId: "account-here",
+  })
+  await renderDraft("race-to-the-cloud", "Fix login")
+  await expect
+    .poll(() => calls.find(({ method }) => method === "threads.race")?.payload)
+    .toMatchObject({
+      threadId: "racing-on-a-sandbox",
+      contenders: [{ provider: "codex", model: "gpt-6.3-astra", accountId: null }],
+    })
+})
+
+test("a cloud start that fails keeps the text, says why, and sends nothing", async () => {
+  calls.length = 0
+  place = async () => ({ error: { tag: "SandboxError", message: "boat is down" } })
+  await renderDraft("cloud-is-down", "Fix login")
+  await expect.element(page.getByText("boat is down")).toBeVisible()
+  expect(useDrafts.getState().byThreadId["cloud-is-down"]?.text).toBe("Fix login")
+  expect(calls.some(({ method }) => method === "threads.send")).toBe(false)
+})
+
+test("a reload while a cloud sandbox starts brings the text back", async () => {
+  const gate = Promise.withResolvers<void>()
+  place = async ({ threadId, ...draft }) => {
+    await gate.promise
+    return { result: { thread: threadWith(threadId, "draft"), ...draft } }
+  }
+  await renderDraft("reloaded", "Fix login")
+  await expect.element(page.getByText("Starting a cloud sandbox…")).toBeVisible()
+  await expect.element(page.getByRole("button", { name: "Send" })).toBeDisabled()
+  expect(useDrafts.getState().byThreadId["reloaded"]).toBeUndefined()
+  await useDrafts.persist.rehydrate()
+  expect(useDrafts.getState().byThreadId["reloaded"]?.text).toBe("Fix login")
+  useDrafts.getState().discard("reloaded")
+  gate.resolve()
+  await expect.poll(() => useDrafts.getState().placing).toEqual({})
+})
+
+test("a cloud start does not pull the user off another page, and its failure is told there", async () => {
+  calls.length = 0
+  const gate = Promise.withResolvers<void>()
+  place = async () => {
+    await gate.promise
+    return { error: { tag: "SandboxError", message: "boat went away" } }
+  }
+  const router = await renderDraft("left-alone", "Fix login")
+  await expect.poll(() => calls.some(({ method }) => method === "threads.place")).toBe(true)
+  await router.navigate({ to: "/elsewhere" as never })
+  gate.resolve()
+  await expect.element(page.getByText("boat went away")).toBeVisible()
+  expect(router.state.location.pathname).toBe("/elsewhere")
+  expect(useDrafts.getState().byThreadId["left-alone"]?.text).toBe("Fix login")
+})
+
+const sendToWorkspace = async (threadId: string, worktreeId: string | null) => {
+  place = async ({ threadId: _threadId, ...draft }) => ({
+    result: { thread: { ...threadWith(threadId, "draft"), worktreeId: null }, ...draft },
+  })
+  useMessages.setState((state) => ({
+    byThread: { ...state.byThread, [threadId]: { status: "ready", messages: [] } as never },
+  }))
+  useDrafts.getState().setWorkspace(threadId, { mode: "local", ref: "feat/taken" })
+  useThreads.getState().upsert({ ...threadWith(threadId, "running"), worktreeId })
+  calls.length = 0
+  await render(<Toaster />)
+  await renderDraft(threadId, "Fix login")
+  await expect.poll(() => calls.some(({ method }) => method === "threads.send")).toBe(true)
+}
+
+test("says so when the picked branch puts the thread in an existing worktree", async () => {
+  await sendToWorkspace("in-existing-worktree", "w-1")
+  await expect.element(page.getByText("This thread works in the branch's existing worktree.")).toBeVisible()
+})
+
+test("says nothing about worktrees when the root switched to the picked branch", async () => {
+  await sendToWorkspace("in-the-root", null)
+  await expect.poll(() => calls.some(({ method }) => method === "projects.currentBranch")).toBe(true)
+  await expect.element(page.getByText("existing worktree")).not.toBeInTheDocument()
+})
+
+test("the branch list marks the branches that live in another worktree", async () => {
+  useMessages.setState((state) => ({
+    byThread: { ...state.byThread, "picks-a-branch": { status: "ready", messages: [] } as never },
+  }))
+  useDrafts.getState().setWorkspace("picks-a-branch", { mode: "local", ref: "feat" })
+  await render(
+    <RouterProvider
+      router={
+        createRouter({
+          routeTree: createRootRoute({
+            component: () => <Composer thread={{ ...threadWith("picks-a-branch", "draft"), worktreeId: null }} />,
+          }),
+          history: createMemoryHistory(),
+        }) as never
+      }
+    />,
+  )
+  await page.getByRole("combobox", { name: "Branch or pull request" }).click()
+  await expect.element(page.getByRole("option", { name: "feat/taken In a worktree" })).toBeVisible()
+  await expect.element(page.getByRole("option", { name: "feat/free", exact: true })).toBeVisible()
+})
+
+const typeReset = async (thread: Thread) => {
+  useThreads.getState().upsert(thread)
+  useDrafts.getState().setText(thread.id, "/reset")
+  calls.length = 0
+  await render(<Composer thread={thread} />)
+  await page.getByRole("button", { name: /^(Send|Queue)/ }).click()
+}
+
+test("/reset asks once, then resets instead of sending", async () => {
+  const thread = threadWith("resets", "idle")
+  resetAnswer = { result: { thread, archived: { ...thread, id: "resets-old", status: "archived" } } }
+  await typeReset(thread)
+
+  const dialog = page.getByRole("alertdialog", { name: "Reset this conversation?" })
+  await expect.element(dialog).toBeVisible()
+  expect(calls.some(({ method }) => method === "threads.reset")).toBe(false)
+  await dialog.getByRole("button", { name: "Reset" }).click()
+
+  await expect.element(dialog).not.toBeInTheDocument()
+  expect(calls.filter(({ method }) => method === "threads.reset")).toHaveLength(1)
+  expect(calls.some(({ method }) => ["threads.send", "threads.queue", "threads.steer"].includes(method))).toBe(false)
+  expect(useDrafts.getState().byThreadId["resets"]?.text ?? "").toBe("")
+  expect(useThreads.getState().byId["resets-old"]?.status).toBe("archived")
+})
+
+test("cancelling /reset changes nothing and keeps the text", async () => {
+  await typeReset(threadWith("keeps", "running"))
+  await page.getByRole("button", { name: "Cancel" }).click()
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument()
+  expect(calls.some(({ method }) => method.startsWith("threads.") && method !== "threads.warm")).toBe(false)
+  expect(useDrafts.getState().byThreadId["keeps"]?.text).toBe("/reset")
+})
+
+test("/reset in a side chat explains itself and reaches no agent", async () => {
+  await typeReset({ ...threadWith("reset-side", "idle"), sideOf: "main-thread" })
+  await expect.element(page.getByText("Side chats can't be reset. Start a new side chat instead.")).toBeVisible()
+  expect(calls.some(({ method }) => ["threads.send", "threads.queue", "threads.steer"].includes(method))).toBe(false)
+})
+
+test("/reset cannot be scheduled", async () => {
+  await typeReset(threadWith("reset-later", "idle"))
+  await page.getByRole("button", { name: "Cancel" }).click()
+  await expect.element(page.getByRole("button", { name: /schedule/i })).toBeDisabled()
+})
+
+test("Send takes the text of open comment edits and leaves an unfinished new comment open", async () => {
+  const thread = threadWith("editing-comments", "idle")
+  const { addComment, setText } = useDrafts.getState()
+  const lines = { path: "cart.ts", startLine: 1, endLine: 1, code: "let sum = 0" }
+  addComment(thread.id, { ...lines, id: "edited", body: "old text" })
+  addComment(thread.id, { ...lines, path: "shop.ts", id: "emptied", body: "saved text" })
+  setText(thread.id, "please fix")
+  const { openCommentForm, typeComment } = useChanges.getState()
+  const held = (path: string) => ({ file: { path, status: "modified" as const }, patch: "" })
+  openCommentForm(thread.id, "worktree", {
+    id: "f-1",
+    target: { kind: "edit", commentId: "edited", savedBody: "old text" },
+    held: held("cart.ts"),
+  })
+  openCommentForm(thread.id, "worktree", {
+    id: "f-2",
+    target: { kind: "edit", commentId: "emptied", savedBody: "saved text" },
+    held: held("shop.ts"),
+  })
+  openCommentForm(thread.id, "worktree", {
+    id: "f-3",
+    target: { kind: "new", side: "RIGHT", startLine: 4, endLine: 4 },
+    held: held("new.ts"),
+  })
+  typeComment("f-1", "new text")
+  typeComment("f-2", " ")
+  typeComment("f-3", "unfinished")
+
+  await render(<Composer thread={thread} />)
+  await page.getByRole("button", { name: "Send", exact: true }).click()
+  const prompt = () =>
+    (
+      calls.find(
+        ({ method, payload }) =>
+          method === "threads.send" && (payload as RpcRequest<"threads.send">).threadId === thread.id,
+      )?.payload as RpcRequest<"threads.send"> | undefined
+    )?.prompt
+  await expect.poll(prompt).toContain("new text")
+  expect(prompt()).toContain("saved text")
+  expect(prompt()).not.toContain("old text")
+  expect(prompt()).not.toContain("unfinished")
+  expect(Object.keys(selectCommentForms(thread.id, "worktree")(useChanges.getState()))).toEqual(["new.ts"])
+  expect(useChanges.getState().typedComments["f-3"]).toBe("unfinished")
 })

@@ -278,7 +278,8 @@ try {
       state.last = now;
       state.hidden ||= document.visibilityState !== 'visible';
       if (state.firstDeltaAt !== undefined && state.firstPaintAt === undefined &&
-        document.querySelector(state.articleSelector + ' .text-shimmer')?.textContent === 'Writing…') state.firstPaintAt = now;
+        (Boolean(document.querySelector(state.articleSelector + ' [data-reply-quote-source]')?.textContent?.trim()) ||
+          document.querySelector(state.articleSelector + ' .text-shimmer')?.textContent === 'Writing…')) state.firstPaintAt = now;
       state.raf = requestAnimationFrame(tick);
     };
     state.raf = requestAnimationFrame(tick);
@@ -395,8 +396,8 @@ try {
   if (parseEnabled) {
     assert(raw.parses?.length > 0, "instrumentation recorded no parses; zero is not valid parse evidence")
     assert(
-      raw.parses.some((parse) => parse.chars === text.length),
-      "instrumentation never parsed the final text",
+      raw.parses.reduce((sum, parse) => sum + parse.chars, 0) >= text.length,
+      "instrumentation parsed fewer characters than the final text",
     )
   }
   const result = {

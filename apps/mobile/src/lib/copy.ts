@@ -8,6 +8,20 @@ import { type CatalogLocale, resolveCatalogLocale } from "./locale"
 type Key = Extract<
   keyof typeof en,
   | `mobile_${string}`
+  | `outbox_${string}`
+  | `message_rewind_chat_${string}`
+  | `message_rewind_description_${string}`
+  | `pull_request_alert_${string}`
+  | "error_branch_taken"
+  | "error_worktree_unreachable"
+  | "thread_works_in_existing_worktree"
+  | "thread_worktree_ref_taken"
+  | "message_rewind_failed"
+  | "message_rewind_title"
+  | `rewind_${string}`
+  | `compaction_${string}`
+  | `panel_setup_${string}`
+  | `race_${string}`
   | `tool_own_${string}`
   | `tool_verb_${string}`
   | `tool_todos_${string}`
@@ -16,16 +30,29 @@ type Key = Extract<
   | `access_${string}`
   | `vm_${string}`
   | `routines_${string}`
+  | `usage_${string}`
+  | `bot_event_${string}`
   | `secret_request_${string}`
+  | "secret_paste_name"
+  | "secret_paste_keep"
+  | "secret_name_invalid"
+  | "secret_name_taken"
+  | "overview_runs"
   | "tool_status_error"
   | "tool_status_denied"
   | "tool_kind_plan"
   | "tool_kind_tool_search"
   | "tool_kind_mcp"
   | "composer_todos_progress"
+  | `reset_${string}`
+  | "sidebar_detail_failed"
+  | "thread_status_awaiting_approval"
+  | "new_chat"
+  | "thread_draft_title"
 >
 
 type PluralKey =
+  | "message_rewind_restored"
   | "tool_kind_command"
   | "tool_kind_read"
   | "tool_kind_write"
@@ -41,6 +68,8 @@ type PluralKey =
   | "tool_commands_failed"
   | "tool_commands_denied"
   | "tool_skill_used"
+  | "secret_paste_title"
+  | "secret_paste_save"
 
 type PluralEntry = string | readonly { readonly match: Readonly<Record<string, string>> }[]
 
@@ -56,6 +85,15 @@ const interpolate = (template: string, params: Readonly<Record<string, string>>)
   template.replace(/\{(\w+)\}/g, (placeholder, name: string) => params[name] ?? placeholder)
 
 export const copy = (key: Key, params: Readonly<Record<string, string>> = {}) => interpolate(catalog[key], params)
+
+type OwnToolKey = Extract<Key, `tool_own_${string}`>
+
+const isOwnToolKey = (key: string): key is OwnToolKey => Object.hasOwn(en, key)
+
+export const ownToolLabel = (tool: string) => {
+  const key = `tool_own_${tool}`
+  return isOwnToolKey(key) ? copy(key) : null
+}
 
 export const copyPlural = (key: PluralKey, count: number, params: Readonly<Record<string, string>> = {}) => {
   const entry = pluralCatalog[key]

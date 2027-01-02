@@ -7,18 +7,28 @@ import {
   type ReactNode,
   type Ref,
   startTransition,
+  useEffect,
   useId,
   useRef,
   useState,
   useTransition,
 } from "react"
-import { CLAUDE_EFFORT_LEVELS, type ModelInfo, ProviderId, unlistedModel } from "../../../shared/agent.ts"
+import {
+  type AgentUpdate,
+  CLAUDE_EFFORT_LEVELS,
+  type ModelInfo,
+  ProviderId,
+  shownModelIds,
+  togglePreset,
+  unlistedModel,
+} from "../../../shared/agent.ts"
 import { AccessMode, AUTO_COMPACT_RANGE } from "../../../shared/domain.ts"
 import { providerInfo } from "../../../shared/providers.ts"
-import { binariesAtom, modelsAtom, updateSettingsAtom } from "../../lib/rpc.ts"
+import { agentUpdatesAtom, binariesAtom, modelsAtom, updateSettingsAtom } from "../../lib/rpc.ts"
 import { useAgentBinaries, useSettings } from "../../lib/settings.ts"
 import { useSettingsEnvironment } from "../../lib/environments.ts"
 import { m } from "../../paraglide/messages.js"
+import { useInstallAgentUpdate } from "../AgentUpdateNotices.tsx"
 import { accessModes, effortLabel } from "../ComposerControls.tsx"
 import { ProviderIcon, providerLabel } from "../ProviderIcon.tsx"
 import { Badge } from "../ui/badge.tsx"
@@ -255,6 +265,8 @@ function BinaryPathField({ provider }: { provider: ProviderId }) {
   const binary = useAgentBinaries(environment)?.[provider]
   const updateSettings = useAtomSet(updateSettingsAtom(environment), { mode: "promise" })
   const refreshBinaries = useAtomRefresh(binariesAtom(environment))
+  const refreshUpdates = useAtomRefresh(agentUpdatesAtom(environment))
+  const refreshModels = useAtomRefresh(modelsAtom(environment, provider))
   const current = providerBinary[provider]
   const [draft, setDraft] = useState(current ?? "")
   const [error, setError] = useState<string | null>(null)
@@ -269,6 +281,8 @@ function BinaryPathField({ provider }: { provider: ProviderId }) {
       try {
         await updateSettings({ providerBinary: { [provider]: next === "" ? null : next } })
         refreshBinaries()
+        refreshUpdates()
+        refreshModels()
       } catch (cause) {
         setError(errorMessage(cause))
       }
@@ -307,6 +321,10 @@ function BinaryPathField({ provider }: { provider: ProviderId }) {
 function ModelsSection({ provider }: { provider: ProviderId }) {
   const environment = useSettingsEnvironment()
   const models = useAtomValue(modelsAtom(environment, provider))
+  const refreshModels = useAtomRefresh(modelsAtom(environment, provider))
+  useEffect(() => refreshModels(), [refreshModels])
+  const updates = AsyncResult.getOrElse(useAtomValue(agentUpdatesAtom(environment)), () => [])
+  const update = updates.find((candidate) => candidate.provider === provider)
   const { defaultModel } = useSettings(environment)
   const updateSettings = useAtomSet(updateSettingsAtom(environment), { mode: "promise" })
   const [error, setError] = useState<string | null>(null)
@@ -328,6 +346,7 @@ function ModelsSection({ provider }: { provider: ProviderId }) {
 
   return (
     <SettingsPanelSection title={m.settings_models()}>
+      {update !== undefined && <OutdatedCli update={update} installable={environment === null} />}
       {AsyncResult.builder(models)
         .onInitial(() => <SkeletonList label={m.settings_models_loading()} rows={3} rowClassName="h-10 rounded-lg" />)
         .onSuccess((list) =>
@@ -349,6 +368,36 @@ function ModelsSection({ provider }: { provider: ProviderId }) {
         .orElse(() => textFallback(m.settings_models_unlisted({ provider: label })))}
       {error && <FieldError>{error}</FieldError>}
     </SettingsPanelSection>
+  )
+}
+
+function OutdatedCli({ update, installable }: { update: AgentUpdate; installable: boolean }) {
+  const { install, isInstalling, error } = useInstallAgentUpdate(update)
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-4">
+        <p className="text-sm">
+          {m.settings_models_outdated({
+            provider: providerLabel[update.provider](),
+            current: update.current,
+            latest: update.latest,
+          })}
+        </p>
+        {installable && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={install}
+            disabled={isInstalling}
+            focusableWhenDisabled
+            aria-busy={isInstalling || undefined}
+          >
+            {isInstalling ? m.agent_update_installing() : m.agent_update_install()}
+          </Button>
+        )}
+      </div>
+      {installable && error && <FieldError>{error}</FieldError>}
+    </div>
   )
 }
 
@@ -466,16 +515,14 @@ function ModelList({ provider, models, current }: ModelListProps) {
   const [error, setError] = useState<string | null>(null)
   const listed = models.map((model) => model.id)
   const isListed = new Set(listed)
-  const preset = modelPresets[provider].filter((id) => isListed.has(id))
-  const shown = new Set(preset.length === 0 ? listed : preset)
+  const shown = shownModelIds(listed, modelPresets[provider])
   const rows = current === null || isListed.has(current) ? models : [unlistedModel(current, provider), ...models]
 
   const setShown = async (id: string, show: boolean) => {
-    const next = listed.filter((other) => (other === id ? show : shown.has(other)))
     setError(null)
     try {
       await updateSettings({
-        modelPresets: { [provider]: next.length === listed.length ? [] : next },
+        modelPresets: { [provider]: togglePreset(listed, modelPresets[provider], id, show) },
       })
     } catch (cause) {
       setError(errorMessage(cause))
@@ -624,7 +671,7 @@ function AutoCompactField({ provider }: { provider: ProviderId }) {
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           placeholder={m.settings_auto_compact_default()}
-          className="field-sizing-content w-auto min-w-32 shrink-0 tabular-nums"
+          className="field-sizing-content w-auto min-w-32 shrink-0"
         />
         <span className="text-sm whitespace-nowrap text-muted-foreground">{m.settings_auto_compact_unit()}</span>
         <Button type="submit" variant="outline" disabled={next === current || pending}>

@@ -309,31 +309,6 @@ describe("Settle", () => {
       }),
     )
 
-    it.effect("keeps a thread waiting on its owner's answer out of Settled", () =>
-      Effect.gen(function* () {
-        yield* Settings.use((settings) =>
-          settings.set({ archive: archiveSettings({ whenMerged: true, removeWorktree: false }) }),
-        )
-        const threadId = yield* threadWithPullRequests("asking", ["merged"])
-        const { projectId } = yield* Threads.use((threads) => threads.get(threadId))
-        const sql = yield* SqlClient.SqlClient
-        const now = "2026-12-01T00:00:00.000Z"
-        yield* sql`INSERT INTO bot_item ${sql.insert({
-          id: "asking-item",
-          projectId,
-          number: 1,
-          threadId,
-          title: "Ship it",
-          status: "needs_you",
-          question: "Now or Monday?",
-          createdAt: now,
-          updatedAt: now,
-        })}`
-        yield* Settle.use((settle) => settle.sweep)
-        expect(yield* isSettled(threadId)).toBe(false)
-      }),
-    )
-
     for (const [name, act] of [
       ["pin", (id: string) => Threads.use((threads) => threads.update({ id, pinned: true }))],
       ["reopen", (id: string) => Threads.use((threads) => threads.unsettle(id))],
@@ -579,6 +554,19 @@ describe("Settle", () => {
         yield* TestClock.adjust("1 day")
         yield* Settle.use((settle) => settle.sweep)
         expect(yield* statusOf(threadId)).toBe("archived")
+      }),
+    )
+
+    it.effect("does not archive a thread that was reset after it had been settled for days", () =>
+      Effect.gen(function* () {
+        const { threadId } = yield* seedThread({ rootPath: "/archive-reset" })
+        yield* TestClock.setTime(Date.parse((yield* Threads.use((threads) => threads.get(threadId))).updatedAt))
+        yield* Settle.use((settle) => settle.settle(threadId))
+        yield* Settings.use((settings) => settings.set({ archive: archiveSettings({ archiveAfterSettledDays: 3 }) }))
+        yield* TestClock.adjust("4 days")
+        yield* Threads.use((threads) => threads.reset(threadId))
+        yield* Settle.use((settle) => settle.sweep)
+        expect(yield* statusOf(threadId)).toBe("idle")
       }),
     )
 

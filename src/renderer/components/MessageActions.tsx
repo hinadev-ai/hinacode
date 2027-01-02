@@ -4,6 +4,7 @@ import { cn } from "cn"
 import { useState } from "react"
 import { toast } from "sonner"
 import { isThreadBusy, type Message, type RewindFilesMode } from "../../shared/domain.ts"
+import { messageText, rewindModes } from "../../shared/turns.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { registry } from "../lib/registry.ts"
 import { callPromise, threadChangesAtom } from "../lib/rpc.ts"
@@ -23,9 +24,6 @@ import {
   PopoverTrigger,
 } from "./ui/popover.tsx"
 
-const messageText = (message: Message) =>
-  message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n")
-
 export function MessageActions({ message, className }: { message: Message; className?: string }) {
   const navigate = useNavigate()
   const text = messageText(message)
@@ -34,7 +32,9 @@ export function MessageActions({ message, className }: { message: Message; class
   const isBot = useBotName(projectId ?? "") !== null
   const busy = isThreadBusy(status ?? "idle")
   const forkPoint = message.completedAt === null || isBot ? null : message.forkPoint
-  const canRewind = message.role === "user" && !isBot && status !== undefined && status !== "archived"
+  const modes = status === undefined ? [] : rewindModes(message, status, isBot)
+  const canRewind = modes.length > 0
+  const restores = modes.includes("restore")
   const [rewindOpen, setRewindOpen] = useState(false)
 
   const fork = async () => {
@@ -99,7 +99,7 @@ export function MessageActions({ message, className }: { message: Message; class
             <PopoverHeader>
               <PopoverTitle>{m.message_rewind_title()}</PopoverTitle>
               <PopoverDescription>
-                {message.hasCheckpoint ? m.message_rewind_description_files() : m.message_rewind_description_chat()}
+                {restores ? m.message_rewind_description_files() : m.message_rewind_description_chat()}
               </PopoverDescription>
             </PopoverHeader>
             <div className="flex flex-col gap-1.5">
@@ -108,18 +108,18 @@ export function MessageActions({ message, className }: { message: Message; class
                 className="h-auto w-full items-start justify-start gap-2 py-2 text-start whitespace-normal"
                 disabled={busy}
                 aria-label={m.message_rewind_chat_only()}
-                aria-description={message.hasCheckpoint ? m.rewind_keep_files() : undefined}
+                aria-description={restores ? m.rewind_keep_files() : undefined}
                 action={() => rewind("keep")}
               >
                 <ChatIcon aria-hidden className="mt-0.5" />
                 <span>
                   {m.message_rewind_chat_only()}
-                  {message.hasCheckpoint && (
+                  {restores && (
                     <span className="block text-xs font-normal text-muted-foreground">{m.rewind_keep_files()}</span>
                   )}
                 </span>
               </Button>
-              {message.hasCheckpoint && (
+              {restores && (
                 <Button
                   variant="destructive"
                   className="h-auto w-full items-start justify-start gap-2 py-2 text-start whitespace-normal"

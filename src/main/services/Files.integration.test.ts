@@ -15,7 +15,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest"
 import { NodeServices } from "@effect/platform-node"
-import { Effect, Layer, Option, Queue } from "effect"
+import { Deferred, Effect, Fiber, Layer, Option, Queue } from "effect"
+import { TestClock } from "effect/testing"
 import { SqlClient } from "effect/sql"
 import type { PushEvent } from "../../shared/contract.ts"
 import type { FsEntry } from "../../shared/domain.ts"
@@ -580,6 +581,215 @@ describe("fs.watch", () => {
     Effect.gen(function* () {
       const error = yield* run(Files.use((files) => files.watch(outside, [""]))).pipe(Effect.flip)
       expect(error).toMatchObject({ _tag: "FsAccessError", reason: "unknownRoot" })
+    }),
+  )
+
+  it.live("ignores editor swap and metadata churn while emitting real changes", () =>
+    Effect.gen(function* () {
+      const pushes = yield* Queue.unbounded<PushEvent>()
+      const changed = yield* run(
+        Effect.gen(function* () {
+          yield* Files.use((files) => files.watch(repo, ["", "src"]))
+          for (let attempt = 0; ; attempt++) {
+            write(join(repo, `src/filter-warmup-${attempt}.ts`), "")
+            if (Option.isSome(yield* Effect.timeoutOption(Queue.take(pushes), "250 millis"))) break
+          }
+          yield* Effect.sleep("250 millis")
+          yield* Queue.clear(pushes)
+          write(join(repo, "src/.swap-test.ts.swp"), "swap")
+          write(join(repo, "src/.DS_Store"), "meta")
+          write(join(repo, "src/.#lock-test.ts"), "lock")
+          yield* Effect.sleep("250 millis")
+          const noisy = yield* Queue.clear(pushes)
+          write(join(repo, "src/real-change.ts"), "real")
+          const real = yield* Effect.timeoutOption(Queue.take(pushes), "1 second")
+          yield* Files.use((files) => files.watch(repo, []))
+          return { noisy, real }
+        }),
+        undefined,
+        pushes,
+      )
+      expect(changed.noisy).toStrictEqual([])
+      expect(changed.real).toStrictEqual(Option.some({ type: "fs.changed", root: repo, path: "src" }))
+    }),
+  )
+
+  it.live("does not leak an FSWatcher when watch([]) cancels an in-flight watch()", () =>
+    Effect.gen(function* () {
+      const pushes = yield* Queue.unbounded<PushEvent>()
+      const leaked = yield* run(
+        Effect.gen(function* () {
+          yield* Effect.all(
+            [Files.use((files) => files.watch(repo, ["", "src"])), Files.use((files) => files.watch(repo, []))],
+            { concurrency: "unbounded" },
+          )
+          yield* Effect.sleep("150 millis")
+          yield* Queue.clear(pushes)
+          write(join(repo, "src/after-cancel.ts"), "x")
+          yield* Effect.sleep("250 millis")
+          return yield* Queue.clear(pushes)
+        }),
+        undefined,
+        pushes,
+      )
+      expect(leaked).toStrictEqual([])
+    }),
+  )
+
+  it.live(
+    "invalidates a warm git cache on git add and base-ref updates in a linked worktree without emitting fs.changed",
+    () =>
+      Effect.gen(function* () {
+        const pushes = yield* Queue.unbounded<PushEvent>()
+        const result = yield* run(
+          Effect.gen(function* () {
+            write(join(worktree, "stage-check.txt"), "hello\n")
+            yield* Files.use((files) => files.watch(worktree, ["", "src"]))
+            yield* Effect.sleep("150 millis")
+            yield* Queue.clear(pushes)
+
+            const beforeStage = byName(yield* list(worktree, ""))["stage-check.txt"]?.gitStatus
+            git(worktree, "add", "stage-check.txt")
+            yield* Effect.sleep("150 millis")
+            const emittedAfterStage = yield* Queue.clear(pushes)
+            const afterStage = byName(yield* list(worktree, ""))["stage-check.txt"]?.gitStatus
+
+            git(worktree, "reset", "-q", "HEAD", "--", "stage-check.txt")
+            rmSync(join(worktree, "stage-check.txt"), { force: true })
+
+            const originalMain = git(repo, "rev-parse", "refs/heads/main").trim()
+            const featureTip = git(worktree, "rev-parse", "HEAD").trim()
+            git(repo, "update-ref", "refs/remotes/origin/main", originalMain)
+            yield* Files.use((files) => files.watch(worktree, []))
+            yield* Files.use((files) => files.watch(worktree, ["", "src"]))
+            yield* Effect.sleep("150 millis")
+            yield* Queue.clear(pushes)
+            const beforeRefMove = byName(yield* list(worktree, "src"))["b.ts"]?.gitStatus
+            git(repo, "update-ref", "refs/remotes/origin/main", featureTip)
+            yield* Effect.sleep("150 millis")
+            const emittedAfterRefMove = yield* Queue.clear(pushes)
+            const afterRefMove = byName(yield* list(worktree, "src"))["b.ts"]?.gitStatus
+            git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+
+            yield* Files.use((files) => files.watch(worktree, []))
+            return { beforeStage, afterStage, emittedAfterStage, beforeRefMove, afterRefMove, emittedAfterRefMove }
+          }),
+          { rootPath: repo, worktree: { path: worktree, baseRef: "origin/main", status: "ready" } },
+          pushes,
+        )
+        expect(result.beforeStage).toBe("untracked")
+        expect(result.afterStage).toBe("added")
+        expect(result.emittedAfterStage).toStrictEqual([])
+        expect(result.beforeRefMove).toBe("modified")
+        expect(result.afterRefMove).toBeNull()
+        expect(result.emittedAfterRefMove).toStrictEqual([])
+      }),
+  )
+})
+
+describe("fs.list git dedup and caching", () => {
+  it.effect("deduplicates concurrent ancestor folder reloads and reuses cached git status within TTL", () =>
+    Effect.gen(function* () {
+      const counts = { status: 0, diff: 0 }
+      const countingGit = Layer.effect(
+        Git.Git,
+        Effect.map(Git.Git, (real) =>
+          Git.Git.of({
+            ...real,
+            run: (cwd, args, options) => {
+              if (args[0] === "status") counts.status += 1
+              if (args[0] === "diff") counts.diff += 1
+              return real.run(cwd, args, options)
+            },
+          }),
+        ),
+      ).pipe(Layer.provide(Git.layer))
+
+      const layer = Layer.fresh(FilesLayer.layer).pipe(
+        Layer.provide(Layer.mergeAll(countingGit, Layer.succeed(Events, Events.of({ publish: () => Effect.void })))),
+        Layer.provideMerge(Db.layer(":memory:")),
+        Layer.provide(NodeServices.layer),
+      )
+
+      yield* Effect.gen(function* () {
+        yield* seedThread({ rootPath: repo, worktree: { path: worktree, baseRef: "main", status: "ready" } })
+        yield* Effect.all([list(worktree, ""), list(worktree, "src"), list(worktree, ""), list(worktree, "src")], {
+          concurrency: "unbounded",
+        })
+        expect(counts).toStrictEqual({ status: 1, diff: 1 })
+
+        yield* list(worktree, "src")
+        expect(counts).toStrictEqual({ status: 1, diff: 1 })
+
+        yield* TestClock.adjust("1100 millis")
+        yield* list(worktree, "src")
+        expect(counts).toStrictEqual({ status: 2, diff: 2 })
+      }).pipe(Effect.provide(layer))
+    }),
+  )
+
+  it.effect("coalesces mid-flight invalidations into one sequential follow-up scan with no overlapping git runs", () =>
+    Effect.gen(function* () {
+      const firstStarted = yield* Deferred.make<void>()
+      const releaseFirst = yield* Deferred.make<void>()
+      let activeStatus = 0
+      let maxActiveStatus = 0
+      let totalStatus = 0
+      const gatedGit = Layer.effect(
+        Git.Git,
+        Effect.map(Git.Git, (real) =>
+          Git.Git.of({
+            ...real,
+            run: (cwd, args, options) => {
+              if (args[0] !== "status") return real.run(cwd, args, options)
+              return Effect.gen(function* () {
+                const scanNum = ++totalStatus
+                activeStatus += 1
+                maxActiveStatus = Math.max(maxActiveStatus, activeStatus)
+                if (scanNum === 1) {
+                  yield* Deferred.succeed(firstStarted, undefined)
+                  yield* Deferred.await(releaseFirst)
+                }
+                return yield* real.run(cwd, args, options).pipe(
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      activeStatus -= 1
+                    }),
+                  ),
+                )
+              })
+            },
+          }),
+        ),
+      ).pipe(Layer.provide(Git.layer))
+
+      const layer = Layer.fresh(FilesLayer.layer).pipe(
+        Layer.provide(Layer.mergeAll(gatedGit, Layer.succeed(Events, Events.of({ publish: () => Effect.void })))),
+        Layer.provideMerge(Db.layer(":memory:")),
+        Layer.provide(NodeServices.layer),
+      )
+
+      yield* Effect.gen(function* () {
+        yield* seedThread({ rootPath: repo })
+        const firstFiber = yield* Effect.forkDetach(list(repo, ""))
+        yield* Deferred.await(firstStarted)
+
+        const file = "untracked/edits/coalesce-test.txt"
+        write(join(repo, file), "v1\n")
+        yield* Files.use((files) => files.write(repo, file, "v2\n", null))
+
+        const queuedA = yield* Effect.forkDetach(list(repo, "src"))
+        const queuedB = yield* Effect.forkDetach(list(repo, ""))
+        yield* Effect.yieldNow
+        expect(totalStatus).toBe(1)
+
+        yield* Deferred.succeed(releaseFirst, undefined)
+        yield* Fiber.join(firstFiber)
+        yield* Fiber.join(queuedA)
+        yield* Fiber.join(queuedB)
+        expect(maxActiveStatus).toBe(1)
+        expect(totalStatus).toBe(2)
+      }).pipe(Effect.provide(layer))
     }),
   )
 })

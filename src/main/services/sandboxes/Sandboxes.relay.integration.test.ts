@@ -18,6 +18,7 @@ import { MuseProvider } from "../../agents/muse/index.ts"
 import { OpencodeProvider } from "../../agents/opencode/index.ts"
 import { PiProvider } from "../../agents/pi/index.ts"
 import { SakanaProvider } from "../../agents/sakana/index.ts"
+import { GrokProvider } from "../../agents/grok/index.ts"
 import type { AgentProvider } from "../../agents/provider.ts"
 import * as Db from "../../db/client.ts"
 import * as RemoteAccess from "../../remote/access.ts"
@@ -31,6 +32,12 @@ import * as Secrets from "../Secrets.ts"
 import * as Settings from "../Settings.ts"
 import { layer as boatLayer } from "../boat/Boat.ts"
 import { API_KEY, withFake } from "../boat/testing.ts"
+import { Projects } from "../Projects.ts"
+import { GitHub } from "../GitHub.ts"
+import { SourceControl } from "../SourceControl.ts"
+import { ThreadTransfer } from "../ThreadTransfer.ts"
+import { layer as recordsLayer } from "./records.ts"
+import { layer as keeperLayer } from "./SandboxKeeper.ts"
 import { Sandboxes, layer as sandboxesLayer } from "./Sandboxes.ts"
 
 vi.mock("electron", () => ({
@@ -54,7 +61,7 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
   steer: () => Effect.succeed(true),
   interrupt: () => Effect.void,
   respondApproval: () => Effect.succeed(false),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 
@@ -67,6 +74,7 @@ const providers = Layer.mergeAll(
   Layer.succeed(PiProvider, provider("pi")),
   Layer.succeed(AntigravityProvider, provider("antigravity")),
   Layer.succeed(SakanaProvider, provider("sakana")),
+  Layer.succeed(GrokProvider, provider("grok")),
 )
 
 const createSpec: BoatMachineCreate = {
@@ -357,8 +365,17 @@ describe("Sandboxes relay integration", () => {
         )
 
         const desktopLayer = sandboxesLayer({}).pipe(
+          Layer.provide(keeperLayer),
+          Layer.provide(recordsLayer),
           Layer.provide(
-            Layer.mergeAll(boatLayer({ BOAT_API_KEY: API_KEY, BOAT_API_BASE: fake.baseUrl }), rewrittenEnvironments),
+            Layer.mergeAll(
+              Layer.mock(SourceControl, {}),
+              Layer.mock(GitHub, {}),
+              Layer.mock(ThreadTransfer, {}),
+              boatLayer({ BOAT_API_KEY: API_KEY, BOAT_API_BASE: fake.baseUrl }),
+              rewrittenEnvironments,
+              Layer.succeed(Projects, {} as typeof Projects.Service),
+            ),
           ),
           Layer.provideMerge(desktopBase),
         )

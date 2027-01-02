@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process"
 import { readFile, readlink, realpath } from "node:fs/promises"
 import { sep } from "node:path"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Clock, Context, Deferred, Effect, Fiber, Layer, Schedule, Schema } from "effect"
 import type { OpenPort } from "../../shared/domain.ts"
 import type { FolderMissingError, NotFoundError, PersistenceError } from "./errors.ts"
 import { makeActiveWorkspace } from "./workspace.ts"
@@ -10,14 +10,14 @@ export class PortsError extends Schema.TaggedError<PortsError>()("PortsError", {
   message: Schema.String,
 }) {}
 
-interface ProcessInfo {
+export interface ProcessInfo {
   readonly pid: number
   readonly command: string
   readonly cwd: string | null
   readonly ancestors: ReadonlyArray<number>
 }
 
-interface ListeningProcess extends ProcessInfo {
+export interface ListeningProcess extends ProcessInfo {
   readonly port: number
 }
 
@@ -27,10 +27,9 @@ interface Listener {
   readonly port: number
 }
 
-type ListeningScanner = (
-  include: (process: ProcessInfo) => boolean,
-  fresh: boolean,
-) => Effect.Effect<ReadonlyArray<ListeningProcess>, PortsError>
+type RawListeningScanner = (fresh: boolean) => Effect.Effect<ReadonlyArray<ListeningProcess>, PortsError>
+
+export const PORTS_SNAPSHOT_TTL_MS = 1_500
 
 const MAX_ANCESTORS = 64
 
@@ -104,27 +103,41 @@ const procParentOf = (pid: number) =>
     () => undefined,
   )
 
-const procParentPids = (pids: ReadonlyArray<number>) =>
-  Effect.promise(async () => {
-    const parents = new Map<number, number>()
-    await Promise.all(
-      pids.map(async (pid) => {
-        for (let child = pid; child > 1 && !parents.has(child);) {
-          const parent = await procParentOf(child)
-          if (parent === undefined || !Number.isInteger(parent)) return
-          parents.set(child, parent)
-          child = parent
-        }
-      }),
-    )
-    return parents
-  })
+export const collectProcParents = async (
+  pids: ReadonlyArray<number>,
+  readParent: (pid: number) => Promise<number | undefined>,
+): Promise<ReadonlyMap<number, number>> => {
+  const parents = new Map<number, number>()
+  const pending = new Map<number, Promise<number | undefined>>()
+  const parentOf = (pid: number) => {
+    let request = pending.get(pid)
+    if (request === undefined) {
+      request = readParent(pid)
+      pending.set(pid, request)
+    }
+    return request
+  }
+  await Promise.all(
+    pids.map(async (pid) => {
+      const seen = new Set<number>()
+      for (let child = pid, depth = 0; child > 1 && depth < MAX_ANCESTORS && !seen.has(child); depth++) {
+        seen.add(child)
+        const parent = await parentOf(child)
+        if (parent === undefined || !Number.isInteger(parent) || parent === child) return
+        parents.set(child, parent)
+        child = parent
+      }
+    }),
+  )
+  return parents
+}
+
+const procParentPids = (pids: ReadonlyArray<number>) => Effect.promise(() => collectProcParents(pids, procParentOf))
 
 const attribute = (
   listeners: ReadonlyArray<Listener>,
   parentsOf: (pids: ReadonlyArray<number>) => Effect.Effect<ReadonlyMap<number, number>, PortsError>,
   cwds: (pids: ReadonlyArray<number>) => Effect.Effect<ReadonlyMap<number, string | null>, PortsError>,
-  include: (process: ProcessInfo) => boolean,
 ) =>
   Effect.gen(function* () {
     if (listeners.length === 0) return []
@@ -132,10 +145,13 @@ const attribute = (
     const [parents, cwdOf] = yield* Effect.all([parentsOf(pids), cwds(pids)], { concurrency: 2 })
     const ancestorsOf = ancestorsIn(parents)
     return uniqueByPortAndPid(
-      listeners.flatMap(({ pid, command, port }) => {
-        const proc: ProcessInfo = { pid, command, cwd: cwdOf.get(pid) ?? null, ancestors: ancestorsOf(pid) }
-        return include(proc) ? [{ ...proc, port }] : []
-      }),
+      listeners.map(({ pid, command, port }) => ({
+        pid,
+        command,
+        cwd: cwdOf.get(pid) ?? null,
+        ancestors: ancestorsOf(pid),
+        port,
+      })),
     )
   })
 
@@ -201,10 +217,10 @@ const ssListeners = (fresh: boolean) =>
     return listeners
   })
 
-const findListeningPortsWithSs: ListeningScanner = (include, fresh) =>
-  ssListeners(fresh).pipe(Effect.flatMap((listeners) => attribute(listeners, procParentPids, procCwds, include)))
+const findListeningPortsWithSs: RawListeningScanner = (fresh) =>
+  ssListeners(fresh).pipe(Effect.flatMap((listeners) => attribute(listeners, procParentPids, procCwds)))
 
-const findListeningPortsWithLsof: ListeningScanner = (include) =>
+const findListeningPortsWithLsof: RawListeningScanner = () =>
   // FIXME: lsof cuts the command name to nine characters unless given +c 0
   exec("lsof", ["-nP", "+c", "0", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]).pipe(
     Effect.map((text) =>
@@ -215,7 +231,7 @@ const findListeningPortsWithLsof: ListeningScanner = (include) =>
           .map((port) => ({ pid, command, port })),
       ),
     ),
-    Effect.flatMap((listeners) => attribute(listeners, () => psParentPids, lsofCwds, include)),
+    Effect.flatMap((listeners) => attribute(listeners, () => psParentPids, lsofCwds)),
   )
 
 const LISTENING_REMOTE = /^(0\.0\.0\.0|\[::\]):0$/
@@ -261,14 +277,14 @@ const windowsProcessesFor = (listenerPids: ReadonlyArray<number>) => {
 
 const noCwds = () => Effect.succeed(new Map<number, string | null>())
 
-const findListeningPortsWithNetstat: ListeningScanner = (include) =>
+const findListeningPortsWithNetstat: RawListeningScanner = () =>
   Effect.gen(function* () {
     const sockets = parseNetstat(yield* exec("netstat", ["-ano"]))
     if (sockets.length === 0) return []
     const table = yield* windowsProcessesFor(sockets.map(({ pid }) => pid))
     const listeners = sockets.map(({ pid, port }) => ({ pid, port, command: table.get(pid)?.command ?? "" }))
     const parents = new Map([...table].map(([pid, { parent }]) => [pid, parent]))
-    return yield* attribute(listeners, () => Effect.succeed(parents), noCwds, include)
+    return yield* attribute(listeners, () => Effect.succeed(parents), noCwds)
   })
 
 const isInside = (path: string, root: string) =>
@@ -329,14 +345,117 @@ export const agentPidsBySession = (): ReadonlyMap<string, ReadonlySet<number>> =
 const launchedPidsOf = (threadId: string) =>
   livePids([...(agentPidsBySessionId.get(threadId) ?? []), ...(terminalPidsByThread.get(threadId) ?? [])])
 
-const scanners: Partial<Record<NodeJS.Platform, ListeningScanner>> = {
+export interface CachedScannerOptions<E> {
+  readonly scan: (fresh: boolean) => Effect.Effect<ReadonlyArray<ListeningProcess>, E>
+  readonly ttlMs: number
+  readonly fingerprint?: Effect.Effect<string | null>
+}
+
+export const makeCachedScanner = <E>({ scan, ttlMs, fingerprint }: CachedScannerOptions<E>) => {
+  let cached:
+    | {
+        readonly entries: ReadonlyArray<ListeningProcess>
+        readonly cachedAt: number
+        readonly expiresAt: number
+        readonly fingerprint: string | null
+      }
+    | undefined
+  let inFlight:
+    | {
+        readonly fresh: boolean
+        readonly fingerprint: string | null
+        readonly deferred: Deferred.Deferred<ReadonlyArray<ListeningProcess>, E>
+      }
+    | undefined
+  let generation = 0
+  let scanSeq = 0
+  let latestPublishedSeq = 0
+
+  const invalidate = () => {
+    generation += 1
+    cached = undefined
+    inFlight = undefined
+  }
+
+  const snapshot = (fresh: boolean): Effect.Effect<ReadonlyArray<ListeningProcess>, E> =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis
+      const currentFingerprint = !fresh && fingerprint !== undefined ? yield* fingerprint : undefined
+      if (
+        !fresh &&
+        cached !== undefined &&
+        now >= cached.cachedAt &&
+        now < cached.expiresAt &&
+        (fingerprint === undefined || (currentFingerprint !== null && cached.fingerprint === currentFingerprint))
+      ) {
+        return cached.entries
+      }
+      if (
+        inFlight !== undefined &&
+        (!fresh || inFlight.fresh) &&
+        (fingerprint === undefined ||
+          currentFingerprint === undefined ||
+          (currentFingerprint !== null && inFlight.fingerprint === currentFingerprint))
+      ) {
+        return yield* Deferred.await(inFlight.deferred)
+      }
+      const deferred = yield* Deferred.make<ReadonlyArray<ListeningProcess>, E>()
+      const gen = generation
+      const seq = ++scanSeq
+      const entry = { fresh, fingerprint: currentFingerprint ?? null, deferred }
+      inFlight = entry
+      const work = Effect.gen(function* () {
+        const fp =
+          fingerprint === undefined ? null : currentFingerprint !== undefined ? currentFingerprint : yield* fingerprint
+        const entries = yield* scan(fresh)
+        return { entries, fp }
+      })
+      yield* work.pipe(
+        Effect.onExit((exit) =>
+          Effect.gen(function* () {
+            if (inFlight === entry) inFlight = undefined
+            if (exit._tag === "Success") {
+              if (generation === gen && seq > latestPublishedSeq) {
+                latestPublishedSeq = seq
+                const finishedAt = yield* Clock.currentTimeMillis
+                cached = {
+                  entries: exit.value.entries,
+                  cachedAt: finishedAt,
+                  expiresAt: finishedAt + ttlMs,
+                  fingerprint: exit.value.fp,
+                }
+              }
+              yield* Deferred.succeed(deferred, exit.value.entries)
+            } else {
+              yield* Deferred.failCause(deferred, exit.cause)
+            }
+          }),
+        ),
+        Effect.forkDetach,
+      )
+      return yield* Deferred.await(deferred)
+    })
+
+  return { snapshot, invalidate }
+}
+
+const scanners: Partial<Record<NodeJS.Platform, RawListeningScanner>> = {
   linux: findListeningPortsWithSs,
   darwin: findListeningPortsWithLsof,
   win32: findListeningPortsWithNetstat,
 }
-const scanListening: ListeningScanner = scanners[process.platform] ?? (() => Effect.succeed([]))
+const rawScanListening: RawListeningScanner = scanners[process.platform] ?? (() => Effect.succeed([]))
+const cachedListening = makeCachedScanner({
+  scan: rawScanListening,
+  ttlMs: PORTS_SNAPSHOT_TTL_MS,
+  ...(process.platform === "linux" ? { fingerprint: procListeningSockets } : {}),
+})
+
+const scanListening = (include: (process: ProcessInfo) => boolean, fresh: boolean) =>
+  cachedListening.snapshot(fresh).pipe(Effect.map((entries) => entries.filter(include)))
 
 const KILL_GRACE = "3 seconds"
+const EXIT_CHECK_INTERVAL = "50 millis"
 
 const signal = (pid: number, name: NodeJS.Signals | 0) => {
   try {
@@ -359,14 +478,34 @@ export class Ports extends Context.Service<
   }
 >()("hinacode/Ports") {}
 
+const exited = (pid: number) =>
+  Effect.sync(() => !signal(pid, 0)).pipe(
+    Effect.repeat({ until: (gone) => gone, schedule: Schedule.spaced(EXIT_CHECK_INTERVAL) }),
+  )
+
 const terminate = (pid: number) =>
   Effect.gen(function* () {
     if (!signal(pid, "SIGTERM")) return yield* new PortsError({ message: `Could not stop process ${pid}` })
-    yield* Effect.sleep(KILL_GRACE).pipe(
-      Effect.andThen(Effect.sync(() => signal(pid, 0) && signal(pid, "SIGKILL"))),
+    return yield* exited(pid).pipe(
+      Effect.timeoutOrElse({ duration: KILL_GRACE, orElse: () => Effect.sync(() => signal(pid, "SIGKILL")) }),
       Effect.forkDetach,
     )
   })
+
+export const stopListenersIn = (folder: string) =>
+  Effect.gen(function* () {
+    const path = yield* Effect.promise(() => realpath(folder).catch(() => folder))
+    const listening = yield* scanListening(
+      ({ pid, cwd }) => pid !== process.pid && cwd !== null && isInside(cwd, path),
+      true,
+    )
+    yield* Effect.forEach(
+      new Set(listening.map(({ pid }) => pid)),
+      (pid) => terminate(pid).pipe(Effect.flatMap(Fiber.join), Effect.ignore),
+      { concurrency: "unbounded", discard: true },
+    )
+    if (listening.length > 0) cachedListening.invalidate()
+  }).pipe(Effect.catch((error) => Effect.logWarning("could not stop the listeners in a folder", folder, error)))
 
 const kill = (pid: number) =>
   Effect.gen(function* () {
@@ -375,6 +514,7 @@ const kill = (pid: number) =>
       return yield* new PortsError({ message: `Process ${pid} is not listening on a port` })
     }
     yield* terminate(pid)
+    cachedListening.invalidate()
   })
 
 const make = Effect.gen(function* () {
@@ -411,7 +551,13 @@ const make = Effect.gen(function* () {
       Effect.flatMap((ports) =>
         Effect.forEach(new Set(ports.map((port) => port.pid)), (pid) => terminate(pid).pipe(Effect.ignore), {
           discard: true,
-        }),
+        }).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (ports.length > 0) cachedListening.invalidate()
+            }),
+          ),
+        ),
       ),
       Effect.catch((error) => Effect.logWarning("could not stop the ports of a thread", threadId, error)),
     )

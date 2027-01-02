@@ -25,6 +25,7 @@ export function TerminalView({ ref, theme, onInput, onSize, onCursorMode, onBlan
       accessibilityLabel={copy("mobile_terminal_label")}
       originWhitelist={["*"]}
       source={{ html: TERMINAL_HTML }}
+      // oxlint-disable-next-line hinacode/no-json-stringify-in-render -- passes small xterm theme object to WebView init script
       injectedJavaScriptBeforeContentLoaded={`window.kkTheme=${JSON.stringify(xtermTheme(theme, scheme))};true;`}
       keyboardDisplayRequiresUserAction={false}
       hideKeyboardAccessoryView

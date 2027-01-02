@@ -22,6 +22,8 @@ export const clouds: ReadonlyArray<Cloud> = [
   { ...cloud("cloud-build", "Build box", "build-eu.hinadev.net", "connected", "@ago:0m"), protocol: 1 },
   cloud("cloud-gpu", "GPU workstation", "gpu-01.tail3c9a.ts.net", "connecting", null),
   cloud("cloud-studio", "Studio Mac mini", "studio.local", "offline", "@ago:3h"),
+  cloud("cloud-sandbox", "sandbox-7f3a", "sb-7f3a.example.dev", "stopped", "@ago:25m"),
+  cloud("cloud-waking", "sandbox-9c1e", "sb-9c1e.example.dev", "starting", "@ago:25m"),
   cloud("cloud-ci", "CI runner", "ci-runner-2.hinadev.net", "unauthorized", null),
   cloud("cloud-old", "Old MacBook Air", "air.local", "incompatible", "@ago:2d"),
 ]
@@ -466,6 +468,7 @@ export const vmHost = {
       { name: "default", cpus: 2, memoryMiB: 4096 },
       { name: "desktop-large", cpus: 4, memoryMiB: 8192 },
     ],
+    snapshots: ["my-setup"],
   },
   notConfigured: { status: "notConfigured", provider: "boat" },
   unreachable: {

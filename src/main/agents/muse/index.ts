@@ -26,6 +26,7 @@ import type {
   RunTurnInput,
   SessionScope,
 } from "../../../shared/agent.ts"
+import { sessionDecision } from "../../../shared/agent.ts"
 import { AGENT_IMAGE_MAX_BYTES, AGENT_IMAGE_TYPES } from "../../../shared/agentImages.ts"
 import type { AccessMode, Attachment } from "../../../shared/domain.ts"
 import { installedBinary } from "../binary.ts"
@@ -104,6 +105,7 @@ interface HostEntry {
 
 type Run = {
   readonly stop: Deferred.Deferred<void>
+  readonly fromWake: boolean
   entry?: HostEntry
   sessionId?: string
   turnStart?: Fiber.Fiber<string, AgentError>
@@ -112,6 +114,7 @@ type Run = {
 }
 
 interface WakeTurn {
+  readonly entry: HostEntry
   readonly turnId: string
   readonly inbox: Queue.Queue<Incoming>
   ended: boolean
@@ -376,22 +379,25 @@ const make = Effect.gen(function* () {
   const wake = (entry: HostEntry, sessionId: string, turnId: string) => {
     const threadId = threadOf(sessionId)
     if (threadId === undefined || isFollowed(threadId, sessionId)) return
-    const wakeTurn: WakeTurn = { turnId, inbox: Effect.runSync(Queue.unbounded<Incoming>()), ended: false }
+    const wakeTurn: WakeTurn = { entry, turnId, inbox: Effect.runSync(Queue.unbounded<Incoming>()), ended: false }
     wakeTurns.set(sessionId, wakeTurn)
     const release = Effect.sync(() => wakeTurns.get(sessionId) === wakeTurn && wakeTurns.delete(sessionId))
-    const events = turnStream(threadId, (run, emit) =>
-      Effect.gen(function* () {
-        if (wakeTurns.get(sessionId) !== wakeTurn) return
-        Object.assign(run, { entry, sessionId, turnId })
-        const { handle } = yield* followTurn(threadId, run, entry, sessionId, emit)
-        while (!(yield* Queue.take(wakeTurn.inbox).pipe(Effect.flatMap(handle)))) {}
-      }),
+    const events = turnStream(
+      threadId,
+      (run, emit) =>
+        Effect.gen(function* () {
+          if (wakeTurns.get(sessionId) !== wakeTurn) return
+          Object.assign(run, { entry, sessionId, turnId })
+          const { handle } = yield* followTurn(threadId, run, entry, sessionId, emit)
+          while (!(yield* Queue.take(wakeTurn.inbox).pipe(Effect.flatMap(handle)))) {}
+        }),
+      true,
     )
     Queue.offerUnsafe(wakes, {
       threadId,
       sessionId,
       events: events.pipe(Stream.ensuring(release)),
-      discard: release.pipe(Effect.andThen(interruptTurn(entry.host, sessionId, turnId)), Effect.ignore),
+      discard: interruptTurn(entry.host, sessionId, turnId).pipe(Effect.ensuring(release), Effect.ignore),
     })
   }
 
@@ -645,9 +651,11 @@ const make = Effect.gen(function* () {
             request: toApprovalRequest(params, approval.id, threadId),
           })
           yield* Deferred.await(deferred).pipe(
-            Effect.flatMap((decision) => {
+            Effect.flatMap((chosen) => {
+              const scope = sessionScope(approval.params)
+              const decision = sessionDecision(scope.tool, chosen)
               approval.decision = decision
-              if (decision === "allow_for_session") threadGrants.add(grantKey(sessionScope(approval.params)))
+              if (decision === "allow_for_session") threadGrants.add(grantKey(scope))
               return decide(approval, decision)
             }),
             Effect.forkScoped,
@@ -925,11 +933,12 @@ const make = Effect.gen(function* () {
       run: Run,
       emit: (event: AgentEvent) => Effect.Effect<boolean>,
     ) => Effect.Effect<void, AgentError, Scope.Scope>,
+    fromWake = false,
   ) =>
     Stream.callback<AgentEvent, AgentError>((out) =>
       Effect.gen(function* () {
         const emit = (event: AgentEvent) => Queue.offer(out, event)
-        const run: Run = { stop: yield* Deferred.make<void>(), ended: false }
+        const run: Run = { stop: yield* Deferred.make<void>(), fromWake, ended: false }
         runs.set(threadId, run)
         yield* Effect.addFinalizer(() => Effect.sync(() => runs.get(threadId) === run && runs.delete(threadId)))
 
@@ -1026,14 +1035,97 @@ const make = Effect.gen(function* () {
       }),
     )
 
+  const scheduleWakeStopFallback = (
+    entry: HostEntry,
+    sessionId: string,
+    turnId: string,
+    isEnded: () => boolean,
+    fallbackStop: () => Effect.Effect<void>,
+  ) =>
+    Effect.sleep("5 seconds").pipe(
+      Effect.andThen(
+        Effect.suspend(() => {
+          if (isEnded()) return Effect.void
+          const retry = entry.host.isAlive()
+            ? interruptTurn(entry.host, sessionId, turnId).pipe(Effect.ignore, Effect.forkIn(providerScope))
+            : Effect.void
+          return Effect.andThen(retry, fallbackStop())
+        }),
+      ),
+      Effect.forkIn(providerScope),
+      Effect.asVoid,
+    )
+
   const interrupt = (threadId: string) =>
     Effect.suspend(() => {
       const run = runs.get(threadId)
-      if (!run) return Effect.void
-      const stop = Deferred.succeed(run.stop, undefined)
-      return run.turnId && run.entry && run.sessionId
-        ? interruptTurn(run.entry.host, run.sessionId, run.turnId).pipe(Effect.catch(() => stop))
-        : stop
+      const stop = run === undefined ? Effect.void : Deferred.succeed(run.stop, undefined).pipe(Effect.asVoid)
+      if (run?.turnId && run.entry && run.sessionId) {
+        const { entry, sessionId, turnId } = run
+        return interruptTurn(entry.host, sessionId, turnId).pipe(
+          Effect.catch((error) =>
+            run.fromWake && !run.ended && entry.host.isAlive()
+              ? Effect.logWarning("muse wake turn/interrupt failed", { threadId, sessionId, turnId, error }).pipe(
+                  Effect.andThen(
+                    scheduleWakeStopFallback(
+                      entry,
+                      sessionId,
+                      turnId,
+                      () => run.ended,
+                      () => stop,
+                    ),
+                  ),
+                )
+              : stop,
+          ),
+        )
+      }
+      const sessionId = threadSessions.get(threadId)
+      const pendingWake = sessionId === undefined ? undefined : wakeTurns.get(sessionId)
+      if (sessionId !== undefined && pendingWake !== undefined) {
+        const stopOrdinaryRun = run !== undefined && !run.fromWake ? stop : Effect.void
+        const stopWake = (): Effect.Effect<void> => {
+          const currentRun = runs.get(threadId)
+          if (currentRun !== undefined && currentRun.fromWake) {
+            const matches =
+              currentRun.turnId === undefined
+                ? wakeTurns.get(sessionId) === pendingWake
+                : currentRun.entry === pendingWake.entry &&
+                  currentRun.sessionId === sessionId &&
+                  currentRun.turnId === pendingWake.turnId
+            return matches ? Deferred.succeed(currentRun.stop, undefined).pipe(Effect.asVoid) : Effect.void
+          }
+          return Effect.sync(() => {
+            if (!pendingWake.ended && wakeTurns.get(sessionId) === pendingWake) wakeTurns.delete(sessionId)
+          })
+        }
+        return Effect.andThen(
+          stopOrdinaryRun,
+          interruptTurn(pendingWake.entry.host, sessionId, pendingWake.turnId).pipe(
+            Effect.catch((error) =>
+              !pendingWake.ended && pendingWake.entry.host.isAlive()
+                ? Effect.logWarning("muse pending wake turn/interrupt failed", {
+                    threadId,
+                    sessionId,
+                    turnId: pendingWake.turnId,
+                    error,
+                  }).pipe(
+                    Effect.andThen(
+                      scheduleWakeStopFallback(
+                        pendingWake.entry,
+                        sessionId,
+                        pendingWake.turnId,
+                        () => pendingWake.ended,
+                        stopWake,
+                      ),
+                    ),
+                  )
+                : stopWake(),
+            ),
+          ),
+        )
+      }
+      return stop
     }).pipe(Effect.asVoid)
 
   const closeSession = (threadId: string) =>
@@ -1114,8 +1206,8 @@ const make = Effect.gen(function* () {
   const respondQuestion = (requestId: string, answers: QuestionAnswers) =>
     Effect.suspend(() => {
       const deferred = questions.get(requestId)
-      return deferred ? Deferred.succeed(deferred, answers) : Effect.void
-    }).pipe(Effect.asVoid)
+      return deferred ? Deferred.succeed(deferred, answers) : Effect.succeed(false)
+    })
 
   return {
     id: "muse",

@@ -33,6 +33,7 @@ interface TestFixtures {
   readonly automaticResumeApp: HinacodeApp
   readonly todoApp: HinacodeApp
   readonly activityApp: HinacodeApp
+  readonly approvalApp: HinacodeApp
   readonly names: Names
   readonly repo: string
   readonly projectIds: Map<string, string>
@@ -98,10 +99,22 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
       await app.close()
     }
   },
+  approvalApp: async ({}, provide, testInfo) => {
+    const app = await spawnApp({ mockClaude: "approvals" })
+    try {
+      await provide(app)
+      if (testInfo.status !== testInfo.expectedStatus) {
+        await testInfo.attach("approval-screenshot", { body: await app.page.screenshot(), contentType: "image/png" })
+      }
+    } finally {
+      await app.close()
+    }
+  },
   app: [
     async ({}, provide) => {
       const app = await spawnApp()
       try {
+        await app.page.setViewportSize({ width: 1280, height: 820 })
         await provide(app)
       } finally {
         await app.close()
@@ -164,6 +177,7 @@ AfterScenario(async ({ app, $testInfo }) => {
     providerBinary: defaultSettings.providerBinary,
     pullRequestGuide: defaultSettings.pullRequestGuide,
     archive: { whenMerged: false, removeWorktree: false },
+    experimental: { messageUi: false },
   })
   await rpc(app.page, "clientSettings.set", {
     locale: "en",
@@ -175,6 +189,7 @@ AfterScenario(async ({ app, $testInfo }) => {
     localStorage.removeItem("hinacode.sidebarProjects")
     localStorage.removeItem("hinacode.sidebarTab")
     localStorage.removeItem("hinacode.location")
+    localStorage.removeItem("hinacode.projectsSort")
     localStorage.removeItem("hinacode.pullRequestFilters")
     localStorage.removeItem("hinacode.pullRequestViews")
     localStorage.removeItem("hinacode.pullRequestPanels")

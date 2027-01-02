@@ -1,4 +1,6 @@
-import { mkdtempSync } from "node:fs"
+import { EventEmitter } from "node:events"
+import { mkdtempSync, type FSWatcher, type watch } from "node:fs"
+import { writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
@@ -345,6 +347,435 @@ describe("Artifacts", () => {
       })
       expect(boardPreview.kind === "whiteboard" ? boardPreview.boxes.length : 0).toBe(3)
       expect(missing._tag).toBe("NotFoundError")
+    }),
+  )
+
+  it.effect("creates, reads, saves with conflict detection, previews, and imports sheets", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-"))
+      const csvPath = join(root, "sales.csv")
+      yield* Effect.promise(() => writeFile(csvPath, "Region,Sales\nTokyo,1200\nOsaka,900\n", "utf8"))
+
+      const [created, read, saved, stale, preview, imported, missing] = yield* withArtifacts(root, () =>
+        Artifacts.use((artifacts) =>
+          Effect.gen(function* () {
+            const sheet = yield* artifacts.createSheet({ threadId: "t-1", title: "Budget" })
+            const current = yield* artifacts.readSheet(sheet.id)
+            const nextWorkbook = {
+              tabs: [
+                {
+                  id: "sheet1",
+                  name: "Sheet 1",
+                  cells: {
+                    A1: { input: "Item" },
+                    B1: { input: 500 },
+                  },
+                },
+              ],
+              activeTab: "sheet1",
+            }
+            const firstSave = yield* artifacts.saveSheet({
+              id: sheet.id,
+              baseRevision: current.revision,
+              workbook: nextWorkbook,
+            })
+            const conflictSave = yield* artifacts.saveSheet({
+              id: sheet.id,
+              baseRevision: current.revision,
+              workbook: current.workbook,
+            })
+            const sheetPreview = yield* artifacts.artifactPreview(sheet.id, "light")
+            const importedSheet = yield* artifacts.importSheet({ threadId: "t-1", source: { path: csvPath } })
+            const gone = yield* Effect.flip(artifacts.readSheet("missing-sheet"))
+            return [sheet, current, firstSave, conflictSave, sheetPreview, importedSheet, gone] as const
+          }),
+        ),
+      )
+
+      expect(created.kind).toBe("sheet")
+      expect(read.revision).toBe(1)
+      expect(saved).toEqual({ type: "saved", version: 1, revision: 2 })
+      expect(stale).toMatchObject({ type: "conflict", revision: 2 })
+      expect(preview).toEqual({
+        kind: "sheet",
+        tabs: [{ name: "Sheet 1", rows: 1, columns: 2 }],
+        sample: [["Item", "500"]],
+      })
+      expect(imported.kind).toBe("sheet")
+      expect(imported.title).toBe("sales")
+      expect(missing._tag).toBe("NotFoundError")
+    }),
+  )
+
+  it.live("keeps artifacts.list cached in memory and in sync across local and external changes", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-cache-"))
+      const elsewhere = openArtifactStore(root)
+      const initial = yield* Effect.promise(() => elsewhere.publish(page("Initial", "<p>0</p>")))
+
+      yield* withArtifacts(root, (pushes) =>
+        Artifacts.use((artifacts) =>
+          Effect.gen(function* () {
+            expect((yield* artifacts.list).map((item) => item.id)).toEqual([initial.id])
+
+            const created = yield* artifacts.createDocument({ threadId: "t-1", title: "Draft" })
+            expect((yield* artifacts.list).map((item) => [item.id, item.title])).toContainEqual([created.id, "Draft"])
+
+            yield* artifacts.rename(created.id, "Renamed")
+            expect((yield* artifacts.list).find((item) => item.id === created.id)?.title).toBe("Renamed")
+
+            const direct = yield* Effect.promise(() => artifacts.store.publish(page("Direct", "<p>via store</p>")))
+            expect((yield* artifacts.list).some((item) => item.id === direct.id)).toBe(true)
+
+            yield* artifacts.remove(direct.id)
+            expect((yield* artifacts.list).some((item) => item.id === direct.id)).toBe(false)
+
+            const external = yield* Effect.promise(() => elsewhere.publish(page("External", "<p>ext</p>")))
+            let sawExternal = false
+            for (let attempt = 0; attempt < 40 && !sawExternal; attempt++) {
+              sawExternal = (yield* artifacts.list).some((item) => item.id === external.id)
+              if (!sawExternal) yield* Effect.sleep("25 millis")
+            }
+            expect(sawExternal).toBe(true)
+
+            yield* Effect.promise(() => elsewhere.remove(external.id))
+            let sawRemoved = false
+            for (let attempt = 0; attempt < 40 && !sawRemoved; attempt++) {
+              sawRemoved = !(yield* artifacts.list).some((item) => item.id === external.id)
+              if (!sawRemoved) yield* Effect.sleep("25 millis")
+            }
+            expect(sawRemoved).toBe(true)
+            yield* Queue.clear(pushes)
+          }),
+        ),
+      )
+    }),
+  )
+
+  it.live("keeps rescanning on artifacts.list after a watcher error", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-watcher-err-"))
+      const elsewhere = openArtifactStore(root)
+      const created = yield* Effect.promise(() => elsewhere.publish(page("Before", "<p>1</p>")))
+      const fakeWatcher = Object.assign(new EventEmitter(), {
+        close: () => {},
+        ref: () => fakeWatcher,
+        unref: () => fakeWatcher,
+      }) as unknown as FSWatcher
+      const watchDir = ((_path: unknown, _opts: unknown, _listener: unknown) => fakeWatcher) as typeof watch
+
+      const pushes = yield* Queue.unbounded<PushEvent>()
+      const events = Layer.succeed(Events, { publish: (event) => Queue.offer(pushes, event).pipe(Effect.asVoid) })
+
+      yield* Artifacts.use((artifacts) =>
+        Effect.gen(function* () {
+          expect((yield* artifacts.list).map((item) => item.title)).toEqual(["Before"])
+          fakeWatcher.emit("error", new Error("ENOSPC"))
+          yield* Effect.promise(() => elsewhere.rename(created.id, "After first error"))
+          expect((yield* artifacts.list).map((item) => item.title)).toEqual(["After first error"])
+          yield* Effect.promise(() => elsewhere.rename(created.id, "After second edit"))
+          expect((yield* artifacts.list).map((item) => item.title)).toEqual(["After second edit"])
+        }),
+      ).pipe(Effect.provide(layer(root, { watchDir }).pipe(Layer.provide(events))))
+    }),
+  )
+
+  it.live("discards a stale in-flight refresh that resolves after a newer rename", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-stale-refresh-"))
+      const base = openArtifactStore(root)
+      const created = yield* Effect.promise(() => base.publish(page("Old Title", "<p>1</p>")))
+      let onWatchEvent: ((event: string, name: string | null) => void) | undefined
+      const fakeWatcher = Object.assign(new EventEmitter(), {
+        close: () => {},
+        ref: () => fakeWatcher,
+        unref: () => fakeWatcher,
+      }) as unknown as FSWatcher
+      const watchDir = ((_path: unknown, _opts: unknown, listener: (event: string, name: string | null) => void) => {
+        onWatchEvent = listener
+        return fakeWatcher
+      }) as typeof watch
+
+      const paused = Promise.withResolvers<void>()
+      const reached = Promise.withResolvers<void>()
+      let pauseNextGet = false
+      const openStore: typeof openArtifactStore = (dir) => {
+        const inner = openArtifactStore(dir)
+        return {
+          ...inner,
+          get: async (id) => {
+            const value = await inner.get(id)
+            if (pauseNextGet && id === created.id) {
+              pauseNextGet = false
+              reached.resolve()
+              await paused.promise
+            }
+            return value
+          },
+        }
+      }
+
+      const pushes = yield* Queue.unbounded<PushEvent>()
+      const events = Layer.succeed(Events, { publish: (event) => Queue.offer(pushes, event).pipe(Effect.asVoid) })
+
+      yield* Artifacts.use((artifacts) =>
+        Effect.gen(function* () {
+          pauseNextGet = true
+          onWatchEvent?.("change", `${created.id}/artifact.json`)
+          const firstList = Effect.runPromise(artifacts.list)
+          yield* Effect.promise(() => reached.promise)
+
+          yield* artifacts.rename(created.id, "New Title")
+          paused.resolve()
+          yield* Effect.promise(() => firstList)
+
+          expect((yield* artifacts.list).find((item) => item.id === created.id)?.title).toBe("New Title")
+        }),
+      ).pipe(Effect.provide(layer(root, { openStore, watchDir }).pipe(Layer.provide(events))))
+    }),
+  )
+
+  it.live("discards a stale debounced announce that resolves after a full rescan", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-stale-announce-"))
+      const elsewhere = openArtifactStore(root)
+      const created = yield* Effect.promise(() => elsewhere.publish(page("Old Title", "<p>1</p>")))
+      let onWatchEvent: ((event: string, name: string | null) => void) | undefined
+      const fakeWatcher = Object.assign(new EventEmitter(), {
+        close: () => {},
+        ref: () => fakeWatcher,
+        unref: () => fakeWatcher,
+      }) as unknown as FSWatcher
+      const watchDir = ((_path: unknown, _opts: unknown, listener: (event: string, name: string | null) => void) => {
+        onWatchEvent = listener
+        return fakeWatcher
+      }) as typeof watch
+
+      const paused = Promise.withResolvers<void>()
+      const reached = Promise.withResolvers<void>()
+      let pauseNextGet = false
+      const openStore: typeof openArtifactStore = (dir) => {
+        const inner = openArtifactStore(dir)
+        return {
+          ...inner,
+          get: async (id) => {
+            const value = await inner.get(id)
+            if (pauseNextGet && id === created.id) {
+              pauseNextGet = false
+              reached.resolve()
+              await paused.promise
+            }
+            return value
+          },
+        }
+      }
+
+      const pushes = yield* Queue.unbounded<PushEvent>()
+      const events = Layer.succeed(Events, { publish: (event) => Queue.offer(pushes, event).pipe(Effect.asVoid) })
+
+      yield* Artifacts.use((artifacts) =>
+        Effect.gen(function* () {
+          pauseNextGet = true
+          onWatchEvent?.("change", `${created.id}/artifact.json`)
+          yield* Effect.promise(() => reached.promise)
+
+          yield* Effect.promise(() => elsewhere.rename(created.id, "Rescanned Title"))
+          onWatchEvent?.("change", null)
+          expect((yield* artifacts.list).find((item) => item.id === created.id)?.title).toBe("Rescanned Title")
+
+          paused.resolve()
+          yield* Effect.sleep("50 millis")
+          expect((yield* artifacts.list).find((item) => item.id === created.id)?.title).toBe("Rescanned Title")
+        }),
+      ).pipe(Effect.provide(layer(root, { openStore, watchDir }).pipe(Layer.provide(events))))
+    }),
+  )
+
+  it.live("coalesces overlapping full scans and retries when a nameless watch event fires mid-scan", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-rescan-race-"))
+      const elsewhere = openArtifactStore(root)
+      const created = yield* Effect.promise(() => elsewhere.publish(page("Original", "<p>1</p>")))
+      let onWatchEvent: ((event: string, name: string | null) => void) | undefined
+      const fakeWatcher = Object.assign(new EventEmitter(), {
+        close: () => {},
+        ref: () => fakeWatcher,
+        unref: () => fakeWatcher,
+      }) as unknown as FSWatcher
+      const watchDir = ((_path: unknown, _opts: unknown, listener: (event: string, name: string | null) => void) => {
+        onWatchEvent = listener
+        return fakeWatcher
+      }) as typeof watch
+
+      const paused = Promise.withResolvers<void>()
+      const reached = Promise.withResolvers<void>()
+      let listCalls = 0
+      let pauseNextList = false
+      const openStore: typeof openArtifactStore = (dir) => {
+        const inner = openArtifactStore(dir)
+        return {
+          ...inner,
+          list: async (threadId) => {
+            listCalls += 1
+            const items = await inner.list(threadId)
+            if (pauseNextList) {
+              pauseNextList = false
+              reached.resolve()
+              await paused.promise
+            }
+            return items
+          },
+        }
+      }
+
+      const pushes = yield* Queue.unbounded<PushEvent>()
+      const events = Layer.succeed(Events, { publish: (event) => Queue.offer(pushes, event).pipe(Effect.asVoid) })
+
+      yield* Artifacts.use((artifacts) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() => elsewhere.rename(created.id, "First Rename"))
+          onWatchEvent?.("change", null)
+          pauseNextList = true
+
+          const first = Effect.runPromise(artifacts.list)
+          yield* Effect.promise(() => reached.promise)
+          const second = Effect.runPromise(artifacts.list)
+
+          yield* Effect.promise(() => elsewhere.rename(created.id, "Second Rename"))
+          onWatchEvent?.("change", null)
+          paused.resolve()
+
+          const [firstResult, secondResult] = yield* Effect.promise(() => Promise.all([first, second]))
+          expect(firstResult.find((item) => item.id === created.id)?.title).toBe("Second Rename")
+          expect(secondResult.find((item) => item.id === created.id)?.title).toBe("Second Rename")
+          expect(listCalls).toBe(3)
+          expect((yield* artifacts.list).find((item) => item.id === created.id)?.title).toBe("Second Rename")
+        }),
+      ).pipe(Effect.provide(layer(root, { openStore, watchDir }).pipe(Layer.provide(events))))
+    }),
+  )
+
+  it.live("keeps a watcher-confirmed deletion absent when a concurrent full scan merges", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-exhaust-retries-"))
+      const elsewhere = openArtifactStore(root)
+      const created = yield* Effect.promise(() => elsewhere.publish(page("Doomed", "<p>1</p>")))
+      let onWatchEvent: ((event: string, name: string | null) => void) | undefined
+      const fakeWatcher = Object.assign(new EventEmitter(), {
+        close: () => {},
+        ref: () => fakeWatcher,
+        unref: () => fakeWatcher,
+      }) as unknown as FSWatcher
+      const watchDir = ((_path: unknown, _opts: unknown, listener: (event: string, name: string | null) => void) => {
+        onWatchEvent = listener
+        return fakeWatcher
+      }) as typeof watch
+
+      let scanCount = 0
+      const finalScanPaused = Promise.withResolvers<void>()
+      const finalScanReached = Promise.withResolvers<void>()
+      const openStore: typeof openArtifactStore = (dir) => {
+        const inner = openArtifactStore(dir)
+        return {
+          ...inner,
+          list: async (threadId) => {
+            const items = await inner.list(threadId)
+            if (onWatchEvent !== undefined) {
+              scanCount += 1
+              if (scanCount <= 3) {
+                if (scanCount === 3) onWatchEvent("change", `${created.id}/artifact.json`)
+                onWatchEvent("change", null)
+              } else if (scanCount === 4) {
+                finalScanReached.resolve()
+                await finalScanPaused.promise
+              }
+            }
+            return items
+          },
+        }
+      }
+
+      const pushes = yield* Queue.unbounded<PushEvent>()
+      const events = Layer.succeed(Events, { publish: (event) => Queue.offer(pushes, event).pipe(Effect.asVoid) })
+
+      yield* Artifacts.use((artifacts) =>
+        Effect.gen(function* () {
+          onWatchEvent?.("change", null)
+          const pendingList = Effect.runPromise(artifacts.list)
+          yield* Effect.promise(() => finalScanReached.promise)
+
+          yield* Effect.promise(() => elsewhere.remove(created.id))
+          expect(yield* Queue.take(pushes)).toEqual({ type: "artifact.removed", id: created.id })
+
+          finalScanPaused.resolve()
+
+          const listed = yield* Effect.promise(() => pendingList)
+          expect(listed.some((item) => item.id === created.id)).toBe(false)
+          expect((yield* artifacts.list).some((item) => item.id === created.id)).toBe(false)
+        }),
+      ).pipe(Effect.provide(layer(root, { openStore, watchDir }).pipe(Layer.provide(events))))
+    }),
+  )
+
+  it.live("reschedules announce instead of swallowing an update when a full rescan completes mid-read", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-announce-reschedule-"))
+      const elsewhere = openArtifactStore(root)
+      const created = yield* Effect.promise(() => elsewhere.publish(page("Before", "<p>1</p>")))
+      let onWatchEvent: ((event: string, name: string | null) => void) | undefined
+      const fakeWatcher = Object.assign(new EventEmitter(), {
+        close: () => {},
+        ref: () => fakeWatcher,
+        unref: () => fakeWatcher,
+      }) as unknown as FSWatcher
+      const watchDir = ((_path: unknown, _opts: unknown, listener: (event: string, name: string | null) => void) => {
+        onWatchEvent = listener
+        return fakeWatcher
+      }) as typeof watch
+
+      const paused = Promise.withResolvers<void>()
+      const reached = Promise.withResolvers<void>()
+      let pauseNextGet = false
+      const openStore: typeof openArtifactStore = (dir) => {
+        const inner = openArtifactStore(dir)
+        return {
+          ...inner,
+          get: async (id) => {
+            const value = await inner.get(id)
+            if (pauseNextGet && id === created.id) {
+              pauseNextGet = false
+              reached.resolve()
+              await paused.promise
+            }
+            return value
+          },
+        }
+      }
+
+      const pushes = yield* Queue.unbounded<PushEvent>()
+      const events = Layer.succeed(Events, { publish: (event) => Queue.offer(pushes, event).pipe(Effect.asVoid) })
+
+      yield* Artifacts.use((artifacts) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() => elsewhere.rename(created.id, "After"))
+          pauseNextGet = true
+          onWatchEvent?.("change", `${created.id}/artifact.json`)
+          yield* Effect.promise(() => reached.promise)
+
+          onWatchEvent?.("change", null)
+          expect((yield* artifacts.list).find((item) => item.id === created.id)?.title).toBe("After")
+
+          paused.resolve()
+          const pushed = yield* Queue.take(pushes).pipe(Effect.timeoutOption("500 millis"))
+          expect(pushed._tag).toBe("Some")
+          if (pushed._tag === "Some") {
+            expect(pushed.value).toMatchObject({
+              type: "artifact.updated",
+              artifact: { id: created.id, title: "After" },
+            })
+          }
+        }),
+      ).pipe(Effect.provide(layer(root, { openStore, watchDir }).pipe(Layer.provide(events))))
     }),
   )
 })

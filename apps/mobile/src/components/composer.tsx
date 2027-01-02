@@ -9,15 +9,17 @@ import {
 } from "@shared/agent.ts"
 import { completionAt, type Suggestion, suggestionsFor } from "@shared/composerSyntax.ts"
 import { isThreadBusy, type Settings, type Thread, toCheckoutTarget } from "@shared/domain.ts"
+import { accessToSend } from "@shared/accessChanges.ts"
+import { pressedStop } from "@shared/threadLifecycle.ts"
+import { type NewOutboxMessage, OUTBOX_MAX_FILE_BYTES, OutboxFilesTooLargeError, seenOf } from "@shared/outbox.ts"
 import { type AccountOption, accountOptions, formatResetIn } from "@shared/planLimits.ts"
 import { providerInfo } from "@shared/providers.ts"
 import { mentionableThreads, threadMention } from "@shared/mentions.ts"
 import { Effect, Option } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
-import { type ReactNode, useEffect, useRef, useState } from "react"
+import { type ReactNode, type RefObject, useRef, useState } from "react"
 import {
   Image,
-  Keyboard,
   Platform,
   Pressable,
   ScrollView,
@@ -32,28 +34,43 @@ import type { ComposerInputHandle } from "@/components/composer-input.types"
 import { GlassFill, liquidGlass } from "@/components/glass"
 import { LocationChip } from "@/components/draft-location"
 import { Icon, type IconName } from "@/components/icon"
-import { PressableScale, Spinner } from "@/components/motion"
+import { IconSwap, PressableScale, Spinner } from "@/components/motion"
+import { PastedSecretsReview } from "@/components/pasted-secrets"
 import { OptionRow, Section, Sheet, sheetStyles } from "@/components/sheet"
 import { ProviderMark, Toggle } from "@/components/ui"
 import { WorkspaceChip } from "@/components/workspace-picker"
-import { cssEase, ease, PRESSED_SCALE, pressSpring } from "@/constants/motion"
+import { cssEase, duration, PRESSED_OPACITY, PRESSED_SCALE } from "@/constants/motion"
 import { BAR_TEXT_MAX_SCALE, HIT, mono, ProviderColors, radius } from "@/constants/theme"
 import { useThreadsWhen } from "@/hooks/use-active"
+import { useComposerFocus } from "@/hooks/use-composer-focus"
 import { useNow } from "@/hooks/use-now"
-import { useThreadServer } from "@/hooks/use-server"
+import { serverName, useThreadServer } from "@/hooks/use-server"
 import { useScheme, useTheme } from "@/hooks/use-theme"
-import { call, request, type RpcError, useConnection } from "@/lib/connection"
+import { call, request, type RpcError } from "@/lib/connection"
 import { artifactSkillCommands } from "@/lib/artifact-skills"
-import { composerDecorations, keepMentionsWhole, keepSkillWhole } from "@/lib/composer-text"
+import { dimOnPress } from "@/lib/dim-on-press"
+import { resetThread } from "@/lib/reset-thread"
+import { isResetCommand, resetCommand, withResetCommand } from "@shared/resetCommand.ts"
+import { composerDecorations, draftPreview, editedRange, keepMentionsWhole, keepSkillWhole } from "@/lib/composer-text"
 import { copy, locale } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
 import { impactLight } from "@/lib/haptics"
-import { motion } from "@/lib/motion"
 import { familyOf, beforeFirstHandshake, reportFailure } from "@/lib/remote"
-import { pickImages, stageImage } from "@/lib/stage-images"
+import { flushDocumentStorage } from "@/lib/storage"
+import { holdImage, pickImages, stageImage } from "@/lib/stage-images"
 import { type DraftImage, useDrafts } from "@/stores/drafts"
 import { useMessages } from "@/stores/messages"
 import { modelsLoadAtom, modelsOn, modelsSheetAtom, useModels } from "@/stores/models"
+import {
+  detectPastedSecrets,
+  forgetSecrets,
+  isSavingSecrets,
+  saveSecrets,
+  usePastedSecrets,
+  useSavingSecrets,
+} from "@/stores/pasted-secrets"
+import { machineOf } from "@/lib/outbox-store"
+import { outbox } from "@/stores/outbox"
 import { updateThread, useThreads } from "@/stores/threads"
 
 type OnError = (message: string) => void
@@ -61,22 +78,22 @@ type OnError = (message: string) => void
 const LINE_HEIGHT = 20
 const INPUT_PADDING = 6
 const MAX_LINES = 5
+const INPUT_INSET = 8
+const ROW_HEIGHT = LINE_HEIGHT + INPUT_PADDING * 2
+const INPUT_MAX_HEIGHT = LINE_HEIGHT * MAX_LINES + INPUT_PADDING * 2
+const BAR_PADDING = 10
+const BAR_TOP = 12
+const BAR_GAP = 10
+const CHIP_GAP = 8
 const CHIP_HEIGHT = 36
 const SEND_SIZE = 40
+const CLOSED_TEXT_SHIFT = CHIP_HEIGHT + CHIP_GAP - INPUT_INSET
+const TARGET = Platform.OS === "android" ? 48 : HIT
 const COMPOSER_RADIUS = 28
 const IMAGE_SIZE = 56
 const SUGGESTION_HEIGHT = 48
 const VISIBLE_SUGGESTIONS = 4.5
-
-// FIXME: react-native-web fires no selection event while typing, so the caret is derived from the edit.
-const caretAfterEdit = (before: string, after: string) => {
-  let prefix = 0
-  while (prefix < before.length && before[prefix] === after[prefix]) prefix++
-  let suffix = 0
-  const maxSuffix = Math.min(before.length, after.length) - prefix
-  while (suffix < maxSuffix && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix++
-  return after.length - suffix
-}
+const CHIP_REVEAL_DELAY = 80
 
 function useUnstarted(thread: Thread) {
   return useMessages((state) => {
@@ -116,11 +133,14 @@ const combinedCommandsCache = new WeakMap<readonly AgentCommand[], readonly Agen
 const commandNamesCache = new WeakMap<readonly AgentCommand[], ReadonlySet<string>>()
 const fileNamesCache = new WeakMap<readonly string[], ReadonlySet<string>>()
 
-function withArtifactSkills(listed: readonly AgentCommand[]): readonly AgentCommand[] {
-  if (listed.length === 0) return artifactSkillCommands
+const resetDescription = copy("reset_command_description")
+const appCommands: readonly AgentCommand[] = [...artifactSkillCommands, resetCommand(resetDescription)]
+
+function withAppCommands(listed: readonly AgentCommand[]): readonly AgentCommand[] {
+  if (listed.length === 0) return appCommands
   const cached = combinedCommandsCache.get(listed)
   if (cached !== undefined) return cached
-  const combined = [...artifactSkillCommands, ...listed]
+  const combined = [...artifactSkillCommands, ...withResetCommand(listed, resetDescription)]
   combinedCommandsCache.set(listed, combined)
   return combined
 }
@@ -167,8 +187,13 @@ function useCompletions(
   useAtomSubscribe(files, reportFailure((message) => onError(copy("mobile_composer_files_failed", { message }))))
 
   const threads = hasMention ? mentionableThreads(thread, Object.values(byId), projects) : noThreads
-  return { commands: withArtifactSkills(listedCommands), files: listedFiles, threads }
+  return { commands: withAppCommands(listedCommands), files: listedFiles, threads }
 }
+
+const notSavedText = (cause: unknown) =>
+  cause instanceof OutboxFilesTooLargeError
+    ? copy("outbox_files_too_large")
+    : copy("outbox_not_saved", { message: errorText(cause) })
 
 // oxlint-disable-next-line hinacode/no-comments
 // Stop takes the place of Send as soon as the turn starts, so the second tap of a double tap lands on it.
@@ -177,17 +202,19 @@ const DOUBLE_TAP_MS = 500
 export function Composer({ thread }: { thread: Thread }) {
   const theme = useTheme()
   const hasText = useDrafts((state) => (state.byThreadId[thread.id] ?? "").trim() !== "")
-  const sending = useDrafts((state) => state.sending[thread.id])
   const images = useDrafts((state) => state.images[thread.id]) ?? noImages
   const [staging, setStaging] = useState(false)
-  const connected = useConnection((state) => state.status === "connected")
   const sentAt = useRef(0)
+  const saving = useRef(new Set<string>())
   const [error, setError] = useState<string | null>(null)
   const unstarted = useUnstarted(thread)
-  const server = useThreadServer(thread.id)?.id
+  const machine = useThreadServer(thread.id)
+  const server = machine?.id
   const busy = isThreadBusy(thread.status)
   const steers = providerInfo[thread.provider].steersRunningTurn
   const hasDraft = hasText || images.length > 0
+  const inputRef = useRef<ComposerInputHandle>(null)
+  const focus = useComposerFocus(inputRef)
 
   useAtomMount(modelsLoadAtom(server, thread.provider))
   useAtomSubscribe(modelsLoadAtom(server, thread.provider), reportFailure(setError))
@@ -196,63 +223,97 @@ export function Composer({ thread }: { thread: Thread }) {
     if (Date.now() - sentAt.current < DOUBLE_TAP_MS) return
     setError(null)
     try {
-      await call("threads.interrupt", { threadId: thread.id })
+      await Promise.all([outbox.hold(thread.id), call("threads.interrupt", { threadId: thread.id })])
+    } catch (cause) {
+      setError(errorText(cause))
+    }
+  }
+
+  const reset = async () => {
+    const name = machine === undefined ? "" : serverName(machine)
+    setError(null)
+    try {
+      const done = await resetThread(thread, name)
+      if (done) useDrafts.getState().setText(thread.id, "")
     } catch (cause) {
       setError(errorText(cause))
     }
   }
 
   const send = async () => {
-    // oxlint-disable-next-line hinacode/no-comments
-    // A second tap can land before the re-render that empties the composer, so check the store, not `hasDraft`.
-    const sent = useDrafts.getState().take(thread.id)
-    const prompt = sent.text.trim()
-    if (prompt === "" && sent.images.length === 0) return useDrafts.getState().restore(thread.id, sent)
+    if (isSavingSecrets(thread.id) || saving.current.has(thread.id)) return
+    if (isResetCommand(useDrafts.getState().byThreadId[thread.id] ?? "")) return reset()
+    const drafts = useDrafts.getState()
+    const sent = { text: drafts.byThreadId[thread.id] ?? "", images: drafts.images[thread.id] ?? noImages }
+    const text = sent.text.trim()
+    if (text === "" && sent.images.length === 0) return
+    if (machine === undefined) return setError(copy("mobile_connection_no_server"))
     sentAt.current = Date.now()
-    const attachments = sent.images.map((image) => image.attachment)
-    const workspace = unstarted ? useDrafts.getState().workspaces[thread.id] : undefined
-    const sendingLabel = prompt || attachments.map(({ name }) => name).join(", ")
-    setError(null)
-    try {
-      await useDrafts.getState().trackSending(thread.id, { text: sendingLabel, prompt }, () =>
-        busy
-          ? call(steers ? "threads.steer" : "threads.queue", { threadId: thread.id, text: prompt, attachments })
-          : call("threads.send", {
-              threadId: thread.id,
-              prompt,
-              attachments,
-              workspace: workspace && { mode: workspace.mode, target: toCheckoutTarget(workspace.ref) },
-            }),
-      )
-    } catch (cause) {
-      useDrafts.getState().restore(thread.id, sent)
-      setError(errorText(cause))
+    const workspace = unstarted ? drafts.workspaces[thread.id] : undefined
+    const message: NewOutboxMessage = {
+      machine: machineOf(machine),
+      threadId: thread.id,
+      text,
+      attachments: sent.images.flatMap(({ attachment, file }) => (file === undefined ? [attachment] : [])),
+      files: sent.images.flatMap(({ file }) => file ?? []),
+      workspace: workspace ? { mode: workspace.mode, target: toCheckoutTarget(workspace.ref) } : null,
+      steer: steers,
+      seen: seenOf(thread),
+      reopen: thread.status === "archived",
+      access: accessToSend(thread),
+      stop: pressedStop(thread),
     }
+    setError(null)
+    saving.current.add(thread.id)
+    try {
+      await outbox.enqueue(message)
+      drafts.clearSent(thread.id, sent)
+      flushDocumentStorage()
+    } catch (cause) {
+      setError(notSavedText(cause))
+    }
+    saving.current.delete(thread.id)
   }
 
   const stageImages = async (assets: readonly Parameters<typeof stageImage>[1][]) => {
     if (assets.length === 0) return
     setError(null)
     setStaging(true)
-    const results = await Promise.allSettled(assets.map((asset) => stageImage(thread.id, asset)))
+    const held = machine !== undefined && machine.status !== "connected"
+    const results = await Promise.allSettled(
+      assets.map((asset) => (held ? holdImage(asset) : stageImage(thread.id, asset))),
+    )
     setStaging(false)
     const staged = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []))
+    const heldBytes = [...(useDrafts.getState().images[thread.id] ?? noImages), ...staged]
+      .filter(({ file }) => file !== undefined)
+      .reduce((sum, { attachment }) => sum + attachment.bytes, 0)
+    if (heldBytes > OUTBOX_MAX_FILE_BYTES) return setError(copy("outbox_files_too_large"))
     useDrafts.getState().addImages(thread.id, staged)
     const failed = results.find((result) => result.status === "rejected")
     if (failed) setError(errorText(failed.reason))
   }
 
-  const attachImages = async () => stageImages(await pickImages())
+  const attachImages = async () => {
+    focus.cover()
+    await stageImages(await pickImages().finally(focus.uncover))
+  }
 
   const leading = images.length > 0 && (
     <DraftImages images={images} onRemove={(id) => useDrafts.getState().removeImage(thread.id, id)} />
   )
 
-  const trailing = (
-    <View style={styles.toolbar}>
-      <View style={styles.chips}>
+  const toolbar = (open: boolean) => (
+    <>
+      <View style={[styles.chips, styles.passTouches]}>
         <AttachButton staging={staging} onPress={() => void attachImages()} />
-        <SettingsChip thread={thread} onError={setError} />
+        <SettingsChip
+          thread={thread}
+          hidden={!open}
+          onOpen={focus.cover}
+          onClose={focus.uncover}
+          onError={setError}
+        />
       </View>
       <SendButton
         busy={busy}
@@ -261,21 +322,11 @@ export function Composer({ thread }: { thread: Thread }) {
         onSend={() => void send()}
         onStop={() => void stop()}
       />
-    </View>
+    </>
   )
 
   return (
     <View style={styles.composer}>
-      {sending?.map((prompt) => (
-        <View key={prompt.id} testID="composer-sending" style={styles.sending}>
-          <Text style={[styles.sendingLabel, { color: theme.textMuted }]}>
-            {copy(connected ? "mobile_composer_sending" : "mobile_composer_sends_when_back")}
-          </Text>
-          <Text numberOfLines={2} style={[styles.sendingText, { color: theme.text }]}>
-            {prompt.text}
-          </Text>
-        </View>
-      ))}
       {unstarted && (
         <View testID="composer-start-options" style={[styles.chips, styles.startOptions]}>
           <LocationChip thread={thread} onError={setError} />
@@ -286,10 +337,13 @@ export function Composer({ thread }: { thread: Thread }) {
         thread={thread}
         busy={busy}
         steers={steers}
+        inputRef={inputRef}
+        focus={focus}
+        needsRows={unstarted || images.length > 0}
         onPasteImages={(pasted) => void stageImages(pasted)}
         onError={setError}
         leading={leading}
-        trailing={trailing}
+        toolbar={toolbar}
       />
       {error !== null && (
         <Text
@@ -309,25 +363,37 @@ function ComposerDraftShell({
   thread,
   busy,
   steers,
+  inputRef,
+  focus,
+  needsRows,
   onPasteImages,
   onError,
   leading,
-  trailing,
+  toolbar,
 }: {
   thread: Thread
   busy: boolean
   steers: boolean
+  inputRef: RefObject<ComposerInputHandle | null>
+  focus: ReturnType<typeof useComposerFocus>
+  needsRows: boolean
   onPasteImages: (images: readonly Parameters<typeof stageImage>[1][]) => void
   onError: OnError
   leading: ReactNode
-  trailing: ReactNode
+  toolbar: (open: boolean) => ReactNode
 }) {
   const theme = useTheme()
   const text = useDrafts((state) => state.byThreadId[thread.id] ?? "")
-  const [focused, setFocused] = useState(false)
+  const reduced = useReducedMotion()
+  const [row, setRow] = useState(ROW_HEIGHT)
   const [caret, setCaret] = useState(0)
   const [placedCaret, setPlacedCaret] = useState<{ start: number } | undefined>()
-  const inputRef = useRef<ComposerInputHandle>(null)
+  const placeCaret = (position: number) => {
+    setCaret(position)
+    setPlacedCaret({ start: position })
+  }
+  const pasted = usePastedSecrets(thread.id, text)
+  const savingSecrets = useSavingSecrets(thread.id)
   const hasMention = text.includes("@")
   const completion = completionAt(text, Math.min(caret, text.length))
   const wantsFiles = completion?.trigger === "@"
@@ -343,74 +409,137 @@ function ComposerDraftShell({
   }
   const mentionLabels = new Map(mentioned.map((other) => [threadMention(other.id), other.title]))
 
-  useEffect(() => {
-    if (Platform.OS !== "android") return
-    const hidden = Keyboard.addListener("keyboardDidHide", () => inputRef.current?.blur())
-    return () => hidden.remove()
-  }, [])
+  const open = Platform.OS === "web" || focus.open || needsRows || pasted.length > 0
+  const timing = {
+    transitionDuration: reduced || !focus.used ? 0 : duration.keyboard,
+    transitionTimingFunction: cssEase.drawer,
+  }
+  const placeholder = busy
+    ? copy(steers ? "mobile_composer_steer_placeholder" : "mobile_composer_queue_placeholder")
+    : copy("mobile_composer_placeholder")
+  const decorations = composerDecorations(text, commands, known, mentionLabels)
+  const preview = draftPreview(text, decorations)
 
   return (
     <>
-      {completion !== null && (
+      {pasted.length > 0 && (
+        <PastedSecretsReview
+          secrets={pasted}
+          saving={savingSecrets}
+          onSave={async (named) => {
+            await saveSecrets(thread.id, named).finally(() =>
+              placeCaret((useDrafts.getState().byThreadId[thread.id] ?? "").length),
+            )
+            focus.refocus()
+          }}
+          onKeep={() => {
+            focus.refocus()
+            forgetSecrets(thread.id, pasted)
+          }}
+        />
+      )}
+      {open && completion !== null && (
         <Suggestions
           text={text}
           completion={completion}
           completions={completions}
           onPick={(next, position) => {
             useDrafts.getState().setText(thread.id, next)
-            setCaret(position)
-            setPlacedCaret({ start: position })
+            placeCaret(position)
             inputRef.current?.focus()
           }}
         />
       )}
-      <View
+      <Animated.View
         style={[
           styles.bar,
+          { paddingBottom: open ? BAR_PADDING : BAR_TOP + (row - SEND_SIZE) / 2, transitionProperty: "paddingBottom" },
+          timing,
           {
             backgroundColor: liquidGlass ? "transparent" : theme.background,
-            borderColor: focused ? theme.primary : theme.border,
+            borderColor: focus.focused ? theme.primary : theme.border,
           },
           styles.raised,
-          focused && { boxShadow: `0 0 0 2px ${theme.primary}` },
+          focus.focused && { boxShadow: `0 0 0 2px ${theme.primary}` },
         ]}
       >
         <GlassFill style={styles.barGlass} />
         {leading}
-        <ComposerInput
-          ref={inputRef}
-          testID="composer-input"
-          accessibilityLabel={copy("mobile_composer_message")}
-          value={text}
-          commands={commands}
-          known={known}
-          mentionLabels={mentionLabels}
-          selection={placedCaret && { start: placedCaret.start, end: placedCaret.start }}
-          onChangeText={(typed) => {
-            const decorations = composerDecorations(text, commands, known, mentionLabels)
-            const next = keepMentionsWhole(text, keepSkillWhole(text, typed, commands), decorations)
-            const position = caretAfterEdit(text, next)
-            // FIXME: The native input leaves the caret where a whole-chip deletion happened, so it is put back explicitly.
-            setPlacedCaret(next === typed ? undefined : { start: position })
-            setCaret(position)
-            useDrafts.getState().setText(thread.id, next)
-          }}
-          onChangeSelection={(selection) => {
-            setCaret(selection.end)
-            if (selection.end !== placedCaret?.start) setPlacedCaret(undefined)
-          }}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          onPasteImages={onPasteImages}
-          placeholder={
-            busy
-              ? copy(steers ? "mobile_composer_steer_placeholder" : "mobile_composer_queue_placeholder")
-              : copy("mobile_composer_placeholder")
-          }
-          style={styles.input}
-        />
-        {trailing}
-      </View>
+        <Animated.View
+          style={[styles.field, { maxHeight: open ? INPUT_MAX_HEIGHT : row, transitionProperty: "maxHeight" }, timing]}
+        >
+          <Animated.View
+            style={[
+              { transform: [{ translateX: open ? 0 : CLOSED_TEXT_SHIFT }], transitionProperty: "transform" },
+              timing,
+            ]}
+          >
+            {/* FIXME: Fabric flattens a View that loses its last style, which moves the native editor to another parent and drops its focus. */}
+            <View collapsable={false} aria-hidden={!open} style={!open && styles.unseen}>
+              <ComposerInput
+                ref={inputRef}
+                testID="composer-input"
+                accessibilityLabel={copy("mobile_composer_message")}
+                value={text}
+                commands={commands}
+                known={known}
+                mentionLabels={mentionLabels}
+                selection={placedCaret && { start: placedCaret.start, end: placedCaret.start }}
+                onChangeText={(typed) => {
+                  const next = keepMentionsWhole(text, keepSkillWhole(text, typed, commands), decorations)
+                  // FIXME: react-native-web fires no selection event while typing, so the caret is derived from the edit.
+                  const position = editedRange(text, next).end
+                  // FIXME: The native input leaves the caret where a whole-chip deletion happened, so it is put back explicitly.
+                  setPlacedCaret(next === typed ? undefined : { start: position })
+                  setCaret(position)
+                  useDrafts.getState().setText(thread.id, next)
+                  detectPastedSecrets(thread.id, text, next)
+                }}
+                onChangeSelection={(selection) => {
+                  setCaret(selection.end)
+                  if (selection.end !== placedCaret?.start) setPlacedCaret(undefined)
+                }}
+                onFocus={focus.onFocus}
+                onBlur={focus.onBlur}
+                onPasteImages={onPasteImages}
+                placeholder={placeholder}
+                style={styles.input}
+              />
+            </View>
+            <Text
+              aria-hidden
+              numberOfLines={1}
+              allowFontScaling={Platform.OS === "android"}
+              onLayout={({ nativeEvent }) => setRow(Math.round(nativeEvent.layout.height) + INPUT_PADDING * 2)}
+              style={[styles.preview, { color: preview === "" ? theme.textMuted : theme.text }, open && styles.unseen]}
+            >
+              {preview || placeholder}
+            </Text>
+          </Animated.View>
+        </Animated.View>
+        {!open && (
+          <Pressable
+            testID="composer-open"
+            accessibilityRole="button"
+            accessibilityLabel={copy("mobile_composer_message")}
+            accessibilityValue={{ text: preview || placeholder }}
+            onPress={() => inputRef.current?.focus()}
+            style={StyleSheet.absoluteFill}
+          />
+        )}
+        <Animated.View
+          onFocus={focus.refocusWithin}
+          onBlur={focus.onBlur}
+          style={[
+            styles.toolbar,
+            styles.passTouches,
+            { marginTop: open ? 0 : -(BAR_GAP + (row + SEND_SIZE) / 2), transitionProperty: "marginTop" },
+            timing,
+          ]}
+        >
+          {toolbar(open)}
+        </Animated.View>
+      </Animated.View>
     </>
   )
 }
@@ -425,7 +554,7 @@ function AttachButton({ staging, onPress }: { staging: boolean; onPress: () => v
       accessibilityState={{ busy: staging, disabled: staging }}
       disabled={staging}
       onPress={onPress}
-      hitSlop={(HIT - CHIP_HEIGHT) / 2}
+      hitSlop={(TARGET - CHIP_HEIGHT) / 2}
       style={styles.attach}
     >
       {staging ? <Spinner size={18} color={theme.textMuted} /> : <Icon name="Plus" size={20} color={theme.textMuted} />}
@@ -435,21 +564,26 @@ function AttachButton({ staging, onPress }: { staging: boolean; onPress: () => v
 
 function DraftImages({ images, onRemove }: { images: readonly DraftImage[]; onRemove: (id: string) => void }) {
   const theme = useTheme()
+  const scheme = useScheme()
+  const imageOutline = scheme === "dark" ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.1)"
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.images}>
       {images.map(({ attachment, preview }) => (
         <View key={attachment.id} testID="composer-image">
-          <Image
-            source={{ uri: preview }}
-            accessibilityLabel={attachment.name}
-            style={[styles.image, { backgroundColor: theme.surfaceStrong }]}
-          />
+          <View style={styles.imageFrame}>
+            <Image
+              source={{ uri: preview }}
+              accessibilityLabel={attachment.name}
+              style={[styles.image, { backgroundColor: theme.surfaceStrong }]}
+            />
+            <View pointerEvents="none" style={[styles.imageOutline, { borderColor: imageOutline }]} />
+          </View>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={copy("mobile_composer_remove_image", { name: attachment.name })}
             onPress={() => onRemove(attachment.id)}
             hitSlop={12}
-            style={styles.removeImage}
+            style={dimOnPress(styles.removeImage)}
           >
             <Icon name="XCircleFill" size={20} color={theme.text} />
           </Pressable>
@@ -560,6 +694,8 @@ function SuggestionRow({ suggestion }: { suggestion: Suggestion }) {
   }
 }
 
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
+
 function SendButton({
   busy,
   steers,
@@ -574,37 +710,51 @@ function SendButton({
   onStop: () => void
 }) {
   const theme = useTheme()
+  const reduced = useReducedMotion()
+  const [pressed, setPressed] = useState(false)
   const action = !busy ? "send" : hasDraft ? (steers ? "steer" : "queue") : "stop"
   const label = copy(`mobile_composer_${action}`)
   const disabled = action !== "stop" && !hasDraft
   const background = disabled ? theme.inkWash : theme.primary
+  const iconColor = disabled ? theme.textMuted : theme.haloInk
 
   return (
-    <motion.Pressable
+    <AnimatedPressable
       testID={`composer-${action}`}
       accessibilityRole="button"
       accessibilityLabel={label}
       aria-disabled={disabled}
       accessibilityState={{ disabled }}
       disabled={disabled}
+      onPressIn={() => setPressed(true)}
+      onPressOut={() => setPressed(false)}
       onPress={() => {
         impactLight()
         if (action === "stop") onStop()
         else onSend()
       }}
-      hitSlop={(HIT - SEND_SIZE) / 2}
-      animate={{ backgroundColor: background }}
-      whileTap={{ scale: PRESSED_SCALE }}
-      transition={{ ...pressSpring, backgroundColor: { ease: ease.swap } }}
-      style={[styles.send, { borderColor: disabled ? theme.border : "transparent" }]}
+      hitSlop={(TARGET - SEND_SIZE) / 2}
+      pressRetentionOffset={16}
+      style={[
+        styles.send,
+        {
+          backgroundColor: background,
+          borderColor: disabled ? theme.border : "transparent",
+          transform: [{ scale: pressed && !reduced ? PRESSED_SCALE : 1 }],
+          opacity: pressed && reduced ? PRESSED_OPACITY : 1,
+          transitionProperty: [reduced ? "opacity" : "transform", "backgroundColor"],
+          transitionDuration: [duration.press, duration.base],
+          transitionTimingFunction: [cssEase.out, cssEase.swap],
+        },
+      ]}
     >
       {!disabled && <SendHalo />}
-      <Icon
-        name={action === "stop" ? "Stop" : "ArrowUp"}
-        size={action === "stop" ? 16 : 20}
-        color={disabled ? theme.textMuted : theme.haloInk}
+      <IconSwap
+        showSecond={action === "stop"}
+        first={<Icon name="ArrowUp" size={20} color={iconColor} />}
+        second={<Icon name="Stop" size={16} color={iconColor} />}
       />
-    </motion.Pressable>
+    </AnimatedPressable>
   )
 }
 
@@ -658,6 +808,7 @@ export const providers: Record<ProviderId, { label: string; icon: IconName }> = 
   pi: { label: copy("mobile_provider_pi"), icon: "PiMark" },
   antigravity: { label: copy("mobile_provider_antigravity"), icon: "AntigravityMark" },
   sakana: { label: copy("mobile_provider_sakana"), icon: "SakanaMark" },
+  grok: { label: copy("mobile_provider_grok"), icon: "RiGrokAiFill" },
 }
 
 const effortLabels: Record<string, string> = {
@@ -727,21 +878,51 @@ export function useSettingsSummary(thread: Thread) {
   return { providerLabel: providers[thread.provider].label, modelLabel, effortText: effort ? effortLabel(effort) : null }
 }
 
-function SettingsChip({ thread, onError }: { thread: Thread; onError: OnError }) {
+function SettingsChip({
+  thread,
+  hidden,
+  onOpen,
+  onClose,
+  onError,
+}: {
+  thread: Thread
+  hidden: boolean
+  onOpen: () => void
+  onClose: () => void
+  onError: OnError
+}) {
   const theme = useTheme()
+  const reduced = useReducedMotion()
   const [open, setOpen] = useState(false)
   const { providerLabel, modelLabel, effortText } = useSettingsSummary(thread)
   return (
-    <>
+    <Animated.View
+      aria-hidden={hidden}
+      pointerEvents={hidden ? "none" : "auto"}
+      style={[
+        styles.chipSlot,
+        {
+          opacity: hidden ? 0 : 1,
+          transitionProperty: "opacity",
+          transitionDuration: reduced ? 0 : duration.press,
+          transitionDelay: reduced || hidden ? 0 : CHIP_REVEAL_DELAY,
+          transitionTimingFunction: cssEase.swap,
+        },
+      ]}
+    >
       <PressableScale
         testID="composer-settings"
+        focusable={!hidden}
         accessibilityRole="button"
         accessibilityLabel={copy("mobile_composer_settings")}
         accessibilityValue={{
           text: [providerLabel, modelLabel, effortText].filter(Boolean).join(", "),
         }}
-        onPress={() => setOpen(true)}
-        hitSlop={{ top: (HIT - CHIP_HEIGHT) / 2, bottom: (HIT - CHIP_HEIGHT) / 2 }}
+        onPress={() => {
+          onOpen()
+          setOpen(true)
+        }}
+        hitSlop={{ top: (TARGET - CHIP_HEIGHT) / 2, bottom: (TARGET - CHIP_HEIGHT) / 2 }}
         style={styles.chip}
       >
         <ProviderMark provider={thread.provider} size={14} />
@@ -756,8 +937,16 @@ function SettingsChip({ thread, onError }: { thread: Thread; onError: OnError })
         {thread.accessMode === "full" && <Icon name={accessModes.full.icon} size={14} color={theme.danger} />}
         <Icon name="ChevronDown" size={12} color={theme.textMuted} />
       </PressableScale>
-      <SettingsSheet thread={thread} open={open} onClose={() => setOpen(false)} onError={onError} />
-    </>
+      <SettingsSheet
+        thread={thread}
+        open={open}
+        onClose={() => {
+          setOpen(false)
+          onClose()
+        }}
+        onError={onError}
+      />
+    </Animated.View>
   )
 }
 
@@ -933,13 +1122,24 @@ function ToggleRow({
 
 const styles = StyleSheet.create({
   composer: { paddingHorizontal: 12, paddingBottom: 12, paddingTop: 4, gap: 6 },
-  bar: { borderRadius: COMPOSER_RADIUS, borderWidth: StyleSheet.hairlineWidth, padding: 10, paddingTop: 12, gap: 10 },
+  bar: { borderRadius: COMPOSER_RADIUS, borderWidth: StyleSheet.hairlineWidth, padding: BAR_PADDING, paddingTop: BAR_TOP, gap: BAR_GAP },
   raised: { boxShadow: "0 4px 16px rgba(0, 0, 0, 0.06)" },
   barGlass: { borderRadius: COMPOSER_RADIUS, overflow: "hidden" },
+  field: { overflow: "hidden" },
+  unseen: { opacity: 0 },
+  preview: {
+    pointerEvents: "none",
+    position: "absolute",
+    top: INPUT_PADDING,
+    left: INPUT_INSET,
+    right: CLOSED_TEXT_SHIFT + CHIP_GAP + SEND_SIZE,
+    fontSize: 17,
+    lineHeight: LINE_HEIGHT,
+  },
   input: {
-    minHeight: LINE_HEIGHT + INPUT_PADDING * 2,
-    maxHeight: LINE_HEIGHT * MAX_LINES + INPUT_PADDING * 2,
-    paddingHorizontal: 8,
+    minHeight: ROW_HEIGHT,
+    maxHeight: INPUT_MAX_HEIGHT,
+    paddingHorizontal: INPUT_INSET,
     paddingVertical: INPUT_PADDING,
     fontSize: 17,
     lineHeight: LINE_HEIGHT,
@@ -948,7 +1148,9 @@ const styles = StyleSheet.create({
     ...Platform.select({ web: { fieldSizing: "content", outlineStyle: "none" } as object }),
   },
   toolbar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
-  chips: { flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 8 },
+  passTouches: { pointerEvents: "box-none" },
+  chips: { flexShrink: 1, flexDirection: "row", alignItems: "center", gap: CHIP_GAP },
+  chipSlot: { flexShrink: 1 },
   startOptions: { paddingHorizontal: 10 },
   suggestions: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth },
   suggestion: { minHeight: SUGGESTION_HEIGHT, justifyContent: "center", gap: 2, paddingHorizontal: 12, paddingVertical: 6 },
@@ -977,7 +1179,9 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
   },
   images: { gap: 8, paddingHorizontal: 6, paddingTop: 6 },
-  image: { width: IMAGE_SIZE, height: IMAGE_SIZE, borderRadius: radius.md },
+  imageFrame: { width: IMAGE_SIZE, height: IMAGE_SIZE, borderRadius: radius.md, overflow: "hidden" },
+  image: { width: "100%", height: "100%" },
+  imageOutline: { ...StyleSheet.absoluteFill, borderRadius: radius.md, borderWidth: 1 },
   removeImage: { position: "absolute", top: -6, right: -6 },
   chipLabel: { flexShrink: 1, fontFamily: mono, fontSize: 13 },
   send: {
@@ -998,7 +1202,4 @@ const styles = StyleSheet.create({
   },
   haloGrain: { ...StyleSheet.absoluteFill, width: SEND_SIZE, height: SEND_SIZE, mixBlendMode: "overlay", opacity: 0.55 },
   error: { fontSize: 13, paddingHorizontal: 4 },
-  sending: { gap: 2, paddingHorizontal: 4 },
-  sendingLabel: { fontSize: 12, fontWeight: "500" },
-  sendingText: { fontSize: 15, lineHeight: LINE_HEIGHT },
 })

@@ -17,6 +17,7 @@ import { Link } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import {
   type ComponentProps,
+  type MouseEvent,
   type ReactNode,
   type RefObject,
   memo,
@@ -38,7 +39,6 @@ import { formatSnoozeTime } from "../lib/snooze.ts"
 import { nestChildren } from "../lib/threadTree.ts"
 import { pullRequestDetail, type RowDetail, rowDetail } from "../lib/rowDetail.ts"
 import {
-  askingBotsAtom,
   callPromise,
   currentBranchAtom,
   type EnvironmentId,
@@ -58,7 +58,7 @@ import { lastActivity, useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { SidebarRow, SidebarRowPresence } from "./SidebarRowMotion.tsx"
 import { useUnseen } from "../stores/unseen.ts"
-import { threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
+import { useThreadTabActions } from "../lib/useThreadTabActions.ts"
 import { ProjectIcon } from "./ProjectIcon.tsx"
 import { ThreadProviderIcon } from "./ProviderIcon.tsx"
 import { SidebarPullRequests } from "./SidebarPullRequests.tsx"
@@ -138,9 +138,10 @@ interface SidebarThreadListProps {
   readonly reorderable: boolean
   readonly showProject?: boolean
   readonly showEmptyHint?: boolean
-  readonly newThreadButtonRef?: RefObject<HTMLButtonElement | null>
+  readonly focusWhenEmpty?: RefObject<HTMLElement | null>
   readonly className?: string
   readonly pageSize?: number
+  readonly renderRow?: (thread: Thread) => ReactNode
 }
 
 export const encodeThreadKey = (id: string, nested: boolean) => (nested ? `1:${id}` : `0:${id}`)
@@ -154,12 +155,13 @@ export function SidebarThreadList({
   reorderable,
   showProject = false,
   showEmptyHint = false,
-  newThreadButtonRef,
+  focusWhenEmpty,
   className = "",
   pageSize = Number.POSITIVE_INFINITY,
+  renderRow,
 }: SidebarThreadListProps) {
   const firstRowRef = useRef<HTMLAnchorElement>(null)
-  const focusAfterRemoval = () => firstRowRef.current ?? newThreadButtonRef?.current ?? null
+  const focusAfterRemoval = () => firstRowRef.current ?? focusWhenEmpty?.current ?? null
   const filtering = useUi((state) => state.sidebarQuery !== "")
   const [dragging, setDragging] = useState(false)
   const DROP_ANIMATION_MS = 300
@@ -216,8 +218,10 @@ export function SidebarThreadList({
             placements={shownItems.map((item) => ({ id: item.id, section: "" }))}
             still={filtering || dragging}
           >
-            {shownItems.map(({ id, nested, thread }, index) =>
-              thread !== undefined ? (
+            {shownItems.map(({ id, nested, thread }, index) => {
+              const row = thread && renderRow?.(thread)
+              if (row) return <SidebarRow key={id}>{row}</SidebarRow>
+              return thread !== undefined ? (
                 <ThreadRow
                   key={id}
                   thread={thread}
@@ -243,8 +247,8 @@ export function SidebarThreadList({
                   linkRef={index === 0 ? firstRowRef : undefined}
                   focusAfterRemoval={focusAfterRemoval}
                 />
-              ),
-            )}
+              )
+            })}
           </SidebarRowPresence>
         </ul>
       </DragDropProvider>
@@ -365,11 +369,11 @@ export const SETTLED_GROUP = "settled"
 export const ARCHIVED_GROUP = "archived"
 
 const rowClassName =
-  "group/thread relative rounded-lg text-sidebar-title transition-colors duration-100 hover:bg-sidebar-row-hover hover:text-sidebar-foreground hover:[--sidebar-meta:var(--sidebar-meta-raised)] has-[a[data-status=active]]:bg-sidebar-row-selected has-[a[data-status=active]]:text-sidebar-foreground has-[a[data-status=active]]:[--sidebar-meta:var(--sidebar-meta-raised)] data-[dimmed=true]:not-hover:not-has-[a[data-status=active]]:text-sidebar-title-read data-[dragging=true]:bg-sidebar-row-selected data-[dragging=true]:opacity-80 data-[emphasis=working]:not-hover:not-has-[a[data-status=active]]:text-sidebar-meta data-[emphasis=working]:not-has-[a[data-status=active]]:not-hover:not-focus-within:opacity-60 data-[nested=true]:ms-3.5 data-[stale=true]:data-[emphasis=resting]:text-sidebar-meta motion-reduce:transition-none"
+  "group/thread relative rounded-lg text-sidebar-title transition-colors duration-0 motion-safe:hover:not-has-[a[data-status=active]]:duration-100 hover:bg-sidebar-row-hover hover:text-sidebar-foreground hover:[--sidebar-meta:var(--sidebar-meta-raised)] has-[a[data-status=active]]:bg-sidebar-row-selected has-[a[data-status=active]]:text-sidebar-foreground has-[a[data-status=active]]:[--sidebar-meta:var(--sidebar-meta-raised)] data-[dimmed=true]:not-hover:not-has-[a[data-status=active]]:text-sidebar-title-read data-[dragging=true]:bg-sidebar-row-selected data-[dragging=true]:opacity-80 data-[emphasis=working]:not-hover:not-has-[a[data-status=active]]:text-sidebar-meta data-[emphasis=working]:not-has-[a[data-status=active]]:not-hover:not-focus-within:opacity-60 data-[nested=true]:ms-3.5 data-[stale=true]:data-[emphasis=resting]:text-sidebar-meta"
 const rowLinkClassName =
   "flex items-center gap-2 rounded-lg px-2.5 pt-1.75 pb-1.5 outline-none [grid-area:1/1] group-data-[show-project=true]/thread:pt-1 after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-sidebar-ring data-[reorderable=true]:cursor-grab"
 const rowActionsClassName =
-  "relative mr-1.5 flex items-center gap-0.5 self-center justify-self-end rounded-md bg-sidebar-row-hover opacity-0 [grid-area:1/1] group-hover/thread:opacity-100 group-has-[a:focus-visible]/thread:opacity-100 group-has-[a[data-status=active]]/thread:bg-sidebar-row-selected group-data-[menu-open=true]/thread:opacity-100 before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:w-4 before:bg-linear-to-l before:from-sidebar-row-hover group-has-[a[data-status=active]]/thread:before:from-sidebar-row-selected focus-within:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(hover:none)]:pointer-events-none"
+  "relative mr-1.5 flex items-center gap-0.5 self-center justify-self-end rounded-md bg-sidebar-row-hover text-sidebar-foreground opacity-0 [grid-area:1/1] group-hover/thread:opacity-100 group-has-[a:focus-visible]/thread:opacity-100 group-has-[a[data-status=active]]/thread:bg-sidebar-row-selected group-data-[menu-open=true]/thread:opacity-100 before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:w-4 before:bg-linear-to-l before:from-sidebar-row-hover group-has-[a[data-status=active]]/thread:before:from-sidebar-row-selected focus-within:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(hover:none)]:pointer-events-none"
 
 interface DraftRowsProps {
   readonly drafts: ReadonlyArray<{ readonly thread: Thread; readonly title: string }>
@@ -398,7 +402,20 @@ function ProjectLine({ project, projectId, trailing }: { project: string; projec
   )
 }
 
+function useSidebarTabActions(thread: Thread) {
+  const { onClick, onAuxClick } = useThreadTabActions(thread.id)
+  return {
+    onClick(event: MouseEvent<HTMLAnchorElement>) {
+      const ui = useUi.getState()
+      if (ui.sidePanelOverlayOpen) ui.setSidePanelOverlayOpen(false)
+      onClick(event)
+    },
+    onAuxClick,
+  }
+}
+
 function DraftRow({ thread, title, project }: { thread: Thread; title: string; project: string | null }) {
+  const tabActions = useSidebarTabActions(thread)
   const discard = () => {
     const discarded = useDrafts.getState().take(thread.id)
     toast(m.sidebar_unsent_discarded(), {
@@ -420,6 +437,7 @@ function DraftRow({ thread, title, project }: { thread: Thread; title: string; p
           to="/thread/$threadId"
           params={{ threadId: thread.id }}
           draggable={false}
+          {...tabActions}
           aria-description={m.sidebar_thread_draft()}
           className={rowLinkClassName}
         >
@@ -504,6 +522,7 @@ const ThreadRow = memo(function ThreadRow({
     return draft !== undefined && hasContent(draft)
   })
   const when = drafted ? m.sidebar_thread_draft() : <ActivityTime {...meta} />
+  const tabActions = useSidebarTabActions(thread)
 
   const draggable = reorderable && menu.mode !== "renaming" && !menu.reopenable
   const rowElRef = useRef<HTMLLIElement | null>(null)
@@ -565,16 +584,7 @@ const ThreadRow = memo(function ThreadRow({
               event.preventDefault()
               menu.setOpen(true)
             }}
-            onClick={(event) => {
-              if (!event.metaKey && !event.ctrlKey) return
-              event.preventDefault()
-              useWorkspaceTabs.getState().open(threadTab(thread.id), { activate: false })
-            }}
-            onAuxClick={(event) => {
-              if (event.button !== 1) return
-              event.preventDefault()
-              useWorkspaceTabs.getState().open(threadTab(thread.id), { activate: false })
-            }}
+            {...tabActions}
             data-reorderable={reorderable}
             className={rowLinkClassName}
           >
@@ -680,7 +690,6 @@ const statusIcons: Partial<Record<RowState, { label: () => string; Icon: IconCom
     Icon: QuestionIcon,
     className: `${awaiting.className} after:absolute after:inset-0.5 after:animate-attention after:rounded-full after:border after:border-current after:[animation-fill-mode:forwards] motion-reduce:after:hidden`,
   },
-  needs_you: { label: m.thread_status_needs_you, ...toIcon(rowStatusIndicator.needs_you), Icon: QuestionIcon },
   interrupted: { label: m.thread_status_interrupted, ...toIcon(rowStatusIndicator.interrupted) },
   limited: { label: m.thread_status_limited, ...toIcon(rowStatusIndicator.limited), Icon: HourglassIcon },
   unseen_completed: {
@@ -727,11 +736,10 @@ export function useThreadRowState(thread: Thread): RowState {
     useBackgroundTasks((state) => (state.byThreadId[thread.id]?.length ?? 0) > 0),
     useUnseen((unseen) => unseen.byThreadId[thread.id]),
     usePullRequestAttention(thread),
-    useAtomValue(askingBotsAtom).has(thread.projectId) && thread.status !== "archived",
   )
 }
 
-const useRowDetail = (thread: Thread, state: RowState, showActivity: boolean, inLedger: boolean) => {
+export const useRowDetail = (thread: Thread, state: RowState, showActivity: boolean, inLedger: boolean) => {
   const attention = usePullRequestAttention(thread)
   const line = useActivity((activity) => activity.byThreadId[thread.id])
   const now = useNow()
@@ -745,14 +753,22 @@ const useThreadBranch = (thread: Thread, worktree: Worktree | undefined) => {
   return worksInRoot ? root : (worktree?.branch ?? "")
 }
 
-export function StatusIndicator({ state }: { state: RowState }): ReactNode {
+export const rowStateLabel = (state: RowState) => statusIcons[state]?.label() ?? null
+
+export function StatusIndicator({
+  state,
+  label = rowStateLabel(state),
+}: {
+  state: RowState
+  label?: string | null
+}): ReactNode {
   const status = statusIcons[state]
-  if (!status) return null
-  const { label, Icon, className } = status
+  if (!status || label === null) return null
+  const { Icon, className } = status
   return (
-    <span title={label()} className={cn("relative flex shrink-0 items-center", className)}>
+    <span title={label} className={cn("relative flex shrink-0 items-center", className)}>
       <Icon aria-hidden className="size-3.5" />
-      <span className="sr-only">{label()}</span>
+      <span className="sr-only">{label}</span>
     </span>
   )
 }
@@ -762,6 +778,7 @@ function useThreadMeta(thread: Thread, showProject: boolean) {
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
   const isBot = useBotName(thread.projectId) !== null
   return {
+    isBot,
     project: showProject && !isBot ? (projectNameOf(projects, thread.projectId) ?? null) : null,
     links,
     provider: thread.provider,

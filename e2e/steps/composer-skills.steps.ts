@@ -17,7 +17,7 @@ Given("an isolated thread with a simulated agent that has a skill", async ({ tod
   })
   await app.reload()
   await app.page
-    .getByRole("navigation", { name: "Projects and threads" })
+    .getByRole("navigation", { name: "Projects, folders and threads" })
     .getByRole("link")
     .filter({ hasText: "Skill chips" })
     .click()

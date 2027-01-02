@@ -1,4 +1,5 @@
 import { DEFAULT_RELAY_SERVICE_URL } from "../../remote/relay.ts"
+import { SANDBOX_MARKER } from "./inCloudSandbox.ts"
 
 export const MACHINE_PORT = 48081
 
@@ -10,6 +11,7 @@ export type MachineRelay =
 
 export interface MachineScriptOptions {
   readonly devPackage: boolean
+  readonly ownState: boolean
   readonly serveHost: string | null
   readonly relay: MachineRelay
   readonly machineName?: string | undefined
@@ -30,6 +32,7 @@ const serveFlags = (serveHost: string | null, relay: MachineRelay) =>
 
 const unit = ({ devPackage, serveHost, relay, machineName }: MachineScriptOptions) => {
   const envLines = [
+    `Environment=${SANDBOX_MARKER}=1\n`,
     devPackage ? "Environment=HINACODE_SERVE_AUTO_UPDATE=0\n" : "",
     machineName !== undefined ? systemdEnv("HINACODE_MACHINE_NAME", machineName.slice(0, MAX_MACHINE_NAME_LENGTH)) : "",
     relay.mode === "relay" && relay.serviceUrl !== undefined && relay.serviceUrl !== DEFAULT_RELAY_SERVICE_URL
@@ -57,13 +60,17 @@ const install = (devPackage: boolean) =>
   devPackage
     ? `npm install -g ${DEV_PACKAGE_PATH} --allow-scripts=node-pty >&2
 restart=1`
-    : `if ! command -v hinacode >/dev/null; then
-  npm install -g hinacode --allow-scripts=node-pty >&2
-fi
-restart=0`
+    : `restart=0
+if ! systemctl is-active --quiet hinacode; then
+  npm install -g hinacode@latest --allow-scripts=node-pty >&2 || command -v hinacode >/dev/null
+fi`
+
+const forgetSnapshotState = `if systemctl cat hinacode >/dev/null 2>&1; then sudo systemctl stop hinacode >&2; fi
+rm -rf ~/.hinacode-cloud
+`
 
 export const machineScript = (options: MachineScriptOptions) => `set -eu
-${install(options.devPackage)}
+${options.ownState ? forgetSnapshotState : ""}${install(options.devPackage)}
 unit_tmp=$(mktemp)
 cat <<'UNIT' > "$unit_tmp"
 ${unit(options)}UNIT

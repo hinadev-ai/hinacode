@@ -22,6 +22,7 @@ import { HIT, type Palette, PILL_HEIGHT, ProviderColors, radius } from "@/consta
 import { useScheme, useTheme } from "@/hooks/use-theme"
 import type { ConnectionStatus } from "@/lib/connection"
 import { copy } from "@/lib/copy"
+import { dimOnPress } from "@/lib/dim-on-press"
 import { notifySuccess, selectionTap } from "@/lib/haptics"
 import { motion } from "@/lib/motion"
 
@@ -49,7 +50,12 @@ export function Button({
       aria-disabled={inactive}
       aria-busy={busy}
       disabled={inactive}
-      style={[styles.button, { backgroundColor: colors.bg, borderColor: colors.border }, style]}
+      style={[
+        styles.button,
+        icon !== undefined && styles.buttonWithIcon,
+        { backgroundColor: colors.bg, borderColor: colors.border },
+        style,
+      ]}
       {...props}
     >
       {busy ? (
@@ -235,6 +241,7 @@ const providerMark: Record<ProviderId, IconName> = {
   pi: "PiMark",
   antigravity: "AntigravityMark",
   sakana: "SakanaMark",
+  grok: "RiGrokAiFill",
 }
 
 const providerName: Record<ProviderId, string> = {
@@ -246,6 +253,7 @@ const providerName: Record<ProviderId, string> = {
   pi: copy("mobile_provider_pi"),
   antigravity: copy("mobile_provider_antigravity"),
   sakana: copy("mobile_provider_sakana"),
+  grok: copy("mobile_provider_grok"),
 }
 
 export function ProviderLabel({ provider, size = 13 }: { provider: ProviderId; size?: number }) {
@@ -366,7 +374,7 @@ export function SegmentedControl<T extends string>({
               transform: [{ translateX: SEGMENT_GAP + index * (thumbWidth + SEGMENT_GAP) }],
               transitionProperty: "transform",
               transitionDuration: reduced ? 0 : duration.base,
-              transitionTimingFunction: cssEase.out,
+              transitionTimingFunction: cssEase.inOut,
             },
           ]}
         />
@@ -385,7 +393,7 @@ export function SegmentedControl<T extends string>({
               if (!selected) selectionTap()
               onChange(segment.value)
             }}
-            style={styles.segment}
+            style={dimOnPress(styles.segment)}
           >
             {segment.icon !== undefined && <Icon name={segment.icon} size={16} color={color} />}
             <Text numberOfLines={1} style={[styles.segmentLabel, { color }]}>
@@ -445,7 +453,7 @@ export function UnderlineTabs<T extends string>({
               if (!selected) selectionTap()
               onChange(tab.value)
             }}
-            style={styles.lineTab}
+            style={dimOnPress(styles.lineTab)}
           >
             <Animated.Text
               numberOfLines={1}
@@ -468,7 +476,8 @@ export function UnderlineTabs<T extends string>({
               width: active.width,
               transform: [{ translateX: active.x }],
               transitionProperty: ["transform", "width"],
-              ...transition,
+              transitionDuration: reduced ? 0 : duration.base,
+              transitionTimingFunction: cssEase.inOut,
             },
           ]}
         />
@@ -477,8 +486,9 @@ export function UnderlineTabs<T extends string>({
   )
 }
 
-export function ProviderMark({ provider, size = 16 }: { provider: ProviderId; size?: number }) {
-  return <Icon name={providerMark[provider]} size={size} color={ProviderColors[useScheme()][provider]} />
+export function ProviderMark({ provider, size = 16, color }: { provider: ProviderId; size?: number; color?: string }) {
+  const brand = ProviderColors[useScheme()][provider]
+  return <Icon name={providerMark[provider]} size={size} color={color ?? brand} />
 }
 
 const styles = StyleSheet.create({
@@ -515,6 +525,10 @@ const styles = StyleSheet.create({
     gap: 6,
     alignItems: "center",
     justifyContent: "center",
+  },
+  buttonWithIcon: {
+    paddingLeft: 12,
+    paddingRight: 14,
   },
   buttonLabel: { fontSize: 15, fontWeight: "600" },
   iconButton: {

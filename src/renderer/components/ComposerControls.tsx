@@ -5,7 +5,6 @@ import { Toggle } from "@base-ui/react/toggle"
 import { ToggleGroup } from "@base-ui/react/toggle-group"
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { formatForDisplay } from "@tanstack/react-hotkeys"
-import { useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
@@ -28,13 +27,21 @@ import { flushSync } from "react-dom"
 import { type ModelInfo, presetModels, ProviderId, unlistedModel } from "../../shared/agent.ts"
 import { type AccessBehavior, accessBehavior } from "../../shared/access.ts"
 import type { RpcRequest } from "../../shared/contract.ts"
-import { AccessMode, enabledProviders, type OpenPullRequest, type Project, type Thread } from "../../shared/domain.ts"
+import {
+  AccessMode,
+  enabledProviders,
+  type OpenPullRequest,
+  type Project,
+  type Thread,
+  type ThreadPlacement,
+} from "../../shared/domain.ts"
 import { parsePullRequestSelector } from "../../shared/github.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import {
   branchesAtom,
   callPromise,
   currentBranchAtom,
+  takenBranchesAtom,
   defaultBranchAtom,
   type EnvironmentId,
   modelsAtom,
@@ -48,12 +55,15 @@ import { inBrowser } from "../lib/runtime.ts"
 import { ProjectDialog } from "./ProjectDialog.tsx"
 import { groupProjects } from "../../shared/projectGroups.ts"
 import { moveDraft } from "../lib/startThread.ts"
+import { type Place, useDraftPlace, useDraftPlacement } from "../lib/draftPlace.ts"
 import { useInstalledProviders, useSettings } from "../lib/settings.ts"
 import { useAltHeld } from "../lib/useModifierHeld.ts"
 import { m } from "../paraglide/messages.js"
 import { type Draft, useDrafts } from "../stores/drafts.ts"
+import { takesPaneRequests, useProjectPanels } from "../stores/projectPanels.ts"
 import { useThreads } from "../stores/threads.ts"
 import { type ComposerPicker, returnFocus, useUi } from "../stores/ui.ts"
+import { useFollowDraft } from "../lib/useFollowDraft.ts"
 import { SandboxThreadDialog } from "./SandboxThreadDialog.tsx"
 import { EffortIcon } from "./icons/EffortIcon.tsx"
 import { ProviderIcon, providerLabel } from "./ProviderIcon.tsx"
@@ -86,6 +96,8 @@ import {
   UnlockIcon,
 } from "@hinacode/icons"
 import { projectName } from "../lib/projectName.ts"
+import { trackAccessChange } from "../../shared/accessChanges.ts"
+import { isMachineReachable } from "../stores/outbox.ts"
 
 interface ControlProps {
   readonly thread: Thread
@@ -268,6 +280,9 @@ export function ThreadPicker({
   const selected = current ?? unlistedModel(thread.model, thread.provider)
   const tabs = useAgentTabs(thread, canSwitchAgent)
   const threadTab = tabs.find((tab) => isThreadTab(tab, thread))?.value ?? thread.provider
+  const accountName = tabs.find(
+    (tab) => tab.provider === thread.provider && tab.accountId !== undefined && tab.accountId === thread.accountId,
+  )?.label
   const [open, setOpen] = useState(false)
   const [tabValue, setTabValue] = useState(threadTab)
   const [focus, setFocus] = useState<ComposerPicker>("model")
@@ -285,8 +300,16 @@ export function ThreadPicker({
   const listing = useAtomValue(modelsAtom(environment, tab.provider))
   const showsHints = tabs.some((candidate) => candidate.hint !== undefined)
   const [listRows, setListRows] = useState(0)
+  // oxlint-disable-next-line hinacode/no-render-set-state -- remembers peak open list height to prevent menu shrink jitter
   if (open && models.length > listRows) setListRows(models.length)
-  const set = (patch: Omit<RpcRequest<"threads.update">, "id">) => void update({ ...patch, id: thread.id }, onError)
+  const clouds = useClouds()
+  const set = (patch: Omit<RpcRequest<"threads.update">, "id">) => {
+    const change = () => update({ ...patch, id: thread.id }, onError)
+    if (patch.accessMode === undefined) return void change()
+    if (environment !== null && !isMachineReachable(environment))
+      return onError(m.access_not_changed_offline({ name: environmentName(environment, clouds) }))
+    void trackAccessChange(thread.id, patch.accessMode, change)
+  }
   const registry = use(RegistryContext)
   const tabProviders = [...new Set(tabs.map((candidate) => candidate.provider))]
   const refreshModels = () => {
@@ -314,9 +337,10 @@ export function ThreadPicker({
       useUi.subscribe((state, previous) => {
         const request = state.pickerRequest
         if (request === previous.pickerRequest || request === null || request.inSidechat !== isSidechat) return
+        if (!isSidechat && !takesPaneRequests(thread.id, useProjectPanels.getState())) return
         showFromShortcut(request.picker)
       }),
-    [isSidechat],
+    [isSidechat, thread.id],
   )
 
   const pick = async (next: ModelInfo, target: AgentTab = tab) => {
@@ -414,6 +438,7 @@ export function ThreadPicker({
   const effort = thread.effort ?? current?.defaultEffort ?? null
   const summary = [
     selected.label,
+    accountName ?? null,
     effort === null ? null : effortLabel(effort),
     thread.fastMode ? m.thread_fast_mode() : null,
     thread.accessMode === "full" ? accessCopy(thread, "full", current).label() : null,
@@ -443,6 +468,7 @@ export function ThreadPicker({
       >
         <ProviderIcon provider={thread.provider} />
         <span className="min-w-0 truncate text-foreground">{selected.label}</span>
+        {accountName !== undefined && <span className="max-w-32 min-w-0 truncate">{accountName}</span>}
         {effort !== null && <span className="shrink-0">{effortLabel(effort)}</span>}
         {thread.fastMode && <BoltIcon aria-hidden className="shrink-0" />}
         {thread.accessMode === "full" && <AccessIcon aria-hidden className="shrink-0 text-destructive" />}
@@ -773,12 +799,13 @@ function AccessSwitch({
 
 type RefSuggestion =
   | { readonly kind: "pullRequest"; readonly ref: string; readonly pullRequest: OpenPullRequest }
-  | { readonly kind: "branch"; readonly ref: string }
+  | { readonly kind: "branch"; readonly ref: string; readonly isTaken: boolean }
 
 const SUGGESTIONS_PER_GROUP = 20
 
 function useRefSuggestions(projectId: string, query: string) {
   const branches = AsyncResult.getOrElse(useAtomValue(branchesAtom(projectId)), (): ReadonlyArray<string> => [])
+  const taken = AsyncResult.getOrElse(useAtomValue(takenBranchesAtom(projectId)), (): ReadonlyArray<string> => [])
   const pullRequests = AsyncResult.getOrElse(
     useAtomValue(pullRequestsAtom(projectId)),
     (): ReadonlyArray<OpenPullRequest> => [],
@@ -795,7 +822,11 @@ function useRefSuggestions(projectId: string, query: string) {
     },
     {
       label: m.thread_worktree_ref_branches(),
-      items: branches.map((branch): RefSuggestion => ({ kind: "branch", ref: branch })),
+      items: branches.map((branch): RefSuggestion => ({
+        kind: "branch",
+        ref: branch,
+        isTaken: taken.includes(branch),
+      })),
     },
   ]
   const trimmed = query.trim()
@@ -832,6 +863,9 @@ function RefSuggestionItem({ suggestion }: { suggestion: RefSuggestion }) {
         <>
           <BranchIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="min-w-0 truncate font-mono">{suggestion.ref}</span>
+          {suggestion.isTaken && (
+            <span className="ml-auto shrink-0 text-muted-foreground">{m.thread_worktree_ref_taken()}</span>
+          )}
         </>
       )}
     </Autocomplete.Item>
@@ -903,28 +937,29 @@ const contextWord =
   "rounded-sm underline decoration-muted-foreground/60 decoration-dotted decoration-2 underline-offset-[0.2em]"
 
 interface ContextOption {
-  readonly projectId: string
+  readonly value: string
   readonly label: string
 }
 
 function ContextSwitch({
-  thread,
   label,
+  value,
+  onChoose,
   options,
   children,
 }: {
-  thread: Thread
   label: string
+  value: string
+  onChoose: (value: string) => Promise<void>
   options: ReadonlyArray<ContextOption>
   children?: ReactNode
 }) {
-  const navigate = useNavigate()
   const [isMoving, startMoving] = useTransition()
   if (options.length < 2 && !children) return <span className={contextWord}>{label}</span>
-  const move = (projectId: string) =>
+  const choose = (next: string) =>
     startMoving(async () => {
       try {
-        await moveDraft(thread, projectId, navigate)
+        await onChoose(next)
       } catch (cause) {
         toast.error(errorMessage(cause))
       }
@@ -941,12 +976,9 @@ function ContextSwitch({
         {label}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="center" className="w-auto min-w-44">
-        <DropdownMenuRadioGroup
-          value={thread.projectId}
-          onValueChange={(projectId: string) => projectId !== thread.projectId && move(projectId)}
-        >
+        <DropdownMenuRadioGroup value={value} onValueChange={(next: string) => next !== value && choose(next)}>
           {options.map((option) => (
-            <DropdownMenuRadioItem key={option.projectId} value={option.projectId} closeOnClick>
+            <DropdownMenuRadioItem key={option.value} value={option.value} closeOnClick>
               {option.label}
             </DropdownMenuRadioItem>
           ))}
@@ -958,16 +990,21 @@ function ContextSwitch({
 }
 
 export function ThreadProjectSwitch({ thread }: { thread: Thread }) {
-  const navigate = useNavigate()
+  const follow = useFollowDraft(thread.id)
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), (): ReadonlyArray<Project> => [])
   const [adding, setAdding] = useState(false)
   const current = projects.find((project) => project.id === thread.projectId)
   const options = projects
     .filter((project) => project.kind === "folder" && environmentOf(project) === environmentOf(current))
-    .map((project) => ({ projectId: project.id, label: project.name }))
+    .map((project) => ({ value: project.id, label: project.name }))
   return (
     <>
-      <ContextSwitch thread={thread} label={current ? projectName(current) : ""} options={options}>
+      <ContextSwitch
+        label={current ? projectName(current) : ""}
+        value={thread.projectId}
+        onChoose={(projectId) => moveDraft(thread, projectId, follow)}
+        options={options}
+      >
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => startTransition(() => setAdding(true))}>
           {m.project_add_existing()}
@@ -979,7 +1016,7 @@ export function ThreadProjectSwitch({ thread }: { thread: Thread }) {
           onOpenChange={(open) => !open && setAdding(false)}
           environment={environmentOf(current)}
           onCreated={(created) =>
-            moveDraft(thread, created.id, navigate).catch((cause: unknown) => toast.error(errorMessage(cause)))
+            moveDraft(thread, created.id, follow).catch((cause: unknown) => toast.error(errorMessage(cause)))
           }
         />
       )}
@@ -987,8 +1024,40 @@ export function ThreadProjectSwitch({ thread }: { thread: Thread }) {
   )
 }
 
+const places = (placement: ThreadPlacement): ReadonlyArray<Place> =>
+  placement === "auto" ? ["auto", "here", "cloud"] : ["here", "cloud"]
+
+const placeLabel: Record<Place, () => string> = {
+  auto: m.cloud_threads_placement_auto,
+  here: m.environment_this_machine,
+  cloud: m.environment_cloud_sandbox,
+}
+
+const placeInline: Record<Place, () => string> = {
+  auto: m.environment_automatic_inline,
+  here: m.environment_this_machine_inline,
+  cloud: m.environment_cloud_sandbox_inline,
+}
+
+function usePlaceChoice(thread: Thread, projects: ReadonlyArray<Project>, isPlaceable: boolean) {
+  const placement = useDraftPlacement(thread, projects)
+  const place = useDraftPlace(thread, projects)
+  if (!isPlaceable) return null
+  return {
+    place,
+    label: placeInline[place](),
+    options: places(placement).map((value) => ({ value, label: placeLabel[value]() })),
+    choose: (value: string) => {
+      const chosen = places(placement).find((candidate) => candidate === value)
+      if (chosen === undefined) return false
+      useDrafts.getState().setRunOn(thread.id, chosen === "auto" ? undefined : chosen)
+      return true
+    },
+  }
+}
+
 export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
-  const navigate = useNavigate()
+  const follow = useFollowDraft(thread.id)
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), (): ReadonlyArray<Project> => [])
   const clouds = useClouds()
   const [creatingOn, setCreatingOn] = useState<EnvironmentId | undefined>(undefined)
@@ -998,10 +1067,6 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
   const members =
     groupProjects(projects).find((group) => group.projects.some((project) => project.id === thread.projectId))
       ?.projects ?? []
-  const options = members.map((project) => ({
-    projectId: project.id,
-    label: environmentName(environmentOf(project), clouds),
-  }))
   const cloneSource = clonableRepository(current)
   const reachable: ReadonlyArray<EnvironmentId> = [
     ...(inBrowser() ? [] : [null]),
@@ -1014,9 +1079,26 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
   const inlineName = (id: EnvironmentId) =>
     id === null ? m.environment_this_machine_inline() : environmentName(id, clouds)
   const sandboxProject = current?.repository !== undefined && !inBrowser() ? current : undefined
+  const choice = usePlaceChoice(
+    thread,
+    projects,
+    thread.status === "draft" && environment === null && sandboxProject?.kind === "folder",
+  )
+  const options = members.flatMap((project) =>
+    choice !== null && project.id === thread.projectId
+      ? choice.options
+      : [{ value: project.id, label: environmentName(environmentOf(project), clouds) }],
+  )
   return (
     <>
-      <ContextSwitch thread={thread} label={inlineName(environment)} options={options}>
+      <ContextSwitch
+        label={choice?.label ?? inlineName(environment)}
+        value={choice?.place ?? thread.projectId}
+        onChoose={async (value) => {
+          if (!choice?.choose(value)) await moveDraft(thread, value, follow)
+        }}
+        options={options}
+      >
         {(missing.length > 0 || sandboxProject !== undefined) && (
           <>
             <DropdownMenuSeparator />
@@ -1040,6 +1122,7 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
         <SandboxThreadDialog
           thread={thread}
           project={sandboxProject}
+          follow={follow}
           open={sandboxOpen}
           onOpenChange={setSandboxOpen}
         />
@@ -1051,7 +1134,7 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
           environment={creatingOn}
           source={cloneSource}
           onCreated={(created) =>
-            moveDraft(thread, created.id, navigate).catch((cause: unknown) => toast.error(errorMessage(cause)))
+            moveDraft(thread, created.id, follow).catch((cause: unknown) => toast.error(errorMessage(cause)))
           }
         />
       )}

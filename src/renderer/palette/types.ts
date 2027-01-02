@@ -10,7 +10,9 @@ export interface PaletteItem {
   readonly id: string
   readonly group: PaletteGroup
   readonly title: string
+  readonly label?: string
   readonly subtitle?: string
+  readonly subtitleMatchesLast?: boolean
   readonly keywords?: ReadonlyArray<string>
   readonly chord?: string
   readonly icon?: ReactNode
@@ -22,7 +24,6 @@ export interface PaletteItem {
 export interface PaletteContext extends CommandContext {
   readonly keymap: Keymap
   readonly threads: Readonly<Record<string, Thread>>
-  readonly clouds: ReadonlyArray<Cloud>
   readonly theme: ThemeId
 }
 

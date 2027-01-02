@@ -1,6 +1,7 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { formatForDisplay } from "@tanstack/react-hotkeys"
 import { Cause } from "effect"
+import { toast } from "sonner"
 import { AsyncResult } from "effect/reactivity"
 import {
   type ChangeEvent,
@@ -21,12 +22,26 @@ import { useShallow } from "zustand/react/shallow"
 import { cn } from "../lib/utils.ts"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { RpcRequest } from "../../shared/contract.ts"
-import { isThreadBusy, type Project, type Thread, toCheckoutTarget } from "../../shared/domain.ts"
+import {
+  checkoutRef,
+  isThreadBusy,
+  type PlacedDraft,
+  type Project,
+  type Thread,
+  toCheckoutTarget,
+} from "../../shared/domain.ts"
+import { accessToSend } from "../../shared/accessChanges.ts"
+import { pressedStop } from "../../shared/threadLifecycle.ts"
+import { isLocalFile, OUTBOX_MAX_FILE_BYTES, OutboxFilesTooLargeError, seenOf } from "../../shared/outbox.ts"
 import { providerInfo } from "../../shared/providers.ts"
 import type { Artifact } from "../../shared/artifact.ts"
+import { isResetCommand, withResetCommand } from "../../shared/resetCommand.ts"
 import { mentionableArtifacts, mentionableThreads, secretMention } from "../../shared/mentions.ts"
 import { type DetectedSecret, detectSecrets } from "../../shared/secretDetection.ts"
 import { errorMessage, isFolderMissing } from "../lib/errorMessage.ts"
+import { useDraftPlace } from "../lib/draftPlace.ts"
+import { pathToken, splitDropped } from "../lib/droppedFiles.ts"
+import { dropLocalFiles, holdLocalFile, splitLocalFiles, stageLocalFiles } from "../lib/localFiles.ts"
 import { promptWithComments } from "../lib/lineComments.ts"
 import { promptWithQuotes } from "../lib/replyQuote.ts"
 import { mentionableTerminals } from "../lib/terminalLabel.ts"
@@ -42,14 +57,21 @@ import {
   projectsAtom,
 } from "../lib/rpc.ts"
 import { artifactSkillCommands } from "../lib/artifactSkills.ts"
+import { useBotName } from "../lib/useIsChat.ts"
 import { askSidechat, sidechatCommand, sidechatQuestion } from "../lib/sidechat.ts"
 import { useDictationEnabled } from "../lib/settings.ts"
 import { useIsChat } from "../lib/useIsChat.ts"
 import { m } from "../paraglide/messages.js"
 import { finishDictation, showComposer, startDictation, useDictation } from "../stores/dictation.ts"
-import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
+import { saveOpenEdits } from "../stores/changes.ts"
+import { type Draft, emptyDraft, flushDrafts, useDrafts } from "../stores/drafts.ts"
+import { placeDraft } from "../lib/startThread.ts"
+import { stopThread } from "../lib/stopThread.ts"
+import { useFollowDraft } from "../lib/useFollowDraft.ts"
+import { isMachineReachable, outbox, useOutbox } from "../stores/outbox.ts"
 import { trackSend } from "../stores/sending.ts"
 import { useMessages } from "../stores/messages.ts"
+import { takesPaneRequests, useProjectPanels } from "../stores/projectPanels.ts"
 import { useTerminals } from "../stores/terminals.ts"
 import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
@@ -73,7 +95,9 @@ import { ContextRing } from "./ContextRing.tsx"
 import { PendingLineComment } from "./LineComment.tsx"
 import { PendingQuote } from "./PendingQuote.tsx"
 import { ActivityIndicator } from "./ActivityIndicator.tsx"
+import { OutboxBar } from "./OutboxBar.tsx"
 import { QueueBar } from "./QueueBar.tsx"
+import { ResetDialog } from "./ResetDialog.tsx"
 import { ScheduleButton, ScheduledBar } from "./ScheduledMessages.tsx"
 import { FieldError } from "./ui/field.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
@@ -91,6 +115,7 @@ type StageSource = RpcRequest<"attachments.stage">["source"]
 
 type Delivery = "queue" | "steer"
 
+const PLACING_SHOWN_AFTER_MS = 500
 const STEER_CHORD = "Mod+Enter"
 const EMPTY_THREADS: Readonly<Record<string, Thread>> = {}
 const NO_SECRETS: ReadonlyArray<DetectedSecret> = []
@@ -107,36 +132,30 @@ const deliveryOf = (event: KeyboardEvent) => (event.metaKey || event.ctrlKey ? "
 const deliver = (
   threadId: string,
   prompt: string,
-  sent: Draft,
-  { busy, choosesWorkspace, delivery }: { busy: boolean; choosesWorkspace: boolean; delivery: Delivery },
+  { attachments, workspace }: Omit<PlacedDraft, "thread">,
+  { busy, contenders, delivery }: { busy: boolean; contenders: Draft["raceContenders"]; delivery: Delivery },
 ) => {
   if (busy) {
     return callPromise(delivery === "queue" ? "threads.queue" : "threads.steer", {
       threadId,
       text: prompt,
-      attachments: sent.attachments,
+      attachments,
     })
   }
-  const workspace =
-    choosesWorkspace && sent.workspace
-      ? { mode: sent.workspace.mode, target: toCheckoutTarget(sent.workspace.ref) }
-      : undefined
-  if (choosesWorkspace && sent.raceContenders.length > 0) {
+  if (contenders.length > 0) {
     return trackSend(threadId, async () => {
       const participants = await callPromise("threads.race", {
         threadId,
         prompt,
-        attachments: sent.attachments,
+        attachments,
         workspace,
-        contenders: sent.raceContenders,
+        contenders,
       })
       const store = useThreads.getState()
       for (const participant of participants) store.upsert(participant)
     })
   }
-  return trackSend(threadId, () =>
-    callPromise("threads.send", { threadId, prompt, attachments: sent.attachments, workspace }),
-  )
+  return trackSend(threadId, () => callPromise("threads.send", { threadId, prompt, attachments, workspace }))
 }
 
 // FIXME: React keeps an async transition pending until every pending one in the app settles, so a send waiting on another thread's setup script would hold this composer on Stop
@@ -181,6 +200,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     }),
   )
   const isSidechat = thread.sideOf !== null
+  const offersSidechat = useBotName(thread.projectId) === null && !isSidechat
   const unstarted = useMessages((state) => {
     const history = state.byThread[thread.id]
     return history?.status === "ready" && history.messages.length === 0 && thread.worktreeId === null && !isSidechat
@@ -194,13 +214,17 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const setError = (message: string | null) => setErrorState(message === null ? null : { threadId: thread.id, message })
   const [isSending, trackSending] = usePending(thread.id)
   const [isStaging, trackStaging] = usePending(thread.id)
+  const isPlacing = useDrafts((state) => state.placing[thread.id] !== undefined)
+  const isSaving = useDrafts((state) => state.saving[thread.id] !== undefined)
+  const follow = useFollowDraft(thread.id)
   const savingSecrets = useRef(new Set<string>())
   const inputRef = useRef<ComposerInputHandle>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const key = completionKey(thread)
   const commandsResult = useAtomValue(commandsAtom(key))
-  const agentCommands = AsyncResult.getOrElse(commandsResult, (): ReadonlyArray<AgentCommand> => [])
-  const commands = [...(isSidechat ? [] : [sidechatCommand()]), ...artifactSkillCommands(), ...agentCommands]
+  const listedCommands = AsyncResult.getOrElse(commandsResult, (): ReadonlyArray<AgentCommand> => [])
+  const agentCommands = isSidechat ? listedCommands : withResetCommand(listedCommands, m.reset_command_description())
+  const commands = [...(offersSidechat ? [sidechatCommand()] : []), ...artifactSkillCommands(), ...agentCommands]
   const commandsFailure = AsyncResult.isFailure(commandsResult) ? Cause.squash(commandsResult.cause) : null
   const folderMissing = thread.worktreeId !== null && isFolderMissing(commandsFailure)
   const commandsError =
@@ -223,7 +247,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const hasDraft = hasText || attachments.length > 0 || comments.length > 0 || quotes.length > 0
   const dictationEnabled = useDictationEnabled()
   const dictation = useDictation(({ current }) => (current?.threadId === thread.id ? current : null))
-  const canSend = hasDraft && !isSending && !isStaging && dictation === null
+  const canSend = hasDraft && !isSending && !isStaging && !isPlacing && !isSaving && dictation === null
   const steers = providerInfo[thread.provider].steersRunningTurn
   const placeholder =
     !steers && busy
@@ -237,25 +261,129 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
             : m.thread_composer_placeholder()
   const modifierHeld = useModifierHeld()
   const clickDelivery: Delivery = modifierHeld && steers ? "steer" : "queue"
-  const sendMode: SendGlyphMode = !(busy || isSending) ? "send" : hasDraft ? clickDelivery : "stop"
+  const isDelivering = useOutbox(({ messages, sending }) =>
+    messages.some(({ id, threadId }) => threadId === thread.id && sending.has(id)),
+  )
+  const canStop = (busy || isSending || isDelivering) && !isPlacing
+  const sendMode: SendGlyphMode = !canStop ? "send" : hasDraft ? clickDelivery : "stop"
+
+  const sendToMachine = (machine: string, text: string, delivery: Delivery) => {
+    const sent = useDrafts.getState().take(thread.id)
+    const workspace = choosesWorkspace ? sent.workspace : null
+    void trackSending(async () => {
+      try {
+        await useDrafts.getState().save(thread.id, sent, () => {
+          flushDrafts()
+          return outbox.enqueue({
+            machine,
+            threadId: thread.id,
+            text,
+            ...splitLocalFiles(sent.attachments),
+            workspace: workspace && { mode: workspace.mode, target: toCheckoutTarget(workspace.ref) },
+            steer: delivery === "steer",
+            seen: seenOf(thread),
+            reopen: thread.status === "archived",
+            access: accessToSend(thread),
+            stop: pressedStop(thread),
+          })
+        })
+        flushDrafts()
+        dropLocalFiles(sent.attachments)
+      } catch (cause) {
+        useDrafts.getState().restore(thread.id, sent)
+        const message =
+          cause instanceof OutboxFilesTooLargeError
+            ? m.outbox_files_too_large()
+            : m.outbox_not_saved({ message: errorMessage(cause) })
+        setErrorState({ threadId: thread.id, message })
+      }
+    })
+  }
+
+  const isReset = useDrafts((state) => isResetCommand(state.byThreadId[thread.id]?.text ?? ""))
+  const [resettingThreadId, setResettingThreadId] = useState<string | null>(null)
 
   const send = (delivery: Delivery) => {
     if (dictation !== null) return void finishDictation()
     if (!canSend || savingSecrets.current.has(thread.id)) return
-    const sent = useDrafts.getState().take(thread.id)
-    const prompt = promptWithComments(promptWithQuotes(sent.text, sent.quotes), sent.comments)
-    const question = isSidechat ? null : sidechatQuestion(prompt)
+    if (useDrafts.getState().saving[thread.id] !== undefined) return
+    if (isReset) {
+      if (isSidechat) setError(m.reset_sidechat())
+      else setResettingThreadId(thread.id)
+      return
+    }
+    saveOpenEdits(thread.id)
+    const draft = useDrafts.getState().byThreadId[thread.id] ?? emptyDraft
+    const prompt = promptWithComments(promptWithQuotes(draft.text, draft.quotes), draft.comments)
+    const question = offersSidechat ? sidechatQuestion(prompt) : null
+    const races = choosesWorkspace && draft.raceContenders.length > 0
     setError(null)
+    if (environment !== null && question === null && !races) return sendToMachine(environment, prompt, delivery)
+    const sent = useDrafts.getState().take(thread.id)
     void trackSending(async () => {
-      const delivered =
-        question === null
-          ? deliver(thread.id, prompt, sent, { busy, choosesWorkspace, delivery })
-          : askSidechat(thread.id, question, sent.attachments)
-      await delivered.catch((cause: unknown) => {
-        useDrafts.getState().restore(thread.id, sent)
-        setError(errorMessage(cause))
-      })
+      const chosen = choosesWorkspace ? sent.workspace : null
+      let placed: PlacedDraft = {
+        thread,
+        attachments: sent.attachments,
+        workspace: chosen ? { mode: chosen.mode, target: toCheckoutTarget(chosen.ref) } : undefined,
+      }
+      let { raceContenders } = sent
+      try {
+        placed = { ...placed, attachments: await stageLocalFiles(thread.id, sent.attachments) }
+        if (question !== null) await askSidechat(thread.id, question, placed.attachments)
+        else {
+          if (thread.status === "draft" && environment === null) {
+            const { thread: _thread, ...draft } = placed
+            const count = 1 + (choosesWorkspace ? sent.raceContenders.length : 0)
+            placed = await useDrafts
+              .getState()
+              .place(thread.id, sent, () => placeDraft(thread, { ...draft, count, runOn: sent.runOn }, follow))
+            if (placed.thread.id !== thread.id)
+              raceContenders = raceContenders.map((contender) => ({ ...contender, accountId: null }))
+          }
+          await deliver(placed.thread.id, prompt, placed, {
+            busy,
+            contenders: choosesWorkspace ? raceContenders : [],
+            delivery,
+          })
+          const attached = useThreads.getState().byId[placed.thread.id]?.worktreeId
+          if (attached && placed.workspace?.mode === "local" && raceContenders.length === 0)
+            toast(m.thread_works_in_existing_worktree())
+        }
+      } catch (cause) {
+        const { id } = placed.thread
+        const { attachments, workspace } = placed
+        useDrafts.getState().restore(id, {
+          ...sent,
+          raceContenders,
+          attachments,
+          workspace: workspace ? { mode: workspace.mode, ref: checkoutRef(workspace.target) } : null,
+        })
+        const message = errorMessage(cause)
+        setErrorState({ threadId: id, message })
+        if (!follow.isShown() && !follow.isShown(id)) toast.error(message)
+      }
       if (sent.workspace?.mode === "local") refreshRootBranch()
+    })
+  }
+
+  const attachFiles = (picked: ReadonlyArray<File>) => {
+    if (environment === null || isMachineReachable(environment)) return stage(picked.map(sourceOf))
+    if (picked.length === 0) return
+    setError(null)
+    void trackStaging(async () => {
+      try {
+        const held = useDrafts.getState().byThreadId[thread.id]?.attachments ?? []
+        const bytes = [...held.filter(isLocalFile).map((file) => file.bytes), ...picked.map((file) => file.size)]
+        if (bytes.reduce((sum, size) => sum + size, 0) > OUTBOX_MAX_FILE_BYTES)
+          return setErrorState({ threadId: thread.id, message: m.outbox_files_too_large() })
+        const files = await Promise.all(
+          picked.map(async (file) => ({ name: file.name || "pasted.png", dataUrl: await readAsDataUrl(file) })),
+        )
+        useDrafts.getState().addAttachments(thread.id, files.map(holdLocalFile))
+      } catch (cause) {
+        setErrorState({ threadId: thread.id, message: errorMessage(cause) })
+      }
     })
   }
 
@@ -283,14 +411,14 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   }
 
   const attach = () => {
-    if (inBrowser()) fileInputRef.current?.click()
+    if (inBrowser() || (environment !== null && !isMachineReachable(environment))) fileInputRef.current?.click()
     else void trackStaging(pickFiles)
   }
 
   const stagePicked = (event: ChangeEvent<HTMLInputElement>) => {
     const picked = [...(event.target.files ?? [])]
     event.target.value = ""
-    stage(picked.map(sourceOf))
+    attachFiles(picked)
   }
 
   const [pastedByThread, setPastedByThread] = useState<Readonly<Record<string, ReadonlyArray<DetectedSecret>>>>({})
@@ -301,6 +429,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   }
   const reviewing = useDrafts(
     useShallow((state) => {
+      if (pastedSecrets.length === 0) return NO_SECRETS
       const text = state.byThreadId[thread.id]?.text ?? ""
       return pastedSecrets.filter((secret) => text.includes(secret.match))
     }),
@@ -344,7 +473,25 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     const images = [...(event.clipboardData?.files ?? [])].filter((file) => file.type.startsWith("image/"))
     if (images.length === 0) return
     event.preventDefault()
-    stage(images.map(sourceOf))
+    attachFiles(images)
+  }
+
+  const place = useDraftPlace(thread, projects)
+  const foldersRefused = inBrowser()
+    ? m.composer_folder_no_path()
+    : environment !== null || place === "cloud"
+      ? m.composer_folder_elsewhere()
+      : null
+
+  const insertFolders = (folders: ReadonlyArray<File>) => {
+    if (foldersRefused !== null) return setError(foldersRefused)
+    const paths = folders.map((folder) => window.hinacode.pathForFile(folder)).filter((path) => path !== "")
+    setError(paths.length < folders.length ? m.composer_folder_no_path() : null)
+    if (paths.length === 0) return
+    const tokens = paths.map(pathToken).join(" ")
+    if (inputRef.current) inputRef.current.insertAfterSelection(tokens)
+    else useDrafts.getState().appendText(thread.id, tokens)
+    if (place === "auto") toast(m.composer_folder_may_move())
   }
 
   const [draggingThreadId, setDraggingThreadId] = useState<string | null>(null)
@@ -360,10 +507,11 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     },
     onDropCapture: (event: ReactDragEvent<HTMLDivElement>) => {
       setDraggingThreadId(null)
-      const dropped = [...event.dataTransfer.files]
-      if (dropped.length === 0) return
+      const { files: droppedFiles, folders } = splitDropped(event.dataTransfer)
+      if (droppedFiles.length === 0 && folders.length === 0) return
       event.preventDefault()
-      stage(dropped.map(sourceOf))
+      attachFiles(droppedFiles)
+      if (folders.length > 0) insertFolders(folders)
     },
   }
 
@@ -372,16 +520,14 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     const previous = useDrafts.getState().byThreadId[thread.id]?.text ?? ""
     if (previous === "" && next !== "" && canWarm)
       callPromise("threads.warm", { threadId: thread.id }).catch(() => undefined)
-    useDrafts.getState().setText(thread.id, next)
+    useDrafts.getState().setText(thread.id, next, { fromEditor: true })
   }
 
   const stop = () => {
-    callPromise("threads.interrupt", { threadId: thread.id }).catch((cause: unknown) => setError(errorMessage(cause)))
+    stopThread(thread.id).catch((cause: unknown) => setError(errorMessage(cause)))
   }
 
-  const focusWhenReady = useComposerRequests(inputRef, isSidechat, () => {
-    if (busy || isSending) stop()
-  })
+  const focusWhenReady = useComposerRequests(thread.id, inputRef, isSidechat)
 
   const dictate = () => {
     if (!dictationEnabled) return
@@ -415,6 +561,16 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
 
   return (
     <div className="flex min-h-0 flex-col px-3 pb-3">
+      <ResetDialog
+        key={`reset-${thread.id}`}
+        thread={thread}
+        open={resettingThreadId === thread.id}
+        onOpenChange={(open) => setResettingThreadId(open ? thread.id : null)}
+        onReset={() => {
+          setError(null)
+          useDrafts.getState().setText(thread.id, "")
+        }}
+      />
       <ComposerNotices>
         {children}
         {reviewing.length > 0 && (
@@ -433,19 +589,21 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
         data-composer-form
         data-thread-id={thread.id}
         onSubmit={onSubmit}
-        className="flex max-h-[60cqh] min-h-0 shrink-0 flex-col"
+        className="pointer-events-auto flex max-h-[60cqh] min-h-0 shrink-0 flex-col"
       >
         <ComposerRoot className="mx-auto flex min-h-0 max-w-3xl flex-col [--composer-edge:color-mix(in_oklab,var(--border)_60%,transparent)] has-[[data-slot=composer-bar]:focus-within]:[--composer-edge:var(--ring)]">
           <ActivityIndicator thread={thread}>
+            <OutboxBar threadId={thread.id} onEdit={() => inputRef.current?.focus()} onError={setError} />
             <QueueBar thread={thread} onEdit={() => inputRef.current?.focus()} onError={setError} />
             <ScheduledBar thread={thread} onEdit={() => inputRef.current?.focus()} onError={setError} />
+            {isPlacing && <PlacingNote />}
           </ActivityIndicator>
           <ComposerBar
             {...dropZone}
             dragActive={dragging}
             className="composer-edge min-h-0 has-[[role=listbox]]:z-20 data-drag-active:[--composer-edge:var(--ring)]"
           >
-            {dragging && <DropHint />}
+            {dragging && <DropHint takesFolders={foldersRefused === null} />}
             {quotes.length > 0 && (
               <ul
                 aria-label={m.quote_pending_label()}
@@ -485,8 +643,15 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
                   <li key={attachment.id}>
                     <PendingAttachment
                       attachment={attachment}
-                      onRemove={() => useDrafts.getState().removeAttachment(thread.id, attachment.id)}
-                      onEdit={() => useImageEditor.getState().open(thread.id, attachment, environment)}
+                      onRemove={() => {
+                        useDrafts.getState().removeAttachment(thread.id, attachment.id)
+                        dropLocalFiles([attachment])
+                      }}
+                      onEdit={
+                        isLocalFile(attachment)
+                          ? undefined
+                          : () => useImageEditor.getState().open(thread.id, attachment, environment)
+                      }
                     />
                   </li>
                 ))}
@@ -556,7 +721,12 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
               </ComposerActions>
               <ContextRing threadId={thread.id} provider={thread.provider} />
               {!isSidechat && (
-                <ScheduleButton thread={thread} unstarted={unstarted} disabled={!canSend} onError={setError} />
+                <ScheduleButton
+                  thread={thread}
+                  unstarted={unstarted}
+                  disabled={!canSend || isReset}
+                  onError={setError}
+                />
               )}
               <SendButton mode={sendMode} canSend={canSend} onStop={stop} />
             </ComposerToolbar>
@@ -578,15 +748,14 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
 }
 
 export function ComposerNotices({ children }: { children?: ReactNode }) {
-  return <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-col bg-background empty:hidden">{children}</div>
+  return (
+    <div className="pointer-events-auto mx-auto flex min-h-0 w-full max-w-3xl flex-col bg-background empty:hidden">
+      {children}
+    </div>
+  )
 }
 
-function useComposerRequests(
-  inputRef: RefObject<ComposerInputHandle | null>,
-  isSidechat: boolean,
-  onInterrupt: () => void,
-) {
-  const interrupt = useEffectEvent(onInterrupt)
+function useComposerRequests(threadId: string, inputRef: RefObject<ComposerInputHandle | null>, isSidechat: boolean) {
   const [focusWhenReady, setFocusWhenReady] = useState(false)
   const focus = useEffectEvent(() => {
     if (inputRef.current) inputRef.current.focus()
@@ -596,10 +765,12 @@ function useComposerRequests(
   useEffect(() => {
     if (isSidechat) return
     return useUi.subscribe((state, previous) => {
+      const request = state.threadFocusRequest
+      if (request !== previous.threadFocusRequest && request?.threadId === threadId) return focus()
+      if (!takesPaneRequests(threadId, useProjectPanels.getState())) return
       if (state.composerFocusRequest !== previous.composerFocusRequest) focus()
-      if (state.interruptRequest !== previous.interruptRequest) interrupt()
     })
-  }, [isSidechat])
+  }, [isSidechat, threadId])
 
   const sidechatFocusRequested = useUi((state) => isSidechat && state.viewFocusRequest === "sidechat")
   useEffect(() => {
@@ -637,6 +808,15 @@ function DraftPreview({ text, placeholder }: { text: string; placeholder: string
   )
 }
 
+function PlacingNote() {
+  const [isSlow, setIsSlow] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setIsSlow(true), PLACING_SHOWN_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [])
+  return isSlow && <output className="px-2 py-1 text-xs text-muted-foreground">{m.composer_placing()}</output>
+}
+
 function AttachButton({ onClick, disabled }: { onClick: () => void; disabled: boolean }) {
   return (
     <Tooltip>
@@ -655,11 +835,11 @@ function AttachButton({ onClick, disabled }: { onClick: () => void; disabled: bo
   )
 }
 
-function DropHint() {
+function DropHint({ takesFolders }: { takesFolders: boolean }) {
   return (
     <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-[inherit] bg-background/90 text-sm transition-opacity duration-150 ease-out motion-reduce:transition-none starting:opacity-0">
       <UploadIcon aria-hidden className="size-4 text-muted-foreground" />
-      {m.attachment_drop_hint()}
+      {takesFolders ? m.composer_drop_hint() : m.attachment_drop_hint()}
     </div>
   )
 }
@@ -705,6 +885,8 @@ function SendButton({ mode, canSend, onStop }: { mode: SendGlyphMode; canSend: b
   )
 }
 
+const readDraftText = (threadId: string, _version: number) => useDrafts.getState().byThreadId[threadId]?.text ?? ""
+
 function DraftComposerInput({
   threadId,
   inputRef,
@@ -738,7 +920,8 @@ function DraftComposerInput({
   readonly onPaste: (event: ClipboardEvent) => void
   readonly focusOnMount: boolean
 }) {
-  const text = useDrafts((state) => state.byThreadId[threadId]?.text ?? "")
+  const version = useDrafts((state) => state.revisionByThreadId[threadId] ?? 0)
+  const text = readDraftText(threadId, version)
   return (
     <Suspense fallback={<DraftPreview text={text} placeholder={placeholder} />}>
       <ComposerInput
@@ -747,6 +930,7 @@ function DraftComposerInput({
         aria-label={label}
         placeholder={placeholder}
         value={text}
+        valueVersion={version}
         onValueChange={onValueChange}
         commands={commands}
         files={files}

@@ -4,6 +4,7 @@ import { cn } from "cn"
 import { toast } from "sonner"
 import { useShallow } from "zustand/react/shallow"
 import type { Thread } from "../../shared/domain.ts"
+import { raceContenders } from "../../shared/race.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { callPromise } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
@@ -25,14 +26,7 @@ import { Button } from "./ui/button.tsx"
 
 export function RaceBar({ thread }: { thread: Thread }) {
   const navigate = useNavigate()
-  const contenders = useThreads(
-    useShallow((state) => {
-      if (!thread.raceId) return []
-      return Object.values(state.byId)
-        .filter((candidate) => candidate.raceId === thread.raceId && candidate.status !== "archived")
-        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
-    }),
-  )
+  const contenders = useThreads(useShallow((state) => raceContenders(state.byId, thread.raceId)))
 
   if (!thread.raceId || contenders.length < 2) return null
 
@@ -112,7 +106,7 @@ function RaceContenderPill({
       title={candidate.model}
       onClick={onSelect}
       className={cn(
-        "inline-flex h-7 min-w-0 max-w-48 items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "inline-flex h-7 max-w-48 min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
         active
           ? "bg-background font-medium text-foreground shadow-xs ring-1 ring-border"
           : "text-muted-foreground hover:bg-muted hover:text-foreground",

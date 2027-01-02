@@ -86,4 +86,13 @@ export const providerInfo: Record<ProviderId, ProviderInfo> = {
     movesCommandsToBackground: true,
     subagentModels: "listed",
   },
+  grok: {
+    name: "Grok Build",
+    binary: "grok",
+    installUrl: "https://docs.grok.com/build/overview",
+    steersRunningTurn: false,
+    autoCompacts: false,
+    movesCommandsToBackground: false,
+    subagentModels: "listed",
+  },
 }

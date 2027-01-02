@@ -1,8 +1,16 @@
 import type { Project, Thread } from "@shared/domain.ts"
 import { router } from "expo-router"
-import { type ReactElement, useEffect, useRef, useState } from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import { BackHandler, type FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
-import Animated, { LayoutAnimationConfig, useReducedMotion } from "react-native-reanimated"
+import Animated, {
+  LayoutAnimationConfig,
+  type SharedValue,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated"
 import { Icon, type IconName } from "@/components/icon"
 import { Reveal, Rotate, Spinner } from "@/components/motion"
 import { SearchField } from "@/components/search-field"
@@ -12,33 +20,43 @@ import { SectionLabel, ThreadRow } from "@/components/thread-row"
 import { resetThreadFilter, ThreadFilterPill } from "@/components/thread-filter"
 import { SearchResults } from "@/components/thread-search"
 import { Button, EmptyState, IconButton, Notice, type Tab, UnderlineTabs } from "@/components/ui"
-import { cssEase, duration, listEntering, listExiting, listLayout } from "@/constants/motion"
+import { UsageSheet } from "@/components/usage-sheet"
+import { duration, ease, listLayout } from "@/constants/motion"
 import { HIT, radius } from "@/constants/theme"
 import { useActiveSignal, useThreadsActive } from "@/hooks/use-active"
+import { HeldHistoriesContext, useHeldWhileTouched } from "@/hooks/use-held-while-touched"
+import { useRowSignals } from "@/hooks/use-row-signals"
 import { serverName, useProjectServer, useThreadFilter } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { useConnection } from "@/lib/connection"
 import { errorText } from "@/lib/error-text"
+import { type HomeGroups, homeGroups } from "@/lib/home-groups"
 import { homeStatus } from "@/lib/home-status"
 import { openThread } from "@/lib/navigation"
 import type { HomeTab } from "@/lib/preferences"
+import { projectIcon } from "@/lib/projects"
+import { type RowSignals, type RowStatus, rowStatus } from "@/lib/row-reason"
 import { createThread } from "@/lib/start-thread"
 import { withinFilter } from "@/lib/thread-filter"
 import { usePreferences } from "@/stores/preferences"
 import {
   archivedThreads,
-  inboxThreads,
   listedThreads,
-  pinnedThreads,
-  settledThreads,
   sortThreads,
   useThreads,
 } from "@/stores/threads"
 
 export function HomeActions({ onNewThread }: { onNewThread: () => void }) {
+  const [usageOpen, setUsageOpen] = useState(false)
   return (
     <View style={styles.actions}>
+      <IconButton
+        testID="usage-button"
+        icon="RiProgress4Line"
+        accessibilityLabel={copy("usage_title")}
+        onPress={() => setUsageOpen(true)}
+      />
       <IconButton
         testID="pull-requests-button"
         icon="RiGitPullRequestLine"
@@ -57,6 +75,7 @@ export function HomeActions({ onNewThread }: { onNewThread: () => void }) {
         accessibilityLabel={copy("mobile_settings_title")}
         onPress={() => router.dismissTo("/settings")}
       />
+      <UsageSheet open={usageOpen} onClose={() => setUsageOpen(false)} />
     </View>
   )
 }
@@ -77,9 +96,20 @@ export function HomeContent({
   const connection = useConnection((state) => state.status)
   const awaiting = useConnection((state) => state.servers.find((server) => server.approval?.accepted === false))
   const [query, setQuery] = useState("")
-  const [searchShown, setSearchShown] = useState(true)
-  const [searchHeight, setSearchHeight] = useState<number>()
+  const [searchHeight, setSearchHeight] = useState(0)
+  const searchHeightValue = useSharedValue(0)
+  const searchProgress = useSharedValue(1)
   const reduced = useReducedMotion()
+
+  useEffect(() => {
+    if (query.trim() === "") return
+    searchProgress.set(reduced ? 1 : withTiming(1, { duration: duration.base, easing: ease.out }))
+  }, [query, reduced, searchProgress])
+
+  const searchBarStyle = useAnimatedStyle(() => ({
+    opacity: searchProgress.get(),
+    transform: [{ translateY: (1 - searchProgress.get()) * -searchHeightValue.get() }],
+  }))
 
   useEffect(() => {
     if (query === "") return
@@ -152,7 +182,7 @@ export function HomeContent({
   )
 
   const filterRow = (
-    <View style={styles.filter}>
+    <View style={[styles.filter, searchHeight > 0 && { paddingTop: searchHeight + 6 }]}>
       <ThreadFilterPill />
     </View>
   )
@@ -173,12 +203,7 @@ export function HomeContent({
       <HomeList
         selectedId={selectedId}
         nativeHeader
-        header={
-          <>
-            {notice}
-            <HomeOverview />
-          </>
-        }
+        header={notice}
       />
     )
   }
@@ -188,20 +213,27 @@ export function HomeContent({
       {notice}
       {status}
       {hasProjects && (
-        <>
+        <View style={styles.listArea}>
+          {query.trim() === "" ? (
+            <HomeList selectedId={selectedId} header={filterRow} searchProgress={searchProgress} />
+          ) : (
+            <SearchResults query={query} header={filterRow} />
+          )}
           <Animated.View
+            onLayout={(event) => {
+              const measured = event.nativeEvent.layout.height
+              if (measured > 0 && measured !== searchHeight) {
+                setSearchHeight(measured)
+                searchHeightValue.set(measured)
+              }
+            }}
             style={[
-              styles.searchClip,
-              searchHeight !== undefined && {
-                height: searchShown ? searchHeight : 0,
-                opacity: searchShown ? 1 : 0,
-                transitionProperty: ["height", "opacity"],
-                transitionDuration: reduced ? 0 : duration.base,
-                transitionTimingFunction: cssEase.out,
-              },
+              styles.searchBar,
+              !transparent && { backgroundColor: theme.background },
+              searchBarStyle,
             ]}
           >
-            <View style={styles.search} onLayout={(event) => setSearchHeight(event.nativeEvent.layout.height)}>
+            <View style={styles.search}>
               <SearchField
                 testID="thread-search"
                 value={query}
@@ -211,12 +243,7 @@ export function HomeContent({
               />
             </View>
           </Animated.View>
-          {query.trim() === "" ? (
-            <HomeList selectedId={selectedId} header={filterRow} onScrollDirection={(up) => setSearchShown(up)} />
-          ) : (
-            <SearchResults query={query} header={filterRow} />
-          )}
-        </>
+        </View>
       )}
     </View>
   )
@@ -225,7 +252,13 @@ export function HomeContent({
 type HomeItem =
   | { readonly kind: "label"; readonly key: string; readonly label: string }
   | { readonly kind: "tabs"; readonly key: string }
-  | { readonly kind: "thread"; readonly key: string; readonly thread: Thread; readonly showProject: boolean }
+  | {
+      readonly kind: "thread"
+      readonly key: string
+      readonly thread: Thread
+      readonly status: RowStatus
+      readonly showProject: boolean
+    }
   | { readonly kind: "project"; readonly key: string; readonly project: Project; readonly open: boolean }
   | { readonly kind: "note"; readonly key: string; readonly text: string }
   | {
@@ -237,19 +270,23 @@ type HomeItem =
       readonly resettable?: boolean
     }
 
-const threadItems = (prefix: string, threads: readonly Thread[], showProject: boolean): HomeItem[] =>
-  threads.map((thread) => ({ kind: "thread", key: `${prefix}:${thread.id}`, thread, showProject }))
-
-const threadIds = (items: readonly HomeItem[]): ReadonlySet<string> =>
-  new Set(items.flatMap((item) => (item.kind === "thread" ? [item.thread.id] : [])))
-
 function homeItems(
   tab: HomeTab,
   projects: readonly Project[],
   threads: readonly Thread[],
   collapsed: ReadonlySet<string>,
+  groups: HomeGroups,
+  signals: RowSignals,
 ): HomeItem[] {
-  const pinned = pinnedThreads(threads)
+  const threadItems = (prefix: string, listed: readonly Thread[], showProject: boolean): HomeItem[] =>
+    listed.map((thread) => ({
+      kind: "thread",
+      key: `${prefix}:${thread.id}`,
+      thread,
+      status: rowStatus(thread, signals),
+      showProject,
+    }))
+  const { pinned, inbox, settled } = groups
   const items: HomeItem[] = []
   if (pinned.length > 0) {
     items.push({ kind: "label", key: "label:pinned", label: copy("mobile_home_pinned") })
@@ -258,7 +295,6 @@ function homeItems(
   items.push({ kind: "tabs", key: "tabs" })
 
   if (tab === "inbox") {
-    const inbox = inboxThreads(threads)
     if (inbox.length === 0)
       items.push({
         kind: "empty",
@@ -269,7 +305,6 @@ function homeItems(
       })
     items.push(...threadItems("thread", inbox, true))
   } else if (tab === "settled") {
-    const settled = settledThreads(threads)
     if (settled.length === 0)
       items.push({
         kind: "empty",
@@ -298,6 +333,7 @@ function homeItems(
         title: copy("mobile_home_filter_empty"),
         resettable: true,
       })
+    const pinnedThreads = new Set(pinned)
     for (const project of projects) {
       const open = !collapsed.has(project.id)
       items.push({ kind: "project", key: `project:${project.id}`, project, open })
@@ -305,7 +341,7 @@ function homeItems(
       const active = threads.filter((thread) => thread.projectId === project.id && thread.status !== "archived")
       if (active.length === 0)
         items.push({ kind: "note", key: `note:${project.id}`, text: copy("mobile_home_project_empty") })
-      items.push(...threadItems("thread", sortThreads(active.filter((thread) => thread.pinnedAt === null)), false))
+      items.push(...threadItems("thread", sortThreads(active.filter((thread) => !pinnedThreads.has(thread))), false))
     }
   }
   return items
@@ -317,12 +353,12 @@ function HomeList({
   selectedId,
   nativeHeader = false,
   header,
-  onScrollDirection,
+  searchProgress,
 }: {
   selectedId?: string
   nativeHeader?: boolean
-  header?: ReactElement
-  onScrollDirection?: (up: boolean) => void
+  header?: ReactNode
+  searchProgress?: SharedValue<number>
 }) {
   const theme = useTheme()
   const signal = useActiveSignal()
@@ -331,17 +367,32 @@ function HomeList({
   const projects = useThreadsActive((state) => state.projects, signal)
   const byId = useThreadsActive((state) => state.byId, signal)
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
-  const listed = withinFilter(useThreadFilter(), projects, listedThreads(byId))
-  const items = homeItems(tab, listed.projects, listed.threads, collapsed)
-  const [shown, setShown] = useState(() => ({ tab, threadIds: threadIds(items) }))
+  const signals = useRowSignals()
+  const { value: shown, histories, listProps } = useHeldWhileTouched({ projects, byId, signals })
+  const listed = withinFilter(useThreadFilter(), shown.projects, listedThreads(shown.byId))
+  const groups = homeGroups(listed.threads, shown.signals)
+  const items = homeItems(tab, listed.projects, listed.threads, collapsed, groups, shown.signals)
   const list = useRef<FlatList<HomeItem>>(null)
-  const scrollY = useRef(0)
+  const scrollY = useSharedValue(0)
+  const searchVisible = useSharedValue(1)
   const restoreY = useRef<number | null>(null)
-  if (shown.tab !== tab) setShown({ tab, threadIds: threadIds(items) })
+  const jumping = useRef(false)
 
   const selectTab = (homeTab: HomeTab) => {
-    restoreY.current = scrollY.current
+    restoreY.current = scrollY.get()
     usePreferences.getState().set({ homeTab })
+  }
+
+  const scrollToTabs = () =>
+    list.current?.scrollToIndex({
+      index: items.findIndex((item) => item.kind === "tabs"),
+      animated: !reduced,
+    })
+
+  const showWaiting = () => {
+    if (tab === "inbox") return scrollToTabs()
+    jumping.current = true
+    usePreferences.getState().set({ homeTab: "inbox" })
   }
 
   const toggle = (projectId: string) => {
@@ -350,9 +401,22 @@ function HomeList({
     setCollapsed(next)
   }
 
+  const onScroll = useAnimatedScrollHandler((event) => {
+    const y = event.contentOffset.y
+    const moved = y - scrollY.get()
+    const pastEnd = y + event.layoutMeasurement.height > event.contentSize.height
+    scrollY.set(y)
+    if (searchProgress === undefined) return
+    const next = y <= 0 ? 1 : !pastEnd && Math.abs(moved) > SCROLL_INTENT ? (moved < 0 ? 1 : 0) : searchVisible.get()
+    if (next === searchVisible.get()) return
+    searchVisible.set(next)
+    searchProgress.set(reduced ? next : withTiming(next, { duration: duration.base, easing: ease.out }))
+  })
+
   return (
     <LayoutAnimationConfig key={tab} skipEntering>
       <Animated.FlatList
+        {...listProps}
         testID="home-list"
         style={nativeHeader ? { backgroundColor: theme.background } : undefined}
         contentInsetAdjustmentBehavior={nativeHeader ? "automatic" : "never"}
@@ -364,29 +428,35 @@ function HomeList({
         keyboardDismissMode="on-drag"
         ref={list}
         onContentSizeChange={() => {
+          if (jumping.current) {
+            jumping.current = false
+            requestAnimationFrame(scrollToTabs)
+          }
           if (restoreY.current === null) return
           list.current?.scrollToOffset({ offset: restoreY.current, animated: false })
           restoreY.current = null
         }}
-        onScroll={(event) => {
-          const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
-          const y = contentOffset.y
-          const moved = y - scrollY.current
-          const pastEnd = y + layoutMeasurement.height > contentSize.height
-          scrollY.current = y
-          if (y <= 0) onScrollDirection?.(true)
-          else if (!pastEnd && Math.abs(moved) > SCROLL_INTENT) onScrollDirection?.(moved < 0)
-        }}
+        onScroll={onScroll}
         scrollEventThrottle={16}
         contentContainerStyle={[styles.list, nativeHeader && styles.belowNewThread]}
-        ListHeaderComponent={header}
+        ListHeaderComponent={
+          <HeldHistoriesContext value={histories}>
+            {header}
+            {nativeHeader && (
+              <HomeOverview
+                threads={listed.threads}
+                groups={groups}
+                signals={shown.signals}
+                onShowWaiting={showWaiting}
+              />
+            )}
+          </HeldHistoriesContext>
+        }
         renderItem={({ item }) => (
           <HomeRow
             item={item}
             tab={tab}
             selectedId={selectedId}
-            arrived={item.kind === "thread" && !shown.threadIds.has(item.thread.id)}
-            reduced={reduced}
             onToggleProject={toggle}
             onSelectTab={selectTab}
           />
@@ -400,16 +470,12 @@ function HomeRow({
   item,
   tab,
   selectedId,
-  arrived,
-  reduced,
   onToggleProject,
   onSelectTab,
 }: {
   item: HomeItem
   tab: HomeTab
   selectedId?: string
-  arrived: boolean
-  reduced: boolean
   onToggleProject: (projectId: string) => void
   onSelectTab: (tab: HomeTab) => void
 }) {
@@ -428,14 +494,7 @@ function HomeRow({
         />
       )
     case "thread": {
-      const row = (
-        <ThreadRow
-          thread={item.thread}
-          showProject={item.showProject}
-          entering={arrived && !reduced ? listEntering : undefined}
-          exiting={reduced ? undefined : listExiting}
-        />
-      )
+      const row = <ThreadRow thread={item.thread} status={item.status} showProject={item.showProject} />
       return item.thread.id === selectedId ? (
         <View style={[styles.selected, { backgroundColor: theme.surface }]}>{row}</View>
       ) : (
@@ -503,7 +562,7 @@ function ProjectHeader({ project, open, onToggle }: { project: Project; open: bo
           <Rotate turned={open}>
             <Icon name="ChevronRight" size={16} color={theme.textMuted} />
           </Rotate>
-          <Icon name="Folder" size={16} color={theme.textMuted} />
+          <Icon name={projectIcon(project)} size={16} color={theme.textMuted} />
           <Text numberOfLines={1} style={[styles.projectName, { color: theme.text }]}>
             {project.name}
           </Text>
@@ -528,7 +587,8 @@ const styles = StyleSheet.create({
   notice: { gap: 8, paddingHorizontal: 16, paddingTop: 8 },
   retry: { alignSelf: "flex-start" },
   loading: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 32 },
-  searchClip: { overflow: "hidden" },
+  listArea: { flex: 1, overflow: "hidden" },
+  searchBar: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 1 },
   search: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 4 },
   filter: { alignItems: "flex-start", paddingHorizontal: 8, paddingVertical: 6 },
   list: { paddingHorizontal: 8, paddingBottom: 32 },

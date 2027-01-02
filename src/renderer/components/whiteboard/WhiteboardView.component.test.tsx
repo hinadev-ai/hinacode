@@ -8,6 +8,7 @@ import type { Artifact, ArtifactFeedback, WhiteboardContent, WhiteboardElement }
 import { type HinacodeBridge, type PushEvent, RpcMethods } from "../../../shared/contract.ts"
 import { defaultClientSettings, type Thread } from "../../../shared/domain.ts"
 import "../../index.css"
+import { savePending } from "../../lib/pendingSaves.ts"
 import { useArtifacts } from "../../stores/artifacts.ts"
 import { ArtifactsView } from "../sidePanel/ArtifactsView.tsx"
 
@@ -232,6 +233,16 @@ test("closing the board saves the edit it was still waiting to save", async () =
   expect(elements.find((element) => element.id === "api")).toMatchObject({ x: 1 })
 })
 
+test("saves the last edit before the window closes, without waiting for a pause", async () => {
+  await openBoard()
+  await selectAll()
+  await userEvent.keyboard("{ArrowRight}")
+
+  await savePending()
+
+  expect(saves.at(-1)?.scene.elements.find((element) => element.id === "api")).toMatchObject({ x: 1 })
+})
+
 test("an edit made after reopening the board saves once the closing save lands", async () => {
   let release = () => {}
   heldSaves = new Promise((resolve) => {
@@ -253,10 +264,12 @@ test("an edit made after reopening the board saves once the closing save lands",
   } finally {
     vi.useRealTimers()
   }
+  expect(saves).toHaveLength(1)
   release()
 
-  await expect.poll(() => saves.length, { timeout: 3000 }).toBe(2)
-  expect(saves[1]?.scene.elements.find((element) => element.id === "api")).toMatchObject({ x: 2 })
+  await expect
+    .poll(() => saves.at(-1)?.scene.elements.find((element) => element.id === "api"), { timeout: 3000 })
+    .toMatchObject({ x: 2 })
   reopened.unmount()
 })
 

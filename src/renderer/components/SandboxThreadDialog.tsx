@@ -1,5 +1,5 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react"
-import { Link, useNavigate } from "@tanstack/react-router"
+import { Link } from "@tanstack/react-router"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { type FormEvent, type ReactNode, useState, useTransition } from "react"
@@ -13,13 +13,14 @@ import type {
 } from "../../shared/domain.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { sandboxAccountsAtom, sandboxThreadAtom } from "../lib/rpc.ts"
+import { useSettings } from "../lib/settings.ts"
 import { moveDraftTo } from "../lib/startThread.ts"
+import type { FollowDraft } from "../lib/useFollowDraft.ts"
 import { m } from "../paraglide/messages.js"
 import { PlainSelect } from "./BoatSpecFields.tsx"
 import {
   type ConfiguredSandboxOptions,
   newSandboxSpec,
-  rememberSandboxSpec,
   sandboxCreateOf,
   SandboxOptions,
   SandboxProviderLabel,
@@ -29,16 +30,16 @@ import { buttonVariants, Button } from "./ui/button.tsx"
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog.tsx"
 import { Field, FieldError, FieldGroup, FieldLabel } from "./ui/field.tsx"
 
-const THREAD_AUTO_STOP_HOURS = 8
-
 export function SandboxThreadDialog({
   thread,
   project,
+  follow,
   open,
   onOpenChange,
 }: {
   thread: Thread
   project: Project
+  follow: FollowDraft
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
@@ -54,6 +55,7 @@ export function SandboxThreadDialog({
               providers={providers}
               thread={thread}
               project={project}
+              follow={follow}
               onDone={() => onOpenChange(false)}
             />
           )}
@@ -109,11 +111,13 @@ function ProviderPicker({
   providers,
   thread,
   project,
+  follow,
   onDone,
 }: {
   providers: ReadonlyArray<SandboxProvider>
   thread: Thread
   project: Project
+  follow: FollowDraft
   onDone: () => void
 }) {
   const [selection, setSelection] = useState<string>()
@@ -129,7 +133,9 @@ function ProviderPicker({
         </Field>
       )}
       <SandboxOptions key={provider} provider={provider}>
-        {(options) => <SandboxThreadForm thread={thread} project={project} options={options} onDone={onDone} />}
+        {(options) => (
+          <SandboxThreadForm thread={thread} project={project} follow={follow} options={options} onDone={onDone} />
+        )}
       </SandboxOptions>
     </div>
   )
@@ -138,17 +144,19 @@ function ProviderPicker({
 function SandboxThreadForm({
   thread,
   project,
+  follow,
   options,
   onDone,
 }: {
   thread: Thread
   project: Project
+  follow: FollowDraft
   options: ConfiguredSandboxOptions
   onDone: () => void
 }) {
-  const navigate = useNavigate()
   const createThread = useAtomSet(sandboxThreadAtom, { mode: "promise" })
-  const [spec, setSpec] = useState(() => newSandboxSpec(options, THREAD_AUTO_STOP_HOURS))
+  const { sandboxes } = useSettings(null)
+  const [spec, setSpec] = useState(() => newSandboxSpec(options, sandboxes))
   const [error, setError] = useState<string | null>(null)
   const [pending, startCreate] = useTransition()
   const create = threadCreateOf(sandboxCreateOf(spec, ""))
@@ -167,8 +175,7 @@ function SandboxThreadForm({
           setupScript: project.setupScript,
           create,
         })
-        rememberSandboxSpec(spec)
-        await moveDraftTo(thread, draft, navigate)
+        await moveDraftTo(thread, draft, follow)
         onDone()
       } catch (cause) {
         setError(errorMessage(cause))

@@ -8,6 +8,11 @@ import { describeCause, SandboxGoneError, type ExecInput, type ExecResult } from
 
 export const BOAT_API_KEY_SECRET = "boat.apiKey"
 
+export const xdgRuntimeDirPreamble = (runUserBase = "/run/user") =>
+  `if [ -z "\${XDG_RUNTIME_DIR:-}" ] && [ -d "${runUserBase}/$(id -u)" ]; then export XDG_RUNTIME_DIR="${runUserBase}/$(id -u)"; fi`
+
+export const XDG_RUNTIME_DIR_PREAMBLE = xdgRuntimeDirPreamble()
+
 export class BoatError extends Schema.TaggedError<BoatError>()("BoatError", { message: Schema.String }) {}
 
 export class BoatNotConfiguredError extends Schema.TaggedError<BoatNotConfiguredError>()("BoatNotConfiguredError", {}) {
@@ -32,6 +37,8 @@ interface BoatSandbox {
   readonly labels: Readonly<Record<string, string>>
   readonly type: string
   readonly subdomain: string
+  readonly holdsCreatorLogins: boolean | null
+  readonly setupStatus: string | null
 }
 
 export interface BoatCreateOptions {
@@ -59,6 +66,9 @@ export const BOAT_SIZES: ReadonlyArray<{
   { name: "xlarge", cpus: 16, memoryMiB: 32768 },
 ]
 
+export const missingSnapshotMessage = (name: string, ready: ReadonlyArray<string>, settingsPage: string) =>
+  `boat.dev has no ready snapshot named "${name}", so no sandbox was started. ${ready.length === 0 ? "The account has no ready snapshots." : `Ready snapshots: ${ready.join(", ")}.`} Pick another in Settings > ${settingsPage}.`
+
 const BOAT_READY_STATES: ReadonlyArray<string> = ["ready", "idle", "running"]
 export const isBoatReady = (state: string) => BOAT_READY_STATES.includes(state)
 
@@ -68,6 +78,7 @@ const FILES_TIMEOUT_SECONDS = 300
 const WAIT_READY_POLL_SECONDS = 2
 const WAIT_READY_MAX_ATTEMPTS = 120
 const SAVE_SNAPSHOT_MAX_ATTEMPTS = 300
+const SETUP_SCRIPT_MAX_ATTEMPTS = 300
 const DESKTOP_MAX_ATTEMPTS = 5
 const DEFAULT_TTL_SECONDS = 7200
 const SIGNED_URL_TTL_SECONDS = 900
@@ -84,11 +95,26 @@ const SandboxObject = Schema.Struct({
   labels: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
   type: Schema.optional(Schema.NullOr(Schema.String)),
   subdomain: Schema.optional(Schema.NullOr(Schema.String)),
+  holdsCreatorLogins: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  setupStatus: Schema.optional(Schema.NullOr(Schema.String)),
 })
 
 const EnvironmentsResponse = Schema.Struct({
-  environments: Schema.Array(Schema.Struct({ name: Schema.String, isDefault: Schema.optional(Schema.Boolean) })),
+  environments: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      isDefault: Schema.optional(Schema.Boolean),
+      safeForThirdParties: Schema.optional(Schema.Boolean),
+      passGithub: Schema.optional(Schema.Boolean),
+      passSecrets: Schema.optional(Schema.Boolean),
+      envContents: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
+  ),
 })
+
+const GITHUB_TOKEN_LINE = /^\s*(?:export\s+)?(?:GH_TOKEN|GITHUB_TOKEN)=\S/m
+
+const GitHubAccessResponse = Schema.Struct({ user: Schema.Struct({ githubAccess: Schema.Boolean }) })
 
 const SavedSnapshotsResponse = Schema.Struct({
   snapshots: Schema.Array(Schema.Struct({ name: Schema.String, status: Schema.String })),
@@ -157,6 +183,13 @@ const DesktopResponse = Schema.Struct({
 
 const HostResponse = Schema.Struct({ url: Schema.String })
 
+const SshKeyResponse = Schema.Struct({
+  sshUser: Schema.String,
+  machineIp: Schema.String,
+  sshEndpoint: Schema.NullOr(Schema.String),
+  hostKey: Schema.String,
+})
+
 const LimitsResponse = Schema.Struct({
   canStart: Schema.Boolean,
   currentLimits: Schema.optional(Schema.Struct({ activeSandboxes: Schema.optional(Schema.Number) })),
@@ -176,6 +209,9 @@ const ErrorEnvelope = Schema.Struct({
       details: Schema.optional(Schema.Unknown),
     }),
   ),
+  window: Schema.optional(Schema.Literals(["minute", "hour", "day"])),
+  limit: Schema.optional(Schema.Number),
+  retryAfterSeconds: Schema.optional(Schema.Number),
   requestId: Schema.optional(Schema.String),
   requiredPlanDollars: Schema.optional(Schema.Number),
 })
@@ -238,6 +274,8 @@ const toBoatSandbox = (value: typeof SandboxObject.Type): BoatSandbox => ({
   labels: value.labels ?? {},
   type: value.type ?? "",
   subdomain: value.subdomain ?? "",
+  holdsCreatorLogins: value.holdsCreatorLogins ?? null,
+  setupStatus: value.setupStatus ?? null,
 })
 
 const clampTimeout = (seconds: number) => Math.min(600, Math.max(1, Math.round(seconds)))
@@ -257,6 +295,24 @@ const BILLING_CODES = new Set([
   "account_frozen",
   "subscription_required",
 ])
+
+const inWords = (seconds: number) =>
+  seconds < 60
+    ? "in under a minute"
+    : seconds < 5400
+      ? `in ${Math.ceil(seconds / 60)} min`
+      : `in ${Math.ceil(seconds / 3600)} h`
+
+const refusedStart = (code: string | undefined, envelope: typeof ErrorEnvelope.Type | undefined) => {
+  if (code === "limit_reached")
+    return "Your boat plan runs no more sandboxes at once. Stop one, or raise the plan at boat.dev."
+  if (code === "rate_limited" && envelope?.window !== undefined) {
+    const allowed = envelope.limit === undefined ? "its" : `all ${envelope.limit}`
+    const again = envelope.retryAfterSeconds === undefined ? "later" : inWords(envelope.retryAfterSeconds)
+    return `Your boat account used ${allowed} sandbox starts for this ${envelope.window}. Try again ${again}.`
+  }
+  return "boat rate limited the request. Wait a moment and try again."
+}
 
 const errorOf = (status: number, body: string, sandboxId: string | undefined) => {
   const decoded = decodeErrorEnvelope(body)
@@ -286,8 +342,7 @@ const errorOf = (status: number, body: string, sandboxId: string | undefined) =>
           ? `Your boat plan does not include this. Upgrade it at boat.dev.${suffix}`
           : `Your boat plan does not include this. It needs the $${envelope.requiredPlanDollars} plan or higher at boat.dev.${suffix}`,
     })
-  if (status === 429)
-    return new BoatError({ message: `boat rate limited the request. Wait a moment and try again.${suffix}` })
+  if (status === 429) return new BoatError({ message: `${refusedStart(rawCode, envelope)}${suffix}` })
   if (status >= 500) return new BoatError({ message: `boat is unavailable right now (HTTP ${status}).${suffix}` })
   return new BoatError({ message: `boat: request failed (HTTP ${status}, code ${code}).${suffix}` })
 }
@@ -405,6 +460,16 @@ export const boatClient = (input: {
       })
     return poll(1)
   }
+
+  const waitForSetupScript = (id: string) =>
+    Effect.gen(function* () {
+      for (let attempt = 1; attempt <= SETUP_SCRIPT_MAX_ATTEMPTS; attempt += 1) {
+        const { setupStatus } = yield* getSandbox(id)
+        if (setupStatus !== "pending" && setupStatus !== "running") return setupStatus
+        yield* Effect.sleep(`${pollSeconds} seconds`)
+      }
+      return "running"
+    })
 
   const rawCommand = (id: string, command: string, timeoutSeconds = 120) =>
     jsonRequest(CommandResponse, "POST /sandboxes/{id}/commands", "POST", sandboxPath(id, "/commands"), {
@@ -593,7 +658,10 @@ export const boatClient = (input: {
   const execDetached = (id: string, execInput: ExecInput) =>
     jsonRequest(CommandStartedResponse, "POST /sandboxes/{id}/commands", "POST", sandboxPath(id, "/commands"), {
       sandboxId: id,
-      body: { command: `DISPLAY=:0 bash -lc ${shellQuote(execInput.script)}`, detached: true },
+      body: {
+        command: `${XDG_RUNTIME_DIR_PREAMBLE}; DISPLAY=:0 bash -lc ${shellQuote(execInput.script)}`,
+        detached: true,
+      },
     }).pipe(
       within(REQUEST_TIMEOUT_SECONDS),
       Effect.flatMap((response) => {
@@ -617,7 +685,7 @@ export const boatClient = (input: {
     const outPath = `/tmp/.hinacode-${token}.out`
     const errPath = `/tmp/.hinacode-${token}.err`
     const reportSizes = reportOutputSizes(outPath, errPath)
-    const command = `DISPLAY=:0 bash -lc ${shellQuote(execInput.script)} >${shellQuote(outPath)} 2>${shellQuote(errPath)}; rc=$?; ${reportSizes}; exit $rc`
+    const command = `${XDG_RUNTIME_DIR_PREAMBLE}; DISPLAY=:0 bash -lc ${shellQuote(execInput.script)} >${shellQuote(outPath)} 2>${shellQuote(errPath)}; rc=$?; ${reportSizes}; exit $rc`
     const measureAgain = rawCommand(id, reportSizes, REQUEST_TIMEOUT_SECONDS).pipe(
       Effect.flatMap((result) => {
         const sizes = parseOutputSizes(result.stdout)
@@ -729,6 +797,18 @@ export const boatClient = (input: {
       Effect.map(({ url }) => url),
     )
 
+  const authorizeSsh = (id: string, publicKey: string) =>
+    jsonRequest(SshKeyResponse, "POST /sandboxes/{id}/sshkey", "POST", sandboxPath(id, "/sshkey"), {
+      sandboxId: id,
+      body: { key: publicKey },
+    }).pipe(
+      within(REQUEST_TIMEOUT_SECONDS),
+      Effect.map(({ sshUser, machineIp, sshEndpoint, hostKey }) => {
+        const [host = machineIp, port = "22"] = sshEndpoint?.split(":") ?? []
+        return { user: sshUser, host, port: Number(port), hostKey: hostKey.trim() }
+      }),
+    )
+
   const limits = () =>
     jsonRequest(LimitsResponse, "GET /limits", "GET", "/limits").pipe(
       within(REQUEST_TIMEOUT_SECONDS),
@@ -741,13 +821,29 @@ export const boatClient = (input: {
   const environments = () =>
     jsonRequest(EnvironmentsResponse, "GET /environments", "GET", "/environments").pipe(
       within(REQUEST_TIMEOUT_SECONDS),
-      Effect.map((response) => response.environments),
+      Effect.map(({ environments: listed }) =>
+        listed.map(({ envContents, passSecrets, ...environment }) => ({
+          ...environment,
+          bringsGitHubToken: passSecrets !== false && GITHUB_TOKEN_LINE.test(envContents ?? ""),
+        })),
+      ),
+    )
+
+  const hasGitHubAccess = () =>
+    jsonRequest(GitHubAccessResponse, "GET /me", "GET", "/me?include=githubAccess").pipe(
+      within(REQUEST_TIMEOUT_SECONDS),
+      Effect.map(({ user }) => user.githubAccess),
     )
 
   const savedSnapshots = () =>
     jsonRequest(SavedSnapshotsResponse, "GET /saved-snapshots", "GET", "/saved-snapshots").pipe(
       within(REQUEST_TIMEOUT_SECONDS),
       Effect.map((response) => response.snapshots),
+    )
+
+  const readySnapshots = () =>
+    Effect.map(savedSnapshots(), (snapshots) =>
+      snapshots.filter((snapshot) => snapshot.status === "ready").map((snapshot) => snapshot.name),
     )
 
   const saveSnapshot = (sandboxId: string, name: string) => {
@@ -814,16 +910,24 @@ export const boatClient = (input: {
     listAll,
     writeFileBytes,
     hostPort,
+    authorizeSsh,
     limits,
     environments,
+    hasGitHubAccess,
     savedSnapshots,
+    readySnapshots,
     saveSnapshot,
     getSandbox,
     waitReady,
+    waitForSetupScript,
   }
 }
 
 export type BoatClient = ReturnType<typeof boatClient>
+
+interface BoatOptions {
+  readonly pollSeconds?: number
+}
 
 export class Boat extends Context.Service<
   Boat,
@@ -833,7 +937,7 @@ export class Boat extends Context.Service<
   }
 >()("hinacode/Boat") {}
 
-const make = (env: Readonly<Record<string, string | undefined>>) =>
+const make = (env: Readonly<Record<string, string | undefined>>, options: BoatOptions) =>
   Effect.gen(function* () {
     const secrets = yield* Secrets
 
@@ -855,7 +959,9 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
     const baseUrlRaw = env["BOAT_API_BASE"]
     const baseUrl = baseUrlRaw !== undefined && baseUrlRaw.length > 0 ? baseUrlRaw : "https://boat.dev/api/v1"
 
-    const client = Effect.map(resolveApiKey, (apiKey) => boatClient({ baseUrl, apiKey: Redacted.make(apiKey) }))
+    const client = Effect.map(resolveApiKey, (apiKey) =>
+      boatClient({ baseUrl, apiKey: Redacted.make(apiKey), ...options }),
+    )
 
     return Boat.of({ client, hostSandbox })
   })
@@ -865,6 +971,7 @@ const SandboxCliConfig = Schema.fromJsonString(Schema.Struct({ token: Schema.Str
 const sandboxCliToken = (home: string | undefined) => {
   if (home === undefined) return undefined
   try {
+    // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- one-time fallback read of local CLI config
     const raw = readFileSync(join(home, ".config", "ascii", "boat", "config.json"), "utf8")
     const token = Option.getOrUndefined(Schema.decodeUnknownOption(SandboxCliConfig)(raw))?.token
     return token === undefined || token.length === 0 ? undefined : token
@@ -873,4 +980,5 @@ const sandboxCliToken = (home: string | undefined) => {
   }
 }
 
-export const layer = (env: Readonly<Record<string, string | undefined>>) => Layer.effect(Boat, make(env))
+export const layer = (env: Readonly<Record<string, string | undefined>>, options: BoatOptions = {}) =>
+  Layer.effect(Boat, make(env, options))

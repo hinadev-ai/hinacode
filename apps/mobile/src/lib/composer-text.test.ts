@@ -1,6 +1,6 @@
 import type { AgentCommand } from "@shared/agent.ts"
 import { describe, expect, it } from "vitest"
-import { composerDecorations, composerSpans, formatSelection, keepSkillWhole } from "./composer-text"
+import { composerDecorations, composerSpans, draftPreview, formatSelection, keepMentionsWhole, keepSkillWhole } from "./composer-text"
 
 const commands: AgentCommand[] = [
   { trigger: "/", name: "triage-issue", description: "", argumentHint: "", scope: "project" },
@@ -66,6 +66,21 @@ describe("composerDecorations", () => {
   })
 })
 
+describe("a secret mention", () => {
+  const text = "deploy with @secret:OPENAI_API_KEY now"
+  const decorations = composerDecorations(text, commands, known, noLabels)
+
+  it("is a chip labelled with the secret's name", () => {
+    expect(decorations).toEqual([
+      { kind: "mention", start: 12, end: 34, icon: "secret", label: "OPENAI_API_KEY" },
+    ])
+  })
+
+  it("is deleted whole", () => {
+    expect(keepMentionsWhole(text, "deploy with @secret:OPENAI_API_KE now", decorations)).toBe("deploy with  now")
+  })
+})
+
 describe("composerDecorations for prose", () => {
   const kinds = (text: string) =>
     composerDecorations(text, commands, known, noLabels).map((d) => `${d.kind}:${text.slice(d.start, d.end)}`)
@@ -121,5 +136,16 @@ describe("formatSelection", () => {
       text: "read [the docs]()",
       selection: { start: 16, end: 16 },
     })
+  })
+})
+
+describe("draftPreview", () => {
+  it("puts a draft of several lines on one", () => {
+    expect(draftPreview("Check the tax\n\n  - and the total\n", [])).toBe("Check the tax - and the total")
+  })
+
+  it("shows a mention by the name the editor shows", () => {
+    const mention = { kind: "mention", start: 13, end: 25, icon: "thread", label: "Fix the cart" } as const
+    expect(draftPreview("Compare with @thread:cart first", [mention])).toBe("Compare with Fix the cart first")
   })
 })

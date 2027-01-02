@@ -25,12 +25,13 @@ export class SandboxNotConfiguredError extends Schema.TaggedError<SandboxNotConf
 export const PROVIDER_NAMES: Record<SandboxProvider, string> = { boat: "boat.dev", instabox: "InstaBox" }
 
 export const USE_LABEL = "hinacode"
+export const LINK_LABEL = "hinacode-link"
 
 const ONE_SHOT_DELETE_AFTER_SECONDS = 86_400
 const SETUP_SCRIPT_TIMEOUT_SECONDS = 600
 const EXTRACT_TIMEOUT_SECONDS = 120
 
-export type ListedSandbox = Omit<Sandbox, "environmentId">
+export type ListedSandbox = Omit<Sandbox, "environmentId" | "kept"> & { readonly link: string | null }
 
 export interface SandboxExec {
   readonly exitCode: number
@@ -38,11 +39,22 @@ export interface SandboxExec {
   readonly stderr: string
 }
 
+export interface SandboxSsh {
+  readonly user: string
+  readonly host: string
+  readonly port: number
+  readonly hostKey: string
+}
+
+export type GitHubAccess = "passed" | "notConnected" | "withheld"
+
 export interface SandboxHost<Create> {
   readonly provider: SandboxProvider
   readonly list: Effect.Effect<ReadonlyArray<ListedSandbox>, SandboxError>
   readonly options: Effect.Effect<SandboxCreateOptions, SandboxError>
-  readonly create: (create: Create, use: SandboxUse) => Effect.Effect<string, SandboxError>
+  readonly githubAccess: ((create: Create) => Effect.Effect<GitHubAccess, SandboxError>) | null
+  readonly waitForSetupScript: ((id: string) => Effect.Effect<void, SandboxError>) | null
+  readonly create: (create: Create, use: SandboxUse, link: string | null) => Effect.Effect<string, SandboxError>
   readonly wake: (id: string) => Effect.Effect<void, SandboxError>
   readonly stop: (id: string) => Effect.Effect<void, SandboxError>
   readonly remove: (id: string) => Effect.Effect<void, SandboxError>
@@ -50,6 +62,7 @@ export interface SandboxHost<Create> {
   readonly writeFile: (id: string, path: string, bytes: Uint8Array) => Effect.Effect<void, SandboxError>
   readonly extractInHome: (id: string, tar: Uint8Array) => Effect.Effect<void, SandboxError>
   readonly saveSnapshot: ((id: string, name: string) => Effect.Effect<void, SandboxError>) | null
+  readonly authorizeSsh: ((id: string, publicKey: string) => Effect.Effect<SandboxSsh, SandboxError>) | null
   readonly publish: (id: string, port: number) => Effect.Effect<string, SandboxError>
   readonly nameOf: (id: string) => Effect.Effect<string, SandboxError>
   readonly serveHost: string | null
@@ -65,6 +78,11 @@ const decodeUse = Schema.decodeUnknownOption(SandboxUse)
 const useOf = (labels: Readonly<Record<string, string>> | null | undefined) =>
   Option.getOrNull(decodeUse(labels?.[USE_LABEL]))
 
+const labelsOf = (use: SandboxUse, link: string | null) => ({
+  [USE_LABEL]: use,
+  ...(link !== null && { [LINK_LABEL]: link }),
+})
+
 const text = new TextDecoder()
 
 const STOPPED_BOAT_STATES = ["archived", "archiving", "stopped"]
@@ -76,6 +94,15 @@ const boatState = (state: string): SandboxState => {
   if (state === "error" || state === "failed") return "failed"
   return "starting"
 }
+
+const noLogins = (snapshot: string) =>
+  new SandboxError({
+    message: `The new sandbox holds no logins from your boat account, so an agent on it could not sign in. ${
+      snapshot === ""
+        ? "Add them at boat.dev."
+        : `The snapshot "${snapshot}" was saved without them. Save it again from a sandbox that has them, or pick another in Settings > Sandboxes.`
+    }`,
+  })
 
 export const boatHost = (client: BoatClient): BoatHost => ({
   provider: "boat",
@@ -93,25 +120,47 @@ export const boatHost = (client: BoatClient): BoatHost => ({
             cpus: size?.cpus ?? null,
             memoryMiB: size?.memoryMiB ?? null,
             use: useOf(sandbox.labels),
+            link: sandbox.labels?.[LINK_LABEL] ?? null,
           }
         }),
     ),
   ),
   options: asSandboxError(
-    Effect.all([client.environments(), client.savedSnapshots()], { concurrency: "unbounded" }),
+    Effect.all([client.environments(), client.readySnapshots()], { concurrency: "unbounded" }),
   ).pipe(
     Effect.map(([environments, snapshots]) => ({
       provider: "boat" as const,
       configured: true as const,
       environments: environments.map(({ name, isDefault }) => ({ name, isDefault: isDefault ?? false })),
-      snapshots: snapshots.filter((snapshot) => snapshot.status === "ready").map((snapshot) => snapshot.name),
+      snapshots,
     })),
   ),
-  create: (create, use) =>
+  githubAccess: ({ noEnv, environment }) =>
+    noEnv
+      ? Effect.succeed("withheld")
+      : asSandboxError(
+          Effect.all([client.environments(), client.hasGitHubAccess()], { concurrency: "unbounded" }),
+        ).pipe(
+          Effect.map(([environments, isConnected]) => {
+            const chosen = environments.find(({ name, isDefault }) =>
+              environment === "" ? isDefault === true : name === environment,
+            )
+            if (chosen?.bringsGitHubToken === true) return "passed"
+            if (chosen?.safeForThirdParties === true || chosen?.passGithub === false) return "withheld"
+            return isConnected ? "passed" : "notConnected"
+          }),
+        ),
+  waitForSetupScript: (id) =>
+    asSandboxError(client.waitForSetupScript(id)).pipe(
+      Effect.flatMap((status) =>
+        status === "done" ? Effect.void : Effect.logWarning("a sandbox's setup script did not finish", { id, status }),
+      ),
+    ),
+  create: (create, use, link) =>
     asSandboxError(
       client.createSandbox({
         type: create.type,
-        labels: { [USE_LABEL]: use },
+        labels: labelsOf(use, link),
         ttlSeconds: create.autoStopHours === null ? null : create.autoStopHours * 3600,
         noEnv: create.noEnv,
         snapshots: create.snapshots,
@@ -121,7 +170,19 @@ export const boatHost = (client: BoatClient): BoatHost => ({
         ...(create.environment !== "" && { environment: create.environment }),
         ...(create.setupScript.trim() !== "" && { setupScript: create.setupScript }),
       }),
-    ).pipe(Effect.map(({ id }) => id)),
+    ).pipe(
+      Effect.map(({ id }) => id),
+      Effect.tap((id) =>
+        use === "machine" || create.noEnv
+          ? Effect.void
+          : asSandboxError(client.getSandbox(id)).pipe(
+              Effect.flatMap(({ holdsCreatorLogins }) =>
+                holdsCreatorLogins === false ? Effect.fail(noLogins(create.from.trim())) : Effect.void,
+              ),
+              Effect.onError(() => Effect.ignore(client.remove(id))),
+            ),
+      ),
+    ),
   wake: (id) =>
     asSandboxError(
       Effect.flatMap(client.getSandbox(id), (sandbox) => {
@@ -143,6 +204,20 @@ export const boatHost = (client: BoatClient): BoatHost => ({
   writeFile: (id, path, bytes) => asSandboxError(client.writeFileBytes(id, path, bytes)),
   extractInHome: (id, tar) => asSandboxError(client.putFiles(id, "~", tar)),
   saveSnapshot: (id, name) => asSandboxError(client.saveSnapshot(id, name)),
+  authorizeSsh: (id, publicKey) =>
+    Effect.gen(function* () {
+      const { state } = yield* client.getSandbox(id)
+      if (!isBoatReady(state))
+        return yield* new SandboxError({ message: `The sandbox is ${boatState(state)}. Start it, then try again.` })
+      return yield* client.authorizeSsh(id, publicKey)
+    }).pipe(
+      Effect.mapError(
+        ({ _tag, message }) =>
+          new SandboxError({
+            message: _tag === "SandboxGoneError" ? "The sandbox no longer exists on boat.dev." : message,
+          }),
+      ),
+    ),
   publish: (id, port) => asSandboxError(client.hostPort(id, port, { public: true, localhost: true })),
   nameOf: (id) => asSandboxError(client.getSandbox(id)).pipe(Effect.map((sandbox) => sandbox.name || id)),
   serveHost: "127.0.0.1",
@@ -200,6 +275,7 @@ export const instaboxHost = (client: InstaboxClient): InstaboxHost => {
           cpus: machine.spec?.vcpus ?? null,
           memoryMiB: machine.spec?.memMiB ?? null,
           use: useOf(machine.metadata),
+          link: machine.metadata?.[LINK_LABEL] ?? null,
         })),
       ),
     ),
@@ -211,7 +287,9 @@ export const instaboxHost = (client: InstaboxClient): InstaboxHost => {
         snapshots,
       })),
     ),
-    create: (create, use) =>
+    githubAccess: null,
+    waitForSetupScript: null,
+    create: (create, use, link) =>
       Effect.gen(function* () {
         const name = instaboxName(create.name)
         const { id } = yield* asSandboxError(
@@ -220,7 +298,7 @@ export const instaboxHost = (client: InstaboxClient): InstaboxHost => {
             ...("template" in create.from
               ? { templateId: create.from.template }
               : { snapshotId: create.from.snapshot }),
-            metadata: { [USE_LABEL]: use },
+            metadata: labelsOf(use, link),
             secrets: create.secrets,
             ...(use === "oneShot" && { deleteAfterSeconds: ONE_SHOT_DELETE_AFTER_SECONDS }),
           }),
@@ -255,6 +333,7 @@ export const instaboxHost = (client: InstaboxClient): InstaboxHost => {
           })
       }),
     saveSnapshot: null,
+    authorizeSsh: null,
     publish: (id, port) => asSandboxError(client.publish(id, port)),
     nameOf: (id) => asSandboxError(client.get(id)).pipe(Effect.map((machine) => machine.name)),
     serveHost: null,

@@ -24,6 +24,8 @@ import { newThreadOptions, newThreadProvider } from "../services/newThread.ts"
 import { Projects } from "../services/Projects.ts"
 import { PullRequests } from "../services/PullRequests.ts"
 import { Search } from "../services/Search.ts"
+import { lowMemoryAtFirstTurn, Placement } from "../services/sandboxes/Placement.ts"
+import { Sandboxes } from "../services/sandboxes/Sandboxes.ts"
 import type { Settings } from "../services/Settings.ts"
 import { Threads } from "../services/Threads.ts"
 import { Worktrees } from "../services/Worktrees.ts"
@@ -63,7 +65,7 @@ const AppTools = Toolkit.make(
   }),
   AppTool.make("read_thread", {
     description:
-      "Read one thread. Returns text: its status, agent and model, project and workspace, linked pull requests, what it is waiting on the developer for (approvals, questions and secrets can only be answered in HinaCode), and its latest messages.",
+      "Read one thread. Returns text: its status, agent and model, project and workspace, linked pull requests, what it is waiting on the developer for (approvals, questions and secrets can only be answered in HinaCode), and its latest messages. Consecutive tool calls share one line that marks only the ones not done, and edited files are relative to its workspace.",
     parameters: Schema.Struct({ threadId: ThreadId, limit: Schema.optionalKey(ReadLimit) }),
   }),
   AppTool.make("wait_for_thread", {
@@ -122,7 +124,9 @@ const appToolsLayer = AppTools.toLayer(
     const search = yield* Search
     const peers = yield* Peers
     const { identity } = yield* RemoteAccess
-    const defaults = yield* Effect.context<Settings | AgentRunner>()
+    const defaults = yield* Effect.context<Settings | AgentRunner | Placement | Threads>()
+    const placement = yield* Placement
+    const sandboxes = yield* Sandboxes
 
     const elsewhere = Effect.gen(function* () {
       const [known, all, machines, localProjects, localThreads] = yield* Effect.all(
@@ -181,11 +185,12 @@ const appToolsLayer = AppTools.toLayer(
         }
         const { thread } = located
         const { worktreeId } = thread
-        const [transcript, worktree, links, labels] = yield* Effect.all([
+        const [transcript, worktree, project, links, labels] = yield* Effect.all([
           runner.transcript(threadId),
           worktreeId === null
             ? Effect.succeed(null)
             : worktrees.get(worktreeId).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null))),
+          projects.get(thread.projectId),
           pullRequests.list(threadId),
           projectLabels(projects),
         ])
@@ -194,6 +199,7 @@ const appToolsLayer = AppTools.toLayer(
           place: { here: true, project: labels.get(thread.projectId) },
           transcript,
           worktree,
+          project,
           pullRequestUrls: links.map((link) => link.url),
           limit,
         })
@@ -224,7 +230,7 @@ const appToolsLayer = AppTools.toLayer(
             message: `${name} runs an older HinaCode that ignores \`worktree\`, so thread ${thread.id} was created there without one and not started. Ask the developer to update HinaCode on ${name}.`,
           })
         }
-        yield* peers.ask("threads.steer", { threadId: thread.id, text: prompt }).pipe(
+        yield* peers.ask("threads.steer", { threadId: thread.id, text: prompt, by: `app:${yield* CallingApp}` }).pipe(
           Effect.mapError((error) => ({
             message: `Created thread ${thread.id} on ${name} but could not start its first turn: ${error.message}`,
           })),
@@ -245,17 +251,31 @@ const appToolsLayer = AppTools.toLayer(
             message: `HinaCode has no default model for ${provider}. Pass \`provider\` and \`model\`.`,
           })
         }
-        const thread = yield* threads.create({
-          projectId,
+        const chosen = {
           title,
           provider,
           ...options,
           effort: effort ?? options.effort,
           worktree,
           createdBy: `app:${yield* CallingApp}`,
-        })
+        }
+        const place = yield* placement.decide(projectId)
+        if (place.on === "cloud") {
+          const { thread, machine } = yield* sandboxes
+            .startThread({ projectId, options: { ...chosen, effort: chosen.effort ?? undefined }, prompt })
+            .pipe(
+              Effect.mapError((error) => ({
+                message:
+                  "threadId" in error && error.threadId !== undefined
+                    ? error.message
+                    : `No thread was started. ${error.message}`,
+              })),
+            )
+          return `Created thread ${thread.id} "${thread.title}" on the cloud sandbox ${machine.name} and sent it the prompt.`
+        }
+        const thread = yield* threads.create({ projectId, ...chosen })
         yield* events.publish({ type: "thread.updated", thread })
-        yield* runner.send(thread.id, prompt, []).pipe(
+        yield* runner.send(thread.id, prompt, [], { lowMemory: Effect.succeed(place.lowMemory) }).pipe(
           Effect.mapError((error) => ({
             message: `Created thread ${thread.id} but could not start its first turn: ${error.message}`,
           })),
@@ -380,7 +400,10 @@ const appToolsLayer = AppTools.toLayer(
               ? threads.update(patch).pipe(Effect.tap((thread) => events.publish({ type: "thread.updated", thread })))
               : peers.ask("threads.update", patch)
           }
-          yield* here ? runner.steer(threadId, prompt, []) : peers.ask("threads.steer", { threadId, text: prompt })
+          const lowMemory = yield* Effect.provide(lowMemoryAtFirstTurn(threadId), defaults)
+          yield* here
+            ? runner.steer(threadId, prompt, [], { lowMemory })
+            : peers.ask("threads.steer", { threadId, text: prompt, by: `app:${yield* CallingApp}` })
           return isThreadBusy(target.status)
             ? `Steered the running turn of thread ${threadId}.`
             : `Started a new turn on thread ${threadId}.`
@@ -388,7 +411,8 @@ const appToolsLayer = AppTools.toLayer(
       stop_thread: ({ threadId }) =>
         Effect.gen(function* () {
           const { here } = yield* locate(threadId)
-          yield* here ? runner.interrupt(threadId) : peers.ask("threads.interrupt", { threadId })
+          const by = `app:${yield* CallingApp}`
+          yield* here ? runner.interrupt(threadId, by) : peers.ask("threads.interrupt", { threadId, by })
           return `Interrupted thread ${threadId}.`
         }),
     })

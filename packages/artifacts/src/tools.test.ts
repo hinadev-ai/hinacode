@@ -333,7 +333,7 @@ test("takes one anchor for a new comment and none for a reply", () => {
 
   expect(issue({ body: "Hi" })).toBeUndefined()
   expect(issue({ comment: "c_1", resolve: true })).toBeUndefined()
-  expect(issue({ quote: "x", elements: ["a"], body: "Hi" })).toBe("Pass quote or elements, not both.")
+  expect(issue({ quote: "x", elements: ["a"], body: "Hi" })).toBe("Pass at most one of quote, elements, or cells.")
   expect(issue({ comment: "c_1", quote: "x", body: "Hi" })).toMatch(/keeps its comment's anchor/)
   expect(issue({ body: " " })).toBe("Pass a body, or comment and resolve to only resolve it.")
   expect(issue({ resolve: true })).toBe("Pass a body, or comment and resolve to only resolve it.")

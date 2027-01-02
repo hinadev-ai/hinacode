@@ -5,6 +5,7 @@ import { render } from "vitest-browser-react"
 import type { HinacodeBridge } from "../../shared/contract.ts"
 import type { PullRequest } from "../../shared/domain.ts"
 import { ThreadRepository } from "../lib/threadRepository.ts"
+import { fadeInSince, useArrivals } from "../lib/useArrivals.ts"
 import "../index.css"
 import { Markdown } from "./Markdown.tsx"
 
@@ -105,4 +106,90 @@ test.each([
     expect(linkTarget(backLink)).toBe(reference)
     expect(reference).not.toHaveAttribute("target")
   }
+})
+
+test("streams stabilized tail blocks and matches static completed DOM when finished", async () => {
+  const { rerender } = await render(<Markdown text={"## Section\n\nThis is **live"} streaming />)
+  await expect.element(page.getByText("live")).toBeVisible()
+  expect(document.querySelector("strong")?.textContent).toBe("live")
+
+  await rerender(<Markdown text={"## Section\n\nThis is **live**.\n\n| Name | Value |"} streaming />)
+  expect(document.querySelectorAll("table")).toHaveLength(0)
+
+  const finalMarkdown = "## Section\n\nThis is **live**.\n\n### Detail\n\n| Name | Value |\n| --- | --- |\n| a | 1 |"
+  await rerender(<Markdown text={finalMarkdown} streaming={false} />)
+  await expect.element(page.getByRole("table")).toBeVisible()
+  await expect.poll(() => document.querySelectorAll("[data-fresh]").length).toBe(0)
+  const streamedHtml = document.querySelector("[class*='prose-hina']")?.innerHTML
+
+  const staticRender = await render(<Markdown text={finalMarkdown} />)
+  const allProse = [...document.querySelectorAll("[class*='prose-hina']")]
+  expect(streamedHtml).toBe(allProse.at(-1)?.innerHTML)
+  await staticRender.unmount()
+})
+
+const freshText = () => [...document.querySelectorAll("[data-fresh]")].map((node) => node.textContent)
+const fadesDone = () => expect.poll(freshText).toEqual([])
+
+test("fades in the first words of a reply", async () => {
+  await render(<Markdown text="Hello" streaming />)
+  expect(freshText()).toEqual(["Hello"])
+})
+
+test("does not fade a reply that was already long when it mounted", async () => {
+  await render(<Markdown text={"Already here. ".repeat(20)} streaming />)
+  expect(freshText()).toEqual([])
+})
+
+test.each([
+  ["a paragraph grows", "Seen **bo", "Seen **bold** `code`.\n\nNext", ["ld", "code", ".", "Next"]],
+  ["a list turns loose", "1. Seen", "1. Seen\n\n2. Next", ["Next"]],
+  ["a paragraph turns into a heading", "Seen", "Seen\n---\nNext", ["Next"]],
+  ["a partial tag looks like block HTML", "Seen.\n\nSeen.\n\n<p", "Seen.\n\nSeen.\n\n<path> next", ["ath>", " next"]],
+  ["a reference turns the reply into one document", "One.\n\nTwo.", "One.\n\nTwo.\n\n[ref]: /a", []],
+  ["a label turns into a link", "See [the guide", "See [the guide](./guide.md) next", [" next"]],
+  ["escapes shorten the text", "a \\* b &amp; c", "a \\* b &amp; c next", [" next"]],
+  ["a quote drops its markers", "> one\n> two", "> one\n> two next", [" next"]],
+  ["a table gains a cell", "| A | B |\n| - | - |\n| 1 |", "| A | B |\n| - | - |\n| 1 | 2 |", ["2"]],
+])("fades only what is new when %s", async (_name, before, after, expected) => {
+  const { rerender } = await render(<Markdown text={before} streaming />)
+  await fadesDone()
+  await rerender(<Markdown text={after} streaming />)
+  expect(freshText()).toEqual(expected)
+})
+
+test("keeps an emoji whole when it arrives in two parts", async () => {
+  const family = "👨‍👩‍👧‍👦"
+  const { rerender } = await render(<Markdown text={`hi ${family.slice(0, 3)}`} streaming />)
+  await rerender(<Markdown text={`hi ${family}`} streaming />)
+  expect(freshText()).toEqual(["hi ", family])
+})
+
+test("continues a running fade when its element is rebuilt", async () => {
+  const { rerender } = await render(<Markdown text="1. Seen" streaming />)
+  const [before] = document.querySelectorAll("[data-fresh]")
+  await expect.poll(() => Number(getComputedStyle(before!).opacity)).toBeGreaterThan(0.2)
+  await rerender(<Markdown text={"1. Seen\n\n2. Next"} streaming />)
+  const [after] = document.querySelectorAll("[data-fresh]")
+  expect(after).not.toBe(before)
+  expect(Number(getComputedStyle(after!).opacity)).toBeGreaterThan(0.2)
+})
+
+test("useArrivals advances in a single render per streaming chunk and stabilizes fade callbacks", async () => {
+  let renders = 0
+  function Probe({ text }: { text: string }) {
+    renders++
+    const arrivals = useArrivals(text, true)
+    return <span data-count={arrivals.length}>{text}</span>
+  }
+
+  const { rerender } = await render(<Probe text="Hello" />)
+  const afterMount = renders
+  await rerender(<Probe text="Hello world" />)
+  expect(renders).toBe(afterMount + 1)
+  await rerender(<Probe text="Hello world!" />)
+  expect(renders).toBe(afterMount + 2)
+
+  expect(fadeInSince(1234)).toBe(fadeInSince(1234))
+  expect(fadeInSince(1234)).not.toBe(fadeInSince(5678))
 })

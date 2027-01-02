@@ -1,4 +1,4 @@
-import { FlowIcon } from "@hinacode/icons"
+import { FlowIcon, TableIcon } from "@hinacode/icons"
 import type { ArtifactKind, ArtifactPreview, WhiteboardPreviewBox } from "../../shared/artifact.ts"
 import type { OutlineBlock } from "../../shared/documentOutline.ts"
 import {
@@ -190,6 +190,90 @@ function WhiteboardMiniCanvas({ boxes, compact }: { boxes: ReadonlyArray<Whitebo
   )
 }
 
+function SheetMiniGrid({ sample, compact }: { sample: ReadonlyArray<ReadonlyArray<string>>; compact: boolean }) {
+  if (sample.length === 0) {
+    return (
+      <span className="flex size-full items-center justify-center text-muted-foreground">
+        <TableIcon aria-hidden className={compact ? "size-5" : "size-6"} />
+      </span>
+    )
+  }
+  const rows = Math.min(5, Math.max(3, sample.length))
+  const cols = Math.min(4, Math.max(3, sample[0]?.length ?? 3))
+  const width = 100
+  const height = 62.5
+  const padX = 6
+  const padY = 6
+  const colW = (width - padX * 2) / cols
+  const rowH = (height - padY * 2) / rows
+  return (
+    <svg aria-hidden viewBox={`0 0 ${width} ${height}`} className="size-full text-foreground">
+      <rect x={padX} y={padY} width={width - padX * 2} height={rowH} rx="1.5" fill="currentColor" fillOpacity="0.12" />
+      <rect
+        x={padX}
+        y={padY}
+        width={width - padX * 2}
+        height={height - padY * 2}
+        rx="2"
+        fill="none"
+        stroke="currentColor"
+        strokeOpacity="0.18"
+        strokeWidth="0.8"
+      />
+      {Array.from({ length: rows - 1 }, (_, index) => {
+        const y = padY + (index + 1) * rowH
+        return (
+          <line
+            key={`r-${index}`}
+            x1={padX}
+            y1={y}
+            x2={width - padX}
+            y2={y}
+            stroke="currentColor"
+            strokeOpacity="0.12"
+            strokeWidth="0.6"
+          />
+        )
+      })}
+      {Array.from({ length: cols - 1 }, (_, index) => {
+        const x = padX + (index + 1) * colW
+        return (
+          <line
+            key={`c-${index}`}
+            x1={x}
+            y1={padY}
+            x2={x}
+            y2={height - padY}
+            stroke="currentColor"
+            strokeOpacity="0.12"
+            strokeWidth="0.6"
+          />
+        )
+      })}
+      {sample.slice(0, rows).map((line, rIndex) =>
+        line.slice(0, cols).map((value, cIndex) => {
+          if (value === "") return null
+          const barWidth = Math.min(colW - 5, Math.max(5, value.length * 1.6))
+          const isNum = /^[$€£¥+-]?\d/.test(value)
+          const x = isNum ? padX + (cIndex + 1) * colW - 2.5 - barWidth : padX + cIndex * colW + 2.5
+          return (
+            <rect
+              key={`${rIndex}-${cIndex}`}
+              x={x}
+              y={padY + rIndex * rowH + rowH / 2 - 1.2}
+              width={barWidth}
+              height={2.4}
+              rx={1}
+              fill={rIndex === 0 ? "currentColor" : isNum ? "var(--graph-lane-2)" : "currentColor"}
+              fillOpacity={rIndex === 0 ? 0.55 : isNum ? 0.65 : 0.3}
+            />
+          )
+        }),
+      )}
+    </svg>
+  )
+}
+
 const SAFE_IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|webp|gif)(?:;charset=utf-8)?;base64,[a-z0-9+/=\s]+$/i
 
 const safeImageDataUrl = (url: string | null) => (url !== null && SAFE_IMAGE_DATA_URL.test(url) ? url : null)
@@ -199,12 +283,14 @@ function CompactArtifactThumb({
   pageImage,
   blocks,
   boxes,
+  sheetSample,
   loading,
 }: {
   kind: ArtifactKind
   pageImage: string | null
   blocks: ReadonlyArray<OutlineBlock> | null
   boxes: ReadonlyArray<WhiteboardPreviewBox>
+  sheetSample: ReadonlyArray<ReadonlyArray<string>>
   loading: boolean
 }) {
   if (kind === "document") {
@@ -233,6 +319,8 @@ function CompactArtifactThumb({
     >
       {kind === "whiteboard" ? (
         <WhiteboardMiniCanvas boxes={boxes} compact />
+      ) : kind === "sheet" ? (
+        <SheetMiniGrid sample={sheetSample} compact />
       ) : pageImage !== null ? (
         <img src={pageImage} alt="" className="size-full animate-fade-in object-cover object-top" draggable={false} />
       ) : (
@@ -247,12 +335,14 @@ function CardArtifactThumb({
   pageImage,
   blocks,
   boxes,
+  sheetSample,
   loading,
 }: {
   kind: ArtifactKind
   pageImage: string | null
   blocks: ReadonlyArray<OutlineBlock> | null
   boxes: ReadonlyArray<WhiteboardPreviewBox>
+  sheetSample: ReadonlyArray<ReadonlyArray<string>>
   loading: boolean
 }) {
   return (
@@ -285,6 +375,10 @@ function CardArtifactThumb({
             </svg>
           </span>
         </span>
+      ) : kind === "sheet" ? (
+        <span className="block size-full bg-background/70">
+          <SheetMiniGrid sample={sheetSample} compact={false} />
+        </span>
       ) : (
         <span className="block size-full bg-background/70">
           <WhiteboardMiniCanvas boxes={boxes} compact={false} />
@@ -312,6 +406,7 @@ export function ArtifactPreviewThumb({
   const pageImage = safeImageDataUrl(preview?.kind === "page" ? preview.dataUrl : null)
   const resolvedBlocks = preview?.kind === "document" ? preview.outline.blocks : (blocks ?? null)
   const resolvedBoxes = preview?.kind === "whiteboard" ? preview.boxes : (whiteboardBoxes ?? [])
+  const resolvedSample = preview?.kind === "sheet" ? preview.sample : []
 
   if (variant === "compact") {
     return (
@@ -320,6 +415,7 @@ export function ArtifactPreviewThumb({
         pageImage={pageImage}
         blocks={resolvedBlocks}
         boxes={resolvedBoxes}
+        sheetSample={resolvedSample}
         loading={loading}
       />
     )
@@ -331,6 +427,7 @@ export function ArtifactPreviewThumb({
       pageImage={pageImage}
       blocks={resolvedBlocks}
       boxes={resolvedBoxes}
+      sheetSample={resolvedSample}
       loading={loading}
     />
   )

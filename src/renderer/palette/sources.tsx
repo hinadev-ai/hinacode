@@ -1,4 +1,5 @@
 import { ProjectIcon } from "../components/ProjectIcon.tsx"
+import { ProjectMark } from "../components/ProjectMark.tsx"
 import { ProviderIcon } from "../components/ProviderIcon.tsx"
 import { ThemeSwatch } from "../components/ThemeScope.tsx"
 import { openFileTab } from "../components/sidePanel/surfaces.ts"
@@ -10,7 +11,7 @@ import { m } from "../paraglide/messages.js"
 import { selectOpenableThread, selectProjectThreads, useThreads } from "../stores/threads.ts"
 import { type ThreadAction, useUi } from "../stores/ui.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
-import { isThreadBusy, type Project, ThemeId, threadFolder, Thread } from "../../shared/domain.ts"
+import { isProjectArchived, isThreadBusy, type Project, ThemeId, threadFolder, Thread } from "../../shared/domain.ts"
 import type { PaletteContext, PaletteItem, PaletteSource } from "./types.ts"
 import {
   ArchiveIcon,
@@ -24,7 +25,6 @@ import {
   PinIcon,
   PlusIcon,
   RefreshIcon,
-  RobotIcon,
   UnarchiveIcon,
   UnpinIcon,
 } from "@hinacode/icons"
@@ -35,6 +35,7 @@ import { themes } from "../lib/appearance.ts"
 import { toastError } from "../lib/errorMessage.ts"
 import { pickChats } from "../lib/chats.ts"
 import { environmentOf } from "../lib/environments.ts"
+import { linkedFolders } from "../lib/linkedFolders.ts"
 import { projectName } from "../lib/projectName.ts"
 
 const isNotBot = (project: Project) => project.kind !== "bot"
@@ -49,7 +50,7 @@ const startableProjects = (ctx: PaletteContext) => {
   const chats = pickChats(ctx.projects, ctx.clouds, environmentOf(currentProject(ctx)))
   const firstChats = ctx.projects.find((project) => project.kind === "chats")
   return ctx.projects.flatMap((project) => {
-    if (project.kind !== "chats") return [project]
+    if (project.kind !== "chats") return isProjectArchived(project) ? [] : [project]
     return project === firstChats && chats ? [chats] : []
   })
 }
@@ -80,7 +81,7 @@ export const threadsSource: PaletteSource = {
 function startItem(project: Project, ctx: PaletteContext, picker: boolean): PaletteItem {
   const base = {
     id: `${picker ? "new-thread" : "project"}:${project.id}`,
-    run: () => void startThread(project, ctx.navigate),
+    run: () => void startThread(project, ctx.navigate, picker ? "new-tab" : undefined),
     ...cloudOf(project, ctx),
   }
   if (project.kind === "chats") {
@@ -93,7 +94,17 @@ function startItem(project: Project, ctx: PaletteContext, picker: boolean): Pale
     }
   }
   if (project.kind === "bot")
-    return { ...base, group: "projects", title: project.name, icon: <RobotIcon aria-hidden className={iconClass} /> }
+    return {
+      ...base,
+      group: "projects",
+      title: project.name,
+      label: m.palette_project(),
+      subtitle: linkedFolders(project, ctx.projects)
+        .map((folder) => folder.name)
+        .join(" · "),
+      subtitleMatchesLast: true,
+      icon: <ProjectMark project={project} className={iconClass} />,
+    }
   return {
     ...base,
     group: "projects",
@@ -182,6 +193,10 @@ export const openFile = (ctx: PaletteContext, path: string) => {
   const worktree = thread.worktreeId ? useWorktrees.getState().byId[thread.worktreeId] : undefined
   const live = worktree?.status === "removed" ? undefined : worktree
   const project = ctx.projects.find((candidate) => candidate.id === thread.projectId)
+  if (project?.kind === "bot") {
+    useUi.getState().showView(thread.id, "context", { focus: true })
+    return
+  }
   const root = live?.path ?? (project && threadFolder(project, thread.sideOf ?? thread.id))
   if (root !== undefined) openFileTab(thread.id, { root, path, mode: "kept" })
 }

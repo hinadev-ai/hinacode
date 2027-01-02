@@ -75,6 +75,7 @@ export const binaryStatuses = Effect.gen(function* () {
       pi: binaryStatus("pi", simulated),
       antigravity: binaryStatus("antigravity", simulated),
       sakana: binaryStatus("sakana", simulated),
+      grok: binaryStatus("grok", simulated),
     } satisfies Record<ProviderId, Effect.Effect<AgentBinaryStatus>>,
     { concurrency: "unbounded" },
   )

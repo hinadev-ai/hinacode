@@ -17,6 +17,7 @@ import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
+import { GrokProvider } from "../agents/grok/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import * as Db from "../db/client.ts"
@@ -30,7 +31,9 @@ import * as Attachments from "./Attachments.ts"
 import * as Messages from "./Messages.ts"
 import * as Projects from "./Projects.ts"
 import * as PullRequests from "./PullRequests.ts"
+import * as RemoteServices from "./remoteServices/RemoteServices.ts"
 import * as Secrets from "./Secrets.ts"
+import * as ThreadSecrets from "./ThreadSecrets.ts"
 import * as Settings from "./Settings.ts"
 import * as Terminals from "./Terminals.ts"
 import * as Scratch from "./Scratch.ts"
@@ -84,7 +87,7 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
   steer: () => Effect.succeed(true),
   interrupt: () => Effect.void,
   respondApproval: () => Effect.succeed(false),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 
@@ -134,7 +137,7 @@ const makeLayer = (dbPath: string, pushes: PubSub.PubSub<PushEvent>, named: Defe
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
       Layer.provideMerge(Scratch.layer(join(dirname(dbPath), "scratch"))),
-      Layer.provideMerge(Secrets.layer.pipe(Layer.provide(Secrets.noKeyring))),
+      Layer.provideMerge(ThreadSecrets.layer.pipe(Layer.provideMerge(Secrets.layer), Layer.provide(Secrets.noKeyring))),
       Layer.provideMerge(Terminals.layer),
       Layer.provideMerge(Worktrees.layer),
       Layer.provideMerge(Projects.layer),
@@ -144,6 +147,7 @@ const makeLayer = (dbPath: string, pushes: PubSub.PubSub<PushEvent>, named: Defe
     Messages.layer,
     Attachments.layer(join(dirname(dbPath), "attachments")),
     credentialsLayer,
+    RemoteServices.layer.pipe(Layer.provide(Secrets.layer), Layer.provide(Secrets.noKeyring)),
   )
   return AgentRunner.layer.pipe(
     Layer.provideMerge(observedNaming(named).pipe(Layer.provide(domain))),
@@ -162,6 +166,7 @@ const makeLayer = (dbPath: string, pushes: PubSub.PubSub<PushEvent>, named: Defe
         Layer.succeed(PiProvider, provider("pi")),
         Layer.succeed(AntigravityProvider, provider("antigravity")),
         Layer.succeed(SakanaProvider, provider("sakana")),
+        Layer.succeed(GrokProvider, provider("grok")),
         Layer.succeed(Events, { publish: (event) => Effect.asVoid(PubSub.publish(pushes, event)) }),
       ),
     ),
@@ -306,6 +311,37 @@ describe("naming a thread from its first message", () => {
         title: "Review login",
         branch: "feat/review-login",
         recordedBranch: "feat/review-login",
+      })
+    }),
+  )
+})
+
+describe("naming a thread that works in a branch's existing worktree", () => {
+  it.live("names the thread and leaves the branch the user picked alone", () =>
+    Effect.gen(function* () {
+      const named = yield* nameAfter((threadId) =>
+        Effect.gen(function* () {
+          const { projectId, provider, model } = yield* Threads.Threads.use((threads) => threads.get(threadId))
+          yield* Threads.Threads.use((threads) =>
+            threads.create({
+              projectId,
+              title: "holder",
+              provider,
+              model,
+              worktree: { branch: "hinacode/taken", baseRef: "main" },
+            }),
+          )
+          yield* AgentRunner.AgentRunner.use((runner) =>
+            runner.send(threadId, PROMPT, [], {
+              workspace: { mode: "local", target: { _tag: "branch", ref: "hinacode/taken" } },
+            }),
+          )
+        }),
+      )
+      expect({ title: named.title, branch: named.branch, recordedBranch: named.recordedBranch }).toStrictEqual({
+        title: "Review login",
+        branch: "hinacode/taken",
+        recordedBranch: "hinacode/taken",
       })
     }),
   )

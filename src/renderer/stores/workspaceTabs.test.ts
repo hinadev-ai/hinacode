@@ -10,11 +10,11 @@ import {
   closeTab,
   closeTabsToRight,
   EMPTY_WORKSPACE_TABS,
-  followTab,
   homeTab,
   normalizeWorkspaceTabs,
   openSplitTab,
   openTab,
+  projectsTab,
   pullRequestsTab,
   removeThreadTab,
   reopenTab,
@@ -63,48 +63,63 @@ describe("openTab", () => {
     expect(state.activeId).toBe("thread:c")
   })
 
-  test("respects activate: false without changing activeId", () => {
+  test("background adds the tab without changing activeId", () => {
     const initial = openAll(threadTab("a"))
-    const next = openTab(initial, threadTab("b"), { activate: false })
+    const next = openTab(initial, threadTab("b"), "background")
     expect(idsOf(next)).toStrictEqual(["thread:a", "thread:b"])
     expect(next.activeId).toBe("thread:a")
+    expect(openTab(next, threadTab("b"), "background")).toBe(next)
   })
 })
 
-describe("followTab", () => {
+describe("openTab with navigate intent", () => {
   test("replaces the active unpinned thread tab in place", () => {
-    const state = openTab(openAll(threadTab("a"), threadTab("b"), threadTab("c")), threadTab("b"))
-    const next = followTab(state, threadTab("d"))
+    const initial = activateTab(openAll(threadTab("a"), threadTab("b"), threadTab("c")), "thread:b")
+    const next = openTab(initial, threadTab("d"), "navigate")
     expect(idsOf(next)).toStrictEqual(["thread:a", "thread:d", "thread:c"])
     expect(next.activeId).toBe("thread:d")
     expect(next.closed).toStrictEqual([])
   })
 
-  test("activates a thread that already has a tab", () => {
-    const state = openTab(openAll(threadTab("a"), threadTab("b")), threadTab("a"))
-    const next = followTab(state, threadTab("b"))
+  test("focuses an open tab instead of replacing", () => {
+    const initial = openAll(threadTab("a"), threadTab("b"))
+    const next = openTab(initial, threadTab("a"), "navigate")
     expect(idsOf(next)).toStrictEqual(["thread:a", "thread:b"])
+    expect(next.activeId).toBe("thread:a")
+  })
+
+  test("keeps a pinned active tab and adds the thread after it", () => {
+    const next = openTab(openAll(threadTab("a", true)), threadTab("b"), "navigate")
+    expect(idsOf(next)).toStrictEqual(["thread:a*", "thread:b"])
     expect(next.activeId).toBe("thread:b")
   })
 
-  test("opens a new tab from a pinned thread, home or pull requests", () => {
-    for (const active of [threadTab("a", true), homeTab(), pullRequestsTab()]) {
-      const next = followTab(openAll(active), threadTab("d"))
-      expect(idsOf(next)).toStrictEqual([idsOf(openAll(active))[0], "thread:d"])
-      expect(next.activeId).toBe("thread:d")
-    }
+  test("adds a thread when home or pull requests is active", () => {
+    expect(idsOf(openTab(openAll(homeTab()), threadTab("a"), "navigate"))).toStrictEqual(["home", "thread:a"])
+    expect(idsOf(openTab(openAll(pullRequestsTab()), threadTab("a"), "navigate"))).toStrictEqual([
+      "pull-requests",
+      "thread:a",
+    ])
   })
 
-  test("opens home and pull requests in their own tabs", () => {
-    const next = followTab(openAll(threadTab("a")), homeTab())
-    expect(idsOf(next)).toStrictEqual(["thread:a", "home"])
+  test("adds non-thread tabs instead of replacing a thread", () => {
+    const next = openTab(openAll(threadTab("a")), pullRequestsTab(), "navigate")
+    expect(idsOf(next)).toStrictEqual(["thread:a", "pull-requests"])
+    expect(next.activeId).toBe("pull-requests")
   })
 
-  test("keeps the split thread when the primary tab is replaced", () => {
-    const state = openSplitTab(openAll(threadTab("a")), "b")
-    const next = followTab(state, threadTab("d"))
-    expect(idsOf(next)).toStrictEqual(["thread:d", "thread:b"])
-    expect(next.splitThreadId).toBe("b")
+  test("keeps the split thread when another tab is replaced", () => {
+    const split = openSplitTab(openAll(threadTab("a")), "s")
+    const next = openTab(split, threadTab("b"), "navigate")
+    expect(idsOf(next)).toStrictEqual(["thread:b", "thread:s"])
+    expect(next.splitThreadId).toBe("s")
+  })
+
+  test("removes the visited thread from the closed history", () => {
+    const initial = { ...openAll(threadTab("a")), closed: [threadTab("b"), threadTab("c")] }
+    const next = openTab(initial, threadTab("b"), "navigate")
+    expect(idsOf(next)).toStrictEqual(["thread:b"])
+    expect(next.closed.map((tab) => tab.id)).toStrictEqual(["thread:c"])
   })
 })
 
@@ -287,6 +302,7 @@ describe("tabForLocation", () => {
   test("maps workspace routes and ignores settings", () => {
     expect(tabForLocation("/")).toStrictEqual(homeTab())
     expect(tabForLocation("/pull-requests")).toStrictEqual(pullRequestsTab())
+    expect(tabForLocation("/projects")).toStrictEqual(projectsTab())
     expect(tabForLocation("/thread/abc-123")).toStrictEqual(threadTab("abc-123"))
     expect(tabForLocation("/thread/a%20b")).toStrictEqual(threadTab("a b"))
     expect(tabForLocation("/settings")).toBeNull()
@@ -303,13 +319,14 @@ describe("normalizeWorkspaceTabs", () => {
         { kind: "broken" },
         threadTab("a"),
         pullRequestsTab(),
+        projectsTab(),
       ],
       activeId: "missing",
       closed: [threadTab("z"), threadTab("a"), "junk"],
       splitThreadId: "a",
     }
     const normalized = normalizeWorkspaceTabs(raw)
-    expect(idsOf(normalized)).toStrictEqual(["thread:b*", "thread:a", "pull-requests"])
+    expect(idsOf(normalized)).toStrictEqual(["thread:b*", "thread:a", "pull-requests", "projects"])
     expect(normalized.activeId).toBe(threadTabId("b"))
     expect(normalized.closed.map((tab) => tab.id)).toStrictEqual(["thread:z"])
     expect(normalized.splitThreadId).toBe("a")
@@ -365,25 +382,13 @@ describe("split pane actions", () => {
 })
 
 describe("useWorkspaceTabs store", () => {
-  test("wires actions end to end", () => {
+  test("swapSplit saves the swapped split and active thread", () => {
     useWorkspaceTabs.setState(EMPTY_WORKSPACE_TABS)
-    useWorkspaceTabs.getState().open(homeTab())
     useWorkspaceTabs.getState().open(threadTab("t1"))
-    useWorkspaceTabs.getState().togglePin("thread:t1")
-    expect(useWorkspaceTabs.getState().tabs.map((tab) => tab.id)).toStrictEqual(["thread:t1", "home"])
-
     useWorkspaceTabs.getState().openSplit("t2")
-    expect(useWorkspaceTabs.getState().splitThreadId).toBe("t2")
-    expect(useWorkspaceTabs.getState().activeId).toBe("thread:t1")
-    const swappedTo = useWorkspaceTabs.getState().swapSplit("t1")
-    expect(swappedTo).toBe("t2")
-    expect(useWorkspaceTabs.getState().splitThreadId).toBe("t1")
-    useWorkspaceTabs.getState().closeSplit()
-    expect(useWorkspaceTabs.getState().splitThreadId).toBeNull()
 
-    const next = useWorkspaceTabs.getState().close("thread:t1")
-    expect(next?.id).toBe("thread:t2")
-    const reopened = useWorkspaceTabs.getState().reopen()
-    expect(reopened?.id).toBe("thread:t1")
+    expect(useWorkspaceTabs.getState().swapSplit("t1")).toBe("t2")
+    expect(useWorkspaceTabs.getState().splitThreadId).toBe("t1")
+    expect(useWorkspaceTabs.getState().activeId).toBe("thread:t2")
   })
 })

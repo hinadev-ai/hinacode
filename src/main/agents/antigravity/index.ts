@@ -6,6 +6,8 @@ import { providerInfo } from "../../../shared/providers.ts"
 import { makeAcpProvider } from "../acp/index.ts"
 import { installedBinary } from "../binary.ts"
 import type { AgentProvider } from "../provider.ts"
+import { readAntigravityPlanLimits } from "./limits.ts"
+import { sessionToolFields } from "./toolCalls.ts"
 
 const execFileAsync = promisify(execFile)
 
@@ -34,7 +36,10 @@ export class AntigravityProvider extends Context.Service<AntigravityProvider, Ag
       env: {},
       loginCommand: "agy acp --login",
       account: binary.pipe(Effect.as({ type: "external", service: "Antigravity" } as const)),
+      planLimits: readAntigravityPlanLimits(binary),
       forgetSession: deleteConversation,
+      asksWithForms: true,
+      sessionToolFields,
     }),
   )
 }

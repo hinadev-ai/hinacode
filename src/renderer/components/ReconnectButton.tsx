@@ -1,6 +1,7 @@
 import { useAtomSet } from "@effect/atom-react"
 import { useTransition } from "react"
 import type { Cloud } from "../lib/environments.ts"
+import { toastError } from "../lib/errorMessage.ts"
 import { reconnectEnvironmentAtom } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
 import { Button } from "./ui/button.tsx"
@@ -19,11 +20,11 @@ export function ReconnectButton({ cloud }: { cloud: Pick<Cloud, "id" | "status">
       aria-busy={busy}
       onClick={() =>
         startReconnect(async () => {
-          await reconnect(cloud.id).catch(() => undefined)
+          await reconnect(cloud.id).catch(toastError)
         })
       }
     >
-      {m.environment_reconnect()}
+      {cloud.status === "stopped" ? m.sandboxes_start() : m.environment_reconnect()}
     </Button>
   )
 }

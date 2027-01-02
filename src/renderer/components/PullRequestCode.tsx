@@ -22,6 +22,7 @@ import {
   resolveGuide,
 } from "../../shared/pullRequestGuide.ts"
 import { callPromise, type EnvironmentId, pullRequestFilesAtom } from "../lib/rpc.ts"
+import { annotationSide, type LineSelection, lineSelection } from "../lib/patchLines.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
 import { loadPullRequestGuideAtom, usePullRequestGuides } from "../stores/pullRequestGuides.ts"
@@ -56,15 +57,7 @@ import {
 } from "@hinacode/icons"
 import { Markdown } from "./Markdown.tsx"
 import { FilePreview, previewKind } from "./PullRequestFilePreview.tsx"
-import {
-  annotationSide,
-  threadsOnLines,
-  type LineSelection,
-  lineSelection,
-  PullRequestReviewContext,
-  ReviewCommentForm,
-  ReviewThreads,
-} from "./PullRequestReview.tsx"
+import { threadsOnLines, PullRequestReviewContext, ReviewCommentForm, ReviewThreads } from "./PullRequestReview.tsx"
 import { Button } from "./ui/button.tsx"
 import { Checkbox } from "./ui/checkbox.tsx"
 import { SkeletonList } from "./ui/skeleton.tsx"
