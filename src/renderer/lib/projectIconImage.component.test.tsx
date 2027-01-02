@@ -1,4 +1,6 @@
 import { useEffect } from "react"
+// FIXME: projectIconImage loads this on demand, which can use up the whole wait on a busy machine
+import "react-dom/server"
 import { expect, test, vi } from "vitest"
 import { render } from "vitest-browser-react"
 import { projectIconImage } from "./projectIconImage.ts"
