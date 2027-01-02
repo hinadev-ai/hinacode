@@ -415,6 +415,7 @@ const make = Effect.gen(function* () {
       tools: access(service).tools.map(({ definition, digest, readOnly, nowReadOnly, alwaysAllowed }) => ({
         name: definition.name,
         description: definition.description ?? "",
+        inputSchema: JSON.stringify(definition.inputSchema, withSortedKeys, 2),
         digest,
         readOnly,
         nowReadOnly,

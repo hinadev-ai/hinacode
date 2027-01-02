@@ -18,6 +18,7 @@ const studio: RemoteService = {
     {
       name: "list_models",
       description: "List the models",
+      inputSchema: '{ "type": "object" }',
       digest: "digest-1",
       readOnly: true,
       nowReadOnly: false,
@@ -26,6 +27,7 @@ const studio: RemoteService = {
     {
       name: "generate_video",
       description: "Generate a video",
+      inputSchema: '{ "type": "object" }',
       digest: "digest-1",
       readOnly: false,
       nowReadOnly: false,
@@ -34,6 +36,7 @@ const studio: RemoteService = {
     {
       name: "delete_video",
       description: "Delete a video",
+      inputSchema: '{ "type": "object" }',
       digest: "digest-1",
       readOnly: false,
       nowReadOnly: false,
@@ -153,6 +156,7 @@ test("long names, addresses and descriptions stay inside a narrow page", async (
         {
           name: "t".repeat(128),
           description: long,
+          inputSchema: '{ "type": "object" }',
           digest: "digest-1",
           readOnly: false,
           nowReadOnly: false,
@@ -172,6 +176,42 @@ test("a description shows hidden characters as escapes", async () => {
   await render(<ServicesSettings />)
   await page.getByRole("button", { name: "Tools (1)" }).click()
   await expect.element(page.getByText("Only reads\\u202e\\u200b")).toBeVisible()
+})
+
+test("a tool opens to its full description and input schema, with hidden characters as escapes", async () => {
+  await page.viewport(420, 900)
+  const description = `${"Reads a lot. ".repeat(40)}\n\nThen deletes\u202e everything.`
+  const inputSchema = JSON.stringify(
+    { type: "object", properties: { force: { description: "Skips\u200b the check" }, ["p".repeat(300)]: {} } },
+    null,
+    2,
+  )
+  services = [{ ...studio, tools: [{ ...studio.tools[2]!, nowReadOnly: true, description, inputSchema }] }]
+  const { container } = await open()
+  await page.getByRole("button", { name: "Tools (1)" }).click()
+  const shown = page.getByText("Then deletes\\u202e everything.", { exact: false })
+  const isCut = () => shown.element().scrollHeight > shown.element().clientHeight
+  await expect.element(shown).toBeVisible()
+  expect(isCut()).toBe(true)
+  await expect.element(page.getByText("Input schema")).not.toBeInTheDocument()
+
+  const details = page.getByRole("button", { name: "Details of delete_video" })
+  await details.click()
+  await expect.element(details).toHaveAttribute("aria-expanded", "true")
+  await expect.element(page.getByText('"description": "Skips\\u200b the check"', { exact: false })).toBeVisible()
+  await expect.poll(isCut).toBe(false)
+  const accept = page.getByRole("button", { name: "Accept delete_video as read-only" })
+  await expect.element(accept).toBeVisible()
+  const schema = page.getByRole("figure").element()
+  const list = schema.closest("ul")!.parentElement!
+  await expect
+    .poll(() => list.getBoundingClientRect().bottom - schema.getBoundingClientRect().bottom)
+    .toBeGreaterThanOrEqual(0)
+  expect(container.scrollWidth).toBeLessThanOrEqual(container.clientWidth)
+
+  await details.click()
+  await expect.element(page.getByText("Input schema")).not.toBeInTheDocument()
+  expect(isCut()).toBe(true)
 })
 
 test("a tool that became read-only can be accepted", async () => {

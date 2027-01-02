@@ -580,7 +580,8 @@ it.live("a read-only tool the service changes asks until the user accepts the ne
     yield* services.check(id)
     yield* services.check(id)
     const { tools } = yield* only
-    expect(tools[0]).toMatchObject({ readOnly: false, nowReadOnly: true })
+    expect(tools[0]).toMatchObject({ readOnly: false, nowReadOnly: true, description: "Changed" })
+    expect(JSON.parse(tools[0]!.inputSchema)).toEqual(mock.state.tools[0]!["inputSchema"])
     yield* services.acceptReadOnly(id, "list_models", tools[0]!.digest)
     expect((yield* only).tools[0]).toMatchObject({ readOnly: true, nowReadOnly: false })
   }).pipe(Effect.provide(testLayer())),

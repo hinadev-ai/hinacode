@@ -15,6 +15,10 @@ import { Input } from "../ui/input.tsx"
 import { PlaintextWarning } from "./PlaintextWarning.tsx"
 import { SettingsGroup, SettingsSection, settingsGroupClass } from "./SettingsSection.tsx"
 
+const disclosureClass =
+  "group flex items-center gap-1 self-start rounded-sm text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+const disclosureIconClass = "size-3.5 group-data-panel-open:rotate-90 motion-safe:transition-transform"
+
 function useServiceAction() {
   const [error, setError] = useState<string | null>(null)
   const run =
@@ -182,15 +186,12 @@ function ServiceRow({ service }: { readonly service: RemoteService }) {
       {error !== null && <FieldError>{error}</FieldError>}
       {tools.length > 0 && (
         <Collapsible>
-          <CollapsibleTrigger className="group flex items-center gap-1 rounded-sm text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-            <ChevronRightIcon
-              aria-hidden
-              className="size-3.5 group-data-panel-open:rotate-90 motion-safe:transition-transform"
-            />
+          <CollapsibleTrigger className={disclosureClass}>
+            <ChevronRightIcon aria-hidden className={disclosureIconClass} />
             {m.services_tools({ count: tools.length })}
           </CollapsibleTrigger>
           <CollapsibleContent>
-            <ul className="flex flex-col gap-3 pt-3 ps-5">
+            <ul className="flex flex-col gap-3 ps-5 pt-3">
               {tools.map((tool) => (
                 <ToolRow
                   key={tool.name}
@@ -208,7 +209,7 @@ function ServiceRow({ service }: { readonly service: RemoteService }) {
 }
 
 function ToolRow({
-  tool: { name, description, readOnly, nowReadOnly, alwaysAllowed },
+  tool: { name, description, inputSchema, readOnly, nowReadOnly, alwaysAllowed },
   onAskAgain,
   onAccept,
 }: {
@@ -218,10 +219,12 @@ function ToolRow({
 }) {
   return (
     <li className="flex items-start gap-3">
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <Collapsible className="group/tool flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="font-mono text-xs wrap-anywhere">{name}</span>
         {description !== "" && (
-          <span className="line-clamp-2 text-xs wrap-anywhere text-muted-foreground">{showHidden(description)}</span>
+          <span className="line-clamp-2 text-xs wrap-anywhere text-muted-foreground group-data-open/tool:line-clamp-none group-data-open/tool:whitespace-pre-wrap">
+            {showHidden(description)}
+          </span>
         )}
         <span className="text-xs text-muted-foreground">
           {alwaysAllowed
@@ -232,7 +235,19 @@ function ToolRow({
                 ? m.services_tool_read_only({ mode: m.access_supervised() })
                 : m.services_tool_asks()}
         </span>
-      </div>
+        <CollapsibleTrigger aria-label={m.services_tool_details_label({ name })} className={disclosureClass}>
+          <ChevronRightIcon aria-hidden className={disclosureIconClass} />
+          {m.services_tool_details()}
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <figure className="flex flex-col gap-1 pt-1">
+            <figcaption className="text-xs text-muted-foreground">{m.services_tool_input()}</figcaption>
+            <pre className="rounded-sm border border-border bg-muted/50 p-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap">
+              {showHidden(inputSchema)}
+            </pre>
+          </figure>
+        </CollapsibleContent>
+      </Collapsible>
       {nowReadOnly && !alwaysAllowed && (
         <Button variant="outline" size="sm" aria-label={m.services_accept_read_only_label({ name })} action={onAccept}>
           {m.services_accept_read_only()}
