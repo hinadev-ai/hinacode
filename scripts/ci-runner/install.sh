@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# Incus gives each container its own CPUs, so keep SLOTS x JOB_CPUS within the 8 CPUs of lima.yaml. With more, jobs share some CPUs while others idle.
 export SLOTS=${SLOTS:-2} JOB_CPUS=${JOB_CPUS:-4} JOB_MEMORY=${JOB_MEMORY:-8GiB}
 home="$HOME/.hinacode-ci"
 service=ai.hinacode.ci-runner

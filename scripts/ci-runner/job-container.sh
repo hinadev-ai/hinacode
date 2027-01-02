@@ -38,10 +38,11 @@ case "$1" in
     # Job results are uploads, so an upload has to work before this container takes a job.
     incus exec "$2" -- bash -c 'for _ in $(seq 20); do head -c 200000 /dev/zero | curl -s -m 10 -o /dev/null --data-binary @- https://results-receiver.actions.githubusercontent.com/ && exit; sleep 1; done; exit 1' </dev/null
     ;;
+  # Node sizes its heap from the container's memory, and the builds need the 4 GB they get on GitHub's larger machine.
   # Reads the one-job registration from stdin, so it is never in the outer VM's process list or on its disk.
   run)
     incus exec "$2" --user "$(incus exec "$2" -- id -u runner </dev/null)" --cwd /home/runner/actions-runner \
-      --env HOME=/home/runner --env USER=runner --env LANG=C.UTF-8 \
+      --env HOME=/home/runner --env USER=runner --env LANG=C.UTF-8 --env NODE_OPTIONS=--max-old-space-size=4096 \
       --env ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/ci-runner/job-started.sh \
       -- bash -c 'read -r ACTIONS_RUNNER_INPUT_JITCONFIG; export ACTIONS_RUNNER_INPUT_JITCONFIG; exec ./run.sh </dev/null'
     ;;

@@ -259,7 +259,7 @@ jobs:
     name: e2e (linux ${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
-    runs-on: ${{ needs.changes.outputs.test-runner }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -389,7 +389,7 @@ jobs:
     name: e2e (web)
     needs: changes
     if: needs.changes.outputs.app == 'true'
-    runs-on: ${{ needs.changes.outputs.test-runner }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
