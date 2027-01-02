@@ -254,7 +254,7 @@ function ToolRow({
           {m.services_accept_read_only()}
         </Button>
       )}
-      {alwaysAllowed && (
+      {(alwaysAllowed || readOnly) && (
         <Button variant="outline" size="sm" aria-label={m.services_ask_again_label({ name })} action={onAskAgain}>
           {m.services_ask_again()}
         </Button>

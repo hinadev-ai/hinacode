@@ -228,6 +228,17 @@ test.each([true, false])("says when an input schema is cut: %s", async (inputSch
   expect(note.elements()).toHaveLength(inputSchemaCut ? 1 : 0)
 })
 
+test("a tool accepted as read-only can be set to ask again", async () => {
+  services = [studio]
+  await open()
+  await page.getByRole("button", { name: "Tools (3)" }).click()
+  await page.getByRole("button", { name: "Ask again before list_models runs" }).click()
+  await expect
+    .poll(() => calls)
+    .toEqual([{ method: "services.askAgain", payload: { id: "service-1", tool: "list_models" } }])
+  await expect.element(page.getByRole("button", { name: "Ask again before delete_video runs" })).not.toBeInTheDocument()
+})
+
 test("a tool that became read-only can be accepted", async () => {
   services = [{ ...studio, tools: [{ ...studio.tools[2]!, nowReadOnly: true }] }]
   await open()
