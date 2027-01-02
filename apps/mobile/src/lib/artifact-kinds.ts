@@ -37,11 +37,11 @@ export const artifactKinds: Record<ArtifactKind, KindInfo> = {
   },
 }
 
-export const openArtifact = (
-  threadId: string,
-  artifact: { readonly id: string; readonly kind: ArtifactKind; readonly title: string },
-) =>
-  router.push({
-    pathname: artifactKinds[artifact.kind].viewer,
-    params: { id: threadId, artifactId: artifact.id, title: artifact.title },
-  })
+type Openable = { readonly id: string; readonly kind: ArtifactKind; readonly title: string }
+
+export const artifactRoute = (threadId: string, { id, kind, title }: Openable) => ({
+  pathname: artifactKinds[kind].viewer,
+  params: { id: threadId, artifactId: id, title },
+})
+
+export const openArtifact = (threadId: string, artifact: Openable) => router.push(artifactRoute(threadId, artifact))

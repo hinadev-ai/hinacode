@@ -28,6 +28,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context"
 import { DocumentToolbar, LinkSheet } from "@/components/document-toolbar"
 import { isMarkToggle, selectionFormats } from "@/lib/document-formats"
+import { ArtifactBar } from "@/components/artifact-bar"
 import { Failure } from "@/components/files"
 import { Icon } from "@/components/icon"
 import { Button, EmptyState, IconButton, Notice } from "@/components/ui"
@@ -131,7 +132,10 @@ export default function DocumentScreen() {
   return (
     <SafeAreaView edges={["bottom"]} style={[styles.flex, { backgroundColor: theme.background }]}>
       {thread !== undefined ? (
-        <DocumentBody key={artifactId} thread={thread} artifactId={artifactId} initialTitle={title ?? ""} />
+        <>
+          <DocumentBody key={artifactId} thread={thread} artifactId={artifactId} initialTitle={title ?? ""} />
+          <ArtifactBar thread={thread} artifactId={artifactId} />
+        </>
       ) : loaded ? (
         <EmptyState icon="Question" title={copy("mobile_thread_missing")} />
       ) : (

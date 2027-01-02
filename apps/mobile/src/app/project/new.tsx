@@ -8,6 +8,7 @@ import { Icon } from "@/components/icon"
 import { ServerSelect } from "@/components/server-select"
 import { TextField } from "@/components/text-field"
 import { Button, Notice } from "@/components/ui"
+import { useRemovedWhenCovered } from "@/hooks/use-removed-when-covered"
 import { useTheme } from "@/hooks/use-theme"
 import { call, useConnection } from "@/lib/connection"
 import { copy } from "@/lib/copy"
@@ -51,6 +52,7 @@ const addProject = async ({
 export default function AddProjectScreen() {
   const theme = useTheme()
   const { draft } = useLocalSearchParams<{ draft?: string }>()
+  useRemovedWhenCovered()
   // FIXME: KeyboardAvoidingView measures itself against its parent, which starts below the stack header.
   const headerHeight = useHeaderHeight()
   const servers = useConnection((state) => state.servers)

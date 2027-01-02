@@ -1,7 +1,11 @@
+import { useAtomValue } from "@effect/atom-react"
+import type { Artifact } from "@shared/artifact.ts"
 import type { Project, Thread } from "@shared/domain.ts"
 import { allEnvironments } from "@shared/environmentFilter.ts"
+import { AsyncResult } from "effect/reactivity"
 import { useState } from "react"
 import { FlatList, Pressable, StyleSheet, Text, View } from "react-native"
+import { PublishedThumbnail } from "@/components/artifact-thumbnail"
 import { Icon } from "@/components/icon"
 import { Rotate } from "@/components/motion"
 import { ThreadRow } from "@/components/thread-row"
@@ -11,12 +15,17 @@ import { useActiveSignal, usePullRequestsActive, useThreadsActive } from "@/hook
 import { useRowSignals } from "@/hooks/use-row-signals"
 import { useShownServers } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
+import { artifactKinds, openArtifact } from "@/lib/artifact-kinds"
+import { newestByThread } from "@/lib/artifact-neighbours"
+import { artifactsAtom } from "@/lib/artifacts"
 import { copy } from "@/lib/copy"
 import { projectMembers, projectPlaces, type ProjectThreadGroup, projectThreadGroups } from "@/lib/project-threads"
 import { rowStatus } from "@/lib/row-reason"
 import { threadsOnServers } from "@/lib/thread-filter"
 import { usePreferences } from "@/stores/preferences"
 import { listedThreads } from "@/stores/threads"
+
+const noArtifacts: readonly Artifact[] = []
 
 const groupTitles: Record<ProjectThreadGroup, string> = {
   needsYou: copy("project_threads_needs_you"),
@@ -40,6 +49,7 @@ export function ProjectThreads({ project, conversation }: { project: Project; co
   const signals = useRowSignals()
   const [folded, setFolded] = useState<ReadonlySet<ProjectThreadGroup>>(() => new Set(["settled"]))
   const servers = useShownServers()
+  const artifacts = newestByThread(AsyncResult.getOrElse(useAtomValue(artifactsAtom(undefined)), () => noArtifacts))
   const threads = listedThreads(byId)
   const places = projectPlaces(projects, threads)
   const shown = threadsOnServers(servers, projects, threads)
@@ -75,17 +85,42 @@ export function ProjectThreads({ project, conversation }: { project: Project; co
       testID="project-threads"
       data={items}
       keyExtractor={(item) => item.key}
+      windowSize={5}
       contentContainerStyle={styles.list}
       ListHeaderComponent={hidden === 0 ? undefined : <HiddenThreads count={hidden} />}
       ListEmptyComponent={hidden === 0 ? <EmptyState icon="Flow" title={copy("project_threads_empty")} /> : undefined}
       renderItem={({ item }) =>
         "thread" in item ? (
-          <ThreadRow thread={item.thread} status={rowStatus(item.thread, signals)} showProject withinProject />
+          <View>
+            <ThreadRow thread={item.thread} status={rowStatus(item.thread, signals)} showProject withinProject />
+            <ThreadArtifact threadId={item.thread.id} artifact={artifacts.get(item.thread.id)} />
+          </View>
         ) : (
           <GroupHeading id={item.id} count={item.count} open={item.open} onToggle={() => toggle(item.id)} />
         )
       }
     />
+  )
+}
+
+function ThreadArtifact({ threadId, artifact }: { threadId: string; artifact: Artifact | undefined }) {
+  const theme = useTheme()
+  if (artifact === undefined) return null
+  const { id, kind = "page", version, environmentId } = artifact
+  const title = artifact.title || artifactKinds[kind].untitled
+  return (
+    <Pressable
+      testID="thread-artifact"
+      accessibilityRole="button"
+      accessibilityLabel={copy("mobile_artifact_open", { title })}
+      onPress={() => openArtifact(threadId, { id, kind, title })}
+      style={({ pressed }) => [styles.artifact, pressed && { backgroundColor: theme.surface }]}
+    >
+      <PublishedThumbnail kind={kind} artifact={{ id, version, server: environmentId }} landscape />
+      <Text numberOfLines={2} style={[styles.artifactTitle, { color: theme.textMuted }]}>
+        {title}
+      </Text>
+    </Pressable>
   )
 }
 
@@ -149,6 +184,15 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   title: { flexShrink: 1, fontSize: 15, fontWeight: "600" },
+  artifact: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radius.md,
+  },
+  artifactTitle: { flex: 1, fontSize: 14, lineHeight: 19 },
   hidden: { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 10 },
   hiddenLabel: { flex: 1, fontSize: 13, lineHeight: 18, fontVariant: ["tabular-nums"] },
   count: { fontWeight: "400", fontVariant: ["tabular-nums"] },

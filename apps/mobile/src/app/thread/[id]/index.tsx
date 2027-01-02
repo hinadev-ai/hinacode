@@ -1,7 +1,7 @@
-import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation } from "expo-router"
+import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from "expo-router"
 import { useHeaderHeight } from "expo-router/react-navigation"
 import { type ReactNode, useRef, useState } from "react"
-import { AppState, StyleSheet, Text, useWindowDimensions, View } from "react-native"
+import { StyleSheet, Text, useWindowDimensions, View } from "react-native"
 import { SafeAreaView } from "react-native-safe-area-context"
 import { ArtifactList } from "@/components/artifact-list"
 import { Chat, type ChatHandle } from "@/components/chat"
@@ -27,6 +27,7 @@ import { threadStatusColor, threadStatusLabel } from "@/constants/thread-status"
 import { headerStatus } from "@/lib/header-status"
 import { ActiveContext, useActiveSource } from "@/hooks/use-active"
 import { useNow } from "@/hooks/use-now"
+import { useSeenThread } from "@/hooks/use-seen-thread"
 import { useSplitLayout } from "@/hooks/use-split-layout"
 import { useTheme } from "@/hooks/use-theme"
 import { useThreadTitle } from "@/hooks/use-thread-title"
@@ -36,7 +37,6 @@ import { routineIdOf, type Thread } from "@shared/domain.ts"
 import { pendingRequestCount } from "@shared/pendingRequests.ts"
 import { useMessages } from "@/stores/messages"
 import { useThreads } from "@/stores/threads"
-import { useUnseen } from "@/stores/unseen"
 import { useThreadVm } from "@/lib/vm"
 
 const HEADER_ITEMS_WIDTH = 72
@@ -72,13 +72,7 @@ export default function ThreadScreen() {
       ? () => router.push({ pathname: "/thread/[id]/vm", params: { id } })
       : undefined
 
-  useFocusEffect(() => {
-    useUnseen.getState().clear(id)
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") useUnseen.getState().clear(id)
-    })
-    return () => subscription.remove()
-  })
+  useSeenThread(id)
 
   const select = (next: ThreadTab) => {
     navigation.setParams({ tab: next })
