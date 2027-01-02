@@ -14,6 +14,13 @@ import { copy } from "@/lib/copy"
 
 const homeActions = [
   {
+    name: "create-project",
+    label: copy("bot_dialog_title"),
+    icon: "Stack",
+    symbol: "square.stack.3d.up",
+    href: "/project/create",
+  },
+  {
     name: "add-project",
     label: copy("mobile_home_add_project"),
     icon: "FolderAdd",

@@ -102,6 +102,10 @@ function Routes() {
               <Stack.Screen name="thread/[id]/vm" options={page} />
               <Stack.Screen name="find" options={{ title: copy("mobile_search_title") }} />
               <Stack.Screen
+                name="project/create"
+                options={{ title: copy("bot_dialog_title"), presentation: "modal" }}
+              />
+              <Stack.Screen
                 name="project/new"
                 options={{ title: copy("mobile_project_new_title"), presentation: "modal" }}
               />

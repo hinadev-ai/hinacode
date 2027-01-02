@@ -34,8 +34,12 @@ type Key = Extract<
   | `bot_event_${string}`
   | `project_threads_${"needs_you" | "review" | "working" | "finished" | "empty"}`
   | "bots_title"
+  | "bot_dialog_title"
+  | "bot_dialog_description"
   | "bot_folders_label"
+  | "bot_submit"
   | "panel_tab_context"
+  | `bot_${"name" | "purpose"}_${"label" | "placeholder"}`
   | `bot_${"instructions" | "memory" | "file"}_${string}`
   | `viewer_discard${"" | "_title" | "_body"}`
   | "bot_bar_running"
