@@ -15,7 +15,7 @@ import { isProjectArchived, type MediaKind, type SandboxProvider, type Thread } 
 import { PULL_REQUEST_REFRESH } from "../../shared/github.ts"
 import { msUntilNextReset } from "../../shared/planLimits.ts"
 import { pullRequestAttention } from "../../shared/threadStatus.ts"
-import { isTodoTool } from "../../shared/todos.ts"
+import { changesSteps } from "../../shared/threadSteps.ts"
 
 export class RpcError extends Schema.TaggedError<RpcError>()("RpcError", {
   tag: Schema.String,
@@ -176,27 +176,6 @@ export const botIdsAtom = Atom.make((get): ReadonlySet<string> => new Set(get(bo
 
 type InEnvironment<T> = T & { readonly environment: EnvironmentId }
 
-const changesTodos = (threadId: string, event: RendererPushEvent) => {
-  switch (event.type) {
-    case "environment.status":
-    case "environments.changed":
-      return true
-    case "transcript.truncated":
-      return event.threadId === threadId
-    case "message.created":
-      return event.message.threadId === threadId && event.message.role === "user"
-    case "thread.event":
-      return (
-        event.threadId === threadId &&
-        event.event.type === "tool_call_started" &&
-        event.event.parentCallId === undefined &&
-        isTodoTool(event.event.name)
-      )
-    default:
-      return false
-  }
-}
-
 const TODO_EVENT_TYPES = [
   "environment.status",
   "environments.changed",
@@ -207,7 +186,16 @@ const TODO_EVENT_TYPES = [
 
 export const threadTodosAtom = familyOf((environment: EnvironmentId, threadId: string) =>
   Atom.make((get) => {
-    get.addFinalizer(onPushEvent(TODO_EVENT_TYPES, (event) => changesTodos(threadId, event) && get.refreshSelf()))
+    get.addFinalizer(
+      onPushEvent(TODO_EVENT_TYPES, (event) => {
+        if (
+          event.type === "environment.status" ||
+          event.type === "environments.changed" ||
+          changesSteps(threadId, event)
+        )
+          get.refreshSelf()
+      }),
+    )
     return call("threads.todos", { threadId }, { environment })
   }),
 )

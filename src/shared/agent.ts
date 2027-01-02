@@ -541,3 +541,8 @@ export const toolArgument = (input: unknown, key: string): unknown => {
   const record = input as Record<string, unknown>
   return key in record ? record[key] : toolArgument(record["arguments"], key)
 }
+
+export const textArgument = (input: unknown, key: string): string | null => {
+  const value = toolArgument(input, key)
+  return typeof value === "string" && value !== "" ? value : null
+}

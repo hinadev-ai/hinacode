@@ -1,5 +1,5 @@
 import { expect, test } from "vitest"
-import type { MessagePart } from "../../shared/domain.ts"
+import type { MessagePart } from "./domain.ts"
 import { threadContacts } from "./threadContacts.ts"
 
 const call = (name: string, input: unknown, status: "running" | "done" | "error", output?: string): MessagePart => ({

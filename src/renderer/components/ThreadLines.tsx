@@ -1,10 +1,16 @@
 import { ChatIcon, ChevronRightIcon } from "@hinacode/icons"
 import { cn } from "cn"
 import { type ReactNode, startTransition, useState } from "react"
-import { type WorkerEvent, type WorkerStop, workerStopState } from "../../shared/coordinatorEvents.ts"
+import {
+  latestReports,
+  unfinishedStops,
+  type WorkerEvent,
+  type WorkerStop,
+  workerStopState,
+} from "../../shared/coordinatorEvents.ts"
 import { isThreadBusy, type Message } from "../../shared/domain.ts"
+import { type ThreadContact, threadContacts } from "../../shared/threadContacts.ts"
 import { ownParts } from "../lib/assistantPresentation.ts"
-import { type ThreadContact, threadContacts } from "../lib/threadContacts.ts"
 import { m } from "../paraglide/messages.js"
 import { useThreads } from "../stores/threads.ts"
 import { FindPartContext, Highlighted } from "./FindHighlight.tsx"
@@ -34,18 +40,16 @@ const stopLabels: Record<WorkerStop, () => string> = {
   interrupted: m.bot_event_worker_interrupted,
 }
 
-const stopCounts: ReadonlyArray<readonly [WorkerStop, (inputs: { count: number }) => string]> = [
-  ["waiting", m.thread_line_waiting],
-  ["failed", m.thread_line_failed],
-  ["interrupted", m.thread_line_interrupted],
-  ["limited", m.thread_line_limited],
-]
+const stopCounts = {
+  waiting: m.thread_line_waiting,
+  failed: m.thread_line_failed,
+  interrupted: m.thread_line_interrupted,
+  limited: m.thread_line_limited,
+}
 
 const unfinished = (events: ReadonlyArray<WorkerEvent>) =>
-  stopCounts
-    .map(([stop, label]) => ({ count: events.filter((event) => event.stop === stop).length, label }))
-    .filter(({ count }) => count > 0)
-    .map(({ count, label }) => label({ count }))
+  unfinishedStops(events)
+    .map(({ stop, count }) => stopCounts[stop]({ count }))
     .join(" · ")
 
 const stopWords = ({ stop, words }: WorkerEvent) => (stop === null ? words : stopLabels[stop]())
@@ -136,7 +140,7 @@ function ReportedThread({ event, reportedAt, onOpen }: { event: WorkerEvent; rep
 
 export function ThreadReports({ workers, reportedAt }: { workers: ReadonlyArray<WorkerEvent>; reportedAt: string }) {
   const [open, setOpen] = useState(false)
-  const latest = [...new Map(workers.map((event) => [event.threadId, event])).values()]
+  const latest = latestReports(workers)
   const [only] = latest
   const trouble = unfinished(latest)
   if (only !== undefined && latest.length === 1)
