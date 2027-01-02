@@ -898,6 +898,34 @@ const withLayout = (layout: Partial<SheetWorkbook["tabs"][number]>, workbook = I
   tabs: workbook.tabs.map((tab, index) => (index === 0 ? { ...tab, ...layout } : tab)),
 })
 
+test("undo after a synced layout takes back the developer's edit and keeps the layout", async () => {
+  const before = { heights: { "5": 50 }, widths: { "3": 150 }, hiddenRows: [7] }
+  stored = { ...stored, workbook: withLayout(before) }
+  await openSheet()
+  await clickCell(56, "A2")
+  await userEvent.keyboard("Mine{Enter}")
+  await expect.poll(() => lastCell("A2")?.input, { timeout: 3000 }).toBe("Mine")
+
+  const after = { heights: { "1": 60, "6": 70 }, widths: { "0": 200 }, hiddenRows: [8], hiddenColumns: [4] }
+  const { heights: _heights, widths: _widths, hiddenRows: _hiddenRows, ...bare } = stored.workbook.tabs[0]!
+  publish({ ...stored.workbook, tabs: [{ ...bare, ...after }, stored.workbook.tabs[1]!] })
+  await expect.poll(async () => (await exported())?.tabs[0]?.heights, { timeout: 5000 }).toEqual(after.heights)
+
+  await userEvent.keyboard("{Control>}z{/Control}")
+  await expect.poll(() => lastCell("A2")?.input, { timeout: 3000 }).toBe("Design")
+  expect(saves.at(-1)?.workbook.tabs[0]).toMatchObject(after)
+})
+
+test("a row released by a synced layout fits its wrapped text again", async () => {
+  const long = { input: "A long note that needs many lines ".repeat(4), format: { wrap: "wrap" as const } }
+  const cells = { ...INITIAL_WORKBOOK.tabs[0]!.cells, A2: long }
+  stored = { ...stored, workbook: withLayout({ cells, heights: { "1": 24 } }) }
+  await openSheet()
+  await clickCell(80, "A3")
+  publish(withLayout({ cells }))
+  await clickCell(100, "A2")
+})
+
 test("a sheet with a hidden last row opens and saves", async () => {
   stored = { ...stored, workbook: withLayout({ hiddenRows: [1_048_575], widths: { "1000000000": 80 } }) }
   await openSheet()

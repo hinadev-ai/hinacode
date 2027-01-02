@@ -30,7 +30,11 @@ import {
   type FWorksheet,
   ErrorType,
   SetActivateCellEditOperation,
+  MarkDirtyRowAutoHeightOperation,
   SetRangeValuesMutation,
+  SetWorksheetColWidthMutation,
+  SetWorksheetRowHeightMutation,
+  SetWorksheetRowIsAutoHeightMutation,
   SheetsSelectionsService,
   UniverSheetsCorePreset,
 } from "@univerjs/preset-sheets-core"
@@ -203,48 +207,60 @@ const columnRange = (sheet: FWorksheet, column: number) => sheet.getRange(0, col
 
 const isDraggedShut = (pixels: number | undefined) => pixels !== undefined && Math.round(pixels) === 0
 
+const resetSizes = (indices: ReadonlyArray<string | number>, kept: SheetTab["widths"], size: number) =>
+  Object.fromEntries(indices.filter((index) => kept?.[index] === undefined).map((index) => [index, size]))
+
+const changedSizes = (next: SheetTab["widths"] = {}, current: SheetTab["widths"] = {}) =>
+  Object.fromEntries(Object.entries(next).filter(([index, size]) => current[index] !== size))
+
 const syncLayout = (univerAPI: FUniver, sheet: FWorksheet, tab: SheetTab, current: SheetTab | undefined) => {
-  // FIXME: hideRows and hideColumns also move the user's selection, so run the mutations they wrap
-  const setHidden = (id: string, ranges: ReadonlyArray<IRange>) => {
+  // FIXME: the facade's layout methods add undo steps or move the selection, so run the mutations they wrap
+  const run = (id: string, ranges: ReadonlyArray<IRange>, params: object = {}) => {
     if (ranges.length === 0) return
     univerAPI.syncExecuteCommand(id, {
       unitId: sheet.getWorkbook().getUnitId(),
       subUnitId: sheet.getSheetId(),
       ranges,
+      ...params,
     })
   }
   const rowsIn = (rows: ReadonlyArray<number> = []) => rows.map((row) => rowRange(sheet, row))
   const columnsIn = (columns: ReadonlyArray<number> = []) => columns.map((column) => columnRange(sheet, column))
 
   // FIXME: Univer ignores the width of a hidden column, so show everything while sizes change
-  setHidden("sheet.mutation.set-row-visible", rowsIn(current?.hiddenRows))
-  setHidden("sheet.mutation.set-col-visible", columnsIn(current?.hiddenColumns))
+  run("sheet.mutation.set-row-visible", rowsIn(current?.hiddenRows))
+  run("sheet.mutation.set-col-visible", columnsIn(current?.hiddenColumns))
 
   const worksheet = sheet.getSheet()
   const { defaultColumnWidth, defaultRowHeight } = worksheet.getConfig()
   const draggedShutColumns = (current?.hiddenColumns ?? []).filter((column) =>
     isDraggedShut(worksheet.getColumnManager().getColumn(column)?.w),
   )
-  for (const column of [...Object.keys(current?.widths ?? {}), ...draggedShutColumns]) {
-    if (tab.widths?.[column] === undefined) sheet.setColumnWidth(Number(column), defaultColumnWidth)
+  const colWidth = {
+    ...resetSizes([...Object.keys(current?.widths ?? {}), ...draggedShutColumns], tab.widths, defaultColumnWidth),
+    ...changedSizes(tab.widths, current?.widths),
   }
-  for (const [column, width] of Object.entries(tab.widths ?? {})) {
-    if (current?.widths?.[column] !== width) sheet.setColumnWidth(Number(column), width)
-  }
+  const resizedColumns = columnsIn(Object.keys(colWidth).map(Number))
+  run(SetWorksheetColWidthMutation.id, resizedColumns, { colWidth })
+
   const draggedShutRows = (current?.hiddenRows ?? []).filter((row) =>
     isDraggedShut(worksheet.getRowManager().getRow(row)?.h),
   )
-  for (const row of [...Object.keys(current?.heights ?? {}), ...draggedShutRows]) {
-    if (tab.heights?.[row] !== undefined) continue
-    sheet.setRowHeightsForced(Number(row), 1, defaultRowHeight)
-    sheet.setRowAutoHeight(Number(row), 1)
-  }
-  for (const [row, height] of Object.entries(tab.heights ?? {})) {
-    if (current?.heights?.[row] !== height) sheet.setRowHeightsForced(Number(row), 1, height)
-  }
+  const released = resetSizes(
+    [...Object.keys(current?.heights ?? {}), ...draggedShutRows],
+    tab.heights,
+    defaultRowHeight,
+  )
+  const pinned = changedSizes(tab.heights, current?.heights)
+  const releasedRows = rowsIn(Object.keys(released).map(Number))
+  const pinnedRows = rowsIn(Object.keys(pinned).map(Number))
+  run(SetWorksheetRowHeightMutation.id, [...releasedRows, ...pinnedRows], { rowHeight: { ...released, ...pinned } })
+  run(SetWorksheetRowIsAutoHeightMutation.id, releasedRows, { autoHeightInfo: BooleanNumber.TRUE })
+  run(SetWorksheetRowIsAutoHeightMutation.id, pinnedRows, { autoHeightInfo: BooleanNumber.FALSE })
+  run(MarkDirtyRowAutoHeightOperation.id, [...releasedRows, ...resizedColumns], { id: crypto.randomUUID() })
 
-  setHidden("sheet.mutation.set-row-hidden", rowsIn(tab.hiddenRows))
-  setHidden("sheet.mutation.set-col-hidden", columnsIn(tab.hiddenColumns))
+  run("sheet.mutation.set-row-hidden", rowsIn(tab.hiddenRows))
+  run("sheet.mutation.set-col-hidden", columnsIn(tab.hiddenColumns))
 }
 
 const syncTabIntoUniver = (univerAPI: FUniver, sheet: FWorksheet, tab: SheetTab, current: SheetTab | undefined) => {
