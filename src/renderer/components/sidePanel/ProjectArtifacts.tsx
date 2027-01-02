@@ -1,4 +1,5 @@
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from "@hinacode/icons"
+import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
 import { useEffect, useId, useRef, useState } from "react"
 import { type Artifact, artifactKindOf } from "../../../shared/artifact.ts"
@@ -109,13 +110,17 @@ function ArtifactStrip({
           </li>
         )}
       </ul>
-      {!edges.start && <StripArrow direction={-1} onClick={() => scroll(-1)} />}
-      {!edges.end && <StripArrow direction={1} onClick={() => scroll(1)} />}
+      {!(edges.start && edges.end) && (
+        <>
+          <StripArrow direction={-1} atEnd={edges.start} onClick={() => scroll(-1)} />
+          <StripArrow direction={1} atEnd={edges.end} onClick={() => scroll(1)} />
+        </>
+      )}
     </div>
   )
 }
 
-function StripArrow({ direction, onClick }: { direction: 1 | -1; onClick: () => void }) {
+function StripArrow({ direction, atEnd, onClick }: { direction: 1 | -1; atEnd: boolean; onClick: () => void }) {
   const label = direction === 1 ? m.project_artifacts_next() : m.project_artifacts_previous()
   return (
     <Button
@@ -123,8 +128,14 @@ function StripArrow({ direction, onClick }: { direction: 1 | -1; onClick: () => 
       size="icon-sm"
       aria-label={label}
       title={label}
-      onClick={onClick}
-      className={`absolute top-10 -translate-y-1/2 rounded-full bg-background shadow-sm dark:bg-background ${direction === 1 ? "end-0" : "start-0"}`}
+      aria-disabled={atEnd}
+      tabIndex={atEnd ? -1 : 0}
+      onClick={atEnd ? undefined : onClick}
+      className={cn(
+        "absolute top-10 -translate-y-1/2 rounded-full bg-background shadow-sm dark:bg-background",
+        direction === 1 ? "end-0" : "start-0",
+        atEnd && "pointer-events-none opacity-0 focus-visible:opacity-50",
+      )}
     >
       {direction === 1 ? <ChevronRightIcon aria-hidden /> : <ChevronLeftIcon aria-hidden />}
     </Button>

@@ -255,7 +255,7 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
           ) : (
             <ThreadTitle key={thread.id} thread={thread} />
           )}
-          {project?.kind === "bot" && <ProjectMenu project={project} chat={thread} />}
+          {project?.kind === "bot" && thread.status !== "archived" && <ProjectMenu project={project} chat={thread} />}
           {putAway !== null && <Badge variant="secondary">{putAwayStates[putAway].label()}</Badge>}
         </li>
         {agent !== undefined && <SubagentCrumb threadId={thread.id} callId={agent} />}

@@ -154,7 +154,10 @@ const make = Effect.gen(function* () {
     Result: MessageReadRow,
     execute: (threadId) => sql`
       SELECT ${messageColumns} FROM message
-      WHERE thread_id = ${threadId} AND role = 'assistant'
+      WHERE thread_id = ${threadId} AND role = 'assistant' AND EXISTS (
+        SELECT 1 FROM json_each(message.parts) AS part
+        WHERE part.value ->> '$.type' = 'text' AND trim(part.value ->> '$.text', char(9, 10, 13, 32)) <> ''
+      )
       ORDER BY created_at DESC, rowid DESC LIMIT 1
     `,
   })

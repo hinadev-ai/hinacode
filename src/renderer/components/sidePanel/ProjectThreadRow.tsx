@@ -61,13 +61,16 @@ const idleMark = (
   </svg>
 )
 
+function ThreadDial({ threadId, tone }: { threadId: string; tone: "live" | "past" }) {
+  return <StepDial steps={useThreadSteps(threadId)} tone={tone} />
+}
+
 function ThreadMark({ row: { group, thread } }: { row: ProjectThread }) {
-  const steps = useThreadSteps(thread.id)
   switch (group) {
     case "needsYou":
       return waitingMark
     case "working":
-      return <StepDial steps={steps} tone="live" />
+      return <ThreadDial threadId={thread.id} tone="live" />
     case "review":
       return (
         <span aria-hidden className="flex [&_.sr-only]:hidden">
@@ -77,7 +80,7 @@ function ThreadMark({ row: { group, thread } }: { row: ProjectThread }) {
     case "finished":
       return idleMark
     case "settled":
-      return <StepDial steps={steps} tone="past" />
+      return <ThreadDial threadId={thread.id} tone="past" />
   }
 }
 

@@ -213,7 +213,11 @@ export const threadTodosAtom = familyOf((environment: EnvironmentId, threadId: s
 )
 
 export const closingLineAtom = familyOf((environment: EnvironmentId, threadId: string, _turnEndedAt: string) =>
-  Atom.make(call("threads.closingLine", { threadId }, { environment })),
+  Atom.make((get) => {
+    if (environment !== null)
+      get.addFinalizer(onPushEvent(["environment.status", "environments.changed"], () => get.refreshSelf()))
+    return call("threads.closingLine", { threadId }, { environment })
+  }).pipe(Atom.setIdleTTL("10 minutes")),
 )
 
 export const createProjectAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"projects.create">>) =>

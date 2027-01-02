@@ -55,14 +55,12 @@ export function StepDots({ steps, live }: { steps: ReadonlyArray<ThreadTodo>; li
 
 const dialTone = {
   live: "text-working",
-  unread: "text-success",
-  resting: "text-muted-foreground",
   past: "text-muted-foreground",
 }
 
 export function StepDial({ steps, tone }: { steps: ReadonlyArray<ThreadTodo>; tone: keyof typeof dialTone }) {
   const done = steps.filter(isDone).length
-  const share = tone === "unread" || tone === "past" ? 1 : steps.length === 0 ? 0 : done / steps.length
+  const share = tone === "past" ? 1 : steps.length === 0 ? 0 : done / steps.length
   return (
     <>
       {steps.length > 0 && <span className="sr-only">{m.project_threads_progress({ done, total: steps.length })}</span>}

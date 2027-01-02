@@ -267,6 +267,7 @@ const make = Effect.gen(function* () {
               { method: "threads.transcript" as const, payload: { threadId, compact: true } },
               { method: "pullRequests.list" as const, payload: { threadId } },
               { method: "commands.list" as const, payload: { threadId }, optional: true as const },
+              { method: "threads.closingLine" as const, payload: { threadId }, optional: true as const },
             ]),
             ...MACHINE_LISTS.map((method) => ({ method, payload: undefined })),
             { method: "threads.sidechats", payload: undefined },

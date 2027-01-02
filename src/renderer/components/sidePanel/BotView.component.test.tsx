@@ -387,6 +387,20 @@ test("shows the project's artifacts once, marks unseen ones, and opens one from 
   await expect.element(strip.getByRole("button", { name: /Storyboard/ })).not.toMatchTextContent(/New/)
 })
 
+test("an artifact opened in another window is no longer new here, and this window's stay seen", async () => {
+  useSeenArtifacts.setState({ versions: { mine: 2 } })
+  const otherWindowStores = (versions: Record<string, number>) => {
+    const newValue = JSON.stringify({ state: { since: at, versions }, version: 0 })
+    window.dispatchEvent(new StorageEvent("storage", { key: "hinacode.seenArtifacts", newValue }))
+  }
+  otherWindowStores({ theirs: 1, mine: 1 })
+  const merged = useSeenArtifacts.getState()
+  expect(merged.versions).toStrictEqual({ mine: 2, theirs: 1 })
+
+  otherWindowStores({ theirs: 1, mine: 2 })
+  expect(useSeenArtifacts.getState()).toBe(merged)
+})
+
 test("the arrows move along a long row of artifacts and leave at its ends", async () => {
   artifacts = Array.from({ length: 8 }, (_, index) => artifact(`a-${index}`, { threadId: botChat.id }))
   await open(
@@ -397,11 +411,12 @@ test("the arrows move along a long row of artifacts and leave at its ends", asyn
   const next = page.getByRole("button", { name: "More artifacts" })
   const previous = page.getByRole("button", { name: "Earlier in the row" })
   await expect.element(next).toBeVisible()
-  await expect.element(previous).not.toBeInTheDocument()
+  await expect.element(previous).toHaveAttribute("aria-disabled", "true")
   await next.click()
-  await expect.element(previous).toBeVisible()
+  await expect.element(previous).toHaveAttribute("aria-disabled", "false")
   page.getByRole("button", { name: /a-7/ }).element().scrollIntoView({ behavior: "instant", inline: "end" })
-  await expect.element(next).not.toBeInTheDocument()
+  await expect.element(next).toHaveAttribute("aria-disabled", "true")
+  expect(document.activeElement).toBe(next.element())
 })
 
 test("search and filters narrow the threads, and say when nothing is left", async () => {
