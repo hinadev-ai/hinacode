@@ -970,6 +970,58 @@ it.live("a malformed tool is left out and the others stay", () =>
   }).pipe(Effect.provide(testLayer())),
 )
 
+const nested = (levels: number) => {
+  const schema = `${'{"not":'.repeat(levels)}{}${"}".repeat(levels)}`
+  return { name: "nested", inputSchema: { type: "object", not: JSON.parse(schema) as unknown } }
+}
+
+it.live.each([100, 20_000])("a tool nested %i levels deep is left out and the others stay", (levels) =>
+  Effect.gen(function* () {
+    mock.state.tools = [nested(levels), { ...nested(40), name: "shallow" }, ...mock.state.tools]
+    const { tools, problem } = yield* signedIn
+    expect(problem).toBeNull()
+    expect(tools.map(({ name }) => name)).toEqual(["shallow", "list_models", "generate_video"])
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a stored tool that is nested too deep does not hide the services, and its service can be removed", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const sql = yield* SqlClient.SqlClient
+    mock.state.requiresSignIn = false
+    const { id } = yield* services.add({ url: mock.url, name: "Broken" })
+    yield* services.add({ url: mock.url, name: "Studio" })
+    const stored = JSON.stringify([nested(20_000), ...mock.state.tools])
+    yield* sql`UPDATE remote_service SET tools = ${stored} WHERE id = ${id}`
+    const listed = Effect.map(services.list, (all) => all.map(({ name, tools }) => [name, tools.length]))
+    expect(yield* listed).toEqual([
+      ["broken", 2],
+      ["studio", 2],
+    ])
+    expect(yield* services.forAgents).toHaveLength(2)
+    yield* services.remove(id)
+    expect(yield* listed).toEqual([["studio", 2]])
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a long input schema is cut, and the service says so", () =>
+  Effect.gen(function* () {
+    const properties = Object.fromEntries(Array.from({ length: 20_000 }, (_, index) => [`field${index}`, {}]))
+    const wide = { name: "wide", inputSchema: { type: "object", properties } }
+    const { inputSchema } = nested(50)
+    const indented = { name: "indented", inputSchema: { ...inputSchema, enum: [{ ...inputSchema, a: [properties] }] } }
+    mock.state.tools = [wide, indented, ...mock.state.tools]
+    const { tools } = yield* signedIn
+    expect(tools.map(({ inputSchema: shown, inputSchemaCut }) => [shown.length, inputSchemaCut])).toEqual([
+      [50_000, true],
+      [50_000, true],
+      [expect.any(Number), false],
+      [expect.any(Number), false],
+    ])
+    expect(JSON.parse(tools[3]!.inputSchema)).toEqual(mock.state.tools[3]!["inputSchema"])
+  }).pipe(Effect.provide(testLayer())),
+)
+
 it.live("signing out takes back Always allow", () =>
   Effect.gen(function* () {
     const services = yield* RemoteServices.RemoteServices

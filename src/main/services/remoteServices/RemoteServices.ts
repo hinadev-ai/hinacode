@@ -18,6 +18,7 @@ import {
   callTool,
   CallLostError,
   isForModel,
+  isShallow,
   isTransportFailure,
   listTools,
   ServiceAnswerError,
@@ -30,6 +31,7 @@ const MAX_NAME_LENGTH = 32
 const EXPIRY_MARGIN_MS = 30_000
 const LIST_TIMEOUT_MS = 30_000
 const MAX_LIST_BYTES = 4 * 1024 * 1024
+const MAX_SCHEMA_CHARS = 50_000
 const MAX_SIGN_IN_BYTES = 1024 * 1024
 const AGENT_LIST_WAIT = "5 seconds"
 
@@ -61,6 +63,12 @@ const digestOf = (tool: ToolDefinition) =>
       ),
     )
     .digest("hex")
+
+const shownSchema = ({ inputSchema }: ToolDefinition) => {
+  const compact = JSON.stringify(inputSchema, withSortedKeys)
+  const text = compact.length > MAX_SCHEMA_CHARS ? compact : JSON.stringify(inputSchema, withSortedKeys, 2)
+  return { inputSchema: text.slice(0, MAX_SCHEMA_CHARS), inputSchemaCut: text.length > MAX_SCHEMA_CHARS }
+}
 
 const claimsReadOnly = ({ annotations }: ToolDefinition) =>
   annotations?.readOnlyHint === true && annotations.destructiveHint !== true
@@ -202,7 +210,10 @@ const make = Effect.gen(function* () {
     execute: () =>
       sql`SELECT id, name, url, auth, tools, allowed, asks, account FROM remote_service ORDER BY created_at, name`,
   })
-  const rows = findRows(undefined).pipe(Effect.mapError(persistence("remoteServices.list")))
+  const rows = findRows(undefined).pipe(
+    Effect.map((all) => all.map((service): Row => ({ ...service, tools: service.tools.filter(isShallow) }))),
+    Effect.mapError(persistence("remoteServices.list")),
+  )
   const row = (id: string) =>
     Effect.flatMap(rows, (all) => {
       const found = all.find((candidate) => candidate.id === id)
@@ -415,7 +426,7 @@ const make = Effect.gen(function* () {
       tools: access(service).tools.map(({ definition, digest, readOnly, nowReadOnly, alwaysAllowed }) => ({
         name: definition.name,
         description: definition.description ?? "",
-        inputSchema: JSON.stringify(definition.inputSchema, withSortedKeys, 2),
+        ...shownSchema(definition),
         digest,
         readOnly,
         nowReadOnly,

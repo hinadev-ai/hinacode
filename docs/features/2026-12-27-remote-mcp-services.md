@@ -23,7 +23,7 @@ HinaCode is the gateway. Agents call `http://127.0.0.1:<port>/services/<name>/mc
 
 **Sign-in.** OAuth with PKCE (S256), metadata discovery and dynamic client registration, built from the MCP SDK's functions. If the browser cannot be opened, the sign-in ends at once and Settings says so. HinaCode checks the state, the issuer in the metadata and the `iss` of the redirect. The SDK's own `auth()` is not used because parallel calls after expiry each spend the same rotating refresh token. Here one lock per service covers the refresh, and the new refresh token is saved before the access token is used.
 
-**Network.** URLs need HTTPS, except on loopback. A service cannot send HinaCode, or the browser at sign-in, to a private address. The address is checked again after DNS resolves. Only the host the user typed may be private. Answers are limited by their unpacked size: 16 MB for a call and 4 MB for a tool list. A URL that seems to carry a key is refused, because HinaCode stores and shows URLs as plain text. The check goes by parameter names and random-looking values, so it can miss one.
+**Network.** URLs need HTTPS, except on loopback. A service cannot send HinaCode, or the browser at sign-in, to a private address. The address is checked again after DNS resolves. Only the host the user typed may be private. Answers are limited by their unpacked size: 16 MB for a call and 4 MB for a tool list. A tool whose definition is nested deeper than 64 levels is left out, and Settings shows at most the first 50,000 characters of an input schema. A URL that seems to carry a key is refused, because HinaCode stores and shows URLs as plain text. The check goes by parameter names and random-looking values, so it can miss one.
 
 **Approval.**
 

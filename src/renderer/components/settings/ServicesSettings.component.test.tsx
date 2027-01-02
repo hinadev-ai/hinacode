@@ -19,6 +19,7 @@ const studio: RemoteService = {
       name: "list_models",
       description: "List the models",
       inputSchema: '{ "type": "object" }',
+      inputSchemaCut: false,
       digest: "digest-1",
       readOnly: true,
       nowReadOnly: false,
@@ -28,6 +29,7 @@ const studio: RemoteService = {
       name: "generate_video",
       description: "Generate a video",
       inputSchema: '{ "type": "object" }',
+      inputSchemaCut: false,
       digest: "digest-1",
       readOnly: false,
       nowReadOnly: false,
@@ -37,6 +39,7 @@ const studio: RemoteService = {
       name: "delete_video",
       description: "Delete a video",
       inputSchema: '{ "type": "object" }',
+      inputSchemaCut: false,
       digest: "digest-1",
       readOnly: false,
       nowReadOnly: false,
@@ -157,6 +160,7 @@ test("long names, addresses and descriptions stay inside a narrow page", async (
           name: "t".repeat(128),
           description: long,
           inputSchema: '{ "type": "object" }',
+          inputSchemaCut: false,
           digest: "digest-1",
           readOnly: false,
           nowReadOnly: false,
@@ -212,6 +216,16 @@ test("a tool opens to its full description and input schema, with hidden charact
   await details.click()
   await expect.element(page.getByText("Input schema")).not.toBeInTheDocument()
   expect(isCut()).toBe(true)
+})
+
+test.each([true, false])("says when an input schema is cut: %s", async (inputSchemaCut) => {
+  services = [{ ...studio, tools: [{ ...studio.tools[2]!, inputSchemaCut }] }]
+  await open()
+  await page.getByRole("button", { name: "Tools (1)" }).click()
+  await page.getByRole("button", { name: "Details of delete_video" }).click()
+  await expect.element(page.getByText('{ "type": "object" }')).toBeVisible()
+  const note = page.getByText("Too long to show in full. This is only the beginning.")
+  expect(note.elements()).toHaveLength(inputSchemaCut ? 1 : 0)
 })
 
 test("a tool that became read-only can be accepted", async () => {

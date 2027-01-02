@@ -23,6 +23,7 @@ const MAX_EMPTY_RESUMES = 20
 const CLOSE_TIMEOUT_MS = 2000
 const MAX_TOOL_PAGES = 20
 const MAX_TOOLS = 500
+const MAX_TOOL_LEVELS = 64
 const MAX_ERROR_CHARS = 2000
 const TOOL_NAME = /^[\w.-]{1,128}$/
 
@@ -51,6 +52,13 @@ export const visibilityOf = ({ _meta }: ToolDefinition) =>
   declaresVisibility(_meta) ? _meta.ui.visibility.map(String).toSorted() : null
 
 export const isForModel = (tool: ToolDefinition) => visibilityOf(tool)?.includes("model") ?? true
+
+const fitsIn = (levels: number, value: unknown): boolean =>
+  typeof value !== "object" ||
+  value === null ||
+  (levels > 0 && Object.values(value).every((child) => fitsIn(levels - 1, child)))
+
+export const isShallow = (tool: unknown) => fitsIn(MAX_TOOL_LEVELS, tool)
 
 const decodeTool = (tool: unknown) =>
   ToolSchema.safeParse(tool).success
@@ -206,7 +214,9 @@ export const listTools = (endpoint: ServiceEndpoint, signal: AbortSignal): Promi
         const listed = await client.request({ method: "tools/list", params }, ResultSchema, { signal })
         const page: unknown = listed["tools"]
         if (!Array.isArray(page)) return failWith("notMcp")
-        for (const tool of redactJson(endpoint, page).flatMap((entry) => Option.toArray(decodeTool(entry)))) {
+        for (const tool of redactJson(endpoint, page.filter(isShallow)).flatMap((entry) =>
+          Option.toArray(decodeTool(entry)),
+        )) {
           if (!tools.has(tool.name)) tools.set(tool.name, tool)
         }
         const next = listed["nextCursor"]

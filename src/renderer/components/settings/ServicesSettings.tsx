@@ -209,7 +209,7 @@ function ServiceRow({ service }: { readonly service: RemoteService }) {
 }
 
 function ToolRow({
-  tool: { name, description, inputSchema, readOnly, nowReadOnly, alwaysAllowed },
+  tool: { name, description, inputSchema, inputSchemaCut, readOnly, nowReadOnly, alwaysAllowed },
   onAskAgain,
   onAccept,
 }: {
@@ -245,6 +245,7 @@ function ToolRow({
             <pre className="rounded-sm border border-border bg-muted/50 p-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap">
               {showHidden(inputSchema)}
             </pre>
+            {inputSchemaCut && <p className="text-xs text-muted-foreground">{m.services_tool_input_cut()}</p>}
           </figure>
         </CollapsibleContent>
       </Collapsible>

@@ -1560,6 +1560,7 @@
   "services_tool_details": "详细信息",
   "services_tool_details_label": "{name} 的详细信息",
   "services_tool_input": "输入架构",
+  "services_tool_input_cut": "内容过长，仅显示开头部分。",
   "services_accept_read_only": "接受为只读",
   "services_accept_read_only_label": "接受 {name} 为只读",
   "services_ask_again": "恢复询问",

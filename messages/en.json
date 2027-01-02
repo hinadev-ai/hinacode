@@ -1578,6 +1578,7 @@
   "services_tool_details": "Details",
   "services_tool_details_label": "Details of {name}",
   "services_tool_input": "Input schema",
+  "services_tool_input_cut": "Too long to show in full. This is only the beginning.",
   "services_accept_read_only": "Accept as read-only",
   "services_accept_read_only_label": "Accept {name} as read-only",
   "services_ask_again": "Ask again",

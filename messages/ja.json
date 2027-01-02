@@ -1569,6 +1569,7 @@
   "services_tool_details": "詳細",
   "services_tool_details_label": "{name} の詳細",
   "services_tool_input": "入力スキーマ",
+  "services_tool_input_cut": "長すぎるため、先頭部分だけを表示しています。",
   "services_accept_read_only": "読み取り専用として受け入れる",
   "services_accept_read_only_label": "{name} を読み取り専用として受け入れる",
   "services_ask_again": "再び確認する",

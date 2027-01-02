@@ -1542,6 +1542,7 @@
   "services_tool_details": "詳細資訊",
   "services_tool_details_label": "{name} 的詳細資訊",
   "services_tool_input": "輸入結構描述",
+  "services_tool_input_cut": "內容太長，只顯示開頭部分。",
   "services_accept_read_only": "接受為唯讀",
   "services_accept_read_only_label": "接受 {name} 為唯讀",
   "services_ask_again": "恢復詢問",
