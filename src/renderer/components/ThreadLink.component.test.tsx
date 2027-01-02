@@ -1,10 +1,11 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router"
-import { beforeEach, expect, test } from "vitest"
+import { beforeEach, expect, onTestFinished, test } from "vitest"
 import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import type { Thread } from "../../shared/domain.ts"
 import { InSplitPane } from "../lib/paneThread.ts"
 import { focusShownThread, setShownThreads } from "../lib/shownThreads.ts"
+import { useProjectPanels } from "../stores/projectPanels.ts"
 import { useUi } from "../stores/ui.ts"
 import { useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { ThreadLink } from "./ThreadLink.tsx"
@@ -41,7 +42,7 @@ const click = (name: string) => page.getByRole("link", { name, exact: true }).cl
 beforeEach(() => {
   useWorkspaceTabs.getState().openSplit("second")
   useUi.setState({ threadFocusRequest: null, sidePanelOverlayOpen: false, sidebarOverlayOpen: false })
-  setShownThreads({ page: "first", beside: "second", pageHasComposer: true })
+  setShownThreads({ page: "first", beside: "second", floating: null, pageHasComposer: true })
 })
 
 test("a link beside opens beside and leaves the page", async () => {
@@ -59,7 +60,7 @@ test("a link to a thread on screen focuses it", async () => {
 })
 
 test("a link beside returns the page from a sub-agent to its conversation", async () => {
-  setShownThreads({ page: "first", beside: "second", pageHasComposer: false })
+  setShownThreads({ page: "first", beside: "second", floating: null, pageHasComposer: false })
   const router = await show("/thread/first?agent=call-1", true)
   await click("first")
   await expect.poll(() => router.state.location.href).toBe("/thread/first")
@@ -67,7 +68,7 @@ test("a link beside returns the page from a sub-agent to its conversation", asyn
 })
 
 test("a link to a split that is not on screen opens as the page", async () => {
-  setShownThreads({ page: "first", beside: null, pageHasComposer: true })
+  setShownThreads({ page: "first", beside: null, floating: null, pageHasComposer: true })
   const router = await show("/thread/first", false)
   await click("second")
   await expect.poll(() => router.state.location.href).toBe("/thread/second")
@@ -105,6 +106,19 @@ test("a thread on screen does not take the focus from an open dialog", async () 
   expect(useUi.getState().threadFocusRequest).toBeNull()
   await screen.unmount()
   expect(focusShownThread("second")).toBe(true)
+  expect(useUi.getState().threadFocusRequest).toEqual({ threadId: "second" })
+})
+
+test("a thread hidden beside a floating artifact is shown and focused", () => {
+  useProjectPanels.setState({
+    floating: { artifactId: "script", threadId: "second" },
+    floatingThreadShown: false,
+  })
+  onTestFinished(() => {
+    useProjectPanels.setState({ floating: null, floatingThreadShown: true })
+  })
+  expect(focusShownThread("second")).toBe(true)
+  expect(useProjectPanels.getState().floatingThreadShown).toBe(true)
   expect(useUi.getState().threadFocusRequest).toEqual({ threadId: "second" })
 })
 

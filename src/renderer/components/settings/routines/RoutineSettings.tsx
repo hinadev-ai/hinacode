@@ -39,7 +39,7 @@ import { RoutineDialog, type RoutineDialogState } from "./RoutineForm.tsx"
 import { BotMark } from "../../ProjectMark.tsx"
 import { projectNameOf } from "../../../lib/projectName.ts"
 import { formatTime, RunStatusBadge, scheduleLabel } from "./shared.tsx"
-import { ChevronDownIcon, MoreIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon } from "@hinacode/icons"
+import { ChevronDownIcon, MoreIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon, WarningIcon } from "@hinacode/icons"
 
 const noProjects: ReadonlyArray<Project> = []
 
@@ -187,7 +187,6 @@ function RoutineList({ projects, onEdit }: RoutineListProps) {
                       key={routine.id}
                       routine={routine}
                       environment={environment}
-                      machine={machine}
                       projectName={projectNameOf(projects, routine.projectId) ?? ""}
                       project={projects.find(({ id }) => id === routine.projectId)}
                       onEdit={() => onEdit(routine)}
@@ -214,13 +213,12 @@ function RoutineList({ projects, onEdit }: RoutineListProps) {
 interface RoutineRowProps {
   readonly routine: Routine
   readonly environment: EnvironmentId
-  readonly machine: string
   readonly projectName: string
   readonly project: Project | undefined
   readonly onEdit: () => void
 }
 
-function RoutineRow({ routine, environment, machine, projectName, project, onEdit }: RoutineRowProps) {
+function RoutineRow({ routine, environment, projectName, project, onEdit }: RoutineRowProps) {
   const refreshList = useAtomRefresh(routinesAtom)
   const [expanded, setExpanded] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -339,10 +337,16 @@ function RoutineRow({ routine, environment, machine, projectName, project, onEdi
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      {routine.webhookNeedsSecret && (
+        <p className="ms-6 flex items-start gap-1.5 text-xs text-attention">
+          <WarningIcon aria-hidden className="mt-px size-3.5 shrink-0" />
+          {m.routines_webhook_needs_secret()}
+        </p>
+      )}
       {error && <FieldError>{error}</FieldError>}
       {expanded && (
         <div id={detailsId} className="ps-6">
-          <RoutineDetails routine={routine} environment={environment} machine={machine} />
+          <RoutineDetails routine={routine} environment={environment} />
         </div>
       )}
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>

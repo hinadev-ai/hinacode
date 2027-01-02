@@ -9,7 +9,7 @@ import { m } from "../../paraglide/messages.js"
 import {
   closeThreadView,
   closeView,
-  fixedProjectViews,
+  projectOnlyViews,
   type ProjectPanel,
   showThreadView,
   useProjectPanels,
@@ -91,7 +91,7 @@ export function ProjectPanelTabs({
   const listRef = useRef<HTMLDivElement>(null)
   const needsYou = useProjectThreads(projectId)("needsYou").length
   const isOpen = (view: SidePanelView) =>
-    fixedProjectViews.includes(view.id) || panel.views.includes(view.id) || view.id === shownView
+    projectOnlyViews.includes(view.id) || panel.views.includes(view.id) || view.id === shownView
   const tabs: ReadonlyArray<PanelTab> = [
     ...views.filter(isOpen).map((view) => ({ key: projectTabKey(view.id), view, thread: null })),
     ...threadViews
@@ -153,7 +153,7 @@ export function ProjectPanelTabs({
             tab={tab}
             title={tab.thread === null ? null : openThreadTitle}
             selected={tab.key === selectedKey}
-            crowded={tabs.length > fixedProjectViews.length}
+            crowded={tabs.length > projectOnlyViews.length}
             needsYou={tab.key === projectTabKey("bot") ? needsYou : 0}
             panelId={panelId}
             onClose={() => close(tab)}
@@ -218,7 +218,7 @@ export function ProjectPanelTabs({
   )
 }
 
-const isClosable = (tab: PanelTab) => tab.thread !== null || !fixedProjectViews.includes(tab.view.id)
+const isClosable = (tab: PanelTab) => tab.thread !== null || !projectOnlyViews.includes(tab.view.id)
 
 interface TabProps {
   readonly hostId: string
@@ -319,7 +319,7 @@ export const closeShownTab = (hostId: string): boolean => {
   const shown = useUi.getState().sidePanelViews[hostId] ?? "bot"
   const { threadId, threadView } = panels.panels[hostId] ?? { threadId: null, threadView: null }
   if (shown !== "bot") {
-    if (fixedProjectViews.includes(shown)) return false
+    if (projectOnlyViews.includes(shown)) return false
     panels.change(hostId, (panel) => closeView(panel, shown))
     useUi.getState().showView(hostId, "bot")
     focusShownThread(hostId)

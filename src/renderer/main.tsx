@@ -31,7 +31,7 @@ import { notifyDevicesChanged } from "./lib/deviceNotifications.ts"
 import { m } from "./paraglide/messages.js"
 import { router } from "./router.tsx"
 import { pullRequestWindowRouter } from "./pullRequestWindowRouter.ts"
-import { openArtifact, reloadThreadArtifact, useArtifacts } from "./stores/artifacts.ts"
+import { reloadThreadArtifact, revealArtifact, useArtifacts } from "./stores/artifacts.ts"
 import { reloadThreadTabs } from "./stores/panelTabs.ts"
 import { ownsThread, useThreadWindows } from "./stores/threadWindows.ts"
 import { useBackgroundTasks } from "./stores/backgroundTasks.ts"
@@ -102,14 +102,14 @@ async function loadLists() {
   ])
 }
 
-async function revealArtifact(threadId: string, id: string) {
+async function showOpenedArtifact(threadId: string, id: string) {
   if (!ownsThread(threadId)) return
   registry.refresh(artifactsAtom)
   await Effect.runPromise(Effect.ignore(AtomRegistry.getResult(registry, artifactsAtom, { suspendOnWaiting: true })))
   const onScreen =
     router.matchRoute({ to: "/thread/$threadId", params: { threadId } }) !== false ||
-    useProjectPanels.getState().visibleThreadId === threadId
-  if (onScreen) openArtifact(threadId, id)
+    useProjectPanels.getState().visibleThreadIds.includes(threadId)
+  if (onScreen) revealArtifact(threadId, id)
   else useArtifacts.getState().select(threadId, id)
 }
 
@@ -170,7 +170,7 @@ onPushEvent((event) => {
       if (ownsThread(event.threadId)) void callPromise("app.focus", undefined)
       return
     case "artifact.opened":
-      return void revealArtifact(event.threadId, event.id)
+      return void showOpenedArtifact(event.threadId, event.id)
     case "notification.reply":
       return void mounted.promise.then(() =>
         ownsThread(event.threadId) ? handleNotificationReply(event.threadId, event.reply, event.questionId) : undefined,

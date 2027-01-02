@@ -30,6 +30,7 @@ import { useActivity } from "../stores/activity.ts"
 import { useBackgroundTasks } from "../stores/backgroundTasks.ts"
 import { hasContent, useDrafts } from "../stores/drafts.ts"
 import { useLocale } from "../stores/locale.ts"
+import { isCovered, useProjectPanels } from "../stores/projectPanels.ts"
 import { usePullRequests } from "../stores/pullRequests.ts"
 import {
   isStartedByBot,
@@ -315,13 +316,14 @@ export function DockBadge() {
     )
   }, [windowTitle, localPath])
 
+  const covered = useProjectPanels((state) => activeThreadId !== null && isCovered(activeThreadId, state))
   useEffect(() => {
-    if (activeThreadId === null) return
+    if (activeThreadId === null || covered) return
     dismissThreadNotification(activeThreadId)
     const onFocus = () => dismissThreadNotification(activeThreadId)
     window.addEventListener("focus", onFocus)
     return () => window.removeEventListener("focus", onFocus)
-  }, [activeThreadId])
+  }, [activeThreadId, covered])
 
   useEffect(
     () =>

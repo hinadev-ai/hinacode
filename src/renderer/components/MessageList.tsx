@@ -3,14 +3,10 @@ import { cn } from "cn"
 import { observeVisibleAnimation } from "../lib/visibleAnimation.ts"
 import { createContext, Fragment, type ReactElement, type ReactNode, type RefObject, use, useRef } from "react"
 import type { AgentCommand } from "../../shared/agent.ts"
-import type { Message, MessagePart } from "../../shared/domain.ts"
-import {
-  parseCoordinatorEvent,
-  type WorkerEvent,
-  type WorkerStop,
-  workerStopState,
-} from "../../shared/coordinatorEvents.ts"
+import { createsThread, type Message, type MessagePart } from "../../shared/domain.ts"
+import { parseCoordinatorEvent, type WorkerEvent } from "../../shared/coordinatorEvents.ts"
 import type { PeerMessage } from "../../shared/peerMessage.ts"
+import { forwardedRuns } from "../../shared/projectMessage.ts"
 import { fenceCode, highlight, isUnorderedBullet, type KnownTokens, type Segment } from "../../shared/composerSyntax.ts"
 import { formatWorkDuration } from "../../shared/workDuration.ts"
 import {
@@ -32,6 +28,7 @@ import { useUi } from "../stores/ui.ts"
 import { ShimmerText } from "./ShimmerText.tsx"
 import { AttachmentView } from "./AttachmentView.tsx"
 import { CommandChip } from "./CommandChip.tsx"
+import { DeliveredCards, isDelivered } from "./DeliveredCards.tsx"
 import { FindPartContext, Highlighted } from "./FindHighlight.tsx"
 import { HighlightedCode } from "./HighlightedCode.tsx"
 import { Markdown } from "./Markdown.tsx"
@@ -51,13 +48,10 @@ import {
 import { PeerMessageRow } from "./PeerMessageRow.tsx"
 import { PostedQuestionsCard } from "./QuestionCard.tsx"
 import { ReplySelectionToolbar } from "./ReplySelectionToolbar.tsx"
-import { isTooLargeShare, SharedFileCard, sharedFileOf, TooLargeFileCard } from "./SharedFileCard.tsx"
 import { TurnChanges } from "./TurnChanges.tsx"
 import { TurnNavigator } from "./TurnNavigator.tsx"
 import { ArrowDownIcon, ChevronRightIcon } from "@hinacode/icons"
-import { useThreads } from "../stores/threads.ts"
-import { ActivityTime } from "./SidebarThreadList.tsx"
-import { ThreadGlyph, ThreadPeekLink } from "./ThreadPeek.tsx"
+import { ContactedThreads, ForwardedLine, ThreadReports } from "./ThreadLines.tsx"
 import { lowMemoryOf, turnsOf } from "../../shared/turns.ts"
 import { Button } from "./ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible.tsx"
@@ -86,6 +80,8 @@ const TranscriptContext = createContext<{
 })
 
 const LastMessageContext = createContext<string | undefined>(undefined)
+
+const ForwardedContext = createContext<ReadonlyMap<string, number>>(new Map())
 
 const NO_COMMANDS: ReadonlyArray<AgentCommand> = []
 
@@ -122,47 +118,50 @@ export function MessageList({
   const turns = turnsOf(messages)
   const showsTurnRail = turns.length > 1
   const lastMessage = messages.at(-1)
+  const forwarded = forwardedRuns(messages)
   return (
     <TranscriptContext value={transcript}>
-      <SkillLabels value={skillLabels}>
-        <LastMessageContext value={lastMessage?.id}>
-          <div
-            ref={viewportRef}
-            data-turn-rail={showsTurnRail ? "" : undefined}
-            className="@container relative flex min-h-0 flex-1 flex-col"
-          >
-            <TranscriptStatus lastMessage={lastMessage} />
-            <HoldTranscript value={hold}>
-              <LegendList
-                ref={ref}
-                data={messages}
-                keyExtractor={keyExtractor}
-                renderItem={renderItem}
-                estimatedItemSize={ESTIMATED_MESSAGE_SIZE}
-                getItemType={getItemType}
-                alignItemsAtEnd={alignItemsAtEnd && !anchored}
-                maintainVisibleContentPosition
-                onItemSizeChanged={() => turnRailRefreshRef.current?.()}
-                {...listProps}
-                ListHeaderComponent={header ?? edgeSpacer}
-                ListFooterComponent={endSpacer}
-                className="min-h-0 flex-1 scroll-fade scrollbar-gutter-stable"
-              />
-            </HoldTranscript>
-            {onQuote !== undefined && <ReplySelectionToolbar viewportRef={viewportRef} onQuote={onQuote} />}
-            {showsTurnRail && (
-              <TurnNavigator
-                listRef={ref}
-                messages={messages}
-                turns={turns}
-                onNavigate={release}
-                refreshRef={turnRailRefreshRef}
-              />
-            )}
-            <JumpToLatest lastMessage={lastMessage} atEnd={atEnd} onJump={jumpToLatest} />
-          </div>
-        </LastMessageContext>
-      </SkillLabels>
+      <ForwardedContext value={forwarded}>
+        <SkillLabels value={skillLabels}>
+          <LastMessageContext value={lastMessage?.id}>
+            <div
+              ref={viewportRef}
+              data-turn-rail={showsTurnRail ? "" : undefined}
+              className="@container relative flex min-h-0 flex-1 flex-col"
+            >
+              <TranscriptStatus lastMessage={lastMessage} />
+              <HoldTranscript value={hold}>
+                <LegendList
+                  ref={ref}
+                  data={messages}
+                  keyExtractor={keyExtractor}
+                  renderItem={renderItem}
+                  estimatedItemSize={ESTIMATED_MESSAGE_SIZE}
+                  getItemType={getItemType}
+                  alignItemsAtEnd={alignItemsAtEnd && !anchored}
+                  maintainVisibleContentPosition
+                  onItemSizeChanged={() => turnRailRefreshRef.current?.()}
+                  {...listProps}
+                  ListHeaderComponent={header ?? edgeSpacer}
+                  ListFooterComponent={endSpacer}
+                  className="min-h-0 flex-1 scroll-fade scrollbar-gutter-stable"
+                />
+              </HoldTranscript>
+              {onQuote !== undefined && <ReplySelectionToolbar viewportRef={viewportRef} onQuote={onQuote} />}
+              {showsTurnRail && (
+                <TurnNavigator
+                  listRef={ref}
+                  messages={messages}
+                  turns={turns}
+                  onNavigate={release}
+                  refreshRef={turnRailRefreshRef}
+                />
+              )}
+              <JumpToLatest lastMessage={lastMessage} atEnd={atEnd} onJump={jumpToLatest} />
+            </div>
+          </LastMessageContext>
+        </SkillLabels>
+      </ForwardedContext>
     </TranscriptContext>
   )
 }
@@ -296,14 +295,6 @@ function SentText({ text, commands }: { text: string; commands: ReadonlyArray<Ag
   })
 }
 
-const workerStopLabels: Record<WorkerStop, () => string> = {
-  finished: m.bot_event_worker_finished,
-  waiting: m.bot_event_worker_waiting,
-  limited: m.bot_event_worker_limited,
-  failed: m.bot_event_worker_failed,
-  interrupted: m.bot_event_worker_interrupted,
-}
-
 const eventRow =
   "mx-auto w-full max-w-3xl clear-overview px-4 py-1 text-sm text-muted-foreground in-data-turn-rail:clear-turn-rail"
 
@@ -315,35 +306,8 @@ function WorkerEventRows({ message, workers }: { message: Message; workers: Read
       data-coordinator-event="worker"
       className={eventRow}
     >
-      {workers.map((event) => (
-        <WorkerEventRow key={event.threadId} message={message} event={event} />
-      ))}
+      <ThreadReports workers={workers} reportedAt={message.createdAt} />
     </article>
-  )
-}
-
-function WorkerEventRow({ message, event }: { message: Message; event: WorkerEvent }) {
-  const thread = useThreads((state) => state.byId[event.threadId])
-  const title = thread?.title ?? event.title
-  return (
-    <div className="flex min-h-7 min-w-0 items-center gap-2.5">
-      <ThreadGlyph state={workerStopState(event.stop)} settled={false} />
-      {thread === undefined ? (
-        <span className="min-w-0 truncate text-foreground">{title}</span>
-      ) : (
-        <ThreadPeekLink
-          thread={thread}
-          className="min-w-0 truncate rounded-sm text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {title}
-        </ThreadPeekLink>
-      )}
-      <span className="shrink-0 text-xs">{event.stop === null ? event.words : workerStopLabels[event.stop]()}</span>
-      {event.machine !== null && <span className="max-w-32 min-w-0 truncate text-xs">{event.machine}</span>}
-      <span className="ms-auto shrink-0 text-xs">
-        <ActivityTime updatedAt={message.createdAt} snoozedUntil={null} />
-      </span>
-    </div>
   )
 }
 
@@ -379,6 +343,11 @@ function PeerEventRow({
   )
 }
 
+function Forwarded({ messageId }: { messageId: string }) {
+  const count = use(ForwardedContext).get(messageId)
+  return count === undefined ? null : <ForwardedLine count={count} />
+}
+
 function MessageBody({ message }: { message: Message }) {
   const { showElapsedTime, commands } = use(TranscriptContext)
   if (message.role === "user") {
@@ -407,6 +376,7 @@ function MessageBody({ message }: { message: Message }) {
             </FindPartContext>
           </div>
         )}
+        <Forwarded messageId={message.id} />
         <MessageActions message={message} className="-mt-1" />
       </article>
     )
@@ -425,6 +395,11 @@ function MessageBody({ message }: { message: Message }) {
   return <AssistantBody message={message} showElapsedTime={showElapsedTime} />
 }
 
+const startsThread = (part: MessagePart) => part.type === "tool_call" && createsThread(part)
+
+const isRunningCall = (block: TranscriptBlock | undefined) =>
+  block?.type === "part" && block.part.type === "tool_call" && block.part.status === "running"
+
 function AssistantBody({ message, showElapsedTime }: { message: Message; showElapsedTime: boolean }) {
   const parts = ownParts(message)
   const streaming = message.completedAt === null
@@ -435,8 +410,9 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
   if (!streaming && parts.length === 0) return null
   const last = parts.at(-1)
   const writingIndex = streaming && last?.part.type === "text" && last.part.text.trim() !== "" ? last.index : undefined
-  const blocks = (fold === null ? transcriptBlocks(message) : fold.visible).filter(
-    (block) => block.type === "activity" || sharedFileOf(block.part) === null,
+  const allBlocks = fold === null ? transcriptBlocks(message) : fold.visible
+  const blocks = allBlocks.filter(
+    (block) => block.type === "activity" || !(isDelivered(block.part) || startsThread(block.part)),
   )
   return (
     <article
@@ -467,6 +443,7 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
           streaming={streaming}
           showElapsedTime={showElapsedTime}
           writingIndex={writingIndex}
+          cardFollows={isRunningCall(allBlocks.at(-1))}
         />
       </PartMessage>
       {streaming && parts.length === 0 && (
@@ -479,26 +456,12 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
           {showElapsedTime && <RunningDuration startedAt={message.createdAt} />}
         </div>
       )}
-      <SharedFiles message={message} />
+      <DeliveredCards message={message} />
+      <ContactedThreads message={message} />
       {!streaming && <LatestTurnChanges message={message} />}
       {!streaming && <MessageActions message={message} className="-ml-2" />}
     </article>
   )
-}
-
-function SharedFiles({ message }: { message: Message }) {
-  return ownParts(message).map(({ part, index }) => {
-    if (part.type !== "tool_call") return null
-    if (isTooLargeShare(part)) return <TooLargeFileCard key={part.callId} call={part} />
-    const file = sharedFileOf(part)
-    return (
-      file !== null && (
-        <FindPartContext key={part.callId} value={index}>
-          <SharedFileCard message={message} call={part} file={file} />
-        </FindPartContext>
-      )
-    )
-  })
 }
 
 function WorkedFor({
@@ -555,12 +518,14 @@ function AssistantParts({
   streaming,
   showElapsedTime,
   writingIndex,
+  cardFollows = false,
 }: {
   message: Message
   blocks: ReadonlyArray<TranscriptBlock>
   streaming: boolean
   showElapsedTime: boolean
   writingIndex?: number
+  cardFollows?: boolean
 }) {
   const interactive = useSettings(useThreadEnvironment(message.threadId)).experimental.messageUi
   const { waitingOnUser } = use(TranscriptContext)
@@ -574,7 +539,7 @@ function AssistantParts({
           messageId={message.id}
           parts={block.parts}
           streaming={streaming}
-          trailing={position === blocks.length - 1 && writingIndex === undefined}
+          trailing={position === blocks.length - 1 && writingIndex === undefined && !cardFollows}
           waitingOnUser={waitingOnUser && latest}
           startedAt={message.createdAt}
           showElapsedTime={showElapsedTime}

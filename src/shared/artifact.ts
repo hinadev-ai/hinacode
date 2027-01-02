@@ -120,6 +120,8 @@ export type ArtifactExportRequest = typeof ArtifactExportRequest.Type
 
 export const isDocument = (artifact: Artifact) => artifact.kind === "document"
 
+export const artifactKindOf = ({ kind }: Pick<Artifact, "kind">): ArtifactKind => kind ?? "page"
+
 export const DocumentContent = Schema.Struct({
   version: Schema.Number,
   revision: Schema.Number,

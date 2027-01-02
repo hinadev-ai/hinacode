@@ -10,7 +10,7 @@ import { lastActivity } from "../stores/threads.ts"
 import { BotMark } from "./ProjectMark.tsx"
 import { ActivityTime, StatusIndicator, useRowDetail, useThreadRowState } from "./SidebarThreadList.tsx"
 import { ThreadLink } from "./ThreadLink.tsx"
-import { currentStep, StepList, StepTicks, useThreadSteps } from "./ThreadSteps.tsx"
+import { StepList, useThreadSteps } from "./ThreadSteps.tsx"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card.tsx"
 
 export function ThreadGlyph({ state, settled }: { state: RowState; settled: boolean }) {
@@ -25,13 +25,18 @@ interface ThreadPeekLinkProps {
   readonly thread: Thread
   readonly className: string
   readonly label?: string
+  readonly onClick?: () => void
   readonly children: ReactNode
 }
 
-export function ThreadPeekLink({ thread, className, label, children }: ThreadPeekLinkProps) {
+export function ThreadPeekLink({ thread, className, label, onClick, children }: ThreadPeekLinkProps) {
   return (
     <HoverCard>
-      <HoverCardTrigger delay={300} render={<ThreadLink thread={thread} aria-label={label} />} className={className}>
+      <HoverCardTrigger
+        delay={300}
+        render={<ThreadLink thread={thread} aria-label={label} onClick={onClick} />}
+        className={className}
+      >
         {children}
       </HoverCardTrigger>
       <HoverCardContent align="start" className="w-80 p-3">
@@ -72,19 +77,5 @@ function Peek({ thread }: { thread: Thread }) {
         <ActivityTime updatedAt={lastActivity(thread)} snoozedUntil={null} />
       </div>
     </div>
-  )
-}
-
-export function ThreadProgress({ thread }: { thread: Thread }) {
-  const steps = useThreadSteps(thread.id)
-  const current = currentStep(steps)
-  if (thread.settledAt !== null || current === undefined) return null
-  return (
-    <>
-      <StepTicks steps={steps} live={isThreadBusy(thread.status)} />
-      <span dir="auto" className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-        {current.text}
-      </span>
-    </>
   )
 }
