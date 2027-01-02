@@ -14,10 +14,9 @@ interface SeenArtifactsState {
 }
 
 const notStored: StateStorage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }
-const storage =
-  windowRole.kind === "pullRequest" || typeof window === "undefined"
-    ? notStored
-    : debouncedStateStorage(window.localStorage)
+const debounced =
+  windowRole.kind === "pullRequest" || typeof window === "undefined" ? null : debouncedStateStorage(window.localStorage)
+const storage = debounced ?? notStored
 
 export const useSeenArtifacts = create<SeenArtifactsState>()(
   persist(
@@ -38,6 +37,7 @@ export const useSeenArtifacts = create<SeenArtifactsState>()(
 )
 
 useSeenArtifacts.setState((state) => ({ since: state.since }))
+debounced?.flush()
 
 const Stored = Schema.fromJsonString(
   Schema.Struct({
@@ -46,7 +46,7 @@ const Stored = Schema.fromJsonString(
 )
 const decodeStored = Schema.decodeUnknownOption(Stored)
 
-if (storage !== notStored)
+if (debounced !== null)
   window.addEventListener("storage", ({ key, newValue }) => {
     if (key !== STORAGE_KEY) return
     const stored = decodeStored(newValue)
