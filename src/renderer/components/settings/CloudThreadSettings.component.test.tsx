@@ -75,6 +75,14 @@ test("saves where new threads run and how many sandboxes may run", async () => {
   await expect.poll(() => saved).toEqual([{ placement: "auto" }, { maxRunning: 25 }])
 })
 
+test("sends this machine's GitHub login only after the user turns it on", async () => {
+  await render(<CloudThreadSettings />)
+  const allow = page.getByRole("switch", { name: "Send this machine's GitHub login" })
+  await expect.element(allow).not.toBeChecked()
+  await allow.click()
+  await expect.poll(() => saved).toEqual([{ sendGitHubLogin: true }])
+})
+
 test("saves how long a thread may be idle before its sandbox stops", async () => {
   await render(<CloudThreadSettings />)
   const minutes = page.getByRole("spinbutton", { name: "Stop when idle for" })

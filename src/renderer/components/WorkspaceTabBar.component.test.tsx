@@ -7,7 +7,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router"
 import { Schema } from "effect"
-import { beforeEach, expect, test } from "vitest"
+import { beforeEach, expect, onTestFinished, test } from "vitest"
 import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import { type HinacodeBridge, RpcMethods } from "../../shared/contract.ts"
@@ -84,7 +84,7 @@ const makeThread = (id: string, title: string, status: Thread["status"] = "idle"
     updatedAt: "2026-11-01T00:00:00.000Z",
   }) as unknown as Thread
 
-function Shell({ sidebar }: { readonly sidebar: boolean }) {
+function Shell({ sidebar, reorderable }: { readonly sidebar: boolean; readonly reorderable: boolean }) {
   const thread = useThreads((state) => state.byId["t3"])
   const draft = useThreads((state) => state.drafts["draft"])
   const botThread = useThreads((state) => state.byId["bot1"])
@@ -92,7 +92,7 @@ function Shell({ sidebar }: { readonly sidebar: boolean }) {
     <div className="flex h-dvh flex-col">
       <WorkspaceTabBar />
       {sidebar && thread && botThread && (
-        <SidebarThreadList group="test" reorderable={false} threads={[thread, botThread]} />
+        <SidebarThreadList group="test" reorderable={reorderable} threads={[thread, botThread]} />
       )}
       {sidebar && draft && <DraftRows drafts={[{ thread: draft, title: draft.title }]} className="" />}
       <Outlet />
@@ -100,8 +100,8 @@ function Shell({ sidebar }: { readonly sidebar: boolean }) {
   )
 }
 
-const makeRouter = (initialPath: string, { sidebar = false } = {}) => {
-  const rootRoute = createRootRoute({ component: () => <Shell sidebar={sidebar} /> })
+const makeRouter = (initialPath: string, { sidebar = false, reorderable = false } = {}) => {
+  const rootRoute = createRootRoute({ component: () => <Shell sidebar={sidebar} reorderable={reorderable} /> })
   const homeRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/",
@@ -194,6 +194,7 @@ test("cancelling the new tab palette does not change how the next click opens", 
 
   await page.getByRole("button", { name: "New tab" }).click()
   await expect.poll(() => usePalette.getState().open).toBe(true)
+  expect(usePalette.getState().query).toBe(NEW_THREAD_PREFIX)
   usePalette.getState().hide()
   await router.navigate({ to: "/thread/$threadId", params: { threadId: "t3" } })
   await expect.element(tabByName("Clean up logs")).toHaveAttribute("aria-selected", "true")
@@ -333,15 +334,6 @@ test("context menu pins tabs, preserves pinned tabs on close others, and reopens
   await expect.element(page.getByTestId("route")).toHaveTextContent("thread:t2")
 })
 
-test("clicking the new tab button opens the new-thread palette", async () => {
-  const router = makeRouter("/thread/t1")
-  await render(<RouterProvider router={router} />)
-
-  await page.getByRole("button", { name: "New tab" }).click()
-  await expect.poll(() => usePalette.getState().open).toBe(true)
-  expect(usePalette.getState().query).toBe(NEW_THREAD_PREFIX)
-})
-
 test("removing a thread closes its tab and navigates to the neighbor", async () => {
   useWorkspaceTabs.setState({
     tabs: [threadTab("t1"), threadTab("t2")],
@@ -395,4 +387,75 @@ test("all open tabs dropdown jumps to open tabs and reopens recently closed tabs
   await page.getByRole("menuitem", { name: /Clean up logs/ }).click()
   await expect.element(page.getByTestId("route")).toHaveTextContent("thread:t3")
   await expect.element(tabByName("Clean up logs")).toHaveAttribute("aria-selected", "true")
+})
+
+const openManyTabs = async () => {
+  const threads = Array.from({ length: 25 }, (_, index) => makeThread(`many${index}`, `Long running task ${index}`))
+  useThreads.setState({ byId: Object.fromEntries(threads.map((thread) => [thread.id, thread])) })
+  useWorkspaceTabs.setState({
+    tabs: threads.map((thread) => threadTab(thread.id)),
+    activeId: "thread:many0",
+    closed: [],
+  })
+  await render(<RouterProvider router={makeRouter("/thread/many0")} />)
+  await expect.element(page.getByRole("tab", { name: "Long running task 0" })).toBeVisible()
+  const list = page.getByRole("tablist", { name: "Thread tabs" }).element() as HTMLElement
+  expect(list.scrollWidth).toBeGreaterThan(list.clientWidth)
+  return list
+}
+
+test("tabs that overflow keep their scrollbar hidden after a spreadsheet has loaded", async () => {
+  const list = await openManyTabs()
+  await import("./sheet/SheetView.tsx")
+  expect(getComputedStyle(list).scrollbarWidth).toBe("none")
+})
+
+test("a vertical wheel scrolls tabs that overflow sideways, and the selected tab comes back into view", async () => {
+  const list = await openManyTabs()
+  await userEvent.wheel(list, { delta: { y: 400 } })
+  await expect.poll(() => list.scrollLeft).toBe(400)
+
+  tabByName("Long running task 5").element().focus()
+  await userEvent.keyboard("{End}")
+  await expect.element(tabByName("Long running task 24")).toHaveFocus()
+  await expect.element(tabByName("Long running task 24")).toBeInViewport({ ratio: 1 })
+  await userEvent.keyboard("{Home}")
+  await expect.poll(() => list.scrollLeft).toBe(0)
+})
+
+test("switching tabs starts no transition on the tabs or the sidebar rows", async () => {
+  document.documentElement.dataset["theme"] = "hina-dark"
+  onTestFinished(() => void delete document.documentElement.dataset["theme"])
+  useWorkspaceTabs.setState({ tabs: [threadTab("t3"), threadTab("bot1")], activeId: "thread:t3", closed: [] })
+  await render(<RouterProvider router={makeRouter("/thread/t3", { sidebar: true })} />)
+  await expect.element(tabByName("Clean up logs")).toHaveAttribute("aria-selected", "true")
+  await userEvent.hover(page.getByTestId("route"))
+  await Promise.all(document.getAnimations().map((animation) => animation.finished))
+
+  const started: Array<string> = []
+  const record = (event: TransitionEvent) => started.push(`${(event.target as Element).tagName} ${event.propertyName}`)
+  document.addEventListener("transitionrun", record)
+  ;(tabByName("Helper").element() as HTMLElement).click()
+  await expect.element(tabByName("Helper")).toHaveAttribute("aria-selected", "true")
+  await expect.element(page.getByTestId("route")).toHaveTextContent("thread:bot1")
+  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  document.removeEventListener("transitionrun", record)
+
+  expect(started).toStrictEqual([])
+})
+
+test("a sidebar row moved with the keyboard glides to its new place", async () => {
+  await render(<RouterProvider router={makeRouter("/", { sidebar: true, reorderable: true })} />)
+  const handle = page.getByRole("button", { name: "Reorder Clean up logs" }).element() as HTMLElement
+  const row = handle.closest("li")!
+  handle.focus()
+  await userEvent.keyboard(" ")
+  await expect.poll(() => row.dataset["dragging"]).toBe("true")
+
+  const moved: Array<string> = []
+  row.addEventListener("transitionrun", (event) => event.target === row && moved.push(event.propertyName))
+  await userEvent.keyboard("{ArrowDown}")
+
+  await expect.poll(() => moved).toContain("translate")
+  await userEvent.keyboard("{Escape}")
 })

@@ -14,11 +14,12 @@ import { useNow } from "@/hooks/use-now"
 import { useThreadConnection, useThreadServer } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { artifactKinds, openArtifact } from "@/lib/artifact-kinds"
+import { artifactsAtom } from "@/lib/artifacts"
 import { call, type RpcError, useConnection } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
 import { relativeTime } from "@/lib/relative-time"
-import { registry, rpcFamily } from "@/lib/remote"
+import { registry } from "@/lib/remote"
 import { useThreads } from "@/stores/threads"
 
 const ROWS_ON_SCREEN = 8
@@ -33,10 +34,6 @@ const newestFirst = (artifacts: readonly Artifact[]) =>
 
 const shown = (artifacts: readonly Artifact[], threadId: string | undefined) =>
   threadId === undefined ? artifacts : artifacts.filter((artifact) => artifact.threadId === threadId)
-
-const artifactsAtom = rpcFamily("artifacts.list", {
-  refreshOn: (event) => event.type === "artifact.updated" || event.type === "artifact.removed",
-})
 
 const loaded = (result: AsyncResult.AsyncResult<readonly Artifact[], RpcError>): Loaded => {
   const artifacts = AsyncResult.value(result)

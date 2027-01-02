@@ -10,6 +10,7 @@ const clerkUiStub = "window.__internal_ClerkUICtor = function () {}"
 
 const clerkStub = `window.Clerk = {
   isSignedIn: false,
+  user: { id: "user_web_e2e" },
   session: { getToken: async () => ${JSON.stringify(CLERK_SESSION_TOKEN)} },
   load: async () => {
     window.Clerk.isSignedIn = sessionStorage.getItem(${JSON.stringify(CLERK_SIGNED_IN)}) === "1"
@@ -80,8 +81,28 @@ export const startThread = async (page: Page, web: WebStack, project: string) =>
   ).toBeVisible()
 }
 
+export const openProject = async (page: Page, web: WebStack, name: string) => {
+  await page.evaluate(
+    ([project, environment]) =>
+      window.hinacode.rpc("projects.createBot", { name: project, purpose: "", folderIds: [] }, environment),
+    [name, web.machine.environmentId] as const,
+  )
+  await page.reload()
+  await sidebar(page)
+    .getByRole("link", { name: /^Projects/ })
+    .click()
+  await page
+    .getByRole("main")
+    .getByRole("list", { name: "Projects", exact: true })
+    .getByText(name, { exact: true })
+    .click()
+  await expect(composer(page)).toBeVisible()
+}
+
+export const composer = (page: Page) => page.getByRole("combobox", { name: "Message", exact: true })
+
 export const sendMessage = async (page: Page, message: string) => {
-  await page.getByRole("combobox", { name: "Message", exact: true }).fill(message)
+  await composer(page).fill(message)
   await page.getByRole("button", { name: "Send", exact: true }).click()
 }
 

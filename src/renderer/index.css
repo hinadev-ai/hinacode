@@ -785,6 +785,11 @@
   }
 }
 
+.animate-working-dot,
+.animate-pulse {
+  animation-play-state: var(--visible-animation-state, running);
+}
+
 /* A sticky heading that stays clear glass. A fill would stack on the chrome's tint and show as a band, and
    backdrop-filter paints an opaque band over native vibrancy, so the rows after it are cut at its bottom edge as they
    scroll under it instead. The inset is the heading's height, h-7 in SectionHeading. */
@@ -994,9 +999,8 @@
   }
 }
 
-/* A bright band sweeps across muted text. Unlike a pulse, the text never drops below its resting contrast. ::before
-   repeats the text from data-text and clips the band to its glyphs, so ShimmerText keeps the two in step. The
-   gradient is four times the text wide, and the band rests off the text at both ends of each sweep. */
+/* Bright text pulses gently over muted text via GPU-composited opacity so resting contrast never drops and
+   running agents never trigger 120Hz main-thread paints. ::before repeats data-text so ShimmerText stays in sync. */
 @utility text-shimmer {
   position: relative;
   width: fit-content;
@@ -1009,12 +1013,10 @@
     overflow: inherit;
     text-overflow: inherit;
     pointer-events: none;
-    background-image: linear-gradient(120deg, transparent 37.5%, var(--contrast-ink) 50%, transparent 62.5%);
-    background-size: 400% 100%;
-    background-repeat: no-repeat;
-    background-clip: text;
-    color: transparent;
-    animation: text-shimmer 3s linear infinite;
+    color: var(--foreground);
+    opacity: 0;
+    animation: text-shimmer 2.4s ease-in-out infinite;
+    animation-play-state: var(--visible-animation-state, running);
 
     @media (prefers-reduced-motion: reduce) {
       animation: none;
@@ -1024,13 +1026,11 @@
 
 @keyframes text-shimmer {
   0%,
-  15% {
-    background-position: 83.333% 0;
-    animation-timing-function: cubic-bezier(0.714, 0.121, 0.211, 0.888);
-  }
-  85%,
   100% {
-    background-position: 16.667% 0;
+    opacity: 0;
+  }
+  50% {
+    opacity: 0.72;
   }
 }
 
@@ -1053,6 +1053,7 @@
       transparent 60%
     );
     animation: surface-shimmer 2s linear infinite;
+    animation-play-state: var(--visible-animation-state, running);
 
     @media (prefers-reduced-motion: reduce) {
       display: none;
@@ -1082,6 +1083,7 @@
     border-radius: 9999px;
     background: var(--working);
     animation: artifact-load-bar 1.1s var(--ease-in-out) infinite;
+    animation-play-state: var(--visible-animation-state, running);
 
     @media (prefers-reduced-motion: reduce) {
       width: 100%;

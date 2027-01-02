@@ -7,12 +7,12 @@ const chat = (status: ThreadStatus) =>
 const names = (status: ThreadStatus) => botChatActions(chat(status), true).map((action) => action.name)
 
 describe("botChatActions", () => {
-  it("offers a reset for an idle chat", () => {
-    expect(names("idle")).toContain("reset")
+  it("offers a reset once the chat has started, also while it works", () => {
+    for (const status of ["idle", "running", "awaiting_approval"] as const) expect(names(status)).toContain("reset")
   })
 
-  it("offers no reset while the bot works, before it starts, or once archived", () => {
-    for (const status of ["running", "awaiting_approval", "draft", "archived"] as const) {
+  it("offers no reset before the chat starts or once archived", () => {
+    for (const status of ["draft", "archived"] as const) {
       expect(names(status)).not.toContain("reset")
     }
   })

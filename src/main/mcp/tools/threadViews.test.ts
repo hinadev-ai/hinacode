@@ -157,6 +157,18 @@ describe("tool calls in a thread's text", () => {
     expect(result).toContain("[tools: Bash x2 (1 waiting for approval)]")
   })
 
+  test("an approval's long detail is cut and says how much is missing", () => {
+    const approval: ApprovalRequest = {
+      id: "request-8",
+      threadId: "t1",
+      provider: "claude",
+      kind: "tool",
+      title: "Run a tool",
+      detail: "y".repeat(20_005),
+    }
+    expect(read([], { approvals: [approval] })).toContain("y [5 more characters]")
+  })
+
   test("a sub-agent's own calls are left out, as they are for a thread on another machine", () => {
     const nested = { ...tool("Bash", "error"), parentCallId: "agent" }
     expect(body([tool("Agent", "done", "agent"), nested, tool("Read")])).toBe("[tools: Agent, Read]")

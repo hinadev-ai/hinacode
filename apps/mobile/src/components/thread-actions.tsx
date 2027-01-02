@@ -1,6 +1,6 @@
-import type { Project, Thread } from "@shared/domain.ts"
+import type { Thread } from "@shared/domain.ts"
 import { setStringAsync } from "expo-clipboard"
-import { Link, router, useNavigationContainerRef } from "expo-router"
+import { Link, useNavigationContainerRef } from "expo-router"
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react"
 import { AccessibilityInfo, Alert, Platform, Pressable, Text, View, type ViewProps } from "react-native"
 import { isIOS } from "@/components/glass"
@@ -11,7 +11,7 @@ import { RenameForm } from "@/components/rename-form"
 import { ActionRow, Sheet, sheetStyles } from "@/components/sheet"
 import { Notice } from "@/components/ui"
 import { useActiveSignal, useThreadsActive } from "@/hooks/use-active"
-import { useThreadFeature } from "@/hooks/use-server"
+import { serverName, useThreadFeature, useThreadServer } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { useThreadTitle } from "@/hooks/use-thread-title"
 import { call } from "@/lib/connection"
@@ -29,8 +29,7 @@ import {
   threadActions,
   threadActionSymbols,
 } from "@/lib/thread-actions"
-import { createThread } from "@/lib/start-thread"
-import { useBanner } from "@/stores/banner"
+import { resetThread } from "@/lib/reset-thread"
 import { useThreads } from "@/stores/threads"
 
 const promptTitle = (current: string) =>
@@ -79,22 +78,6 @@ type Navigation = ReturnType<typeof useNavigationContainerRef>
 const openedThreadId = (navigation: Navigation) =>
   (navigation.getCurrentRoute() as { params?: { id?: string } } | undefined)?.params?.id
 
-const switchThread = (navigation: Navigation, from: string, to: string) => {
-  if (openedThreadId(navigation) === from) router.replace({ pathname: "/thread/[id]", params: { id: to } })
-  else openThread(to)
-}
-
-const restoreBotChat = async (navigation: Navigation, bot: Project, chatId: string, draftId: string) => {
-  try {
-    switchThread(navigation, draftId, chatId)
-    useThreads.getState().upsert(await call("threads.unarchive", { threadId: chatId }))
-  } catch (cause) {
-    useBanner
-      .getState()
-      .show({ kind: "failed", title: bot.name, body: copy("bots_reset_failed", { message: errorText(cause) }) })
-  }
-}
-
 export function useThreadActions(thread: Thread) {
   const navigation = useNavigationContainerRef()
   const isOpen = () => openedThreadId(navigation) === thread.id
@@ -103,6 +86,7 @@ export function useThreadActions(thread: Thread) {
     useActiveSignal(),
   )
   const revealable = useThreadFeature(thread.id, "reveal")
+  const server = useThreadServer(thread.id)
   const [running, setRunning] = useState<ThreadActionName | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [renaming, setRenaming] = useState(false)
@@ -159,22 +143,13 @@ export function useThreadActions(thread: Thread) {
         })
       case "reveal":
         return attempt(name, () => call("threads.reveal", { threadId: thread.id }))
-      case "reset":
-        if (bot === undefined) return false
-        return attempt(name, async () => {
-          useThreads.getState().upsert(await call("threads.archive", { threadId: thread.id }))
-          const draft = await createThread(bot)
-          switchThread(navigation, thread.id, draft.id)
-          useBanner.getState().show({
-            kind: "reset",
-            title: bot.name,
-            body: copy("bots_reset_done", { bot: bot.name }),
-            action: {
-              label: copy("common_undo"),
-              run: () => void restoreBotChat(navigation, bot, thread.id, draft.id),
-            },
-          })
+      case "reset": {
+        let reset = false
+        const succeeded = await attempt(name, async () => {
+          reset = await resetThread(thread, server === undefined ? "" : serverName(server))
         })
+        return succeeded && reset
+      }
       case "delete":
         if (!(await confirmDelete(title))) return false
         return attempt(name, async () => {

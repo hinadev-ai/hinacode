@@ -169,6 +169,13 @@ function DevicesSettings({
       {experimental.devices && (
         <DevicesOnField value={experimental.devicesOn} onChange={(devicesOn) => void setExperimental({ devicesOn })} />
       )}
+      <VmSwitchField
+        id="settings-experimental-message-ui"
+        label={m.settings_message_ui()}
+        hint={m.settings_message_ui_hint()}
+        checked={experimental.messageUi}
+        onCheckedChange={(checked) => void setExperimental({ messageUi: checked })}
+      />
     </>
   )
 }

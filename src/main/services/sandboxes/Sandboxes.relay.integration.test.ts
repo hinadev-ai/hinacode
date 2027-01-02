@@ -33,6 +33,7 @@ import * as Settings from "../Settings.ts"
 import { layer as boatLayer } from "../boat/Boat.ts"
 import { API_KEY, withFake } from "../boat/testing.ts"
 import { Projects } from "../Projects.ts"
+import { GitHub } from "../GitHub.ts"
 import { SourceControl } from "../SourceControl.ts"
 import { ThreadTransfer } from "../ThreadTransfer.ts"
 import { layer as recordsLayer } from "./records.ts"
@@ -60,7 +61,7 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
   steer: () => Effect.succeed(true),
   interrupt: () => Effect.void,
   respondApproval: () => Effect.succeed(false),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 
@@ -369,6 +370,7 @@ describe("Sandboxes relay integration", () => {
           Layer.provide(
             Layer.mergeAll(
               Layer.mock(SourceControl, {}),
+              Layer.mock(GitHub, {}),
               Layer.mock(ThreadTransfer, {}),
               boatLayer({ BOAT_API_KEY: API_KEY, BOAT_API_BASE: fake.baseUrl }),
               rewrittenEnvironments,

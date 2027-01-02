@@ -71,12 +71,13 @@ import {
   type WakeupCall,
 } from "./mapMessage.ts"
 import { toPlanLimits } from "./limits.ts"
-import { hinacodeMcpServer } from "./mcp.ts"
+import { relayedMcpServer } from "./mcp.ts"
 import { attachmentContext } from "../elementContext.ts"
-import { instructionsUpdate } from "../instructions.ts"
+import { instructionsUpdate, withoutEnvironment } from "../instructions.ts"
 import { makeQuestions, QUESTION_TOOL } from "./questions.ts"
 import { claudeHome, copyTranscripts, makeTranscriptUsage } from "./transcripts.ts"
 import { listClaudeSessions, readClaudeSession } from "./sessions.ts"
+import { installedVersion } from "../updates.ts"
 
 export class ClaudeProvider extends Context.Service<ClaudeProvider, AgentProvider>()(
   "hinacode/agents/ClaudeProvider",
@@ -121,6 +122,10 @@ export const COORDINATOR_DISALLOWED_TOOLS: ReadonlyArray<string> = [
 ]
 const COORDINATOR_DISALLOWED_SET = new Set(COORDINATOR_DISALLOWED_TOOLS)
 
+const serviceVersions = ({ services }: SessionInput) => services.map(({ name, version }) => `${name} ${version}`)
+
+const sameVersions = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) => a.join() === b.join()
+
 const effortLevelOf = (effort: string | null): EffortLevel | null =>
   effort === ULTRACODE ? "xhigh" : isEffortLevel(effort) ? effort : null
 
@@ -136,6 +141,7 @@ const IDLE_SESSION_TTL = Duration.seconds(60)
 
 const STDERR_TAIL_CHARS = 2000
 
+const WRITE_GRACE = Duration.seconds(5)
 const STDERR_DRAIN_GRACE = Duration.millis(200)
 
 const stderrGrace = Effect.promise(
@@ -154,7 +160,9 @@ const withStderr = (message: string, stderr: StderrTail) => {
 // FIXME: the API ties thinking blocks to the system prompt, so a resumed conversation must start with the one it began with
 interface PinnedInstructions {
   readonly system: string
+  readonly known: string
   told: string
+  compactions: number
 }
 
 interface Session extends MapState, ApprovalSession {
@@ -171,6 +179,7 @@ interface Session extends MapState, ApprovalSession {
   fastMode: boolean
   readonly instructions: PinnedInstructions
   readonly coordinator: boolean
+  readonly services: ReadonlyArray<string>
   readonly autoCompactTokens: number | null
   readonly launch: Readonly<Record<string, string>>
   readonly settingsFile: string
@@ -182,6 +191,10 @@ interface Session extends MapState, ApprovalSession {
   interrupted: boolean
   readonly turnPrompts: Set<string>
   readonly unanswered: Set<string>
+  readonly withdrawals: Map<string, { readonly steered: boolean; readonly onWithdrawn: Effect.Effect<void> }>
+  readonly unwritten: Map<string, Deferred.Deferred<void>>
+  working: boolean
+  receipt: Deferred.Deferred<void> | null
   answering: ReadonlyArray<string>
   readonly tasks: Map<string, string | undefined>
   taskSnapshots: boolean
@@ -189,10 +202,27 @@ interface Session extends MapState, ApprovalSession {
   wakeupCall: WakeupCall | null
   wakeup: BackgroundTask | null
   reportsState: boolean
+  stampsPrompts: boolean
   heldEnd: AgentEvent | null
+  abandonedWakes: number
   claims: number
   expiry: Fiber.Fiber<void> | null
   closed: boolean
+}
+
+// FIXME: the SDK's types leave out the option its interrupt() takes; a CLI without it only sends no `cancelled`
+interface CancellingQuery {
+  interrupt(options: { readonly cancelQueued: boolean }): ReturnType<Query["interrupt"]>
+}
+
+// FIXME: while it boots, the SDK sends an interrupt ahead of the messages it still holds; it asks for the next one only after writing the last
+async function* markWritten(prompts: AsyncIterable<SDKUserMessage>, unwritten: Session["unwritten"]) {
+  for await (const message of prompts) {
+    yield message
+    const written = unwritten.get(message.uuid ?? "")
+    unwritten.delete(message.uuid ?? "")
+    if (written !== undefined) Deferred.doneUnsafe(written, Effect.void)
+  }
 }
 
 const toContextBreakdown = (usage: SDKControlGetContextUsageResponse): ContextBreakdown => ({
@@ -654,21 +684,57 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
       trackTask(session, message)
       if (message.type === "system" && message.subtype === "session_state_changed") {
         session.reportsState = true
-        if (message.state === "idle" && session.turn !== null && !awaitsAnswer(session))
-          emit(session, session.heldEnd ?? { type: "turn_completed" })
+        if (message.state === "idle") {
+          session.abandonedWakes = 0
+          if (session.turn !== null && !awaitsAnswer(session))
+            emit(session, session.heldEnd ?? (session.interrupted ? interruptedTurn : { type: "turn_completed" }))
+        }
         return
       }
       const answered = answeredPrompts(message)
-      if (answered !== undefined) session.answering = answered
+      if (answered !== undefined) {
+        if (answered.length > 0) session.stampsPrompts = true
+        session.answering = answered
+      }
+      const unstampedAbandoned = session.abandonedWakes > 0 && answered === undefined && session.answering.length === 0
+      if (unstampedAbandoned) {
+        if (message.type === "result") {
+          if (!session.stampsPrompts) session.abandonedWakes -= 1
+          session.working = false
+          resetTurnLimits(session)
+          return
+        }
+        if (message.type === "system" && message.subtype === "compact_boundary") {
+          session.instructions.told = session.instructions.known
+          session.instructions.compactions++
+          return
+        }
+        if (
+          message.type === "stream_event" ||
+          message.type === "assistant" ||
+          message.type === "user" ||
+          (message.type === "system" && message.subtype === "status")
+        )
+          return
+      }
+      if (
+        message.type === "stream_event" ||
+        message.type === "assistant" ||
+        (message.type === "system" && message.subtype === "init")
+      )
+        session.working = true
       const stale = session.answering.length > 0 && session.answering.every((uuid) => !session.turnPrompts.has(uuid))
       if (message.type === "result") {
         // FIXME: CLIs that predate prompt stamps name no prompt
+        session.working = false
+        for (const uuid of answered ?? []) session.withdrawals.delete(uuid)
         for (const uuid of answered ?? [...session.unanswered]) session.unanswered.delete(uuid)
         session.answering = []
         if (stale || awaitsAnswer(session)) {
           resetTurnLimits(session)
           return
         }
+        if (answered !== undefined && answered.length > 0) session.abandonedWakes = 0
       } else if (stale) return
       if (message.type === "assistant" && message.parent_tool_use_id === null) session.lastAssistantUuid = message.uuid
       if (message.type === "system" && message.subtype === "init") {
@@ -689,8 +755,10 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           instructions: session.instructions,
         })
       }
-      if (message.type === "system" && message.subtype === "compact_boundary")
-        session.instructions.told = session.instructions.system
+      if (message.type === "system" && message.subtype === "compact_boundary") {
+        session.instructions.told = session.instructions.known
+        session.instructions.compactions++
+      }
       for (const event of mapMessage(message, session, new Date().toISOString())) {
         if (event.type === "turn_failed" && event.sessionLost) {
           session.sessionId = null
@@ -723,7 +791,10 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
         agentError(id, "Claude Code stream failed"),
       ).pipe(
         Stream.runForEach((message) =>
-          (startsByItself(session, message) ? wake(session) : Effect.sync(() => route(session, message))).pipe(
+          (session.receipt === null ? Effect.void : Deferred.await(session.receipt)).pipe(
+            Effect.andThen(
+              startsByItself(session, message) ? wake(session) : Effect.sync(() => route(session, message)),
+            ),
             Effect.andThen(armExpiry(session)),
           ),
         ),
@@ -748,6 +819,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
     const startSession = (input: SessionInput, mode: PermissionMode, launch: Readonly<Record<string, string>>) =>
       Effect.gen(function* () {
         const prompts = yield* Queue.unbounded<SDKUserMessage>()
+        const unwritten: Session["unwritten"] = new Map()
         const abort = new AbortController()
         const stderr: StderrTail = { text: "" }
         const stderrDrained = yield* Deferred.make<void>()
@@ -755,10 +827,12 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
         const previous = resumable.get(input.threadId)
         const resume = input.resumeSessionId ?? previous?.sessionId
         const keepsGrants = previous !== undefined && previous.sessionId === resume && sameContext(previous, input)
+        // FIXME: the CLI resumes with the system prompt its session began with, which can name another thread's folders
+        const known = resume === undefined ? input.instructions : withoutEnvironment(input.instructions)
         const instructions: PinnedInstructions =
           previous !== undefined && previous.sessionId === resume
             ? previous.instructions
-            : { system: input.instructions, told: input.instructions }
+            : { system: input.instructions, known, told: known, compactions: 0 }
         const base = yield* baseOptions(input.home)
         const effort = effortLevelOf(input.effort)
         const { query } = yield* Effect.promise(() => import("@anthropic-ai/claude-agent-sdk"))
@@ -773,7 +847,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
         const handle = yield* Effect.try({
           try: () =>
             query({
-              prompt: Stream.toAsyncIterable(Stream.fromQueue(prompts)),
+              prompt: markWritten(Stream.toAsyncIterable(Stream.fromQueue(prompts)), unwritten),
               options: {
                 ...base,
                 // FIXME: session_state_changed idle is the CLI's only signal that background sub-agents are done
@@ -794,6 +868,12 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
                 thinking: { type: "adaptive", display: "summarized" },
                 agentProgressSummaries: true,
                 canUseTool: (toolName, toolInput, options) => {
+                  if (session.abandonedWakes > 0 && session.answering.length === 0) {
+                    return Promise.resolve({
+                      behavior: "deny" as const,
+                      message: "Turn interrupted",
+                    })
+                  }
                   if (coordinator && COORDINATOR_DISALLOWED_SET.has(toolName)) {
                     return Promise.resolve({
                       behavior: "deny" as const,
@@ -801,11 +881,20 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
                         "Coordinator sessions cannot run shell commands or access repository files directly. Dispatch a worker thread with create_thread, or use read_project_note / write_project_note for project notes.",
                     })
                   }
+                  const { mcpServer } = options
+                  if (mcpServer?.source === "sdk" && input.services.some(({ name }) => name === mcpServer.name)) {
+                    return Promise.resolve({ behavior: "allow" as const, updatedInput: toolInput })
+                  }
                   return toolName === QUESTION_TOOL
                     ? questions.ask(session, toolInput, options)
                     : approvals.ask(session, toolName, toolInput, options)
                 },
-                mcpServers: { hinacode: hinacodeMcpServer(input.mcpServer) },
+                mcpServers: {
+                  ...Object.fromEntries(
+                    input.services.map(({ name, connection }) => [name, relayedMcpServer(name, connection)]),
+                  ),
+                  hinacode: relayedMcpServer("hinacode", input.mcpServer),
+                },
                 abortController: abort,
                 // FIXME: the SDK keeps a stderr tail only for a CLI it spawns itself
                 spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
@@ -836,6 +925,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           fastMode: input.fastMode,
           instructions,
           coordinator,
+          services: serviceVersions(input),
           autoCompactTokens: input.autoCompactTokens,
           launch,
           settingsFile,
@@ -861,6 +951,10 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           interrupted: false,
           turnPrompts: new Set(),
           unanswered: new Set(),
+          withdrawals: new Map(),
+          unwritten,
+          working: false,
+          receipt: null,
           answering: [],
           tasks: new Map(),
           taskSnapshots: false,
@@ -868,7 +962,9 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           wakeupCall: null,
           wakeup: null,
           reportsState: false,
+          stampsPrompts: false,
           heldEnd: null,
+          abandonedWakes: 0,
           claims: 1,
           expiry: null,
           closed: false,
@@ -902,12 +998,13 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
         const launch = yield* launchEnv(input)
         const existing = sessions.get(input.threadId)
         if (existing !== undefined) {
-          // FIXME: the CLI reads its skills and auto-compact window once per process
+          // FIXME: the CLI reads its skills, MCP servers and auto-compact window once per process
           if (
             sameContext(existing, input) &&
             sameLaunch(existing.launch, launch) &&
             existing.coordinator === Boolean(input.coordinator) &&
-            existing.autoCompactTokens === input.autoCompactTokens
+            existing.autoCompactTokens === input.autoCompactTokens &&
+            (sameVersions(existing.services, serviceVersions(input)) || hasBackgroundWork(existing))
           )
             return claim(existing)
           if (hasBackgroundWork(existing)) return yield* backgroundWorkBlocksRestart(existing)
@@ -934,6 +1031,42 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
         return Effect.promise(() => session.query.interrupt()).pipe(Effect.ignore)
       })
 
+    const withdrawUnread = (session: Session) =>
+      Effect.gen(function* () {
+        const query: CancellingQuery = session.query
+        const cancelQueued = [...session.withdrawals.values()].some(({ steered }) => steered)
+        const answer = yield* Effect.tryPromise(() => query.interrupt({ cancelQueued })).pipe(
+          Effect.orElseSucceed(() => undefined),
+        )
+        const cancelled = new Set(answer?.cancelled)
+        const withdrawn = [...session.withdrawals].filter(([uuid]) => cancelled.has(uuid))
+        for (const [uuid] of withdrawn) {
+          session.withdrawals.delete(uuid)
+          session.unanswered.delete(uuid)
+        }
+        yield* Effect.forEach(withdrawn.toReversed(), ([, { onWithdrawn }]) => onWithdrawn)
+        if (withdrawn.length > 0 && !session.working && !awaitsAnswer(session)) emit(session, interruptedTurn)
+      })
+
+    const stopTurn = (session: Session) =>
+      Effect.gen(function* () {
+        session.interrupted = true
+        yield* Effect.forEach([...session.unwritten.values()], (written) => Deferred.await(written)).pipe(
+          Effect.timeoutOption(WRITE_GRACE),
+        )
+        while (session.receipt !== null) yield* Deferred.await(session.receipt)
+        const receipt = Deferred.makeUnsafe<void>()
+        session.receipt = receipt
+        yield* withdrawUnread(session).pipe(
+          Effect.ensuring(
+            Effect.suspend(() => {
+              session.receipt = null
+              return Deferred.succeed(receipt, undefined)
+            }),
+          ),
+        )
+      }).pipe(Effect.uninterruptible)
+
     const switchPermissionMode = (session: Session, mode: PermissionMode) =>
       Effect.gen(function* () {
         if (mode === session.permissionMode) return
@@ -956,8 +1089,10 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
     const abandon = (session: Session, turn: TurnQueue) =>
       session.turn === turn
         ? Effect.sync(() => {
+            const unstampedWake = session.turnPrompts.size === 0 && (session.heldEnd === null || session.stampsPrompts)
             session.turn = null
             session.turnPrompts.clear()
+            if (unstampedWake) session.abandonedWakes += 1
           }).pipe(Effect.andThen(interruptQuery(session)))
         : Effect.void
 
@@ -1020,6 +1155,15 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
         openTurn(session, turn)
         session.turnPrompts.add(message.uuid)
         session.unanswered.add(message.uuid)
+        const { told, compactions } = session.instructions
+        session.withdrawals.set(message.uuid, {
+          steered: false,
+          onWithdrawn: Effect.suspend(() => {
+            if (session.instructions.compactions === compactions) session.instructions.told = told
+            return input.onWithdrawn ?? Effect.void
+          }),
+        })
+        session.unwritten.set(message.uuid, Deferred.makeUnsafe())
         yield* Effect.addFinalizer(() => abandon(session, turn))
         for (const attachment of input.attachments) session.attachmentPaths.add(attachment.path)
         yield* Queue.offer(session.prompts, message)
@@ -1038,13 +1182,21 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
         ),
       )
 
-    const steer = (threadId: string, text: string, attachments: ReadonlyArray<Attachment>, priority: SteerPriority) =>
+    const steer = (
+      threadId: string,
+      text: string,
+      attachments: ReadonlyArray<Attachment>,
+      priority: SteerPriority,
+      onWithdrawn: Effect.Effect<void> = Effect.void,
+    ) =>
       Effect.gen(function* () {
         const message = yield* userMessage(id, text, attachments, priority)
         const session = sessions.get(threadId)
-        if (session?.turn == null) return false
+        if (session?.turn == null || session.interrupted) return false
         session.turnPrompts.add(message.uuid)
         session.unanswered.add(message.uuid)
+        session.withdrawals.set(message.uuid, { steered: true, onWithdrawn })
+        session.unwritten.set(message.uuid, Deferred.makeUnsafe())
         for (const attachment of attachments) session.attachmentPaths.add(attachment.path)
         yield* Queue.offer(session.prompts, message)
         return true
@@ -1116,7 +1268,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
       steer,
       interrupt: (threadId) => {
         const session = sessions.get(threadId)
-        return session === undefined ? Effect.void : interruptQuery(session)
+        return session === undefined ? Effect.void : stopTurn(session)
       },
       closeSession: (threadId) =>
         Effect.sync(() => {
@@ -1163,9 +1315,14 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
 export const layer = Layer.effect(
   ClaudeProvider,
   Effect.gen(function* () {
-    const cachedModels = yield* Effect.cachedWithTTL(fetchModels, (exit) =>
-      Exit.isSuccess(exit) ? Duration.minutes(10) : Duration.zero,
-    )
+    const modelsByCli = yield* Cache.makeWith((_cli: string) => fetchModels, {
+      capacity: 1,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.minutes(10) : Duration.zero),
+    })
+    const cachedModels = Effect.all([
+      installedBinary("claude", "claude"),
+      Effect.orElseSucceed(installedVersion("claude"), () => "unknown"),
+    ]).pipe(Effect.flatMap((cli) => Cache.get(modelsByCli, cli.join("\n"))))
     const harness = yield* makeClaudeHarness({
       id: "claude",
       listModels: Effect.orElseSucceed(cachedModels, () => FALLBACK_MODELS),

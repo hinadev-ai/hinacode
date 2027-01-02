@@ -24,7 +24,7 @@ import { newThreadOptions, newThreadProvider } from "../services/newThread.ts"
 import { Projects } from "../services/Projects.ts"
 import { PullRequests } from "../services/PullRequests.ts"
 import { Search } from "../services/Search.ts"
-import { Placement } from "../services/sandboxes/Placement.ts"
+import { lowMemoryAtFirstTurn, Placement } from "../services/sandboxes/Placement.ts"
 import { Sandboxes } from "../services/sandboxes/Sandboxes.ts"
 import type { Settings } from "../services/Settings.ts"
 import { Threads } from "../services/Threads.ts"
@@ -124,7 +124,7 @@ const appToolsLayer = AppTools.toLayer(
     const search = yield* Search
     const peers = yield* Peers
     const { identity } = yield* RemoteAccess
-    const defaults = yield* Effect.context<Settings | AgentRunner>()
+    const defaults = yield* Effect.context<Settings | AgentRunner | Placement | Threads>()
     const placement = yield* Placement
     const sandboxes = yield* Sandboxes
 
@@ -230,7 +230,7 @@ const appToolsLayer = AppTools.toLayer(
             message: `${name} runs an older HinaCode that ignores \`worktree\`, so thread ${thread.id} was created there without one and not started. Ask the developer to update HinaCode on ${name}.`,
           })
         }
-        yield* peers.ask("threads.steer", { threadId: thread.id, text: prompt }).pipe(
+        yield* peers.ask("threads.steer", { threadId: thread.id, text: prompt, by: `app:${yield* CallingApp}` }).pipe(
           Effect.mapError((error) => ({
             message: `Created thread ${thread.id} on ${name} but could not start its first turn: ${error.message}`,
           })),
@@ -259,7 +259,8 @@ const appToolsLayer = AppTools.toLayer(
           worktree,
           createdBy: `app:${yield* CallingApp}`,
         }
-        if ((yield* placement.decide(projectId)) === "cloud") {
+        const place = yield* placement.decide(projectId)
+        if (place.on === "cloud") {
           const { thread, machine } = yield* sandboxes
             .startThread({ projectId, options: { ...chosen, effort: chosen.effort ?? undefined }, prompt })
             .pipe(
@@ -274,7 +275,7 @@ const appToolsLayer = AppTools.toLayer(
         }
         const thread = yield* threads.create({ projectId, ...chosen })
         yield* events.publish({ type: "thread.updated", thread })
-        yield* runner.send(thread.id, prompt, []).pipe(
+        yield* runner.send(thread.id, prompt, [], { lowMemory: Effect.succeed(place.lowMemory) }).pipe(
           Effect.mapError((error) => ({
             message: `Created thread ${thread.id} but could not start its first turn: ${error.message}`,
           })),
@@ -399,7 +400,10 @@ const appToolsLayer = AppTools.toLayer(
               ? threads.update(patch).pipe(Effect.tap((thread) => events.publish({ type: "thread.updated", thread })))
               : peers.ask("threads.update", patch)
           }
-          yield* here ? runner.steer(threadId, prompt, []) : peers.ask("threads.steer", { threadId, text: prompt })
+          const lowMemory = yield* Effect.provide(lowMemoryAtFirstTurn(threadId), defaults)
+          yield* here
+            ? runner.steer(threadId, prompt, [], { lowMemory })
+            : peers.ask("threads.steer", { threadId, text: prompt, by: `app:${yield* CallingApp}` })
           return isThreadBusy(target.status)
             ? `Steered the running turn of thread ${threadId}.`
             : `Started a new turn on thread ${threadId}.`
@@ -407,7 +411,8 @@ const appToolsLayer = AppTools.toLayer(
       stop_thread: ({ threadId }) =>
         Effect.gen(function* () {
           const { here } = yield* locate(threadId)
-          yield* here ? runner.interrupt(threadId) : peers.ask("threads.interrupt", { threadId })
+          const by = `app:${yield* CallingApp}`
+          yield* here ? runner.interrupt(threadId, by) : peers.ask("threads.interrupt", { threadId, by })
           return `Interrupted thread ${threadId}.`
         }),
     })

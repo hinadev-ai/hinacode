@@ -1,7 +1,8 @@
-import { File, Paths } from "expo-file-system"
+import { Directory, File, Paths } from "expo-file-system"
 import * as SecureStore from "expo-secure-store"
 import type { StateStorage } from "zustand/middleware"
 import type { RememberedAnswers } from "./connection"
+import type { OutboxFiles } from "./outbox-store"
 import { DEVICE_KEY, newDeviceKey, readDeviceKey } from "./device-key"
 import { parseRelayAccount, RELAY_ACCOUNT_KEY, type RelayAccount } from "./relay-account"
 import { parsePreferences, PREFERENCES_KEY, type Preferences } from "./preferences"
@@ -217,6 +218,34 @@ export const documentStorage: StateStorage = {
       documentTimers.delete(name)
     }
     const file = documentFile(name)
+    if (file.exists) file.delete()
+  },
+}
+
+const outboxDirectory = () => {
+  const directory = new Directory(Paths.document, "outbox")
+  directory.create({ intermediates: true, idempotent: true })
+  return directory
+}
+
+export const outboxFiles: OutboxFiles = {
+  list: () =>
+    outboxDirectory()
+      .list()
+      .flatMap((entry) => (entry instanceof File && entry.name.endsWith(".json") ? [entry.name] : [])),
+  read: (name) => new File(outboxDirectory(), name).textSync(),
+  setAside: (name) => {
+    const directory = outboxDirectory()
+    new File(directory, name).moveSync(new File(directory, `${name}.damaged`), { overwrite: true })
+  },
+  write: (id, text) => {
+    const directory = outboxDirectory()
+    const partial = new File(directory, `${id}.partial`)
+    partial.writeSync(text)
+    partial.moveSync(new File(directory, `${id}.json`), { overwrite: true })
+  },
+  remove: (id) => {
+    const file = new File(outboxDirectory(), `${id}.json`)
     if (file.exists) file.delete()
   },
 }

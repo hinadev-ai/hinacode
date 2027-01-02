@@ -28,18 +28,29 @@ const source = join(repo, "src")
 const resultsDir = join(repo, ".context", "perf")
 const profile = process.env["PROFILE_DIR"] ?? join(resultsDir, "stalls-profile")
 const runs = Number(process.env["RUNS"] ?? 7)
+const rawScale = Number(process.env["STALLS_SCALE"] ?? 1)
+const scale = Number.isFinite(rawScale) && rawScale > 0 ? Math.min(rawScale, 1) : 1
 
 const KIB = 1024
 const MIB = KIB * KIB
-const PROJECTS = { repositories: 16, plainFolders: 6, withoutCommits: 2 }
-const COMMANDS_AT_ONCE = 24
-const THREADS = 720
-const MESSAGES = 10_500
+const PROJECTS = {
+  repositories: Math.max(2, Math.round(16 * scale)),
+  plainFolders: Math.max(1, Math.round(6 * scale)),
+  withoutCommits: Math.max(1, Math.round(2 * scale)),
+}
+const COMMANDS_AT_ONCE = Math.max(4, Math.round(24 * scale))
+const THREADS = Math.max(20, Math.round(720 * scale))
+const MESSAGES = Math.max(300, Math.round(10_500 * scale))
 const TOOL_CALL_BYTES = 3700
-const HEAVY_THREAD_MB = [8.2, 6.1, 1.9, 1.9, ...Array.from({ length: 52 }, () => 0.12)]
-const ORPHAN_FILES = 85
-const ORPHAN_MENTIONS = 9
-const ARTIFACT_FILES_MB = Array.from({ length: 30 }, (_, index) => 14.6 - index * 0.06)
+const HEAVY_THREAD_MB =
+  scale < 1
+    ? [2.0, 1.5, ...Array.from({ length: Math.max(8, Math.round(52 * scale)) }, () => 0.12)]
+    : [8.2, 6.1, 1.9, 1.9, ...Array.from({ length: 52 }, () => 0.12)]
+const ORPHAN_FILES = Math.max(10, Math.round(85 * scale))
+const ORPHAN_MENTIONS = Math.max(2, Math.round(9 * scale))
+const ARTIFACT_FILES_MB = Array.from({ length: Math.max(4, Math.round(30 * scale)) }, (_, index) =>
+  Math.max(0.5, (14.6 - index * 0.06) * scale),
+)
 const MESSAGE_KIB_BY_QUANTILE = [
   [0, 0.03],
   [0.1, 0.05],
@@ -85,17 +96,23 @@ const messageBytes = (quantile: number) => {
 }
 
 let calls = 0
-const partsOf = (bytes: number, mention = "") => {
-  if (bytes < 500) return JSON.stringify([{ type: "text", text: text(bytes) + mention }])
+const cjkSamples = [
+  "檢查主執行緒效能與資料庫查詢計畫避免阻塞事件迴圈。",
+  "検索インデックスの更新処理とレンダラーの再描画を確認します。",
+  "批量更新中文訊息內容並確認記憶體與磁碟寫入量穩定。",
+]
+const partsOf = (bytes: number, mention = "", index = 0) => {
+  const cjk = index % 10 === 0 ? `\n${cjkSamples[index % cjkSamples.length]}\n` : ""
+  if (bytes < 500) return JSON.stringify([{ type: "text", text: text(bytes) + cjk + mention }])
   const count = Math.ceil(bytes / TOOL_CALL_BYTES)
   return JSON.stringify(
-    Array.from({ length: count }, (_, index) => ({
+    Array.from({ length: count }, (_, partIndex) => ({
       type: "tool_call",
       callId: `toolu_${calls++}`,
       name: "Bash",
       input: { command: "rg -n thread src | head -40" },
       status: "done",
-      output: text(bytes / count - 200) + (index === 0 ? mention : ""),
+      output: text(bytes / count - 200) + (partIndex === 0 ? cjk + mention : ""),
     })),
   )
 }
@@ -213,7 +230,7 @@ const seedMessages = (db: DatabaseSync, userData: string, orphanFiles: ReadonlyA
     "INSERT INTO message (id, thread_id, role, parts, created_at, completed_at) VALUES (?, ?, 'assistant', ?, ?, ?)",
   )
   const addMessage = (threadId: string, index: number, bytes: number, mention?: string) =>
-    message.run(randomUUID(), threadId, partsOf(bytes, mention), new Date(index * 1000).toISOString(), now)
+    message.run(randomUUID(), threadId, partsOf(bytes, mention, index), new Date(index * 1000).toISOString(), now)
 
   const threadIds = Array.from({ length: THREADS }, (_, index) => `stalls-thread-${index}`)
   for (const id of [...threadIds, heavyThread]) thread.run(id, projectId(0), now, now)

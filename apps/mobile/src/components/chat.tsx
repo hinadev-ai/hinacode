@@ -1,6 +1,8 @@
 import { useAtomMount } from "@effect/atom-react"
 import { completedFold, ownParts, type TranscriptBlock, transcriptBlocks } from "@shared/activityFold.ts"
+import { parseCoordinatorEvent } from "@shared/coordinatorEvents.ts"
 import { formatWorkDuration } from "@shared/workDuration.ts"
+import { mentionToken, parseMention } from "@shared/mentions.ts"
 import { pendingRequestCount } from "@shared/pendingRequests.ts"
 import type { Compaction } from "@shared/agent.ts"
 import {
@@ -12,6 +14,7 @@ import {
   spawnsSubagent,
   type Thread,
 } from "@shared/domain.ts"
+import { lowMemoryOf, messageText } from "@shared/turns.ts"
 import { useFocusEffect } from "expo-router"
 import { type ReactNode, type Ref, type RefObject, startTransition, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react"
 import {
@@ -26,14 +29,17 @@ import {
   Text,
   View,
 } from "react-native"
-import Animated, { useReducedMotion } from "react-native-reanimated"
+import Animated, { type SharedValue, useAnimatedStyle, useReducedMotion, useSharedValue } from "react-native-reanimated"
 import { ArtifactCard } from "@/components/artifact-card"
-import { AttachmentView } from "@/components/attachment-view"
+import { AttachmentView, formatBytes } from "@/components/attachment-view"
 import { Flash } from "@/components/flash"
 import { Composer } from "@/components/composer"
+import { PeerMessageRow, ThreadReports } from "@/components/coordinator-events"
 import { GlassFill, liquidGlass } from "@/components/glass"
 import { Icon } from "@/components/icon"
 import { Markdown } from "@/components/markdown"
+import { MentionText, openMention } from "@/components/mention-text"
+import { OutboxList } from "@/components/outbox-list"
 import { MessageMenu } from "@/components/message-menu"
 import { FadeIn, LiveDot, PressableScale, Pulse, Rotate } from "@/components/motion"
 import { ActivityTray } from "@/components/activity-tray"
@@ -42,15 +48,19 @@ import { ActivityGroup, FileChangeRow, ReasoningRow, ToolCallRow } from "@/compo
 import { Button, Notice } from "@/components/ui"
 import { cssEase, duration, ease } from "@/constants/motion"
 import { HIT, mono, radius } from "@/constants/theme"
+import { useMentionNames } from "@/hooks/use-mention-names"
 import { useRevealedText } from "@/hooks/use-revealed-text"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
+import { dimOnPress } from "@/lib/dim-on-press"
+import { type MentionPart, mentionParts } from "@/lib/mentions"
+import { messagePreview } from "@/lib/message-preview"
+import { reportRuns } from "@/lib/report-runs"
 import { selectionTap } from "@/lib/haptics"
 import { motion } from "@/lib/motion"
 import { call } from "@/lib/connection"
 import {
   ApprovalCard,
-  BotSenderCard,
   InterruptedCallout,
   PostedQuestionsCard,
   QuestionRequestCard,
@@ -60,7 +70,6 @@ import {
   useAction,
   VmHandOverCard,
 } from "@/components/request-cards"
-import { useWaitingSenders } from "@/lib/bots"
 import { handOverRequest, useThreadVm } from "@/lib/vm"
 import { loadHistoryAtom, useMessages } from "@/stores/messages"
 import { useQuestionDraft } from "@/stores/question-drafts"
@@ -73,6 +82,7 @@ const JUMP_RETRY_MS = 50
 const JUMP_ATTEMPTS = 60
 const FLASH_MS = 2100
 const SCROLL_TO_LATEST_THRESHOLD = 160
+const TRANSCRIPT_GAP = 12
 
 const flippedCellEnter = {
   from: { opacity: 0, transform: [{ translateY: -4 }] },
@@ -139,6 +149,7 @@ export function Chat({
   const [seen, setSeen] = useState<{ ids: ReadonlySet<string>; fresh: ReadonlySet<string> } | null>(null)
   if (status === "ready") {
     if (seen === null) {
+      // oxlint-disable-next-line hinacode/no-render-set-state -- tracks newly arrived mobile message ids
       setSeen({ ids: new Set(messageIds), fresh: emptyIdSet })
     } else if (messageIds.length > 0 && !seen.ids.has(messageIds[0]!)) {
       const fresh = new Set<string>()
@@ -148,6 +159,7 @@ export function Chat({
       }
       const ids = new Set(seen.ids)
       for (const id of messageIds) ids.add(id)
+      // oxlint-disable-next-line hinacode/no-render-set-state -- tracks newly arrived mobile message ids
       setSeen({ ids, fresh })
     }
   }
@@ -159,7 +171,7 @@ export function Chat({
     }, duration.base + 50)
     return () => clearTimeout(timer)
   }, [fresh])
-  const [dockHeight, setDockHeight] = useState(0)
+  const dockHeight = useSharedValue(0)
   const [chatHeight, setChatHeight] = useState(0)
   const [handledFocus, setHandledFocus] = useState<string>()
   const [flashingId, setFlashingId] = useState<string>()
@@ -170,6 +182,13 @@ export function Chat({
   const cells = useRef(new Map<string, HostInstance>())
   const committedIds = useRef<readonly string[]>([])
   const scrollOffset = useRef(0)
+  const { cells: cellIds, runs } = reportRuns(messageIds)
+  const cellOf = (messageId: string) =>
+    cellIds.includes(messageId) ? messageId : cellIds.find((cellId) => runs.get(cellId)?.includes(messageId))
+  const focusCell = pendingFocus === undefined ? undefined : cellOf(pendingFocus)
+  const [jumped, setJumped] = useState<{ messageId: string; count: number }>()
+  const focusedCell = focusMessageId === undefined ? undefined : cellOf(focusMessageId)
+  const jumpedCell = jumped === undefined ? undefined : cellOf(jumped.messageId)
   const jump = useRef<{ id: string; attempt: number; flash: boolean } | null>(null)
   const jumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -193,8 +212,8 @@ export function Chat({
   }, [active, awaitingInput])
 
   useEffect(() => {
-    committedIds.current = messageIds
-  }, [messageIds])
+    committedIds.current = cellIds
+  }, [cellIds])
 
   const stopJump = () => {
     jump.current = null
@@ -237,7 +256,7 @@ export function Chat({
       if (target.flash) {
         target.flash = false
         triggerFlash(target.id)
-        setHandledFocus(target.id)
+        setHandledFocus(focusMessageId)
       }
       cell.measureInWindow((_cellX, cellTop) =>
         list.getNativeScrollRef()?.measureInWindow((_listX, listTop) => {
@@ -262,7 +281,7 @@ export function Chat({
 
   const focusJump = useEffectEvent(() => {
     if (pendingFocus === undefined || useMessages.getState().refreshing.has(thread.id)) return
-    startJump(pendingFocus, true)
+    if (focusCell !== undefined) startJump(focusCell, true)
   })
 
   useEffect(
@@ -292,14 +311,16 @@ export function Chat({
   }, [pageBeforeFocus, thread.id])
 
   useEffect(() => {
-    if (pendingFocus === undefined || focusIndex === -1 || refreshing) return
+    if (pendingFocus === undefined || focusCell === undefined || refreshing) return
     focusJump()
-  }, [pendingFocus, focusIndex, refreshing])
+  }, [pendingFocus, focusCell, refreshing])
 
   useImperativeHandle(ref, () => ({
     jumpTo: (messageId) => {
       if (focusMessageId !== undefined) setHandledFocus(focusMessageId)
-      startJump(messageId, false)
+      const cell = cellOf(messageId) ?? messageId
+      setJumped((last) => ({ messageId, count: (last?.count ?? 0) + 1 }))
+      startJump(cell, false)
     },
   }))
   const handOver = handOverRequest(useThreadVm(thread.id))
@@ -307,14 +328,12 @@ export function Chat({
     const worktree = thread.worktreeId === null ? undefined : state.worktrees[thread.worktreeId]
     return worktree?.status === "failed" ? worktree : undefined
   })
-  const waitingSenders = useWaitingSenders(thread)
   const hasRequests =
     failedSetup !== undefined ||
     handOver !== undefined ||
     thread.status === "interrupted" ||
     thread.usageLimit !== null ||
-    hasPending ||
-    waitingSenders.length > 0
+    hasPending
 
   const jumpToLatest = () => {
     selectionTap()
@@ -326,11 +345,19 @@ export function Chat({
     <TranscriptCell
       threadId={thread.id}
       messageId={item}
+      reportIds={runs.get(item)}
       root={root}
       animateEntry={seen !== null && seen.fresh.has(item)}
       flashing={item === flashingId}
       latest={index === 0}
-      revealQuery={item === pendingFocus ? focusQuery : undefined}
+      reveal={
+        item === jumpedCell
+          ? `${jumped?.messageId}:${jumped?.count}`
+          : jumped === undefined && item === focusedCell
+            ? focusMessageId
+            : undefined
+      }
+      revealQuery={item === focusCell ? focusQuery : undefined}
       waitingOnUser={awaitingInput && index === 0}
       cells={cells}
     />
@@ -360,15 +387,19 @@ export function Chat({
           accessibilityLabel={copy("mobile_chat_transcript")}
           style={styles.flex}
           inverted
-          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-          data={messageIds}
+          // FIXME: The list adds 1 for its header, and only an anchor on the header keeps a list at the latest message there when a message arrives or the dock grows.
+          maintainVisibleContentPosition={{ minIndexForVisible: -1 }}
+          ListHeaderComponent={
+            <LatestAnchor dockHeight={dockHeight} />
+          }
+          data={cellIds}
           keyExtractor={idKey}
           renderItem={renderMessage}
           initialNumToRender={6}
           maxToRenderPerBatch={4}
           updateCellsBatchingPeriod={16}
           windowSize={9}
-          contentContainerStyle={[styles.transcript, liquidGlass && { paddingTop: dockHeight + 16 }]}
+          contentContainerStyle={styles.transcript}
           scrollEventThrottle={16}
           onScroll={(event) => {
             const y = event.nativeEvent.contentOffset.y
@@ -411,16 +442,13 @@ export function Chat({
       {scrolledUp && status === "ready" && (
         <ScrollToLatestPill
           streaming={busy && !awaitingInput}
-          bottom={dockHeight + 12}
+          dockHeight={dockHeight}
           onPress={jumpToLatest}
         />
       )}
       <View
         style={liquidGlass ? styles.dockStack : styles.dock}
-        onLayout={(event) => {
-          const measured = Math.round(event.nativeEvent.layout.height)
-          if (measured !== dockHeight) setDockHeight(measured)
-        }}
+        onLayout={(event) => dockHeight.set(Math.round(event.nativeEvent.layout.height))}
       >
         {hasRequests && (
           <ScrollView
@@ -436,12 +464,10 @@ export function Chat({
               <UsageLimitCallout key={thread.id} thread={thread} limit={thread.usageLimit} />
             )}
             {hasPending && <PendingRequestCards threadId={thread.id} since={thread.updatedAt} />}
-            {waitingSenders.map((sender) => (
-              <BotSenderCard key={`${sender.connectorId}:${sender.request.requestId}`} sender={sender} />
-            ))}
           </ScrollView>
         )}
         <ActivityTray thread={thread} />
+        <OutboxList thread={thread} />
         <QueueList thread={thread} />
         <Composer thread={thread} />
       </View>
@@ -480,20 +506,24 @@ function PendingRequestCards({ threadId, since }: { threadId: string; since: str
 function TranscriptCell({
   threadId,
   messageId,
+  reportIds,
   root,
   animateEntry,
   flashing,
   latest,
+  reveal,
   revealQuery,
   waitingOnUser,
   cells,
 }: {
   threadId: string
   messageId: string
+  reportIds: readonly string[] | undefined
   root: string | null
   animateEntry: boolean
   flashing: boolean
   latest: boolean
+  reveal: string | undefined
   revealQuery: string | undefined
   waitingOnUser: boolean
   cells: RefObject<Map<string, HostInstance>>
@@ -508,13 +538,23 @@ function TranscriptCell({
   const body = (
     <>
       {flashing && <Flash style={styles.focusFlash} />}
-      <MessageView
-        message={message}
-        root={root}
-        latest={latest}
-        revealQuery={revealQuery}
-        waitingOnUser={waitingOnUser}
-      />
+      {reportIds === undefined ? (
+        <MessageView
+          message={message}
+          root={root}
+          latest={latest}
+          reveal={reveal}
+          revealQuery={revealQuery}
+          waitingOnUser={waitingOnUser}
+        />
+      ) : (
+        <ThreadReports
+          threadId={threadId}
+          messageIds={reportIds}
+          reveal={reveal}
+          renderMessage={(report) => <UserMessage message={report} />}
+        />
+      )}
     </>
   )
   return (
@@ -545,16 +585,24 @@ function TranscriptCell({
   )
 }
 
+function LatestAnchor({ dockHeight }: { dockHeight: SharedValue<number> }) {
+  const underDock = useAnimatedStyle(() => ({
+    marginBottom: styles.latestAnchor.marginBottom + (liquidGlass ? dockHeight.get() : 0),
+  }))
+  return <Animated.View style={[styles.latestAnchor, underDock]} />
+}
+
 function ScrollToLatestPill({
   streaming,
-  bottom,
+  dockHeight,
   onPress,
 }: {
   streaming: boolean
-  bottom: number
+  dockHeight: SharedValue<number>
   onPress: () => void
 }) {
   const theme = useTheme()
+  const aboveDock = useAnimatedStyle(() => ({ bottom: dockHeight.get() + 12 }))
   return (
     <motion.View
       pointerEvents="box-none"
@@ -562,7 +610,7 @@ function ScrollToLatestPill({
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: 6, transition: { duration: duration.fast } }}
       transition={{ duration: duration.fast, ease: ease.out }}
-      style={[styles.jumpWrap, { bottom }]}
+      style={[styles.jumpWrap, aboveDock]}
     >
       <PressableScale
         testID="scroll-to-latest"
@@ -612,8 +660,10 @@ function QueueList({ thread }: { thread: Thread }) {
 function QueuedRow({ threadId, message }: { threadId: string; message: QueuedMessage }) {
   const theme = useTheme()
   const { busy, error, run } = useAction()
+  const names = useMentionNames(message.text)
   const summary =
-    message.text.trim() || copy("mobile_chat_queue_attachments", { count: String(message.attachments.length) })
+    messagePreview(message.id, message.text, names).trim() ||
+    copy("mobile_chat_queue_attachments", { count: String(message.attachments.length) })
   return (
     <View style={styles.queuedRow}>
       <View style={styles.queuedText}>
@@ -645,15 +695,23 @@ function MessageView({
   message,
   root,
   latest,
+  reveal,
   revealQuery,
   waitingOnUser,
 }: {
   message: Message
   root: string | null
   latest: boolean
+  reveal: string | undefined
   revealQuery: string | undefined
   waitingOnUser: boolean
 }) {
+  const lowMemory = lowMemoryOf(message)
+  if (lowMemory !== null) {
+    return (
+      <Notice tone="attention" text={copy("mobile_chat_low_memory", { free: formatBytes(lowMemory.availableBytes) })} />
+    )
+  }
   if (message.role !== "user") {
     return (
       <AssistantMessage
@@ -665,6 +723,8 @@ function MessageView({
       />
     )
   }
+  const event = parseCoordinatorEvent(message.id, messageText(message))
+  if (event?.kind === "peer") return <PeerMessageRow peer={event.peer} threadId={message.threadId} reveal={reveal} />
   return <UserMessage message={message} />
 }
 
@@ -679,6 +739,10 @@ function UserMessage({ message }: { message: Message }) {
   const bodyParts = message.parts.filter(
     (part) => part.type !== "attachment" && (part.type !== "text" || part.text !== ""),
   )
+  const text = messageText(message)
+  const mentions = mentionParts(text, useMentionNames(text, message.threadId)).filter(
+    (part) => typeof part !== "string" && part.opens,
+  ) as Exclude<MentionPart, string>[]
   return (
     <View accessibilityLabel={copy("mobile_chat_you")} style={styles.userGroup}>
       {attachments.length > 0 && (
@@ -698,14 +762,30 @@ function UserMessage({ message }: { message: Message }) {
         <Pressable
           testID="user-message"
           accessibilityHint={copy("message_rewind_title")}
-          accessibilityActions={[{ name: "longpress" }]}
-          onAccessibilityAction={() => setMenuOpen(true)}
+          accessibilityActions={[
+            { name: "longpress" },
+            ...mentions.map((mention) => ({
+              name: mentionToken(mention),
+              label: copy("mobile_home_open_ticket", { title: mention.label.slice(1) }),
+            })),
+          ]}
+          onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+            const mention = parseMention(actionName)
+            if (mention === null) setMenuOpen(true)
+            else openMention(mention, message.threadId)
+          }}
           onPress={Platform.OS === "web" ? openMenu : undefined}
           onLongPress={openMenu}
           style={[styles.user, { backgroundColor: theme.surface }]}
         >
           {bodyParts.map((part, index) => (
-            <PartView key={index} part={part} threadId={message.threadId} selectable={false} />
+            <PartView
+              key={index}
+              part={part}
+              threadId={message.threadId}
+              selectable={false}
+              onLongPressMention={openMenu}
+            />
           ))}
         </Pressable>
       )}
@@ -748,7 +828,7 @@ function WorkedFor({
         aria-expanded={open}
         hitSlop={WORKED_FOR_SLOP}
         onPress={() => startTransition(() => onOpenChange(!open))}
-        style={styles.workedFor}
+        style={dimOnPress(styles.workedFor)}
       >
         <Text numberOfLines={1} style={[styles.workedForText, { color: theme.textMuted }]}>
           {label}
@@ -802,7 +882,9 @@ export function AssistantMessage({
   const [activityShown, setActivityShown] = useState(revealsHidden)
   const [revealed, setRevealed] = useState(revealsHidden)
   if (revealsHidden !== revealed) {
+    // oxlint-disable-next-line hinacode/no-render-set-state -- reveals folded activity block when search matches inside it
     setRevealed(revealsHidden)
+    // oxlint-disable-next-line hinacode/no-render-set-state -- reveals folded activity block when search matches inside it
     if (revealsHidden) setActivityShown(true)
   }
   const parts = ownParts(message)
@@ -925,24 +1007,26 @@ function ReplyText({
   threadId: string
 }) {
   const revealed = useRevealedText(text, streaming)
-  return <Markdown text={revealed} streaming={streaming} root={root} threadId={threadId} gutter={TRANSCRIPT_PADDING} />
+  return <Markdown text={revealed} streaming={streaming} root={root} threadId={threadId} mentions gutter={TRANSCRIPT_PADDING} />
 }
 
 function PartView({
   part,
   threadId,
   selectable = true,
+  onLongPressMention,
 }: {
   part: MessagePart
   threadId: string
   selectable?: boolean
+  onLongPressMention?: () => void
 }) {
   const theme = useTheme()
   switch (part.type) {
     case "text":
       return (
         <Text selectable={selectable} style={[styles.text, { color: theme.text }]}>
-          {part.text}
+          <MentionText text={part.text} threadId={threadId} onLongPress={onLongPressMention} />
         </Text>
       )
     case "reasoning":
@@ -957,7 +1041,11 @@ function PartView({
     case "attachment":
       return <AttachmentView attachment={part.attachment} threadId={threadId} />
     case "questions":
-      return <Text style={[styles.text, { color: theme.text }]}>{part.text}</Text>
+      return (
+        <Text style={[styles.text, { color: theme.text }]}>
+          <MentionText text={part.text} threadId={threadId} />
+        </Text>
+      )
     case "compaction":
       return (
         <Text style={{ color: part.compaction.status === "failed" ? theme.danger : theme.textMuted }}>
@@ -1029,7 +1117,11 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   focusFlash: { margin: -6, borderRadius: radius.lg },
   centered: { flex: 1, justifyContent: "center", alignItems: "center", padding: 20, gap: 12 },
-  transcript: { padding: TRANSCRIPT_PADDING, gap: 12 },
+  transcript: { padding: TRANSCRIPT_PADDING, paddingTop: 0, gap: TRANSCRIPT_GAP },
+  latestAnchor: {
+    height: SCROLL_TO_LATEST_THRESHOLD,
+    marginBottom: TRANSCRIPT_PADDING - TRANSCRIPT_GAP - SCROLL_TO_LATEST_THRESHOLD,
+  },
   dock: { flexShrink: 1 },
   dockStack: { position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "100%" },
   requests: { flexGrow: 0, flexShrink: 1 },

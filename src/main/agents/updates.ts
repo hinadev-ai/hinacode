@@ -29,7 +29,7 @@ export const isNewer = (latest: string, current: string) => {
   return false
 }
 
-const installedVersion = (provider: UpdatableProviderId) =>
+export const installedVersion = (provider: UpdatableProviderId) =>
   Effect.gen(function* () {
     const path = yield* installedBinary(provider, provider)
     const { stdout } = yield* Effect.tryPromise({

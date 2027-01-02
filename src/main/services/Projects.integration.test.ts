@@ -475,3 +475,60 @@ describe("Projects.ensureChats", () => {
     }),
   )
 })
+
+describe("Projects.update", () => {
+  const withFolders = <A, E>(
+    use: (
+      projects: Projects["Service"],
+      ids: { readonly bot: string; readonly folders: readonly [string, string, string] },
+    ) => Effect.Effect<A, E>,
+  ) =>
+    provided(
+      Effect.gen(function* () {
+        const projects = yield* Projects
+        const folder = (name: string) =>
+          Effect.map(projects.create({ name, rootPath: emptyDir(), setupScript: null }), ({ id }) => id)
+        const folders = [yield* folder("web"), yield* folder("api"), yield* folder("docs")] as const
+        const bot = yield* projects.insertBot({ name: "Conductor", rootPath: emptyDir(), folderIds: [folders[0]] })
+        return yield* use(projects, { bot: bot.id, folders })
+      }),
+    )
+
+  it.live("keeps what another call changes while it checks a new root", () =>
+    withFolders((projects, { bot, folders: [web, api] }) =>
+      Effect.gen(function* () {
+        const rootPath = emptyDir()
+        const moving = yield* Effect.forkChild(projects.update({ id: bot, rootPath }), { startImmediately: true })
+        yield* projects.update({ id: bot, name: "Renamed", archived: true, folderIds: [web, api] })
+        const moved = yield* Fiber.join(moving)
+        expect(moved).toMatchObject({ rootPath, name: "Renamed", archivedAt: expect.any(String) })
+        expect(moved.folderIds.toSorted()).toEqual([web, api].toSorted())
+        expect(yield* projects.get(bot)).toEqual(moved)
+      }),
+    ),
+  )
+
+  it.live("applies only the difference from the folder list the caller saw", () =>
+    withFolders((projects, { bot, folders: [web, api, docs] }) =>
+      Effect.gen(function* () {
+        const linked = Effect.map(projects.get(bot), ({ folderIds }) => folderIds.toSorted())
+        yield* projects.update({ id: bot, folderIds: [web, api] })
+        yield* projects.update({ id: bot, folderIds: [web, docs], seenFolderIds: [web] })
+        expect(yield* linked).toEqual([web, api, docs].toSorted())
+        yield* projects.update({ id: bot, folderIds: [], seenFolderIds: [web] })
+        expect(yield* linked).toEqual([api, docs].toSorted())
+        yield* projects.update({ id: bot, folderIds: [web, docs], seenFolderIds: [web] })
+        expect(yield* linked).toEqual([api, docs].toSorted())
+      }),
+    ),
+  )
+
+  it.live("replaces the list for a client that does not say what it saw", () =>
+    withFolders((projects, { bot, folders: [web, api, docs] }) =>
+      Effect.gen(function* () {
+        yield* projects.update({ id: bot, folderIds: [web, api] })
+        expect((yield* projects.update({ id: bot, folderIds: [docs, "folder-gone"] })).folderIds).toEqual([docs])
+      }),
+    ),
+  )
+})

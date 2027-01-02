@@ -1,0 +1,8 @@
+@import "../../src/renderer/index.css";
+@source "./report.tsx";
+
+html,
+body {
+  height: auto;
+  overflow: auto;
+}

@@ -65,6 +65,11 @@ export class MachineAnswerError extends Schema.TaggedError<MachineAnswerError>()
 export interface ForwardedCall {
   readonly method: RpcMethod
   readonly payload: unknown
+  readonly byUser?: boolean
+}
+
+export interface AskedCall extends ForwardedCall {
+  readonly machine?: string | undefined
 }
 
 export interface KeptCall extends ForwardedCall {
@@ -114,7 +119,7 @@ export class Environments extends Context.Service<
     readonly gather: (call: ForwardedCall) => Effect.Effect<ReadonlyArray<unknown>>
     readonly directAddress: (id: string) => Effect.Effect<string | null>
     readonly owner: (entity: Entity, id: string) => string | undefined
-    readonly answerAsks: (answer: (call: ForwardedCall) => Effect.Effect<RpcEnvelope<unknown>>) => Effect.Effect<void>
+    readonly answerAsks: (answer: (call: AskedCall) => Effect.Effect<RpcEnvelope<unknown>>) => Effect.Effect<void>
     readonly hook: (hooks: CloudHooks) => Effect.Effect<void>
     readonly onPush: (listener: (environmentId: string, event: PushEvent) => Effect.Effect<void>) => Effect.Effect<void>
   }
@@ -200,6 +205,7 @@ interface DialHandlers {
   readonly onBroken?: () => void
   readonly onPong?: () => void
   readonly onError?: (error: Error) => void
+  readonly onStartFailed: (error: Error) => void
   readonly onClose: (end: LinkEnd) => void
 }
 
@@ -232,7 +238,12 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
     socket.terminate()
   }
   socket.on("open", () => {
-    if (!session.start()) refuse()
+    try {
+      session.start()
+    } catch (error) {
+      handlers.onStartFailed(error instanceof Error ? error : new Error(String(error)))
+      socket.terminate()
+    }
   })
   socket.on("message", (raw, isBinary) => {
     const received = session.receive(isBinary ? binary(raw) : String(raw))
@@ -336,6 +347,10 @@ const probe = (target: DialTarget, credentials: Credentials) => {
             // FIXME: Node fails a host with several addresses with an AggregateError whose message is empty
             reason = error.message || reason
             errorCode = "code" in error && typeof error.code === "string" ? error.code : undefined
+          },
+          onStartFailed: (error) => {
+            const message = `This device could not start an encrypted connection to ${where}: ${error.message}`
+            Deferred.doneUnsafe(answered, Effect.fail(new EnvironmentUnreachable({ message })))
           },
           onClose: (end) => {
             const refusal = refusalOf(end, false)
@@ -443,6 +458,7 @@ interface Pending {
   readonly method: RpcMethod
   readonly payload: unknown
   readonly key: string | undefined
+  readonly byUser: boolean
   readonly answer: (envelope: RpcEnvelope<unknown>) => void
   sent: boolean
   sentWithoutDedupe: boolean
@@ -515,7 +531,13 @@ const send = (live: Live, call: Pending) => {
   const key = live.dedupesCalls ? call.key : undefined
   call.sent = true
   call.sentWithoutDedupe = call.key !== undefined && key === undefined
-  const frame: ClientFrame = { type: "call", id: call.id, method: call.method, payload: call.payload }
+  const frame: ClientFrame = {
+    type: "call",
+    id: call.id,
+    method: call.method,
+    payload: call.payload,
+    ...(call.byUser && { byUser: true }),
+  }
   live.link.send(key === undefined ? frame : { ...frame, key })
 }
 
@@ -543,7 +565,7 @@ const make = Effect.gen(function* () {
   const clouds = new Map<string, Cloud>()
   const relayMachines = new Map<string, RelayMachine>()
   let nextCallId = 1
-  let answer: (call: ForwardedCall) => Effect.Effect<RpcEnvelope<unknown>> = () => Effect.succeed(notAnswering)
+  let answer: (call: AskedCall) => Effect.Effect<RpcEnvelope<unknown>> = () => Effect.succeed(notAnswering)
   let hooks: CloudHooks = { pushed: () => Effect.void, answered: () => Effect.void, offlineMutation: () => Effect.void }
   const pushListeners: Array<(environmentId: string, event: PushEvent) => Effect.Effect<void>> = []
   const now = () => clock.currentTimeMillisUnsafe()
@@ -612,9 +634,11 @@ const make = Effect.gen(function* () {
   const expire = (cloud: Cloud, call: Pending) => {
     const { name } = cloud.environment
     const message =
-      call.sent && call.key !== undefined
-        ? `${name} was unreachable for a minute. The call may still have run there.`
-        : `Not sent. ${name} was unreachable for a minute.`
+      call.key === undefined
+        ? `Not connected to ${name}.`
+        : call.sent
+          ? `${name} was unreachable for a minute. The call may still have run there.`
+          : `Not sent. ${name} was unreachable for a minute.`
     settle(cloud, call, { error: { tag: "Timeout", message } })
   }
 
@@ -741,7 +765,7 @@ const make = Effect.gen(function* () {
         cloud.live = live
         cloud.power = null
         if (cloud.hasKeptAnswers) runFork(dropKeptAnswers(cloud))
-        if (frame.features?.includes("asks")) link.send({ type: "hub" })
+        if (frame.features?.includes("asks")) link.send({ type: "hub", deliversFiles: true })
         for (const call of cloud.outbox.values()) {
           pauseOfflineTimer(call)
           if (call.priorOfflineMs >= OFFLINE_LIMIT_MS) expire(cloud, call)
@@ -811,7 +835,7 @@ const make = Effect.gen(function* () {
                   return runFork(windows.send(stampPush(frame.event, id)))
                 case "ask":
                   return runFork(
-                    answer({ method: frame.method, payload: frame.payload }).pipe(
+                    answer({ method: frame.method, payload: frame.payload, machine: frame.machine }).pipe(
                       Effect.map((envelope) => link.send({ type: "answer", id: frame.id, envelope })),
                     ),
                   )
@@ -820,6 +844,8 @@ const make = Effect.gen(function* () {
               }
             },
             onBroken: () => runFork(Effect.logWarning("closed a link whose frame did not decrypt", name)),
+            onStartFailed: (error) =>
+              runFork(Effect.logWarning("this device could not start encryption", name, error.message)),
             onPong: heard,
             onClose: (end) => {
               cloud.answerHost = null
@@ -1249,7 +1275,7 @@ const make = Effect.gen(function* () {
       return false
     })
 
-  const forward = (environmentId: string, { method, payload }: ForwardedCall) =>
+  const forward = (environmentId: string, { method, payload, byUser = false }: ForwardedCall) =>
     Effect.suspend(() => {
       const cloud = clouds.get(environmentId)
       if (cloud === undefined) return Effect.succeed(unknownEnvironment(environmentId))
@@ -1262,6 +1288,7 @@ const make = Effect.gen(function* () {
           method,
           payload,
           key: methodKind[method] === "mutation" ? randomUUID() : undefined,
+          byUser,
           answer: (envelope) => resume(Effect.succeed(envelope)),
           sent: false,
           sentWithoutDedupe: false,

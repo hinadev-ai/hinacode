@@ -4,6 +4,7 @@ import { SqlClient, SqlError, SqlSchema } from "effect/sql"
 import { ProviderId } from "../../../shared/agent.ts"
 import type { RoutineInput } from "../../../shared/contract.ts"
 import {
+  isProjectArchived,
   isThreadBusy,
   type Routine,
   routineAuthor,
@@ -16,7 +17,6 @@ import {
   type Thread,
   Timestamp,
   type WorkspaceChoice,
-  projectOnHold,
 } from "../../../shared/domain.ts"
 import { AgentRunner } from "../AgentRunner.ts"
 import { botChat } from "../botChat.ts"
@@ -47,6 +47,7 @@ export class RoutineError extends Schema.TaggedError<RoutineError>()("RoutineErr
 
 export interface UpdateRoutine extends Partial<Omit<RoutineInput, "projectId">> {
   readonly id: string
+  readonly ownerProjectId?: string | undefined
 }
 
 type Failure = PersistenceError | NotFoundError | RoutineError
@@ -314,11 +315,16 @@ const make = Effect.gen(function* () {
 
   const createThread = (routine: RoutineRow, runId: string) =>
     Effect.gen(function* () {
+      const lowMemory = placement.lowMemoryHere(routine.ownerProjectId)
       const project = yield* projects.get(routine.projectId)
       if (project.kind === "bot") {
         const thread = yield* botChat(project).pipe(Effect.provide(chatContext))
         yield* sql`UPDATE routine_run SET thread_id = ${thread.id} WHERE id = ${runId}`
-        return { thread, start: (prompt: string) => runner.queue(thread.id, prompt, [], { messageId: runId }) }
+        return {
+          thread,
+          start: (prompt: string) =>
+            runner.queue(thread.id, prompt, [], { messageId: runId, fromUser: true, lowMemory }),
+        }
       }
       const workspace = yield* workspaceFor(routine)
       const thread = yield* threads.create({
@@ -333,7 +339,7 @@ const make = Effect.gen(function* () {
       yield* events.publish({ type: "thread.updated", thread })
       yield* sql`UPDATE routine_run SET thread_id = ${thread.id} WHERE id = ${runId}`
       yield* settleEarlierRuns(routine, thread.id)
-      return { thread, start: (prompt: string) => runner.send(thread.id, prompt, [], { workspace }) }
+      return { thread, start: (prompt: string) => runner.send(thread.id, prompt, [], { workspace, lowMemory }) }
     })
 
   const recordSkip = (routine: RoutineRow, source: RoutineRunSource, eventKey: string | null, error: string) =>
@@ -360,28 +366,20 @@ const make = Effect.gen(function* () {
       if (source === "schedule") yield* pauseAfterRepeatedFailures(routine)
     })
 
-  const memoryRefusal = (routine: RoutineRow) =>
-    placement.requireMemory(routine.projectId).pipe(
-      Effect.as(null),
-      Effect.catchTag("ShortOnMemoryError", ({ message }) => Effect.succeed(message)),
-    )
-
   const startRun = (routine: RoutineRow, source: RoutineRunSource, payload: string | null, eventKey: string | null) =>
     Effect.gen(function* () {
       const project = yield* projects
         .get(routine.projectId)
         .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
-      const hold = project === null ? null : projectOnHold(project)
-      if (source !== "manual" && hold !== null) {
-        return yield* recordSkip(routine, source, eventKey, `Project "${project?.name}" is ${hold}.`)
+      if (source !== "manual" && project !== null && isProjectArchived(project)) {
+        return yield* recordSkip(routine, source, eventKey, `Project "${project.name}" is archived.`)
       }
       if (source !== "manual" && routine.ownerProjectId !== null) {
         const owner = yield* projects
           .get(routine.ownerProjectId)
           .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
-        const ownerHold = owner === null ? null : projectOnHold(owner)
-        if (ownerHold !== null) {
-          return yield* recordSkip(routine, source, eventKey, `Project "${owner?.name}" is ${ownerHold}.`)
+        if (owner !== null && isProjectArchived(owner)) {
+          return yield* recordSkip(routine, source, eventKey, `Project "${owner.name}" is archived.`)
         }
       }
       const claimed = yield* insertRun({ routineId: routine.id, source, eventKey, payload, status: "started" }).pipe(
@@ -390,11 +388,6 @@ const make = Effect.gen(function* () {
       )
       if (Option.isNone(claimed)) return yield* recordSkip(routine, source, null, `Already ran for ${eventKey}`)
       const runId = claimed.value
-      const refusal = yield* memoryRefusal(routine)
-      if (refusal !== null) {
-        yield* sql`UPDATE routine_run SET status = 'skipped', event_key = NULL, error = ${refusal} WHERE id = ${runId}`
-        return yield* publishRun(runId)
-      }
       const created = yield* createThread(routine, runId).pipe(
         Effect.map(Option.some),
         Effect.catchCause((cause) => Effect.as(markFailed(routine, source, runId, cause), Option.none())),
@@ -568,7 +561,8 @@ const make = Effect.gen(function* () {
       yield* sql`
         UPDATE routine
         SET name = ${encoded.name}, prompt = ${encoded.prompt}, provider = ${encoded.provider}, model = ${encoded.model},
-            effort = ${encoded.effort}, workspace = ${encoded.workspace}, updated_at = ${encoded.updatedAt} ${timing}
+            effort = ${encoded.effort}, workspace = ${encoded.workspace}, owner_project_id = ${encoded.ownerProjectId},
+            updated_at = ${encoded.updatedAt} ${timing}
         WHERE id = ${id}
       `.pipe(Effect.mapError(persistence("routines.update")))
       if (timingChanged) yield* sync(next)

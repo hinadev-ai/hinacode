@@ -2,10 +2,10 @@ import { _electron as electron, type ElectronApplication, type Page } from "@pla
 import electronBinary, { type BrowserWindow as ElectronWindow } from "electron"
 import { Schema } from "effect"
 import { type ChildProcess, spawn } from "node:child_process"
-import { mkdtempSync, rmSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
 import type { PushEvent } from "../../src/shared/contract.ts"
 import { Seed } from "./seed.ts"
 
@@ -43,6 +43,8 @@ export interface HinacodeApp {
   readonly captureNativeNotifications: () => Promise<void>
   readonly nativeNotifications: () => Promise<ReadonlyArray<{ readonly title: string; readonly body: string }>>
   readonly clickNativeNotification: (title: string) => Promise<void>
+  readonly closeWindows: () => Promise<void>
+  readonly replyOpeningWindow: (title: string, reply: string) => Promise<void>
   readonly pushEvents: (events: ReadonlyArray<PushEvent>, intervalMs?: number) => Promise<void>
   readonly launchAgain: (timeoutMs: number) => Promise<number | null>
   readonly close: () => Promise<void>
@@ -76,7 +78,7 @@ const waitForRenderer = (page: Page) =>
   page.waitForFunction(() => (document.getElementById("root")?.childElementCount ?? 0) > 0)
 
 interface SpawnAppOptions {
-  readonly mockClaude?: "usage-limit" | "todos" | "activity"
+  readonly mockClaude?: "usage-limit" | "todos" | "activity" | "approvals"
   readonly mockResetMs?: number
 }
 
@@ -133,10 +135,25 @@ const launch = async (
   }
 }
 
+const STALL_LOG_FILES = ["stalls.ndjson", "stalls.ndjson.1", "renderer-stalls.ndjson", "renderer-stalls.ndjson.1"]
+
+const preserveStallLogs = (userData: string) => {
+  const targetRoot = process.env["HINACODE_E2E_STALLS_DIR"]
+  if (!targetRoot) return
+  const existing = STALL_LOG_FILES.filter((name) => existsSync(join(userData, name)))
+  if (existing.length === 0) return
+  const dest = join(targetRoot, basename(userData))
+  mkdirSync(dest, { recursive: true })
+  for (const name of existing) copyFileSync(join(userData, name), join(dest, name))
+}
+
 export const spawnApp = async (options: SpawnAppOptions = {}): Promise<HinacodeApp> => {
   const userData = mkdtempSync(join(tmpdir(), "kk-e2e-"))
   const dbPath = join(userData, "hinacode.sqlite")
-  const removeProfile = () => rmSync(userData, { recursive: true, force: true })
+  const removeProfile = () => {
+    preserveStallLogs(userData)
+    rmSync(userData, { recursive: true, force: true })
+  }
   let current: Awaited<ReturnType<typeof launch>>
   try {
     new Seed(dbPath).setting("routines", { bindHost: "127.0.0.1", port: await freePort() })
@@ -212,6 +229,32 @@ export const spawnApp = async (options: SpawnAppOptions = {}): Promise<HinacodeA
         }
         capturedNativeNotifications.find((notification) => notification.title === name)?.emit("click", {})
       }, title),
+    closeWindows: async () => {
+      const closed = current.page.waitForEvent("close")
+      await current.app.evaluate(({ BrowserWindow }) => {
+        for (const window of BrowserWindow.getAllWindows()) window.close()
+      })
+      await closed
+    },
+    replyOpeningWindow: async (title, reply) => {
+      const viewport = current.page.viewportSize()
+      const opened = current.app.waitForEvent("window")
+      await current.app.evaluate(
+        ({ Notification }, input) => {
+          const { capturedNativeNotifications = [] } = globalThis as {
+            capturedNativeNotifications?: Array<InstanceType<typeof Notification>>
+          }
+          const notification = capturedNativeNotifications.find(({ title }) => title === input.title)
+          if (!notification?.hasReply) throw new Error(`no notification titled ${input.title} takes a reply`)
+          notification.emit("reply", {}, input.reply)
+        },
+        { title, reply },
+      )
+      const page = await opened
+      current = { ...current, page }
+      await waitForRenderer(page)
+      if (viewport !== null) await page.setViewportSize(viewport)
+    },
     pushEvents: async (events, intervalMs = 0) => {
       await current.app.evaluate(
         async ({ BrowserWindow }, input) => {
@@ -252,4 +295,10 @@ export const spawnApp = async (options: SpawnAppOptions = {}): Promise<HinacodeA
       }
     },
   }
+}
+
+export const leave = async (app: HinacodeApp, how: string) => {
+  if (how === "reload the page") await app.reload()
+  else if (how === "quit the app") await app.restart()
+  else await app.closeWindow()
 }

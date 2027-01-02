@@ -16,6 +16,7 @@ import {
   useConnection,
 } from "@/lib/connection"
 import { deviceName, provideRandomValues } from "@/lib/device"
+import { clearFiles } from "@/lib/file-store"
 import {
   clearAnswers,
   flushAnswers,
@@ -31,11 +32,13 @@ import {
 } from "@/lib/storage"
 import { addPairing, newServerId, type StoredServer } from "@/lib/stored-target"
 import { isTranscriptPush, useMessages } from "@/stores/messages"
+import { startOutbox } from "@/stores/outbox"
 import { usePreferences } from "@/stores/preferences"
 import { usePullRequests } from "@/stores/pull-requests"
 import { useRelayAccount } from "@/stores/relay-account"
 import { useSubagents } from "@/stores/subagents"
 import { useThreads } from "@/stores/threads"
+import { useUnseen } from "@/stores/unseen"
 
 export function pair(target: PairingTarget) {
   const { servers, id } = addPairing(storedServers(), target, newServerId)
@@ -92,6 +95,7 @@ function finishStart(servers: readonly StoredServer[], deviceKey: Awaited<Return
   followNetwork()
   routePushes()
   followConnection()
+  startOutbox()
   useMessages.subscribe((state, previous) => {
     if (state.watched !== previous.watched) setWatching([...state.watched])
   })
@@ -115,7 +119,11 @@ function saveServerChanges() {
   useConnection.subscribe(() => {
     const next = storedServers()
     if (JSON.stringify(next) === JSON.stringify(saved)) return
-    for (const { id } of saved) if (!next.some((server) => server.id === id)) void clearAnswers(id)
+    for (const { id } of saved) {
+      if (next.some((server) => server.id === id)) continue
+      void clearAnswers(id)
+      void clearFiles(id)
+    }
     saved = next
     void saveServers(next)
   })
@@ -144,6 +152,7 @@ function followNetwork() {
 
 function routePushes() {
   onEvent((event) => {
+    if (event.type === "transcript.truncated") useUnseen.getState().clear(event.threadId)
     if (isTranscriptPush(event)) useMessages.getState().receive(event)
     else if (event.type === "thread.updated" && event.thread.sideOf === null) useThreads.getState().upsert(event.thread)
     else if (event.type === "thread.removed") useThreads.getState().remove(event.id)

@@ -12,6 +12,7 @@ import {
   TRANSCRIPT_PAGE_BYTES,
   toolSummary,
   transcriptPage,
+  utf8ByteLength,
 } from "./compactTranscript.ts"
 import { OUTLINE_MAX_BLOCKS } from "./documentOutline.ts"
 import { foldEvent } from "./foldEvent.ts"
@@ -514,5 +515,95 @@ describe("a publish call when compact", () => {
       { type: "tool_call", callId: "s1", name: "Skill", input: { skill: "electron" }, status: "done" },
       { type: "tool_call", callId: "s2", name: "read_skill", input: { name: "create-pr" }, status: "done" },
     ])
+  })
+})
+
+describe("utf8ByteLength", () => {
+  test("counts UTF-8 bytes via Buffer and matches TextEncoder when Buffer is unavailable", () => {
+    const samples = ["", "plain ascii", "漢".repeat(5000), "hello 😀 世界"]
+    const expected = samples.map((sample) => new TextEncoder().encode(sample).length)
+
+    expect(samples.map(utf8ByteLength)).toStrictEqual(expected)
+
+    const originalBuffer = globalThis.Buffer
+    Object.defineProperty(globalThis, "Buffer", { value: undefined, configurable: true, writable: true })
+    try {
+      expect(samples.map(utf8ByteLength)).toStrictEqual(expected)
+    } finally {
+      Object.defineProperty(globalThis, "Buffer", { value: originalBuffer, configurable: true, writable: true })
+    }
+  })
+})
+
+describe("wire byte budgets", () => {
+  test("compacts tool-heavy transcripts and live pushes by more than 90%", () => {
+    const output = "line of output from a long command\n".repeat(1800)
+    const content = "export const value = 'payload'\n".repeat(400)
+    const diff = "+added line\n-removed line\n".repeat(300)
+    const transcript: Array<Message> = Array.from({ length: 40 }, (_, index) => ({
+      ...message(
+        index % 2 === 0
+          ? [{ type: "text", text: "Please update the module." }]
+          : [
+              { type: "text", text: "Updated the module and verified the test suite." },
+              {
+                type: "tool_call",
+                callId: `call-${index}`,
+                name: "Write",
+                input: { file_path: `src/file-${index}.ts`, content },
+                output,
+                status: "done",
+              },
+              { type: "file_change", path: `src/file-${index}.ts`, diff },
+            ],
+      ),
+      id: `m-${index}`,
+      role: index % 2 === 0 ? "user" : "assistant",
+      completedAt: "2026-10-18T00:01:00.000Z",
+    }))
+
+    const fullBytes = utf8ByteLength(JSON.stringify(transcript))
+    const compact = transcript.map(compactMessage)
+    const compactBytes = utf8ByteLength(JSON.stringify(compact))
+    const page = transcriptPage(compact, undefined)
+
+    expect(compactBytes / fullBytes).toBeLessThan(0.1)
+    expect(utf8ByteLength(JSON.stringify(page.messages))).toBeLessThanOrEqual(TRANSCRIPT_PAGE_BYTES)
+
+    const rawPushes = Array.from({ length: 10 }, (_, index) => [
+      {
+        type: "thread.event" as const,
+        seq: index * 3 + 1,
+        threadId: "t",
+        event: {
+          type: "tool_call_started" as const,
+          callId: `c-${index}`,
+          name: "Write",
+          input: { file_path: `src/f-${index}.ts`, content },
+        },
+      },
+      {
+        type: "thread.event" as const,
+        seq: index * 3 + 2,
+        threadId: "t",
+        event: { type: "tool_call_finished" as const, callId: `c-${index}`, output, isError: false },
+      },
+      {
+        type: "thread.event" as const,
+        seq: index * 3 + 3,
+        threadId: "t",
+        event: { type: "file_changed" as const, path: `src/f-${index}.ts`, diff },
+      },
+    ]).flat()
+
+    const compactPush = compactPushes()
+    const compactedPushes = rawPushes.flatMap((push) => {
+      const next = compactPush(push)
+      return next === null ? [] : [next]
+    })
+
+    const rawPushBytes = utf8ByteLength(JSON.stringify(rawPushes))
+    const compactPushBytes = utf8ByteLength(JSON.stringify(compactedPushes))
+    expect(compactPushBytes / rawPushBytes).toBeLessThan(0.1)
   })
 })

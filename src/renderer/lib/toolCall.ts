@@ -59,9 +59,12 @@ function summarizeInput(input: unknown): string {
 const ownToolLabels = new Map<string, () => string>([
   ["create_thread", m.tool_own_create_thread],
   ["list_machines", m.tool_own_list_machines],
+  ["send_files", m.tool_own_send_files],
+  ["share_file", m.tool_own_share_file],
   ["list_threads", m.tool_own_list_threads],
   ["list_projects", m.tool_own_list_projects],
   ["create_project", m.tool_own_create_project],
+  ["add_project_folders", m.tool_own_add_project_folders],
   ["send_to_project", m.tool_own_send_to_project],
   ["read_project_note", m.tool_own_read_project_note],
   ["write_project_note", m.tool_own_write_project_note],

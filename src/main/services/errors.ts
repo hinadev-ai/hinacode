@@ -15,6 +15,8 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("NotFound
     "thread",
     "worktree",
     "routine",
+    "pipeline",
+    "pipelineRun",
     "terminal",
     "account",
     "fork point",
@@ -25,11 +27,53 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("NotFound
     "sheet",
     "message",
     "checkpoint",
+    "secret",
+    "service",
   ]),
   id: Schema.String,
 }) {
   override get message(): string {
     return `No ${this.entity} with id ${this.id}`
+  }
+}
+
+export class SecretReferenceError extends Schema.TaggedError<SecretReferenceError>()("SecretReferenceError", {
+  reason: Schema.String,
+}) {
+  override get message(): string {
+    return `Could not read the 1Password reference. ${this.reason}`
+  }
+}
+
+export class ThreadArchivedError extends Schema.TaggedError<ThreadArchivedError>()("ThreadArchivedError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "This thread was archived after the message was written"
+  }
+}
+
+export class ThreadAccessError extends Schema.TaggedError<ThreadAccessError>()("ThreadAccessError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "This thread has wider access than when the message was written"
+  }
+}
+
+export class ThreadStoppedError extends Schema.TaggedError<ThreadStoppedError>()("ThreadStoppedError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "This thread was stopped after the message was written"
+  }
+}
+
+export class ThreadResetError extends Schema.TaggedError<ThreadResetError>()("ThreadResetError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "This thread was reset after the message was written"
   }
 }
 
@@ -46,6 +90,14 @@ export class BotNameInvalidError extends Schema.TaggedError<BotNameInvalidError>
 }) {
   override get message(): string {
     return "A project's name must be 1 to 64 characters on one line, with no spaces at either end"
+  }
+}
+
+export class UserOnlyApprovalError extends Schema.TaggedError<UserOnlyApprovalError>()("UserOnlyApprovalError", {
+  requestId: Schema.String,
+}) {
+  override get message(): string {
+    return "Only the user can allow this. Answer it in the HinaCode window on the machine that runs the thread, or in an up-to-date HinaCode app paired with it."
   }
 }
 
@@ -158,6 +210,12 @@ export class WorktreeUnreachableError extends Schema.TaggedError<WorktreeUnreach
   }
 }
 
+export class WorktreesChangingError extends Schema.TaggedError<WorktreesChangingError>()("WorktreesChangingError", {}) {
+  override get message(): string {
+    return "This project's worktrees are being changed by another program. Try again in a moment."
+  }
+}
+
 export class AccountInUseError extends Schema.TaggedError<AccountInUseError>()("AccountInUseError", {
   id: Schema.String,
   threads: Schema.Number,
@@ -179,7 +237,7 @@ export class WorkspaceSharedError extends Schema.TaggedError<WorkspaceSharedErro
   path: Schema.String,
 }) {
   override get message(): string {
-    return `Cannot restore files in ${this.path}: another thread is still running in this workspace. Rewind chat only, or wait for it to finish.`
+    return `Cannot restore files in ${this.path}: another open thread uses this folder. Rewind chat only, or finish and archive the other thread first.`
   }
 }
 

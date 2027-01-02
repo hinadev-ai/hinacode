@@ -22,8 +22,9 @@ import {
 } from "../Environments.ts"
 import type { PersistenceError } from "../errors.ts"
 import { Events } from "../Events.ts"
+import { GitHub } from "../GitHub.ts"
 import { Projects } from "../Projects.ts"
-import { snapshotFromDetail, watchEvents } from "../pullRequestWatch.ts"
+import { watchNews } from "../pullRequestWatch.ts"
 import { RelayAccount } from "../RelayAccount.ts"
 import { Settings } from "../Settings.ts"
 import { SourceControl } from "../SourceControl.ts"
@@ -37,6 +38,7 @@ import {
   sandboxHosts,
 } from "./hosts.ts"
 import { folderScript } from "./folderScript.ts"
+import { hasLostGitHubLogin, machineGitHubLogin, sendGitHubLogin } from "./githubLogin.ts"
 import { type SandboxRecord, SandboxRecords } from "./records.ts"
 import {
   type RepositoryWork,
@@ -111,12 +113,20 @@ const artifactCalls = (artifacts: ReadonlyArray<Artifact>): ReadonlyArray<KeptCa
 }
 
 const PASSIVE_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
+  "files.receive.cancel",
+  "files.receive.end",
   "fs.watch",
   "projects.fetch",
   "terminal.close",
   "terminal.resize",
   "threads.reveal",
   "threads.warm",
+])
+
+const TRANSFER_READS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
+  "files.receive.chunk",
+  "fs.readChunk",
+  "sharedFiles.readChunk",
 ])
 
 const ENDING_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>(["threads.settle", "threads.archive"])
@@ -179,6 +189,7 @@ const make = Effect.gen(function* () {
   const sourceControl = yield* SourceControl
   const transfer = yield* ThreadTransfer
   const events = yield* Events
+  const github = yield* GitHub
 
   const locks = new Map<string, Semaphore.Semaphore>()
   const cap = Semaphore.makeUnsafe(1)
@@ -265,6 +276,14 @@ const make = Effect.gen(function* () {
         ),
     )
 
+  const restoreGitHubLogin = (host: AnyHost, sandboxId: string) =>
+    Effect.gen(function* () {
+      if (!(yield* settings.get).sandboxes.sendGitHubLogin || !(yield* hasLostGitHubLogin(host, sandboxId))) return
+      const login = yield* Effect.provideService(machineGitHubLogin, GitHub, github)
+      if (login === null) return yield* Effect.logWarning("gh is signed out, so a resumed sandbox has no GitHub login")
+      yield* Effect.provideService(sendGitHubLogin(host, sandboxId, login), Settings, settings)
+    }).pipe(quietly("could not send this machine's GitHub login to a resumed sandbox"))
+
   const wakeAlone = (environmentId: string) =>
     Effect.gen(function* () {
       const found = yield* readyThreadSandbox(environmentId)
@@ -279,6 +298,7 @@ const make = Effect.gen(function* () {
             Effect.onError(() => environments.setPower(environmentId, "stopped")),
             Effect.ensuring(Effect.sync(() => waking.delete(found.record.id))),
           )
+      if (found.record.githubLoginSent) yield* restoreGitHubLogin(found.host, found.sandboxId)
       yield* found.host
         .exec(found.sandboxId, "sudo systemctl start hinacode", SERVICE_TIMEOUT_SECONDS)
         .pipe(Effect.catch((error) => Effect.logWarning("could not start HinaCode on a sandbox", error)))
@@ -643,8 +663,8 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       if (!(yield* sourceControl.installedFor(link.url))) return null
       if (link.watch !== null && thread.status === "idle") {
-        const snapshot = snapshotFromDetail(yield* sourceControl.pullRequestDetail(link.url))
-        if (watchEvents(link.watch.snapshot, snapshot, link.watch.events).length > 0) return JSON.stringify(snapshot)
+        const news = watchNews(link.watch, yield* sourceControl.pullRequestDetail(link.url))
+        if (news.events.length > 0 || news.forUser !== null) return JSON.stringify([news.snapshot, news.ci])
       }
       const { status } = yield* sourceControl.pullRequest(link.url)
       return thread.pinnedAt === null && (status === "merged" || status === "closed") ? status : null
@@ -780,7 +800,8 @@ const make = Effect.gen(function* () {
       event.type === "thread.updated" && isThreadPutAway(event.thread) ? tendQuietly(environmentId) : Effect.void,
     answered: (environmentId, method) => {
       if (ENDING_METHODS.has(method)) return tendQuietly(environmentId)
-      if (methodKind[method] === "read" || PASSIVE_METHODS.has(method)) return Effect.void
+      const isIdle = methodKind[method] === "read" ? !TRANSFER_READS.has(method) : PASSIVE_METHODS.has(method)
+      if (isIdle) return Effect.void
       return Effect.map(Clock.currentTimeMillis, (now) => void usedAt.set(environmentId, now))
     },
     offlineMutation: (environmentId, method) =>

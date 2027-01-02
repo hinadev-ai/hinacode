@@ -1,17 +1,16 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react"
 import { cn } from "cn"
-import {
-  createContext,
-  Fragment,
-  type ReactElement,
-  type ReactNode,
-  type RefObject,
-  use,
-  useRef,
-  useState,
-} from "react"
+import { observeVisibleAnimation } from "../lib/visibleAnimation.ts"
+import { createContext, Fragment, type ReactElement, type ReactNode, type RefObject, use, useRef } from "react"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Message, MessagePart } from "../../shared/domain.ts"
+import {
+  parseCoordinatorEvent,
+  type WorkerEvent,
+  type WorkerStop,
+  workerStopState,
+} from "../../shared/coordinatorEvents.ts"
+import type { PeerMessage } from "../../shared/peerMessage.ts"
 import { fenceCode, highlight, isUnorderedBullet, type KnownTokens, type Segment } from "../../shared/composerSyntax.ts"
 import { formatWorkDuration } from "../../shared/workDuration.ts"
 import {
@@ -21,14 +20,15 @@ import {
   type TranscriptBlock,
   transcriptBlocks,
 } from "../lib/assistantPresentation.ts"
-import { useFollowLatest } from "../lib/followLatest.ts"
+import { HoldTranscript, useFollowLatest } from "../lib/followLatest.ts"
 import { faviconOrigins, linkify } from "../lib/linkify.ts"
+import { MessageUiScope } from "../lib/messageUi.ts"
+import { useThreadEnvironment } from "../lib/environments.ts"
+import { useSettings } from "../lib/settings.ts"
 import { useThreadRepository } from "../lib/threadRepository.ts"
 import { skillLabelsOf } from "../lib/toolCall.ts"
 import { m } from "../paraglide/messages.js"
 import { useUi } from "../stores/ui.ts"
-import { useAtomValue } from "@effect/atom-react"
-import { botProjectsAtom } from "../lib/rpc.ts"
 import { ShimmerText } from "./ShimmerText.tsx"
 import { AttachmentView } from "./AttachmentView.tsx"
 import { CommandChip } from "./CommandChip.tsx"
@@ -40,6 +40,7 @@ import { MentionThread } from "./MentionThread.ts"
 import { MessageActions } from "./MessageActions.tsx"
 import {
   ActivityGroup,
+  LowMemoryNotice,
   MessagePartView,
   PartMessage,
   RunningDuration,
@@ -47,17 +48,17 @@ import {
   useFindDisclosure,
   WorkingDots,
 } from "./MessagePart.tsx"
-import { ProjectMark } from "./ProjectMark.tsx"
+import { PeerMessageRow } from "./PeerMessageRow.tsx"
 import { PostedQuestionsCard } from "./QuestionCard.tsx"
 import { ReplySelectionToolbar } from "./ReplySelectionToolbar.tsx"
+import { isTooLargeShare, SharedFileCard, sharedFileOf, TooLargeFileCard } from "./SharedFileCard.tsx"
 import { TurnChanges } from "./TurnChanges.tsx"
 import { TurnNavigator } from "./TurnNavigator.tsx"
 import { ArrowDownIcon, ChevronRightIcon } from "@hinacode/icons"
-import type { RowState } from "../../shared/threadStatus.ts"
 import { useThreads } from "../stores/threads.ts"
 import { ActivityTime } from "./SidebarThreadList.tsx"
 import { ThreadGlyph, ThreadPeekLink } from "./ThreadPeek.tsx"
-import { turnsOf } from "../../shared/turns.ts"
+import { lowMemoryOf, turnsOf } from "../../shared/turns.ts"
 import { Button } from "./ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible.tsx"
 import { FaviconOrigins, PullRequestReference, WebLink } from "./WebLink.tsx"
@@ -115,7 +116,8 @@ export function MessageList({
   const ownRef = useRef<LegendListRef>(null)
   const ref = listRef ?? ownRef
   const viewportRef = useRef<HTMLDivElement>(null)
-  const { listProps, anchored, atEnd, jumpToLatest, release } = useFollowLatest(ref, messages)
+  const turnRailRefreshRef = useRef<(() => void) | null>(null)
+  const { listProps, anchored, atEnd, jumpToLatest, release, hold } = useFollowLatest(ref, messages)
   const skillLabels = skillLabelsOf(commands)
   const turns = turnsOf(messages)
   const showsTurnRail = turns.length > 1
@@ -130,23 +132,33 @@ export function MessageList({
             className="@container relative flex min-h-0 flex-1 flex-col"
           >
             <TranscriptStatus lastMessage={lastMessage} />
-            <LegendList
-              ref={ref}
-              data={messages}
-              keyExtractor={keyExtractor}
-              renderItem={renderItem}
-              estimatedItemSize={ESTIMATED_MESSAGE_SIZE}
-              getItemType={getItemType}
-              alignItemsAtEnd={alignItemsAtEnd && !anchored}
-              initialScrollAtEnd
-              maintainVisibleContentPosition
-              {...listProps}
-              ListHeaderComponent={header ?? edgeSpacer}
-              ListFooterComponent={endSpacer}
-              className="min-h-0 flex-1 scroll-fade scrollbar-gutter-stable"
-            />
+            <HoldTranscript value={hold}>
+              <LegendList
+                ref={ref}
+                data={messages}
+                keyExtractor={keyExtractor}
+                renderItem={renderItem}
+                estimatedItemSize={ESTIMATED_MESSAGE_SIZE}
+                getItemType={getItemType}
+                alignItemsAtEnd={alignItemsAtEnd && !anchored}
+                maintainVisibleContentPosition
+                onItemSizeChanged={() => turnRailRefreshRef.current?.()}
+                {...listProps}
+                ListHeaderComponent={header ?? edgeSpacer}
+                ListFooterComponent={endSpacer}
+                className="min-h-0 flex-1 scroll-fade scrollbar-gutter-stable"
+              />
+            </HoldTranscript>
             {onQuote !== undefined && <ReplySelectionToolbar viewportRef={viewportRef} onQuote={onQuote} />}
-            {showsTurnRail && <TurnNavigator listRef={ref} messages={messages} turns={turns} onNavigate={release} />}
+            {showsTurnRail && (
+              <TurnNavigator
+                listRef={ref}
+                messages={messages}
+                turns={turns}
+                onNavigate={release}
+                refreshRef={turnRailRefreshRef}
+              />
+            )}
             <JumpToLatest lastMessage={lastMessage} atEnd={atEnd} onJump={jumpToLatest} />
           </div>
         </LastMessageContext>
@@ -192,6 +204,7 @@ function JumpToLatest({
       >
         {streaming && !atEnd && (
           <span
+            ref={observeVisibleAnimation}
             aria-hidden
             className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary motion-reduce:animate-none"
           />
@@ -283,77 +296,18 @@ function SentText({ text, commands }: { text: string; commands: ReadonlyArray<Ag
   })
 }
 
-const workerStops = {
-  "ended its turn": { state: "idle", label: m.bot_event_worker_finished },
-  "waits for an approval or an answer": { state: "awaiting_approval", label: m.bot_event_worker_waiting },
-  "hit its usage limit": { state: "limited", label: m.bot_event_worker_limited },
-} as const satisfies Record<string, { readonly state: RowState; readonly label: () => string }>
-
-type WorkerStop = keyof typeof workerStops
-
-const isWorkerStop = (text: string): text is WorkerStop => Object.hasOwn(workerStops, text)
-
-const WORKER_MESSAGE_PATTERN = /^\[HinaCode\] @thread:(\S+) ("(?:[^"\\]|\\.)*")(?: \(on (.+)\))? ([a-z ]+)\.$/
-
-type CoordinatorEvent =
-  | {
-      readonly kind: "worker"
-      readonly threadId: string
-      readonly title: string
-      readonly machine: string | null
-      readonly stop: WorkerStop
-    }
-  | {
-      readonly kind: "peer"
-      readonly fromProject: string
-      readonly projectId: string
-      readonly summary: string
-      readonly detail: string
-    }
-
-const PEER_MESSAGE_PATTERN =
-  /^<peer-message from-project="([^"]+)" from-project-id="([^"]*)" from-thread="([^"]*)">\n(?:Peer input from another project[^\n]*:\n)?([\s\S]*?)\n<\/peer-message>$/
-
-const unescapeXml = (value: string) =>
-  value
-    .replace(/&quot;/g, '"')
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&")
-
-function parseCoordinatorEvent(messageId: string, text: string): CoordinatorEvent | null {
-  const trimmed = text.trim()
-  if (messageId.startsWith("bot-worker-")) {
-    const [, threadId, title, machine, stop] = trimmed.match(WORKER_MESSAGE_PATTERN) ?? []
-    if (threadId !== undefined && title !== undefined && stop !== undefined && isWorkerStop(stop))
-      return { kind: "worker", threadId, title: String(JSON.parse(title)), machine: machine ?? null, stop }
-  }
-  if (messageId.startsWith("peer-msg-")) {
-    const peer = trimmed.match(PEER_MESSAGE_PATTERN)
-    if (peer) {
-      const [, rawProject = "", projectId = "", , rawBody = ""] = peer
-      const fromProject = unescapeXml(rawProject)
-      const body = unescapeXml(rawBody)
-      const firstLine = body.split("\n").find((line) => line.trim() !== "") ?? body
-      return { kind: "peer", fromProject, projectId, summary: firstLine.trim(), detail: body.trim() }
-    }
-  }
-  return null
+const workerStopLabels: Record<WorkerStop, () => string> = {
+  finished: m.bot_event_worker_finished,
+  waiting: m.bot_event_worker_waiting,
+  limited: m.bot_event_worker_limited,
+  failed: m.bot_event_worker_failed,
+  interrupted: m.bot_event_worker_interrupted,
 }
 
 const eventRow =
   "mx-auto w-full max-w-3xl clear-overview px-4 py-1 text-sm text-muted-foreground in-data-turn-rail:clear-turn-rail"
 
-function WorkerEventRow({
-  message,
-  event,
-}: {
-  message: Message
-  event: Extract<CoordinatorEvent, { kind: "worker" }>
-}) {
-  const thread = useThreads((state) => state.byId[event.threadId])
-  const { state, label } = workerStops[event.stop]
-  const title = thread?.title ?? event.title
+function WorkerEventRows({ message, workers }: { message: Message; workers: ReadonlyArray<WorkerEvent> }) {
   return (
     <article
       aria-label={m.bot_event_worker_update()}
@@ -361,67 +315,66 @@ function WorkerEventRow({
       data-coordinator-event="worker"
       className={eventRow}
     >
-      <div className="flex min-h-7 min-w-0 items-center gap-2.5">
-        <ThreadGlyph state={state} settled={false} />
-        {thread === undefined ? (
-          <span className="min-w-0 truncate text-foreground">{title}</span>
-        ) : (
-          <ThreadPeekLink
-            thread={thread}
-            className="min-w-0 truncate rounded-sm text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {title}
-          </ThreadPeekLink>
-        )}
-        <span className="shrink-0 text-xs">{label()}</span>
-        {event.machine !== null && <span className="max-w-32 min-w-0 truncate text-xs">{event.machine}</span>}
-        <span className="ms-auto shrink-0 text-xs">
-          <ActivityTime updatedAt={message.createdAt} snoozedUntil={null} />
-        </span>
-      </div>
+      {workers.map((event) => (
+        <WorkerEventRow key={event.threadId} message={message} event={event} />
+      ))}
     </article>
   )
 }
 
-const noIcon = { icon: null }
+function WorkerEventRow({ message, event }: { message: Message; event: WorkerEvent }) {
+  const thread = useThreads((state) => state.byId[event.threadId])
+  const title = thread?.title ?? event.title
+  return (
+    <div className="flex min-h-7 min-w-0 items-center gap-2.5">
+      <ThreadGlyph state={workerStopState(event.stop)} settled={false} />
+      {thread === undefined ? (
+        <span className="min-w-0 truncate text-foreground">{title}</span>
+      ) : (
+        <ThreadPeekLink
+          thread={thread}
+          className="min-w-0 truncate rounded-sm text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {title}
+        </ThreadPeekLink>
+      )}
+      <span className="shrink-0 text-xs">{event.stop === null ? event.words : workerStopLabels[event.stop]()}</span>
+      {event.machine !== null && <span className="max-w-32 min-w-0 truncate text-xs">{event.machine}</span>}
+      <span className="ms-auto shrink-0 text-xs">
+        <ActivityTime updatedAt={message.createdAt} snoozedUntil={null} />
+      </span>
+    </div>
+  )
+}
 
 function PeerEventRow({
   message,
-  event,
+  peer,
   commands,
 }: {
   message: Message
-  event: Extract<CoordinatorEvent, { kind: "peer" }>
+  peer: PeerMessage
   commands: ReadonlyArray<AgentCommand>
 }) {
-  const project = useAtomValue(botProjectsAtom).find(({ id }) => id === event.projectId)
-  const [open, setOpen] = useState(false)
   return (
     <article
-      aria-label={m.bot_event_peer_message({ project: event.fromProject })}
+      aria-label={m.bot_event_peer_message({ project: peer.fromProject })}
       data-message-id={message.id}
       data-coordinator-event="peer"
       className={eventRow}
     >
-      <Collapsible open={open} onOpenChange={setOpen}>
-        <CollapsibleTrigger
-          title={open ? m.bot_event_hide_detail() : m.bot_event_show_detail()}
-          className="group/trigger flex min-h-7 w-full min-w-0 items-center gap-2.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <ProjectMark project={project ?? noIcon} className="size-3.5" />
-          <span className="max-w-[40%] shrink-0 truncate text-foreground">{event.fromProject}</span>
-          <span className="min-w-0 truncate text-xs">{event.summary}</span>
-          <ChevronRightIcon
-            aria-hidden
-            className="size-3.5 shrink-0 opacity-60 transition-[rotate,opacity] duration-150 ease-out group-hover/trigger:opacity-100 group-data-panel-open/trigger:rotate-90 motion-reduce:transition-none"
-          />
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <div className="ms-6 pb-1 leading-relaxed wrap-break-word whitespace-pre-wrap text-foreground">
-            <SentText text={event.detail} commands={commands} />
-          </div>
-        </CollapsibleContent>
-      </Collapsible>
+      <PeerMessageRow
+        projectId={peer.fromProjectId}
+        label={
+          peer.question === null
+            ? m.bot_event_peer_message({ project: peer.fromProject })
+            : m.bot_event_peer_answer({ project: peer.fromProject })
+        }
+        body={peer.body}
+        note={peer.question === null ? null : m.bot_event_peer_question({ question: peer.question })}
+      >
+        <SentText text={peer.body} commands={commands} />
+      </PeerMessageRow>
     </article>
   )
 }
@@ -432,8 +385,8 @@ function MessageBody({ message }: { message: Message }) {
     const text = message.parts.map((part) => (part.type === "text" ? part.text : "")).join("")
     const attachments = message.parts.flatMap((part) => (part.type === "attachment" ? [part.attachment] : []))
     const event = attachments.length === 0 ? parseCoordinatorEvent(message.id, text) : null
-    if (event?.kind === "worker") return <WorkerEventRow message={message} event={event} />
-    if (event?.kind === "peer") return <PeerEventRow message={message} event={event} commands={commands} />
+    if (event?.kind === "workers") return <WorkerEventRows message={message} workers={event.workers} />
+    if (event?.kind === "peer") return <PeerEventRow message={message} peer={event.peer} commands={commands} />
     return (
       <article
         aria-label={m.message_you()}
@@ -458,6 +411,17 @@ function MessageBody({ message }: { message: Message }) {
       </article>
     )
   }
+  const lowMemory = lowMemoryOf(message)
+  if (lowMemory !== null) {
+    return (
+      <article
+        data-message-id={message.id}
+        className="mx-auto w-full max-w-3xl clear-overview px-4 py-2 in-data-turn-rail:clear-turn-rail"
+      >
+        <LowMemoryNotice availableBytes={lowMemory.availableBytes} />
+      </article>
+    )
+  }
   return <AssistantBody message={message} showElapsedTime={showElapsedTime} />
 }
 
@@ -471,7 +435,9 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
   if (!streaming && parts.length === 0) return null
   const last = parts.at(-1)
   const writingIndex = streaming && last?.part.type === "text" && last.part.text.trim() !== "" ? last.index : undefined
-  const blocks = fold === null ? transcriptBlocks(message) : fold.visible
+  const blocks = (fold === null ? transcriptBlocks(message) : fold.visible).filter(
+    (block) => block.type === "activity" || sharedFileOf(block.part) === null,
+  )
   return (
     <article
       aria-busy={streaming}
@@ -513,10 +479,26 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
           {showElapsedTime && <RunningDuration startedAt={message.createdAt} />}
         </div>
       )}
+      <SharedFiles message={message} />
       {!streaming && <LatestTurnChanges message={message} />}
       {!streaming && <MessageActions message={message} className="-ml-2" />}
     </article>
   )
+}
+
+function SharedFiles({ message }: { message: Message }) {
+  return ownParts(message).map(({ part, index }) => {
+    if (part.type !== "tool_call") return null
+    if (isTooLargeShare(part)) return <TooLargeFileCard key={part.callId} call={part} />
+    const file = sharedFileOf(part)
+    return (
+      file !== null && (
+        <FindPartContext key={part.callId} value={index}>
+          <SharedFileCard message={message} call={part} file={file} />
+        </FindPartContext>
+      )
+    )
+  })
 }
 
 function WorkedFor({
@@ -580,6 +562,7 @@ function AssistantParts({
   showElapsedTime: boolean
   writingIndex?: number
 }) {
+  const interactive = useSettings(useThreadEnvironment(message.threadId)).experimental.messageUi
   const { waitingOnUser } = use(TranscriptContext)
   const latest = use(LastMessageContext) === message.id
   return blocks.map((block, position) => {
@@ -602,7 +585,9 @@ function AssistantParts({
     return (
       <FindPartContext key={index} value={index}>
         {part.type === "text" ? (
-          <Markdown text={part.text} streaming={index === writingIndex} quotable />
+          <MessageUiScope value={interactive ? { part: `${message.id}:${index}`, threadId: message.threadId } : null}>
+            <Markdown text={part.text} streaming={index === writingIndex} quotable />
+          </MessageUiScope>
         ) : part.type === "questions" ? (
           <QuestionsPart message={message} part={part} />
         ) : (

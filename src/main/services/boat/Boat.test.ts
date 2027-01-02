@@ -1,10 +1,12 @@
+import { spawnSync } from "node:child_process"
+import { rmSync } from "node:fs"
 import { NodeServices } from "@effect/platform-node"
 import { Effect, Layer, Redacted } from "effect"
 import { describe, expect, it } from "vitest"
 import * as Db from "../../db/client.ts"
 import { Secrets } from "../Secrets.ts"
 import * as SecretsModule from "../Secrets.ts"
-import { Boat, BOAT_API_KEY_SECRET, boatClient, layer as boatLayer } from "./Boat.ts"
+import { Boat, BOAT_API_KEY_SECRET, boatClient, layer as boatLayer, XDG_RUNTIME_DIR_PREAMBLE } from "./Boat.ts"
 import { API_KEY, BIG_STDOUT, BINARY_STDOUT, type FakeBoat, TAR_BYTES, withFake } from "./testing.ts"
 
 const makeClient = (fake: FakeBoat, apiKey = API_KEY) =>
@@ -95,8 +97,41 @@ describe("boatClient", () => {
       expect(Buffer.from(result.stdout)).toEqual(BINARY_STDOUT)
       expect(Buffer.from(result.stderr).toString()).toBe("warn\n")
       expect(result.exitCode).toBe(3)
-      expect(fake.commands.some((command) => command.startsWith("DISPLAY=:0 bash -lc "))).toBe(true)
+      expect(
+        fake.commands.some((command) => command.startsWith(`${XDG_RUNTIME_DIR_PREAMBLE}; DISPLAY=:0 bash -lc `)),
+      ).toBe(true)
       expect(fake.commands.some((command) => command.startsWith("rm -f "))).toBe(true)
+    })
+  })
+
+  it("both sync and detached exec commands export XDG_RUNTIME_DIR and preserve the script exit code", async () => {
+    await withFake(async (fake) => {
+      fake.seedSandbox("sb-1", "ready")
+      const client = makeClient(fake)
+      await runEffect(client.exec("sb-1", { script: "exit 7", timeoutSeconds: 30, detach: false }))
+      await runEffect(client.exec("sb-1", { script: "exit 9", timeoutSeconds: 30, detach: true }))
+      const syncCmd = fake.commands.find((command) => command.includes("exit 7"))
+      const detachedCmd = fake.commands.find((command) => command.includes("exit 9"))
+      expect(syncCmd).toBeDefined()
+      expect(detachedCmd).toBeDefined()
+      expect(syncCmd!.startsWith(`${XDG_RUNTIME_DIR_PREAMBLE}; DISPLAY=:0 bash -lc `)).toBe(true)
+      expect(detachedCmd!.startsWith(`${XDG_RUNTIME_DIR_PREAMBLE}; DISPLAY=:0 bash -lc `)).toBe(true)
+
+      const env = { ...process.env }
+      delete env["XDG_RUNTIME_DIR"]
+      const outPath = /'(\/tmp\/\.hinacode-[^']+\.out)'/.exec(syncCmd!)?.[1]
+      const errPath = /'(\/tmp\/\.hinacode-[^']+\.err)'/.exec(syncCmd!)?.[1]
+      try {
+        const syncRun = spawnSync("bash", ["-c", syncCmd!], { env, encoding: "utf8" })
+        expect(syncRun.status).toBe(7)
+        expect(syncRun.stdout).toMatch(/^hinacode-output-sizes 0 0/m)
+
+        const detachedRun = spawnSync("bash", ["-c", detachedCmd!], { env, encoding: "utf8" })
+        expect(detachedRun.status).toBe(9)
+      } finally {
+        if (outPath) rmSync(outPath, { force: true })
+        if (errPath) rmSync(errPath, { force: true })
+      }
     })
   })
 
@@ -289,8 +324,17 @@ describe("boatClient", () => {
       fake.seedSandbox("sb-1", "archived")
       const client = makeClient(fake)
       expect(await runEffect(client.environments())).toEqual([
-        { name: "base", isDefault: true },
-        { name: "demo", isDefault: false },
+        { name: "base", isDefault: true, bringsGitHubToken: false },
+        { name: "demo", isDefault: false, safeForThirdParties: false, passGithub: true, bringsGitHubToken: false },
+        {
+          name: "no-github",
+          isDefault: false,
+          safeForThirdParties: false,
+          passGithub: false,
+          bringsGitHubToken: false,
+        },
+        { name: "customers", isDefault: false, safeForThirdParties: true, passGithub: true, bringsGitHubToken: false },
+        { name: "own-token", isDefault: false, passGithub: false, bringsGitHubToken: true },
       ])
       expect(await runEffect(client.savedSnapshots())).toEqual([
         { name: "tpl", status: "ready" },

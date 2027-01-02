@@ -31,9 +31,9 @@ const relay = async (cli: Transport, http: Transport) => {
 }
 
 // FIXME: the SDK writes HTTP mcpServers into the CLI's --mcp-config argv, readable by other local users
-export const hinacodeMcpServer = (connection: McpConnection): McpSdkServerConfigWithInstance => ({
+export const relayedMcpServer = (name: string, connection: McpConnection): McpSdkServerConfigWithInstance => ({
   type: "sdk",
-  name: "hinacode",
+  name,
   // FIXME: the SDK only calls connect on the instance
   instance: {
     connect: (cli: Transport) =>

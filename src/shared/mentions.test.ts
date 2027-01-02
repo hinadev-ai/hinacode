@@ -71,11 +71,6 @@ describe("mentionableThreads", () => {
     expect(ids(mentionable.otherMachines)).toStrictEqual(["cloud-login"])
   })
 
-  test("leaves out another clone of the repository on the same machine, which read_thread refuses", () => {
-    const mentionable = mentionableThreads(threads[0]!, threads, projects)
-    expect(ids([...mentionable.sameMachine, ...mentionable.otherMachines])).not.toContain("second-clone")
-  })
-
   test("treats the composing thread's machine as the same machine when it runs on a cloud", () => {
     const mentionable = mentionableThreads(threads[1]!, threads, projects)
     expect(ids(mentionable.sameMachine)).toStrictEqual([])

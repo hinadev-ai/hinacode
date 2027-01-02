@@ -2,6 +2,8 @@
 
 Date: 2026-12-21
 
+Agents now use a saved secret through [a command](2026-12-25-secret-command.md), not a scratch file.
+
 ## Problem
 
 Developers paste API keys into the composer to hand them to an agent. The key then sits in the draft, in the transcript in SQLite, and in the prompt sent to the model provider. `request_secret` only helps when the agent asks first.

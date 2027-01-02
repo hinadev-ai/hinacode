@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { ARTIFACT_HEADERS, fileResponse } from "@hinacode/artifacts"
+import { diskResponse } from "./diskResponse.ts"
 import {
   app,
   autoUpdater,
@@ -23,6 +24,7 @@ import { handleContextMenu } from "./contextMenu.ts"
 import { chromiumDir, moveLegacyProfile } from "./dataDir.ts"
 import { keepAppMenu } from "./appMenu.ts"
 import { bringToFront, registerIpc, sendToWindows } from "./ipc.ts"
+import { appendStall } from "./stallLog.ts"
 import { stopLeftovers } from "./leftovers.ts"
 import { createNativeNotificationManager } from "./notifications.ts"
 import { pullRequestWindows } from "./pullRequestWindows.ts"
@@ -41,6 +43,7 @@ import {
   githubAssetId,
   isAllowedNavigation,
   lockDownWebview,
+  mediaRequest,
   projectFileRequest,
 } from "./security.ts"
 import {
@@ -50,7 +53,9 @@ import {
   EXTERNAL_IMAGE_PROTOCOL,
   GITHUB_ASSET_PROTOCOL,
   LIQUID_GLASS_ARGUMENT,
+  MEDIA_PROTOCOL,
   PROJECT_FILE_PROTOCOL,
+  REMOTE_MEDIA_PROTOCOL,
 } from "../shared/channels.ts"
 import { prepareArtifactHtml } from "../shared/artifactHtml.ts"
 import { parseArtifactTheme } from "../shared/artifactTheme.ts"
@@ -59,10 +64,13 @@ import { type PushEvent, RpcMethods } from "../shared/contract.ts"
 import * as Artifacts from "./services/Artifacts.ts"
 import * as Attachments from "./services/Attachments.ts"
 import * as ClientSettings from "./services/ClientSettings.ts"
+import * as Settings from "./services/Settings.ts"
 import * as Environments from "./services/Environments.ts"
 import * as Files from "./services/Files.ts"
+import * as MediaSources from "./services/MediaSources.ts"
 import * as GitHub from "./services/GitHub.ts"
 import { safeStorageKeyring } from "./services/Secrets.ts"
+import { fetchRemoteMedia, remoteMediaRequest } from "./remoteMedia.ts"
 import { startResourceMonitor } from "./resourceMonitor.ts"
 import { dropAppImageArgv0, hydratePath } from "./shellPath.ts"
 import { liquidGlass } from "./liquidGlass.ts"
@@ -113,6 +121,8 @@ protocol.registerSchemesAsPrivileged([
   },
   { scheme: GITHUB_ASSET_PROTOCOL, privileges: { standard: true, secure: true, stream: true } },
   { scheme: PROJECT_FILE_PROTOCOL, privileges: { standard: true, secure: true, stream: true } },
+  { scheme: MEDIA_PROTOCOL, privileges: { standard: true, secure: true, stream: true } },
+  { scheme: REMOTE_MEDIA_PROTOCOL, privileges: { standard: true, secure: true, stream: true } },
   { scheme: EXTERNAL_IMAGE_PROTOCOL, privileges: { standard: true, secure: true } },
 ])
 
@@ -121,7 +131,9 @@ type AppRuntime = ManagedRuntime.ManagedRuntime<
   | Files.Files
   | Environments.Environments
   | ClientSettings.ClientSettings
+  | Settings.Settings
   | Artifacts.Artifacts
+  | MediaSources.MediaSources
   | Attachments.Attachments,
   unknown
 >
@@ -239,6 +251,36 @@ const serveProjectFiles = (runtime: AppRuntime) =>
     return sandboxed(await net.fetch(pathToFileURL(file).toString(), rangeOf(request)))
   })
 
+const serveMedia = (runtime: AppRuntime) =>
+  protocol.handle(MEDIA_PROTOCOL, async (request) => {
+    const target = mediaRequest(request.url)
+    if (target === null) return new Response(null, { status: 404 })
+    const cloud = await runtime.runPromise(
+      Effect.map(Environments.Environments, (environments) => environments.owner("thread", target.threadId)),
+    )
+    if (cloud !== undefined) {
+      const answer = await fetchFromCloud(runtime, cloud, { method: "media.read", payload: target })
+      if (!answer.ok) return answer
+      const type = answer.headers.get("content-type") ?? ""
+      return sandboxed(fileResponse(request, new Uint8Array(await answer.arrayBuffer()), type))
+    }
+    const file = await runtime
+      .runPromise(MediaSources.MediaSources.use((media) => media.locate(target.threadId, target.source, target.kind)))
+      .catch(() => null)
+    if (file === null) return new Response(null, { status: 404 })
+    if (file.from === "artifact") return sandboxed(fileResponse(request, file.bytes, file.type))
+    return sandboxed(await diskResponse(request, file.path, file.type))
+  })
+
+const serveRemoteMedia = (runtime: AppRuntime) =>
+  protocol.handle(REMOTE_MEDIA_PROTOCOL, async (request) => {
+    const target = remoteMediaRequest(request.url)
+    const { experimental } = await runtime.runPromise(Settings.Settings.use((settings) => settings.get))
+    return target === null || !experimental.messageUi
+      ? new Response(null, { status: 404 })
+      : fetchRemoteMedia(target, request.headers.get("range"))
+  })
+
 const serveArtifacts = (runtime: AppRuntime) =>
   protocol.handle(ARTIFACT_PROTOCOL, async (request) => {
     const target = artifactRequest(request.url)
@@ -346,30 +388,20 @@ const ensureMainWindow = (runtime: AppRuntime) => {
   return created
 }
 
+const sendWhenLoaded = ({ webContents }: BrowserWindow, event: typeof PushEvent.Encoded) => {
+  if (!webContents.isLoadingMainFrame()) return webContents.send(EVENT_CHANNEL, event)
+  webContents.once("did-finish-load", () => {
+    if (!webContents.isDestroyed()) webContents.send(EVENT_CHANNEL, event)
+  })
+}
+
 const sendToMainWindow = (runtime: AppRuntime, event: typeof PushEvent.Encoded) => {
-  const target = ensureMainWindow(runtime)
-  if (target.webContents.isLoadingMainFrame()) {
-    target.webContents.once("did-finish-load", () => {
-      if (!target.isDestroyed()) target.webContents.send(EVENT_CHANNEL, event)
-    })
-    return
-  }
-  target.webContents.send(EVENT_CHANNEL, event)
+  sendWhenLoaded(ensureMainWindow(runtime), event)
 }
 
 const sendBackgroundCommand = (runtime: AppRuntime, event: typeof PushEvent.Encoded) => {
-  if (mainWindow !== null && !mainWindow.isDestroyed()) {
-    if (mainWindow.webContents.isLoadingMainFrame()) {
-      const target = mainWindow
-      target.webContents.once("did-finish-load", () => {
-        if (!target.isDestroyed()) target.webContents.send(EVENT_CHANNEL, event)
-      })
-      return
-    }
-    mainWindow.webContents.send(EVENT_CHANNEL, event)
-    return
-  }
-  sendToMainWindow(runtime, event)
+  if (mainWindow !== null && !mainWindow.isDestroyed()) sendWhenLoaded(mainWindow, event)
+  else sendToMainWindow(runtime, event)
 }
 
 const keepQuitGuard = (onChange: (enabled: boolean) => void) =>
@@ -427,21 +459,35 @@ app.whenReady().then(async () => {
   }
   const runtime = ManagedRuntime.make(
     makeAppLayer({
+      downloadsFolder: app.getPath("downloads"),
       userData: dataDir,
       sbxConfigPath,
       keyring: safeStorageKeyring(safeStorage, process.platform),
       updates: Updater.layer,
       toWindows: (event) => (event.type === "thread.reveal" ? sendToMainWindow(runtime, event) : sendToWindows(event)),
       artifactInspector: electronArtifactInspector,
+      onSuspend: (listener) => {
+        powerMonitor.on("suspend", listener)
+        return () => powerMonitor.off("suspend", listener)
+      },
+      onResume: (listener) => {
+        powerMonitor.on("resume", listener)
+        return () => powerMonitor.off("resume", listener)
+      },
     }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(() => shellPath.ready)))),
   )
+  const threads = openThreadWindow(runtime)
   const notifications = createNativeNotificationManager({
     onRevealThread: (threadId) => {
       if (threadId !== "") sendToMainWindow(runtime, { type: "thread.reveal", threadId })
       else ensureMainWindow(runtime)
     },
-    onReply: (threadId, reply, questionId) =>
-      sendToWindows({ type: "notification.reply", threadId, reply, questionId }),
+    onReply: (threadId, reply, questionId) => {
+      const event = { type: "notification.reply", threadId, reply, questionId } as const
+      const threadWindow = threads.get(threadId)
+      if (threadWindow) sendWhenLoaded(threadWindow, event)
+      else sendBackgroundCommand(runtime, event)
+    },
     onAction: (threadId, actionIndex) => {
       sendToWindows({ type: "notification.action", threadId, actionIndex })
     },
@@ -493,7 +539,6 @@ app.whenReady().then(async () => {
         app.quit()
       })
   })
-  const threads = openThreadWindow(runtime)
   app.on("before-quit", threads.quit)
   autoUpdater.on("before-quit-for-update", threads.quit)
   registerIpc(
@@ -513,6 +558,7 @@ app.whenReady().then(async () => {
       showNotification: (request) => notifications.show(request),
       closeNotification: (threadId, questionId) => notifications.close(threadId, questionId),
       testNotification: (title, body) => notifications.test(title, body),
+      onRendererStall: (entry) => void runtime.runFork(appendStall(join(dataDir, "renderer-stalls.ndjson"))(entry)),
     },
   )
   powerMonitor.on("resume", () =>
@@ -524,6 +570,8 @@ app.whenReady().then(async () => {
   serveGitHubAssets(runtime)
   serveProjectFiles(runtime)
   serveArtifacts(runtime)
+  serveMedia(runtime)
+  serveRemoteMedia(runtime)
   serveExternalImages()
   limitBrowserPermissions()
   app.on("activate", () => {

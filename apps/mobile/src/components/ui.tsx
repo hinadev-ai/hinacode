@@ -22,6 +22,7 @@ import { HIT, type Palette, PILL_HEIGHT, ProviderColors, radius } from "@/consta
 import { useScheme, useTheme } from "@/hooks/use-theme"
 import type { ConnectionStatus } from "@/lib/connection"
 import { copy } from "@/lib/copy"
+import { dimOnPress } from "@/lib/dim-on-press"
 import { notifySuccess, selectionTap } from "@/lib/haptics"
 import { motion } from "@/lib/motion"
 
@@ -392,7 +393,7 @@ export function SegmentedControl<T extends string>({
               if (!selected) selectionTap()
               onChange(segment.value)
             }}
-            style={styles.segment}
+            style={dimOnPress(styles.segment)}
           >
             {segment.icon !== undefined && <Icon name={segment.icon} size={16} color={color} />}
             <Text numberOfLines={1} style={[styles.segmentLabel, { color }]}>
@@ -452,7 +453,7 @@ export function UnderlineTabs<T extends string>({
               if (!selected) selectionTap()
               onChange(tab.value)
             }}
-            style={styles.lineTab}
+            style={dimOnPress(styles.lineTab)}
           >
             <Animated.Text
               numberOfLines={1}

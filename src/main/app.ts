@@ -45,11 +45,16 @@ import * as Sandboxes from "./services/sandboxes/Sandboxes.ts"
 import * as Settle from "./services/Settle.ts"
 import * as Browser from "./services/Browser.ts"
 import * as Routines from "./services/routines/Routines.ts"
+import * as GateExecutor from "./services/pipelines/GateExecutor.ts"
+import * as Pipelines from "./services/pipelines/Pipelines.ts"
 import * as Scheduler from "./services/Scheduler.ts"
 import * as ClientSettings from "./services/ClientSettings.ts"
+import * as Deliveries from "./services/Deliveries.ts"
 import * as Environments from "./services/Environments.ts"
 import { type Events, makeEventsLayer } from "./services/Events.ts"
 import * as Favicons from "./services/Favicons.ts"
+import * as FileReceiver from "./services/FileReceiver.ts"
+import * as FileSender from "./services/FileSender.ts"
 import * as Files from "./services/Files.ts"
 import * as Git from "./services/Git.ts"
 import * as GitHub from "./services/GitHub.ts"
@@ -57,14 +62,16 @@ import * as SourceControl from "./services/SourceControl.ts"
 import * as Linear from "./services/Linear.ts"
 import * as Messages from "./services/Messages.ts"
 import * as Ports from "./services/Ports.ts"
-import * as BotConnectors from "./services/BotConnectors.ts"
 import * as ProjectWorkers from "./services/ProjectWorkers.ts"
 import * as Bots from "./services/Bots.ts"
 import * as Projects from "./services/Projects.ts"
 import * as PullRequestGuides from "./services/PullRequestGuides.ts"
 import * as PullRequestWatcher from "./services/PullRequestWatcher.ts"
 import * as RelayAccount from "./services/RelayAccount.ts"
+import * as RemoteServices from "./services/remoteServices/RemoteServices.ts"
 import * as Scratch from "./services/Scratch.ts"
+import * as MediaSources from "./services/MediaSources.ts"
+import * as SharedFiles from "./services/SharedFiles.ts"
 import * as Search from "./services/Search.ts"
 import * as Secrets from "./services/Secrets.ts"
 import * as Settings from "./services/Settings.ts"
@@ -94,7 +101,10 @@ export interface AppOptions {
   readonly updates: Layer.Layer<Updates, never, Events | Threads.Threads | Worktrees.Worktrees | Terminals.Terminals>
   readonly toWindows: (event: typeof PushEvent.Encoded) => void
   readonly serve?: ServeConfig
+  readonly downloadsFolder?: string
   readonly artifactInspector?: Layer.Layer<ArtifactInspector.ArtifactInspector>
+  readonly onSuspend?: (listener: () => void) => () => void
+  readonly onResume?: (listener: () => void) => () => void
 }
 
 const simulatedClaude = (variable: "HINACODE_MOCK_AGENTS" | "HINACODE_MOCK_CLAUDE", env: NodeJS.ProcessEnv) => {
@@ -216,7 +226,10 @@ export const makeAppLayer = ({
   updates,
   toWindows,
   serve,
+  downloadsFolder,
   artifactInspector = ArtifactInspector.unavailable,
+  onSuspend,
+  onResume,
 }: AppOptions) => {
   const providers = agentProviders(process.env)
   const settings = Settings.layer(userData, Settings.defaultsFor(process.env))
@@ -234,8 +247,11 @@ export const makeAppLayer = ({
     }),
   ).pipe(Layer.provide(settings))
   const spans = new SpanLedger(STALL_MS)
+  const store = threadStore(userData, settings)
   const domain = Layer.mergeAll(
-    threadStore(userData, settings),
+    store,
+    MediaSources.layer.pipe(Layer.provide(store)),
+    SharedFiles.layer.pipe(Layer.provide(store)),
     ClientSettings.layer(userData),
     artifactInspector,
     Search.layer,
@@ -277,8 +293,18 @@ export const makeAppLayer = ({
       })
     }),
   ).pipe(Layer.provide(Secrets.layer))
+  const transfers = FileSender.layer.pipe(
+    Layer.provideMerge(
+      downloadsFolder === undefined
+        ? FileReceiver.layer
+        : FileReceiver.layer.pipe(Layer.provide(Layer.succeed(FileReceiver.DownloadsFolder, () => downloadsFolder))),
+    ),
+    Layer.provide(Layer.mergeAll(peers, remoteAccess)),
+  )
   const features = Layer.mergeAll(
+    transfers,
     Mcp.credentialsLayer,
+    RemoteServices.layer.pipe(Layer.provide(Secrets.layer)),
     Ports.layer,
     Browser.layer,
     SystemResources.layer,
@@ -291,7 +317,7 @@ export const makeAppLayer = ({
     devices,
     linearLayer(process.env),
   ).pipe(Layer.provide(domain))
-  const agents = Layer.mergeAll(ProjectWorkers.layer, BotConnectors.layer()).pipe(
+  const agents = Layer.mergeAll(ProjectWorkers.layer, Deliveries.layer).pipe(
     Layer.provideMerge(AgentRunner.layer.pipe(Layer.provideMerge(Layer.mergeAll(domain, features)))),
   )
   const relayAccount = RelayAccount.layer({ serviceUrl: relayServiceUrl }).pipe(Layer.provide(Secrets.layer))
@@ -301,7 +327,13 @@ export const makeAppLayer = ({
     providers.simulated ? PullRequestGuides.idleLayer : PullRequestGuides.layer,
     updates,
     Mcp.serverLayer.pipe(
-      Layer.provideMerge(Layer.mergeAll(Settle.layer, Routines.layer.pipe(Layer.provide(Scheduler.layer)))),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Settle.layer,
+          Routines.layer.pipe(Layer.provide(Scheduler.layer)),
+          Pipelines.layer(join(userData, "pipeline-objects")).pipe(Layer.provide(GateExecutor.layer)),
+        ),
+      ),
     ),
     AgentLogins.layer(join(userData, "cache")),
     SessionImports.layer,
@@ -337,7 +369,9 @@ export const makeAppLayer = ({
     Layer.provideMerge(makeEventsLayer(toWindows)),
     Layer.provide(Layer.mergeAll(Db.layer(join(userData, "hinacode.sqlite")), keyring)),
     Layer.provide(Layer.provideMerge(oneStartPerTurnLayer, NodeServices.layer)),
-    Layer.provideMerge(watchdogLayer(spans, appendStall(join(userData, "stalls.ndjson")))),
+    Layer.provideMerge(
+      watchdogLayer(spans, appendStall(join(userData, "stalls.ndjson")), undefined, { onSuspend, onResume }),
+    ),
     Layer.provideMerge(traceLayer(process.env["HINACODE_TRACE"], spans)),
   )
 }

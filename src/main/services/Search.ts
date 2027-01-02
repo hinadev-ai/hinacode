@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process"
 import { relative } from "node:path"
 import { createInterface } from "node:readline"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Schema, Semaphore } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import which from "which"
 import { FileSearchHit, ThreadSearchHit } from "../../shared/domain.ts"
@@ -18,6 +18,7 @@ const DEFAULT_LIMIT = 100
 const SNIPPET_WIDTH = 80
 const LINE_WIDTH = 160
 const RIPGREP_TIMEOUT_MS = 3000
+const CJK_INDEX_BATCH_SIZE = 50
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
@@ -170,18 +171,34 @@ export const make = (ripgrep: () => string | undefined) =>
       }
     }
 
-    const indexStaleCjk = sql.withTransaction(
+    const cjkIndexing = Semaphore.makeUnsafe(1)
+
+    const indexStaleCjkBatch = sql.withTransaction(
       Effect.gen(function* () {
         const stale = yield* sql<{ readonly rowid: number; readonly body: string | null }>`
-          SELECT s.rowid, f.body FROM message_cjk_stale s LEFT JOIN message_fts f ON f.rowid = s.rowid
+          SELECT s.rowid, f.body
+          FROM message_cjk_stale s
+          LEFT JOIN message_fts f ON f.rowid = s.rowid
+          ORDER BY s.rowid
+          LIMIT ${CJK_INDEX_BATCH_SIZE}
         `
-        if (stale.length === 0) return
-        yield* sql`DELETE FROM message_cjk WHERE rowid IN (SELECT rowid FROM message_cjk_stale)`
+        if (stale.length === 0) return false
+        const rowids = stale.map((row) => row.rowid)
+        yield* sql`DELETE FROM message_cjk WHERE ${sql.in("rowid", rowids)}`
         for (const { rowid, body } of stale) {
           const grams = cjkGrams(body ?? "")
           if (grams !== "") yield* sql`INSERT INTO message_cjk(rowid, grams) VALUES (${rowid}, ${grams})`
         }
-        yield* sql`DELETE FROM message_cjk_stale`
+        yield* sql`DELETE FROM message_cjk_stale WHERE ${sql.in("rowid", rowids)}`
+        return stale.length === CJK_INDEX_BATCH_SIZE
+      }),
+    )
+
+    const indexStaleCjk = cjkIndexing.withPermit(
+      Effect.gen(function* () {
+        while (yield* indexStaleCjkBatch) {
+          yield* Effect.yieldNow
+        }
       }),
     )
 

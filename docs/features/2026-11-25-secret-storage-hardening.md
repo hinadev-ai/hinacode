@@ -2,6 +2,8 @@
 
 Date: 2026-11-25
 
+The `request_secret` file described here was replaced by [a command](2026-12-25-secret-command.md).
+
 ## Problem
 
 Developers paste API keys into HinaCode: the Linear key, magpie's gateway key, cloud tokens, and values an agent asks for with `request_secret`. They pick a harness partly on whether those keys end up in the OS keychain. Ours mostly did, with five gaps:

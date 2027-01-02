@@ -1,6 +1,10 @@
 import { create } from "zustand"
-import { persist } from "zustand/middleware"
+import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
+import { debouncedStateStorage } from "../lib/threadStorage.ts"
 import { rememberOpener } from "../stores/ui.ts"
+
+const notStored: StateStorage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }
+const storage: StateStorage = typeof window !== "undefined" ? debouncedStateStorage(window.localStorage) : notStored
 
 export const COMMAND_PREFIX = ">"
 
@@ -39,6 +43,10 @@ export const usePalette = create<PaletteState>()(
       remember: (id) =>
         set((state) => ({ recent: [id, ...state.recent.filter((other) => other !== id)].slice(0, MAX_RECENT) })),
     }),
-    { name: "hinacode.palette", partialize: (state) => ({ recent: state.recent }) },
+    {
+      name: "hinacode.palette",
+      storage: createJSONStorage(() => storage),
+      partialize: (state) => ({ recent: state.recent }),
+    },
   ),
 )
