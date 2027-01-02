@@ -10,7 +10,7 @@ type Headers = Readonly<Record<string, string | undefined>>
 
 type Credential =
   | { readonly kind: "message"; readonly id: string; readonly timestamp: string; readonly signatures: string }
-  | { readonly kind: "body"; readonly signature: string }
+  | { readonly kind: "body"; readonly digest: Buffer }
   | { readonly kind: "bearer"; readonly token: string; readonly idempotencyKey: string | null }
 
 export const newWebhookSecret = () => `${SECRET_PREFIX}${randomBytes(32).toString("base64")}`
@@ -26,7 +26,10 @@ export const readCredential = (headers: Headers): Credential | null => {
     return { kind: "message", id, timestamp, signatures }
   }
   const signature = BODY_SIGNATURE_HEADERS.map((name) => present(headers[name])).find((value) => value !== undefined)
-  if (signature !== undefined) return { kind: "body", signature }
+  if (signature !== undefined) {
+    const hex = /^sha256=([0-9a-f]{64})$/i.exec(signature)?.[1]
+    return hex === undefined ? null : { kind: "body", digest: Buffer.from(hex, "hex") }
+  }
   const authorization = headers["authorization"]
   if (!authorization?.startsWith("Bearer ") || headers[RELAY_HEADER] !== undefined) return null
   return {
@@ -38,11 +41,6 @@ export const readCredential = (headers: Headers): Credential | null => {
 
 const sameBytes = (actual: Buffer, expected: Buffer) =>
   actual.length === expected.length && timingSafeEqual(actual, expected)
-
-const bodySignatureMatches = (secret: string, body: Uint8Array, signature: string) => {
-  const hex = /^sha256=([0-9a-f]{64})$/i.exec(signature)?.[1]
-  return hex !== undefined && sameBytes(Buffer.from(hex, "hex"), createHmac("sha256", secret).update(body).digest())
-}
 
 const messageSignatureMatches = (
   secret: string,
@@ -70,7 +68,7 @@ export const verify = (secret: string, credential: Credential, body: Uint8Array,
         ? { deliveryKey: deliveryKey("message", credential.id) }
         : null
     case "body":
-      return bodySignatureMatches(secret, body, credential.signature)
+      return sameBytes(credential.digest, createHmac("sha256", secret).update(body).digest())
         ? { deliveryKey: deliveryKey("body", body) }
         : null
     case "bearer": {

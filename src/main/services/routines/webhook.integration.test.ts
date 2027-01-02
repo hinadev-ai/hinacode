@@ -2,7 +2,8 @@ import { createHmac } from "node:crypto"
 import { type ClientRequest, request as httpRequest } from "node:http"
 import { describe, expect, it } from "@effect/vitest"
 import { Deferred, Effect, Layer } from "effect"
-import { webhookServer } from "./webhook.ts"
+import { TestClock } from "effect/testing"
+import { BODY_TIMEOUT, MAX_BODIES_AT_ONCE, webhookServer } from "./webhook.ts"
 import { newWebhookSecret } from "./webhookAuth.ts"
 
 const BODY = "a body sent in two parts"
@@ -45,19 +46,18 @@ const open = (port: number, signature: string) => {
     agent: false,
     headers: { "x-hub-signature-256": signature, "content-length": BODY.length },
   })
-  const status = new Promise<number>((resolve, reject) => {
+  const status = new Promise<number | "closed">((resolve) => {
     request.on("response", (response) => {
       response.resume()
       resolve(response.statusCode ?? 0)
     })
-    request.on("error", reject)
+    request.on("error", () => resolve("closed"))
   })
   request.write(BODY.slice(0, 5))
   return { status: Effect.promise(() => status), finish: () => request.end(BODY.slice(5)) }
 }
 
-const until = (done: () => boolean) =>
-  Effect.promise(() => new Promise((resolve) => setImmediate(resolve))).pipe(Effect.repeat({ until: done }))
+const until = (done: () => boolean) => Effect.sync(done).pipe(Effect.repeat({ until: (reached) => reached }))
 
 describe("webhook requests that are still sending their body", () => {
   it.effect("fail when the secret is rotated before the body ends", () =>
@@ -69,6 +69,32 @@ describe("webhook requests that are still sending their body", () => {
       held.finish()
       expect(yield* held.status).toBe(401)
       expect(state.delivered).toBe(0)
+    }),
+  )
+
+  it.effect("are limited in number and in time, and then make room again", () =>
+    Effect.gen(function* () {
+      const { port, state } = yield* serve
+      const signature = sign(state.secret)
+      const held = Array.from({ length: MAX_BODIES_AT_ONCE }, () => open(port, signature))
+      yield* until(() => state.secretReads === MAX_BODIES_AT_ONCE)
+      expect(yield* open(port, signature).status).toBe(503)
+
+      yield* TestClock.adjust(BODY_TIMEOUT)
+      expect(new Set(yield* Effect.all(held.map(({ status }) => status)))).toEqual(new Set(["closed"]))
+
+      const late = open(port, signature)
+      late.finish()
+      expect(yield* late.status).toBe(200)
+      expect(state.delivered).toBe(1)
+    }),
+  )
+
+  it.effect("are refused before the body when the signature is malformed", () =>
+    Effect.gen(function* () {
+      const { port, state } = yield* serve
+      expect(yield* open(port, "sha256=nope").status).toBe(401)
+      expect(state.secretReads).toBe(0)
     }),
   )
 })

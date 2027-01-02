@@ -979,7 +979,7 @@
   "routines_secret_create": "シークレットを作成",
   "routines_secret_rotate": "シークレットを更新",
   "routines_secret_rotate_title": "Webhook シークレットを更新しますか？",
-  "routines_secret_rotate_description": "このルーティンを古いシークレットで呼び出すと 401 になります。",
+  "routines_secret_rotate_description": "古いシークレットを使う呼び出しは 401 になります。",
   "routines_secret_title": "Webhook シークレット",
   "routines_secret_description": "今すぐコピーしてください。表示されるのはこの一度だけです。",
   "routines_secret_label": "シークレット",

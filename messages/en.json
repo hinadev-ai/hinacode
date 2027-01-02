@@ -979,7 +979,7 @@
   "routines_secret_create": "Create secret",
   "routines_secret_rotate": "Rotate secret",
   "routines_secret_rotate_title": "Rotate the webhook secret?",
-  "routines_secret_rotate_description": "Callers of this routine that still use the old secret get 401.",
+  "routines_secret_rotate_description": "Callers that still use the old secret get 401.",
   "routines_secret_title": "Webhook secret",
   "routines_secret_description": "Copy it now. It is shown only once.",
   "routines_secret_label": "Secret",

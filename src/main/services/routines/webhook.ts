@@ -1,6 +1,6 @@
 import { createServer } from "node:http"
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer"
-import { ByteSize, Clock, Effect, Layer } from "effect"
+import { ByteSize, Clock, Duration, Effect, Layer, Option, Semaphore } from "effect"
 import { HttpIncomingMessage, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import type { RoutineRun, RoutineWebhookFilter } from "../../../shared/domain.ts"
 import { readCredential, verify } from "./webhookAuth.ts"
@@ -42,21 +42,29 @@ export interface WebhookHandlers {
 }
 
 const MAX_BODY_BYTES = 1024 * 1024
+export const MAX_BODIES_AT_ONCE = 32
+export const BODY_TIMEOUT = Duration.seconds(10)
 
 const json = (body: unknown, status: number) => HttpServerResponse.jsonUnsafe(body, { status })
 
 const unauthorized = () => json({ error: "unauthorized" }, 401)
 
-const handleHook = (handlers: WebhookHandlers) =>
+const handleHook = (handlers: WebhookHandlers, bodies: Semaphore.Semaphore) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
     const { id } = yield* HttpRouter.params
     const credential = readCredential(request.headers)
-    const secret = id === undefined || credential === null ? undefined : yield* handlers.secret(id)
-    if (id === undefined || credential === null || secret === undefined) return unauthorized()
+    if (id === undefined || credential === null || (yield* handlers.secret(id)) === undefined) return unauthorized()
     if (Number(request.headers["content-length"]) > MAX_BODY_BYTES) return json({ error: "body_too_large" }, 413)
-    const raw = new Uint8Array(yield* request.arrayBuffer)
-    const verified = verify(secret, credential, raw, yield* Clock.currentTimeMillis)
+    const body = yield* request.arrayBuffer.pipe(
+      Effect.timeoutOption(BODY_TIMEOUT),
+      Semaphore.withPermitsIfAvailable(bodies, 1),
+    )
+    if (Option.isNone(body)) return json({ error: "busy" }, 503)
+    if (Option.isNone(body.value)) return json({ error: "body_timeout" }, 408)
+    const raw = new Uint8Array(body.value.value)
+    const secretNow = yield* handlers.secret(id)
+    const verified = secretNow === undefined ? null : verify(secretNow, credential, raw, yield* Clock.currentTimeMillis)
     if (verified === null) return unauthorized()
 
     const routine = yield* handlers.lookup(id)
@@ -71,8 +79,8 @@ const handleHook = (handlers: WebhookHandlers) =>
     }
     if (!routine.enabled) return json({ error: "routine_disabled" }, 409)
 
-    const body = new TextDecoder().decode(raw)
-    const evaluated = evaluateWebhook(routine.webhookFilter, request.headers, body)
+    const text = new TextDecoder().decode(raw)
+    const evaluated = evaluateWebhook(routine.webhookFilter, request.headers, text)
     if (evaluated.kind === "invalid") return json({ error: evaluated.error }, 400)
     if (evaluated.kind === "ignore") {
       return json(
@@ -118,9 +126,12 @@ const reportListening = (onListening: (port: number | null) => void) =>
   )
 
 export const webhookServer = (address: { readonly host: string; readonly port: number }, handlers: WebhookHandlers) => {
-  const http = HttpRouter.serve(HttpRouter.add("POST", "/hooks/routines/:id", handleHook(handlers)), {
-    disableListenLog: true,
-    disableLogger: true,
-  }).pipe(Layer.provideMerge(NodeHttpServer.layer(createServer, address)))
+  const http = HttpRouter.serve(
+    HttpRouter.add("POST", "/hooks/routines/:id", handleHook(handlers, Semaphore.makeUnsafe(MAX_BODIES_AT_ONCE))),
+    {
+      disableListenLog: true,
+      disableLogger: true,
+    },
+  ).pipe(Layer.provideMerge(NodeHttpServer.layer(createServer, address)))
   return reportListening(handlers.onListening).pipe(Layer.provide(http))
 }

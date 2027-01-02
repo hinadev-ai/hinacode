@@ -970,7 +970,7 @@
   "routines_secret_create": "创建密钥",
   "routines_secret_rotate": "轮换密钥",
   "routines_secret_rotate_title": "轮换 webhook 密钥？",
-  "routines_secret_rotate_description": "仍用旧密钥调用此例行任务的请求会收到 401。",
+  "routines_secret_rotate_description": "仍使用旧密钥的调用会收到 401。",
   "routines_secret_title": "Webhook 密钥",
   "routines_secret_description": "请立即复制，密钥只显示这一次。",
   "routines_secret_label": "密钥",

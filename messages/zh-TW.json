@@ -979,7 +979,7 @@
   "routines_secret_create": "建立密鑰",
   "routines_secret_rotate": "輪替密鑰",
   "routines_secret_rotate_title": "要輪替 webhook 密鑰嗎？",
-  "routines_secret_rotate_description": "仍用舊密鑰呼叫此例行任務的請求會收到 401。",
+  "routines_secret_rotate_description": "仍使用舊密鑰的呼叫會收到 401。",
   "routines_secret_title": "Webhook 密鑰",
   "routines_secret_description": "請立即複製，密鑰只會顯示這一次。",
   "routines_secret_label": "密鑰",
