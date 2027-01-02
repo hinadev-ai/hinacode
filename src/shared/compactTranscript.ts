@@ -40,13 +40,14 @@ export function toolSummary(input: unknown): { readonly key: string; readonly li
 
 const TITLE_LENGTH = 200
 const RESULT_LINE_LENGTH = 512
+const ID_LENGTH = 128
 
 function compactPublishInput(name: string, input: unknown) {
   const title = toolArgument(input, "title")
   const markdown = isPublishDocumentTool(name) ? toolArgument(input, "markdown") : undefined
   const id = textArgument(input, "id")
   return {
-    ...(id !== null && { id }),
+    ...(id !== null && id.length <= ID_LENGTH && { id }),
     ...(typeof title === "string" && { title: shortenText(title, TITLE_LENGTH) }),
     ...(typeof markdown === "string" && { outline: documentOutline(markdown) }),
   }
@@ -76,8 +77,10 @@ const namesItsResult = (line: string) =>
 
 const keepsResult = (name: string) => isPublishArtifactTool(name) || isCreateThreadTool(name) || isShareFileTool(name)
 
-const resultLine = (output: unknown) =>
-  outputText(output).split("\n").find(namesItsResult)?.slice(0, RESULT_LINE_LENGTH) ?? null
+function resultLine(output: unknown) {
+  const [line = ""] = outputText(output).split("\n", 1)
+  return namesItsResult(line) ? line.slice(0, RESULT_LINE_LENGTH) : null
+}
 
 function compactChanges(input: unknown): Array<{ readonly path: string }> | null {
   const changes = toolArgument(input, "changes")
