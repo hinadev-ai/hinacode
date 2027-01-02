@@ -12,13 +12,7 @@ import { environmentOf } from "../lib/environments.ts"
 import { errorMessage, toastError } from "../lib/errorMessage.ts"
 import { notify, showSystemNotification } from "../lib/notify.ts"
 import { rowDetail } from "../lib/rowDetail.ts"
-import {
-  callPromise,
-  onPushEvent,
-  pipelineAttentionCountAtom,
-  projectsAtom,
-  pullRequestAttentionsAtom,
-} from "../lib/rpc.ts"
+import { callPromise, onPushEvent, projectsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
 import { inBrowser } from "../lib/runtime.ts"
 import {
   dismissThreadNotification,
@@ -273,8 +267,7 @@ const createTrayDeliverer = () => {
 
 export function DockBadge() {
   const summary = useTraySummary()
-  const pipelineAttention = useAtomValue(pipelineAttentionCountAtom)
-  const count = summary.attentionCount + pipelineAttention
+  const count = summary.attentionCount
   const [traySync] = useState(createTrayDeliverer)
 
   const pathname = useSyncExternalStore(subscribeToRouter, getRouterPathname)

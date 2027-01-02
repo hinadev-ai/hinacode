@@ -149,6 +149,7 @@ describe("runMigrations", () => {
         [85, "drop_bot_connectors"],
         [86, "project_default_account"],
         [87, "pipelines"],
+        [88, "drop_pipelines"],
         [89, "routine_webhook_filter"],
         [90, "routine_delivery"],
       ])
@@ -339,6 +340,7 @@ describe("runMigrations", () => {
           [85, "drop_bot_connectors"],
           [86, "project_default_account"],
           [87, "pipelines"],
+          [88, "drop_pipelines"],
           [89, "routine_webhook_filter"],
           [90, "routine_delivery"],
         ])

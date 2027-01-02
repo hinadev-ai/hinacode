@@ -30,6 +30,11 @@ Feature: Threads
     And the app restarts
     Then the thread "Add palette" is open
 
+  Scenario: A restart on a page that no longer exists opens Home
+    Given the last page I was on no longer exists
+    When the app restarts
+    Then Home is open
+
   Scenario: A thread moves within its project by keyboard and the order is saved
     Given the project "demo" has a thread "One"
     And the project "demo" has a thread "Two"

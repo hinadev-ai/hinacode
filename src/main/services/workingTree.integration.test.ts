@@ -27,6 +27,24 @@ const commitAll = (root: string) => {
   git(root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "commit")
 }
 
+describe("snapshotWorkingTree", () => {
+  it.live("does not run the repository's hooks", () =>
+    withRepo((root) =>
+      Effect.gen(function* () {
+        const marker = join(root, ".git", "hook-ran")
+        writeFileSync(join(root, ".git", "hooks", "post-index-change"), `#!/bin/sh\ntouch "${marker}"\n`, {
+          mode: 0o755,
+        })
+        writeFileSync(join(root, "new.txt"), "new\n")
+
+        yield* snapshotWorkingTree(root)
+
+        expect(existsSync(marker)).toBe(false)
+      }),
+    ),
+  )
+})
+
 describe("diffWorkingTree", () => {
   it.live("reports edits, deletions and new files since a snapshot, but not ignored ones", () =>
     withRepo((root) =>

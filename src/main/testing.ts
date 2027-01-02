@@ -58,8 +58,6 @@ import * as SystemResources from "./services/SystemResources.ts"
 import * as ProjectWorkers from "./services/ProjectWorkers.ts"
 import * as Bots from "./services/Bots.ts"
 import * as Projects from "./services/Projects.ts"
-import * as GateExecutor from "./services/pipelines/GateExecutor.ts"
-import * as Pipelines from "./services/pipelines/Pipelines.ts"
 import * as PullRequestGuides from "./services/PullRequestGuides.ts"
 import * as RelayAccount from "./services/RelayAccount.ts"
 import * as RoutinesModule from "./services/routines/Routines.ts"
@@ -216,10 +214,6 @@ export const makeTestAppLayer = (
     placement,
     transfer,
     routines,
-    Pipelines.layer(join(dirname(dbPath), "pipeline-objects")).pipe(
-      Layer.provide(GateExecutor.layer),
-      Layer.provide(agents),
-    ),
     updatesStub,
     logins,
     imports,

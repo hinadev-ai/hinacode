@@ -1046,43 +1046,6 @@ export const routineWebhookAtom = familyOf((environment: EnvironmentId, routineI
   }),
 )
 
-export const PIPELINE_RUN_HISTORY = 50
-
-export const pipelinesAtom = Atom.make((get) => {
-  get.addFinalizer(
-    onPushEvent(["pipeline.run", "pipelines.changed", "environment.status", "environments.changed"], () =>
-      get.refreshSelf(),
-    ),
-  )
-  return call("pipelines.list", undefined)
-})
-
-export const pipelineRunsAtom = Atom.make((get) => {
-  get.addFinalizer(
-    onPushEvent(["pipeline.run", "pipelines.changed", "environment.status", "environments.changed"], () =>
-      get.refreshSelf(),
-    ),
-  )
-  return call("pipelines.runs", { limit: PIPELINE_RUN_HISTORY }).pipe(
-    Effect.map((runs) => runs.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))),
-  )
-})
-
-export const pipelineAttentionRunsAtom = Atom.make((get) => {
-  get.addFinalizer(
-    onPushEvent(["pipeline.run", "pipelines.changed", "environment.status", "environments.changed"], () =>
-      get.refreshSelf(),
-    ),
-  )
-  return call("pipelines.attention", undefined).pipe(
-    Effect.map((runs) => runs.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))),
-  )
-}).pipe(Atom.keepAlive)
-
-export const pipelineAttentionCountAtom = Atom.make(
-  (get) => AsyncResult.getOrElse(get(pipelineAttentionRunsAtom), () => []).length,
-)
-
 export const projectCommandsAtom = familyOf((projectId: string, provider: ProviderId) =>
   Atom.make(call("commands.forProject", { projectId, provider })),
 )
