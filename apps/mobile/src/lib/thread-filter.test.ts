@@ -1,6 +1,6 @@
 import type { Project, Thread, ThreadSearchHit } from "@shared/domain.ts"
 import { describe, expect, it } from "vitest"
-import { hitsWithinFilter, pickedGroups, projectChoices, shownServers, withinFilter } from "./thread-filter"
+import { hitsWithinFilter, pickedGroups, projectChoices, shownServers, threadsOnServers, withinFilter } from "./thread-filter"
 
 const project = (id: string, environmentId?: string, repository?: string) =>
   ({ id, name: id, environmentId, repository, kind: "folder" }) as unknown as Project
@@ -50,6 +50,17 @@ describe("withinFilter", () => {
     const listed = withinFilter({ servers: new Set(["cloud"]), projectIds: ["app"] }, projects, threads)
     expect(ids(listed.projects)).toEqual(["api", "docs"])
     expect(ids(listed.threads)).toEqual(["t2", "t3"])
+  })
+})
+
+describe("threadsOnServers", () => {
+  const archived = { ...project("old", "studio"), archivedAt: "2026-01-01" } as Project
+  const projects = [project("app", "studio"), project("api", "cloud"), archived]
+  const threads = [thread("t1", "app"), thread("t2", "api"), thread("t3", "old")]
+
+  it("keeps the threads on shown servers, an archived project's too", () => {
+    expect(ids(threadsOnServers(null, projects, threads))).toEqual(["t1", "t2", "t3"])
+    expect(ids(threadsOnServers(new Set(["studio"]), projects, threads))).toEqual(["t1", "t3"])
   })
 })
 
