@@ -67,7 +67,7 @@ function ShortcutsBody({ onClose }: { onClose: () => void }) {
         <DialogTitle>{m.shortcuts_dialog_title()}</DialogTitle>
         <DialogDescription>{m.shortcuts_dialog_description()}</DialogDescription>
       </DialogHeader>
-      <div className="flex h-8 items-center gap-1.5 rounded-lg border border-input bg-transparent ps-2.5 pe-1.5 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/30">
+      <div className="flex h-8 items-center gap-1.5 rounded-lg border border-input bg-transparent ps-2.5 pe-1.5 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring dark:bg-foreground/5">
         <SearchIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         <input
           type="search"
@@ -107,7 +107,7 @@ function ShortcutsBody({ onClose }: { onClose: () => void }) {
                 <h3 id={`shortcuts-${group}`} className="px-1 text-xs font-medium text-muted-foreground select-none">
                   {groupLabel[group]()}
                 </h3>
-                <dl className="flex flex-col divide-y divide-border/50">
+                <dl className="flex flex-col divide-y divide-border">
                   {items.map((command) => (
                     <div key={command.id} className="flex items-center justify-between gap-3 px-1 py-1.5 text-sm">
                       <dt className="min-w-0 truncate">{command.title()}</dt>

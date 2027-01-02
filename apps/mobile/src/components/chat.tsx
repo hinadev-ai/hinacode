@@ -57,6 +57,7 @@ import { type MentionPart, mentionParts } from "@/lib/mentions"
 import { messagePreview } from "@/lib/message-preview"
 import { reportRuns } from "@/lib/report-runs"
 import { selectionTap } from "@/lib/haptics"
+import { screenReaderOn } from "@/lib/screen-reader"
 import { motion } from "@/lib/motion"
 import { call } from "@/lib/connection"
 import {
@@ -71,6 +72,7 @@ import {
   VmHandOverCard,
 } from "@/components/request-cards"
 import { handOverRequest, useThreadVm } from "@/lib/vm"
+import { sentMessages } from "@/lib/sent-messages"
 import { loadHistoryAtom, useMessages } from "@/stores/messages"
 import { useQuestionDraft } from "@/stores/question-drafts"
 import { loadSubagentsAtom } from "@/stores/subagents"
@@ -191,7 +193,9 @@ export function Chat({
   const jumpedCell = jumped === undefined ? undefined : cellOf(jumped.messageId)
   const jump = useRef<{ id: string; attempt: number; flash: boolean } | null>(null)
   const jumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const jumpFrame = useRef<number | null>(null)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [sent] = useState(sentMessages)
   const busy = isThreadBusy(thread.status)
   const awaitingInput = thread.status === "awaiting_approval" || hasPending
   const previousBusy = useRef(busy)
@@ -217,6 +221,10 @@ export function Chat({
 
   const stopJump = () => {
     jump.current = null
+    if (jumpFrame.current !== null) {
+      cancelAnimationFrame(jumpFrame.current)
+      jumpFrame.current = null
+    }
     if (jumpTimer.current !== null) {
       clearTimeout(jumpTimer.current)
       jumpTimer.current = null
@@ -284,9 +292,34 @@ export function Chat({
     if (focusCell !== undefined) startJump(focusCell, true)
   })
 
+  const holdLatest = (attempt: number) => {
+    const list = transcript.current
+    if (list === null || attempt >= JUMP_ATTEMPTS || screenReaderOn()) return
+    list.scrollToOffset({ offset: 0, animated: false })
+    jumpTimer.current = setTimeout(() => {
+      jumpTimer.current = null
+      if (scrollOffset.current > SCROLL_TO_LATEST_THRESHOLD) holdLatest(attempt + 1)
+    }, JUMP_RETRY_MS)
+  }
+
+  const showSent = useEffectEvent((ids: readonly string[]) => {
+    if (!sent.appearedIn(ids)) return
+    stopJump()
+    // FIXME: Android scrolls before it mounts what arrives in the same batch, then moves the list by the height of what it mounted. Scrolling a frame later, and again if a reply still pushed the list away, ends at the latest.
+    jumpFrame.current = requestAnimationFrame(() => {
+      jumpFrame.current = null
+      holdLatest(0)
+    })
+  })
+
+  useEffect(() => {
+    showSent(messageIds)
+  }, [messageIds])
+
   useEffect(
     () => () => {
       jump.current = null
+      if (jumpFrame.current !== null) cancelAnimationFrame(jumpFrame.current)
       if (jumpTimer.current !== null) {
         clearTimeout(jumpTimer.current)
         jumpTimer.current = null
@@ -317,6 +350,7 @@ export function Chat({
 
   useImperativeHandle(ref, () => ({
     jumpTo: (messageId) => {
+      sent.clear()
       if (focusMessageId !== undefined) setHandledFocus(focusMessageId)
       const cell = cellOf(messageId) ?? messageId
       setJumped((last) => ({ messageId, count: (last?.count ?? 0) + 1 }))
@@ -412,6 +446,7 @@ export function Chat({
           }}
           onScrollBeginDrag={() => {
             stopJump()
+            sent.clear()
             if (focusMessageId !== undefined) setHandledFocus(focusMessageId)
           }}
           onScrollToIndexFailed={({ highestMeasuredFrameIndex }) => {
@@ -469,7 +504,7 @@ export function Chat({
         <ActivityTray thread={thread} />
         <OutboxList thread={thread} />
         <QueueList thread={thread} />
-        <Composer thread={thread} />
+        <Composer thread={thread} onSent={sent.add} />
       </View>
     </View>
   )

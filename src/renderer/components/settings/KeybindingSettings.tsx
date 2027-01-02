@@ -83,7 +83,7 @@ export function KeybindingSettings() {
         </Button>
       </SettingsPageAction>
       {error && <FieldError>{error}</FieldError>}
-      <div className={cn(settingsSurfaceClass, "px-2 [&_tr]:border-foreground/8")}>
+      <div className={cn(settingsSurfaceClass, "px-2 [&_tr]:border-border")}>
         <Table className="table-fixed">
           <TableHeader>
             <TableRow>

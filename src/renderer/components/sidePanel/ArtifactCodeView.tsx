@@ -124,7 +124,7 @@ function HighlightedSource({ source, language, wrap }: { source: string; languag
               <tr key={index} className="hover:bg-muted/40">
                 <td
                   aria-hidden
-                  className="w-10 shrink-0 px-3 text-right align-top text-muted-foreground/50 tabular-nums select-none"
+                  className="w-10 shrink-0 px-3 text-right align-top text-muted-foreground tabular-nums select-none"
                 >
                   {index + 1}
                 </td>
@@ -179,7 +179,7 @@ function FileBody({ artifact, file, wrap }: { artifact: Artifact; file: Artifact
             <img
               src={dataUrl}
               alt={file.path}
-              className="max-h-full max-w-full rounded-md object-contain shadow-sm ring-1 ring-foreground/10"
+              className="max-h-full max-w-full rounded-md object-contain shadow-sm ring-1 ring-border"
             />
           </div>
         )
@@ -187,11 +187,7 @@ function FileBody({ artifact, file, wrap }: { artifact: Artifact; file: Artifact
       if (file.type.startsWith("video/") && SAFE_VIDEO_URL.test(dataUrl)) {
         return (
           <div className="flex min-h-0 flex-1 scrollbar-gutter-both items-center justify-center overflow-auto bg-muted/30 p-6">
-            <video
-              src={dataUrl}
-              controls
-              className="max-h-full max-w-full rounded-md shadow-sm ring-1 ring-foreground/10"
-            >
+            <video src={dataUrl} controls className="max-h-full max-w-full rounded-md shadow-sm ring-1 ring-border">
               <track kind="captions" />
             </video>
           </div>
@@ -238,7 +234,7 @@ export function ArtifactCodeView({
                 className={cn(
                   "flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   active
-                    ? "bg-background font-medium text-foreground shadow-xs ring-1 ring-foreground/10"
+                    ? "bg-background font-medium text-foreground shadow-xs ring-1 ring-border"
                     : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >

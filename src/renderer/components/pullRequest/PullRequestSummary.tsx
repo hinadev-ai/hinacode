@@ -90,7 +90,7 @@ function Attention({ pullRequest }: { pullRequest: PullRequestDetail }) {
 
 const calloutTone = {
   warning: "border-attention/30 bg-attention/10",
-  danger: "border-destructive/30 bg-destructive/10",
+  danger: "border-destructive/30 bg-destructive-tint",
 } as const
 
 function Callout({

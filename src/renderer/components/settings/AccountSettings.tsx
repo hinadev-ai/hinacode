@@ -324,7 +324,7 @@ function Private({ revealed, onReveal, children }: { revealed: boolean; onReveal
       type="button"
       onClick={onReveal}
       title={m.settings_account_reveal()}
-      className="cursor-pointer rounded-sm blur-xs select-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+      className="cursor-pointer rounded-sm blur-xs select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
       {children}
     </button>

@@ -293,7 +293,7 @@ function RoutineForm({ state, projects, onDone }: RoutineFormProps) {
         error={filterError}
         onChange={(webhookFilter) => patch({ webhookFilter })}
       />
-      <div className="flex flex-col rounded-lg border border-input bg-transparent focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/30 [&_.cm-content]:min-h-32!">
+      <div className="flex flex-col rounded-lg border border-input bg-transparent focus-within:border-ring focus-within:ring-2 focus-within:ring-ring dark:bg-foreground/5 [&_.cm-content]:min-h-32!">
         <Suspense fallback={<div className="min-h-32" />}>
           <ComposerInput
             aria-label={m.routines_prompt_label()}

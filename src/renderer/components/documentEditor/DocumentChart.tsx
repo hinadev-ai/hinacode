@@ -130,7 +130,7 @@ function ChartData({ chart }: { chart: Chart }) {
           </thead>
           <tbody>
             {spec.rows.map((row, index) => (
-              <tr key={`${index}:${String(row[spec.x])}`} className="border-t border-foreground/8">
+              <tr key={`${index}:${String(row[spec.x])}`} className="border-t border-border">
                 <td className="px-4 py-1.5">{String(row[spec.x] ?? "")}</td>
                 {spec.series.map((series) => {
                   const value = row[series.key]

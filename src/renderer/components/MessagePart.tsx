@@ -711,7 +711,7 @@ export function ActivityGroup({
           )}
           <ChevronRightIcon
             aria-hidden
-            className="size-3.5 shrink-0 opacity-60 transition-[rotate,opacity] duration-200 ease-out group-hover/trigger:opacity-100 group-focus-visible/trigger:opacity-100 group-data-panel-open/trigger:rotate-90 group-data-panel-open/trigger:opacity-100 motion-reduce:transition-none"
+            className="size-3.5 shrink-0 transition-[rotate] duration-200 ease-out group-data-panel-open/trigger:rotate-90 motion-reduce:transition-none"
           />
         </CollapsibleTrigger>
         {!open && <ActivityGroupThumbnails images={images} />}

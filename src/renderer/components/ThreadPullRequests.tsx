@@ -223,7 +223,7 @@ function LinkedPullRequestRow({ url, children }: { url: string; children: ReactN
         type="button"
         aria-current={selected || undefined}
         onClick={() => list.onSelect(url)}
-        className="@container/row relative isolate grid w-full grid-cols-[auto_minmax(0,1fr)] gap-x-2 rounded-lg px-2 py-1.5 text-left text-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-current:bg-muted"
+        className="@container/row relative isolate grid w-full grid-cols-[auto_minmax(0,1fr)] gap-x-2 rounded-lg px-2 py-1.5 text-left text-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-current:selected-bar aria-current:bg-muted"
       >
         <span className="flex h-5 items-center">
           <ChangingStatusIcon status={pullRequest?.status} />

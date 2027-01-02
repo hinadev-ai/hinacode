@@ -28,7 +28,7 @@ import {
   View,
 } from "react-native"
 import Animated, { useReducedMotion } from "react-native-reanimated"
-import { AccessModeSection, accessModes } from "@/components/access-mode"
+import { AccessModeSection, accessLabel, accessModes } from "@/components/access-mode"
 import { ComposerInput } from "@/components/composer-input"
 import type { ComposerInputHandle } from "@/components/composer-input.types"
 import { GlassFill, liquidGlass } from "@/components/glass"
@@ -89,6 +89,12 @@ const CHIP_HEIGHT = 36
 const SEND_SIZE = 40
 const CLOSED_TEXT_SHIFT = CHIP_HEIGHT + CHIP_GAP - INPUT_INSET
 const TARGET = Platform.OS === "android" ? 48 : HIT
+const FULL_ACCESS_SLOP = {
+  top: (TARGET - CHIP_HEIGHT) / 2,
+  bottom: (TARGET - CHIP_HEIGHT) / 2,
+  left: CHIP_GAP,
+  right: TARGET - CHIP_HEIGHT - CHIP_GAP,
+}
 const COMPOSER_RADIUS = 28
 const IMAGE_SIZE = 56
 const SUGGESTION_HEIGHT = 48
@@ -199,11 +205,12 @@ const notSavedText = (cause: unknown) =>
 // Stop takes the place of Send as soon as the turn starts, so the second tap of a double tap lands on it.
 const DOUBLE_TAP_MS = 500
 
-export function Composer({ thread }: { thread: Thread }) {
+export function Composer({ thread, onSent }: { thread: Thread; onSent: (messageId: string) => void }) {
   const theme = useTheme()
   const hasText = useDrafts((state) => (state.byThreadId[thread.id] ?? "").trim() !== "")
   const images = useDrafts((state) => state.images[thread.id]) ?? noImages
   const [staging, setStaging] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const sentAt = useRef(0)
   const saving = useRef(new Set<string>())
   const [error, setError] = useState<string | null>(null)
@@ -266,7 +273,7 @@ export function Composer({ thread }: { thread: Thread }) {
     setError(null)
     saving.current.add(thread.id)
     try {
-      await outbox.enqueue(message)
+      onSent(await outbox.enqueue(message))
       drafts.clearSent(thread.id, sent)
       flushDocumentStorage()
     } catch (cause) {
@@ -299,6 +306,11 @@ export function Composer({ thread }: { thread: Thread }) {
     await stageImages(await pickImages().finally(focus.uncover))
   }
 
+  const openSettings = () => {
+    focus.cover()
+    setSettingsOpen(true)
+  }
+
   const leading = images.length > 0 && (
     <DraftImages images={images} onRemove={(id) => useDrafts.getState().removeImage(thread.id, id)} />
   )
@@ -307,21 +319,18 @@ export function Composer({ thread }: { thread: Thread }) {
     <>
       <View style={[styles.chips, styles.passTouches]}>
         <AttachButton staging={staging} onPress={() => void attachImages()} />
-        <SettingsChip
-          thread={thread}
-          hidden={!open}
-          onOpen={focus.cover}
-          onClose={focus.uncover}
-          onError={setError}
+        <SettingsChip thread={thread} hidden={!open} onPress={openSettings} />
+      </View>
+      <View style={[styles.actions, styles.passTouches]}>
+        {thread.accessMode === "full" && <FullAccessButton thread={thread} onPress={openSettings} />}
+        <SendButton
+          busy={busy}
+          steers={steers}
+          hasDraft={hasDraft && !staging}
+          onSend={() => void send()}
+          onStop={() => void stop()}
         />
       </View>
-      <SendButton
-        busy={busy}
-        steers={steers}
-        hasDraft={hasDraft && !staging}
-        onSend={() => void send()}
-        onStop={() => void stop()}
-      />
     </>
   )
 
@@ -344,6 +353,15 @@ export function Composer({ thread }: { thread: Thread }) {
         onError={setError}
         leading={leading}
         toolbar={toolbar}
+      />
+      <SettingsSheet
+        thread={thread}
+        open={settingsOpen}
+        onClose={() => {
+          setSettingsOpen(false)
+          focus.uncover()
+        }}
+        onError={setError}
       />
       {error !== null && (
         <Text
@@ -511,7 +529,12 @@ function ComposerDraftShell({
               numberOfLines={1}
               allowFontScaling={Platform.OS === "android"}
               onLayout={({ nativeEvent }) => setRow(Math.round(nativeEvent.layout.height) + INPUT_PADDING * 2)}
-              style={[styles.preview, { color: preview === "" ? theme.textMuted : theme.text }, open && styles.unseen]}
+              style={[
+                styles.preview,
+                thread.accessMode === "full" && styles.previewBesideAccess,
+                { color: preview === "" ? theme.textMuted : theme.text },
+                open && styles.unseen,
+              ]}
             >
               {preview || placeholder}
             </Text>
@@ -878,22 +901,26 @@ export function useSettingsSummary(thread: Thread) {
   return { providerLabel: providers[thread.provider].label, modelLabel, effortText: effort ? effortLabel(effort) : null }
 }
 
-function SettingsChip({
-  thread,
-  hidden,
-  onOpen,
-  onClose,
-  onError,
-}: {
-  thread: Thread
-  hidden: boolean
-  onOpen: () => void
-  onClose: () => void
-  onError: OnError
-}) {
+function FullAccessButton({ thread, onPress }: { thread: Thread; onPress: () => void }) {
+  const theme = useTheme()
+  return (
+    <PressableScale
+      testID="composer-full-access"
+      accessibilityRole="button"
+      accessibilityLabel={copy("mobile_composer_access")}
+      accessibilityValue={{ text: accessLabel(thread.provider, "full") }}
+      onPress={onPress}
+      hitSlop={FULL_ACCESS_SLOP}
+      style={styles.attach}
+    >
+      <Icon name={accessModes.full.icon} size={18} color={theme.danger} />
+    </PressableScale>
+  )
+}
+
+function SettingsChip({ thread, hidden, onPress }: { thread: Thread; hidden: boolean; onPress: () => void }) {
   const theme = useTheme()
   const reduced = useReducedMotion()
-  const [open, setOpen] = useState(false)
   const { providerLabel, modelLabel, effortText } = useSettingsSummary(thread)
   return (
     <Animated.View
@@ -918,10 +945,7 @@ function SettingsChip({
         accessibilityValue={{
           text: [providerLabel, modelLabel, effortText].filter(Boolean).join(", "),
         }}
-        onPress={() => {
-          onOpen()
-          setOpen(true)
-        }}
+        onPress={onPress}
         hitSlop={{ top: (TARGET - CHIP_HEIGHT) / 2, bottom: (TARGET - CHIP_HEIGHT) / 2 }}
         style={styles.chip}
       >
@@ -934,18 +958,8 @@ function SettingsChip({
           {modelLabel}
           {effortText !== null && <Text style={{ color: theme.textMuted }}>{` · ${effortText}`}</Text>}
         </Text>
-        {thread.accessMode === "full" && <Icon name={accessModes.full.icon} size={14} color={theme.danger} />}
         <Icon name="ChevronDown" size={12} color={theme.textMuted} />
       </PressableScale>
-      <SettingsSheet
-        thread={thread}
-        open={open}
-        onClose={() => {
-          setOpen(false)
-          onClose()
-        }}
-        onError={onError}
-      />
     </Animated.View>
   )
 }
@@ -1136,6 +1150,7 @@ const styles = StyleSheet.create({
     fontSize: 17,
     lineHeight: LINE_HEIGHT,
   },
+  previewBesideAccess: { right: CLOSED_TEXT_SHIFT + CHIP_GAP * 2 + CHIP_HEIGHT + SEND_SIZE },
   input: {
     minHeight: ROW_HEIGHT,
     maxHeight: INPUT_MAX_HEIGHT,
@@ -1151,6 +1166,7 @@ const styles = StyleSheet.create({
   passTouches: { pointerEvents: "box-none" },
   chips: { flexShrink: 1, flexDirection: "row", alignItems: "center", gap: CHIP_GAP },
   chipSlot: { flexShrink: 1 },
+  actions: { flexDirection: "row", alignItems: "center", gap: CHIP_GAP },
   startOptions: { paddingHorizontal: 10 },
   suggestions: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth },
   suggestion: { minHeight: SUGGESTION_HEIGHT, justifyContent: "center", gap: 2, paddingHorizontal: 12, paddingVertical: 6 },

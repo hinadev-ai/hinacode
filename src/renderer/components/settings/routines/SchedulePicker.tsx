@@ -185,7 +185,7 @@ function WeekStrip({ schedule, days, onToggleDay }: WeekStripProps) {
                 onClick={() => onToggleDay(slot.weekday)}
                 className={cn(
                   className,
-                  "transition-colors outline-none hover:border-ring focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed",
+                  "transition-colors outline-none hover:border-ring focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed",
                 )}
               >
                 {content}
@@ -221,7 +221,7 @@ function DayCell({ slot, next, timezone, locale }: DayCellProps) {
           –
         </span>
       ) : (
-        <span className={cn("font-mono text-xs", next ? "text-primary" : "text-muted-foreground")}>
+        <span className={cn("font-mono text-xs", next ? "font-semibold text-foreground" : "text-muted-foreground")}>
           <time dateTime={first.toISOString()}>{clockIn(first, timezone, locale)}</time>
           {count > 1 && ` +${count - 1}${count === RUNS_COUNTED_PER_DAY ? "+" : ""}`}
         </span>

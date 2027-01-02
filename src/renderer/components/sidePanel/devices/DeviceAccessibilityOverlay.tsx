@@ -248,7 +248,7 @@ export function DeviceAccessibilityOverlay({
                   <span className="max-w-56 truncate">{activeElement.identifier}</span>
                 )}
                 {activeElement.value !== "" && (
-                  <span className="max-w-56 truncate text-foreground/80">{activeElement.value}</span>
+                  <span className="max-w-56 truncate text-foreground">{activeElement.value}</span>
                 )}
               </div>
             )}

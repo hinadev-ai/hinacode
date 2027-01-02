@@ -22,8 +22,32 @@ describe("ansiSegments", () => {
     ])
   })
 
+  test("picks a readable color for labels and the text color for plain black", () => {
+    expect(ansiSegments("\x1b[30mplain\x1b[0m\x1b[30;42mPASS\x1b[0m")).toEqual([
+      { text: "plain", style: {} },
+      { text: "PASS", style: { color: "contrast-color(var(--term-color-2))", backgroundColor: "var(--term-color-2)" } },
+    ])
+  })
+
+  test("keeps the color of block and powerline glyphs in a label", () => {
+    const backgroundColor = "var(--term-color-0)"
+    expect(ansiSegments("\x1b[31;40m▀▀ hot\x1b[0m\x1b[38;2;255;0;255;40m\ue0b0\x1b[0m")).toEqual([
+      { text: "▀▀", style: { color: "var(--term-color-1)", backgroundColor } },
+      { text: " hot", style: { color: "contrast-color(var(--term-color-0))", backgroundColor } },
+      { text: "\ue0b0", style: { color: "rgb(255, 0, 255)", backgroundColor } },
+    ])
+  })
+
   test("passes truecolor through", () => {
     expect(ansiSegments("\x1b[38;2;10;20;30mx")).toEqual([{ text: "x", style: { color: "rgb(10, 20, 30)" } }])
+  })
+
+  test("forgets truecolor after a reset", () => {
+    expect(ansiSegments("\x1b[38;2;1;2;3;48;2;40;40;40mRGB\x1b[0m\x1b[31mred\x1b[30;42mPASS")).toEqual([
+      { text: "RGB", style: { color: "rgb(1, 2, 3)", backgroundColor: "rgb(40, 40, 40)" } },
+      { text: "red", style: { color: "var(--term-color-1)" } },
+      { text: "PASS", style: { color: "contrast-color(var(--term-color-2))", backgroundColor: "var(--term-color-2)" } },
+    ])
   })
 
   test("drops cursor and screen control codes", () => {
