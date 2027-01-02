@@ -42,6 +42,7 @@ import { EmptyThread, MessageList } from "./MessageList.tsx"
 import { QuestionRequestCard } from "./QuestionCard.tsx"
 import { ProjectMark } from "./ProjectMark.tsx"
 import { ProjectBar } from "./bots/ProjectBar.tsx"
+import { ProjectMenu, ProjectSettingsButton } from "./bots/ProjectHeader.tsx"
 import { RaceBar } from "./RaceBar.tsx"
 import { SecretRequestCard } from "./SecretRequestCard.tsx"
 import { SubagentTranscript, useSubagentLabel } from "./SubagentView.tsx"
@@ -77,6 +78,7 @@ export function ThreadHeader({
   leading,
   headerClassName,
 }: Omit<ThreadViewProps, "overlay" | "agent" | "content"> & { readonly agent?: string | undefined }) {
+  const project = useProjectOf(thread)
   return (
     <header
       className={cn(
@@ -86,7 +88,10 @@ export function ThreadHeader({
     >
       {leading}
       <ThreadBreadcrumb thread={thread} agent={agent} />
-      <div className="ms-auto flex shrink-0 items-center gap-2 empty:hidden">{actions}</div>
+      <div className="ms-auto flex shrink-0 items-center gap-2 empty:hidden">
+        {actions}
+        {project?.kind === "bot" && <ProjectSettingsButton project={project} />}
+      </div>
     </header>
   )
 }
@@ -213,11 +218,12 @@ function ThreadStateNotice({ thread }: { thread: Thread }) {
   return <AccountLimitNotice thread={thread} />
 }
 
+const useProjectOf = (thread: Thread) =>
+  AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []).find(({ id }) => id === thread.projectId)
+
 function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | undefined }) {
   const putAway = putAwayOf(thread)
-  const project = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []).find(
-    (candidate) => candidate.id === thread.projectId,
-  )
+  const project = useProjectOf(thread)
   return (
     <nav aria-label={m.thread_breadcrumb()} className="min-w-40 flex-1">
       <ol className="flex min-w-0 items-center gap-1.5 text-sm">
@@ -249,6 +255,7 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
           ) : (
             <ThreadTitle key={thread.id} thread={thread} />
           )}
+          {project?.kind === "bot" && <ProjectMenu project={project} chat={thread} />}
           {putAway !== null && <Badge variant="secondary">{putAwayStates[putAway].label()}</Badge>}
         </li>
         {agent !== undefined && <SubagentCrumb threadId={thread.id} callId={agent} />}

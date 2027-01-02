@@ -5,6 +5,7 @@ import { type ReactNode, Suspense } from "react"
 import { beforeEach, expect, onTestFinished, test } from "vitest"
 import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
+import type { Artifact } from "../../../shared/artifact.ts"
 import { type HinacodeBridge, RpcMethods } from "../../../shared/contract.ts"
 import {
   defaultClientSettings,
@@ -17,7 +18,10 @@ import "../../index.css"
 import { useThreads } from "../../stores/threads.ts"
 import { usePullRequests } from "../../stores/pullRequests.ts"
 import { useUnseen } from "../../stores/unseen.ts"
+import { useArtifacts } from "../../stores/artifacts.ts"
+import { useSeenArtifacts } from "../../stores/seenArtifacts.ts"
 import { ProjectBar } from "../bots/ProjectBar.tsx"
+import { ProjectMenu, ProjectSettingsButton } from "../bots/ProjectHeader.tsx"
 import { ProjectSettingsDialog } from "../bots/ProjectSettingsDialog.tsx"
 import { BotContextView } from "./BotContextView.tsx"
 import { BotView } from "./BotView.tsx"
@@ -72,6 +76,7 @@ const makeThread = (id: string, fields: Partial<Thread>): Thread => ({
 
 let projects: ReadonlyArray<Project> = []
 let routines: ReadonlyArray<Routine> = []
+let artifacts: ReadonlyArray<Artifact> = []
 let calls: Array<{ readonly method: string; readonly payload: unknown }> = []
 
 const botChat = makeThread("bot-chat", { projectId: "Conductor", title: "Conductor" })
@@ -84,6 +89,8 @@ const bridge: HinacodeBridge = {
     if (method === "projects.list") return { result: projects }
     if (method === "settings.get")
       return { result: { ...defaultSettings, experimental: { ...defaultSettings.experimental, tinyVm: true } } }
+    if (method === "artifacts.list") return { result: artifacts }
+    if (method === "threads.closingLine") return { result: "Reply OK and I will start the narration" }
     if (method === "vm.get") return { result: { status: "none" } }
     if (method === "vm.start")
       return {
@@ -195,6 +202,8 @@ Object.defineProperty(window, "hinacode", { value: bridge })
 
 beforeEach(() => {
   calls = []
+  artifacts = []
+  useSeenArtifacts.setState({ since: at, versions: {} })
   useUi.setState({ projectSettingsId: null })
   useProjectPanels.setState({ panels: {}, hostId: null, focusedThreadId: null, visibleThreadId: null })
   useUnseen.setState({ byThreadId: {} })
@@ -227,7 +236,7 @@ beforeEach(() => {
       status: "limited",
       usageLimit: { kind: "usage", message: "Limit reached", reset: null },
     }),
-    makeThread("worker-finished", { ...started, title: "Audit exports" }),
+    makeThread("worker-finished", { ...started, title: "Audit exports", turnEndedAt: at }),
     makeThread("worker-settled", { ...started, title: "Drop v1 metrics", settledAt: at }),
     makeThread("someone-else", { title: "Database migration", status: "awaiting_approval" }),
   ])
@@ -254,31 +263,35 @@ const open = async (view: ReactNode) => {
 
 const stop = (name: string) => page.getByRole("region", { name, exact: true })
 
-test("lists the project's threads under what they have in common, with the current step of a working one", async () => {
+test("groups the project's threads, and says what each one needs or where it stands", async () => {
   const router = await open(<BotView thread={botChat} />)
 
-  await expect.element(stop("Usage limit 1").getByRole("link", { name: "Fix flaky auth test" })).toBeVisible()
-  await expect.element(stop("Working 1").getByRole("link", { name: "Build API" })).toBeVisible()
-  await expect.element(stop("Working 1").getByText("Add the endpoint")).toBeVisible()
-  await expect.element(stop("Working 1").getByText("1 of 2 done")).toBeInTheDocument()
-  await expect.element(stop("Finished 1").getByRole("link", { name: "Audit exports" })).toBeVisible()
+  await expect.element(stop("Waiting for you · 1").getByRole("link", { name: "Fix flaky auth test" })).toBeVisible()
+  await expect.element(stop("Working · 1").getByRole("link", { name: "Build API" })).toBeVisible()
+  await expect.element(stop("Working · 1").getByText("Add the endpoint")).toBeVisible()
+  await expect.element(stop("Working · 1").getByText("1 of 2 done")).toBeInTheDocument()
+  await expect.element(stop("Idle · 1").getByRole("link", { name: "Audit exports" })).toBeVisible()
+  await expect.element(stop("Waiting for you · 1").getByText("Usage limit")).toBeVisible()
+  await expect.element(stop("Idle · 1").getByText("Reply OK and I will start the narration")).toBeVisible()
   await expect.element(page.getByRole("link", { name: "Database migration" })).not.toBeInTheDocument()
 
   await expect.element(page.getByRole("link", { name: "Drop v1 metrics" })).not.toBeInTheDocument()
-  await page.getByRole("button", { name: "Settled 1" }).click()
-  await expect.element(stop("Settled 1").getByRole("link", { name: "Drop v1 metrics" })).toBeVisible()
+  await page.getByRole("button", { name: "Settled · 1" }).click()
+  await expect.element(stop("Settled · 1").getByRole("link", { name: "Drop v1 metrics" })).toBeVisible()
 
   await page.getByRole("link", { name: "Fix flaky auth test" }).click()
   await expect.poll(() => router.state.location.pathname).toBe("/thread/worker-limited")
 })
 
-test("interrupted threads share one stop, and one button continues all of them", async () => {
+test("interrupted threads continue one by one or all at once", async () => {
   for (const id of ["cut-1", "cut-2"])
     useThreads.getState().upsert(makeThread(id, { ...started, title: id, status: "interrupted" }))
   await open(<BotView thread={botChat} />)
 
-  await expect.element(stop("Interrupted 2").getByRole("link", { name: "cut-2" })).toBeVisible()
-  await stop("Interrupted 2").getByRole("button", { name: "Continue all" }).click()
+  const waiting = stop("Waiting for you · 3")
+  await expect.element(waiting.getByRole("link", { name: "cut-2" })).toBeVisible()
+  await expect.element(waiting.getByRole("button", { name: "Continue", exact: true })).toHaveLength(2)
+  await waiting.getByRole("button", { name: "Continue all" }).click()
   await expect
     .poll(() => calls.filter(({ method }) => method === "threads.continue").map(({ payload }) => payload))
     .toStrictEqual(expect.arrayContaining([{ threadId: "cut-1" }, { threadId: "cut-2" }]))
@@ -291,7 +304,7 @@ test("a finished thread with an open pull request is ready for review, and marke
   useUnseen.setState({ byThreadId: { "worker-finished": "completed" } })
   await open(<BotView thread={botChat} />)
 
-  const review = stop("Ready for review 1")
+  const review = stop("Ready for review · 1")
   await expect.element(review.getByRole("link", { name: "Audit exports" })).toBeVisible()
   await expect.element(review.getByRole("link", { name: "Open pull request #42" })).toBeVisible()
   await expect.element(review.getByText("Checks passing")).toBeVisible()
@@ -330,25 +343,82 @@ test("context links folders, runs routines and starts the VM", async () => {
     .toStrictEqual({ id: "Conductor", placement: "cloud" })
 })
 
-test("the project bar counts running threads and leaves pull requests to the Threads panel", async () => {
-  usePullRequests.getState().replace("worker-running", [
-    {
-      id: "pr-1",
-      threadId: "worker-running",
-      url: "https://github.com/hinadev-ai/hinacode/pull/42",
-      createdAt: at,
-      watch: null,
-    },
-  ])
-  await open(
-    <>
-      <ProjectBar thread={botChat} />
-      <BotView thread={botChat} />
-    </>,
-  )
+test("the project bar stays away until the project is archived or holds reports", async () => {
+  await open(<ProjectBar thread={botChat} />)
+  await expect.element(page.getByRole("region", { name: "Project overview" })).not.toBeInTheDocument()
+})
 
-  await expect.element(page.getByText("1 running")).toBeVisible()
-  await expect.element(page.getByText("#42")).toBeVisible()
+test("the header menu deletes the project after asking", async () => {
+  await open(<ProjectMenu project={project("Conductor", "bot")} chat={botChat} />)
+  await page.getByRole("button", { name: /Conductor/ }).click()
+  await page.getByRole("menuitem", { name: /^Delete/ }).click()
+  await expect.element(page.getByRole("alertdialog")).toBeVisible()
+})
+
+const artifact = (id: string, fields: Partial<Artifact>): Artifact => ({
+  id,
+  title: id,
+  entry: "index.html",
+  version: 1,
+  files: [],
+  createdAt: at,
+  updatedAt: "2026-12-02T00:00:00.000Z",
+  ...fields,
+})
+
+test("shows the project's artifacts once, marks unseen ones, and opens one from its thread's row", async () => {
+  artifacts = [
+    artifact("storyboard", { title: "Storyboard", threadId: "worker-finished" }),
+    artifact("budget", { title: "Budget", threadId: botChat.id, updatedAt: "2026-11-01T00:00:00.000Z" }),
+    artifact("stranger", { title: "Not ours", threadId: "someone-else" }),
+  ]
+  await open(<BotView thread={botChat} />)
+
+  const strip = stop("Artifacts · 2")
+  await expect.element(strip.getByRole("button", { name: /Storyboard/ })).toMatchTextContent(/New/)
+  await expect.element(strip.getByRole("button", { name: /Budget/ })).not.toMatchTextContent(/New/)
+  await expect.element(page.getByText("Not ours")).not.toBeInTheDocument()
+
+  await stop("Idle · 1").getByRole("button", { name: "Open Storyboard" }).click()
+  expect(useArtifacts.getState().selected[botChat.id]).toBe("storyboard")
+  expect(useUi.getState().sidePanelViews[botChat.id]).toBe("artifacts")
+
+  useSeenArtifacts.getState().see({ id: "storyboard", version: 1 })
+  await expect.element(strip.getByRole("button", { name: /Storyboard/ })).not.toMatchTextContent(/New/)
+})
+
+test("the arrows move along a long row of artifacts and leave at its ends", async () => {
+  artifacts = Array.from({ length: 8 }, (_, index) => artifact(`a-${index}`, { threadId: botChat.id }))
+  await open(
+    <div style={{ width: 360 }}>
+      <BotView thread={botChat} />
+    </div>,
+  )
+  const next = page.getByRole("button", { name: "More artifacts" })
+  const previous = page.getByRole("button", { name: "Earlier in the row" })
+  await expect.element(next).toBeVisible()
+  await expect.element(previous).not.toBeInTheDocument()
+  await next.click()
+  await expect.element(previous).toBeVisible()
+  page.getByRole("button", { name: /a-7/ }).element().scrollIntoView({ behavior: "instant", inline: "end" })
+  await expect.element(next).not.toBeInTheDocument()
+})
+
+test("search and filters narrow the threads, and say when nothing is left", async () => {
+  useUnseen.setState({ byThreadId: { "worker-finished": "completed" } })
+  await open(<BotView thread={botChat} />)
+
+  await page.getByRole("searchbox").fill("metrics")
+  await expect.element(stop("Settled · 1").getByRole("link", { name: "Drop v1 metrics" })).toBeVisible()
+  await expect.element(page.getByRole("link", { name: "Build API" })).not.toBeInTheDocument()
+  await page.getByRole("searchbox").fill("")
+
+  await page.getByRole("button", { name: "Filter threads" }).click()
+  await page.getByRole("menuitemcheckbox", { name: "Unread" }).click()
+  await expect.element(page.getByRole("link", { name: "Audit exports", includeHidden: true })).toBeInTheDocument()
+  await expect.element(page.getByRole("link", { name: "Build API", includeHidden: true })).not.toBeInTheDocument()
+  await page.getByRole("menuitemcheckbox", { name: "With artifacts" }).click()
+  await expect.element(page.getByText("No matching threads")).toBeInTheDocument()
 })
 
 test("a project has no Files, Source control or Side chat tab, and falls back to Threads", async () => {
@@ -391,6 +461,7 @@ const openSettings = async () => {
   await open(
     <>
       <ProjectBar thread={botChat} />
+      <ProjectSettingsButton project={project("Conductor", "bot")} />
       <ProjectSettingsDialog />
     </>,
   )
@@ -434,6 +505,7 @@ test("project settings change the project's icon at once", async () => {
   await open(
     <>
       <ProjectBar thread={botChat} />
+      <ProjectSettingsButton project={project("Conductor", "bot")} />
       <ProjectSettingsDialog />
     </>,
   )
