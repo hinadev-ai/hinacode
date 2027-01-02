@@ -146,7 +146,7 @@ function GetStarted({
       <h2 id={titleId} className="px-1 text-sm font-medium text-muted-foreground">
         {m.home_setup_title()}
       </h2>
-      <ol className="flex flex-col rounded-xl bg-muted px-4 *:py-4 dark:bg-muted/50 [&>*+*]:border-t [&>*+*]:border-foreground/8">
+      <ol className="flex flex-col rounded-xl bg-muted px-4 *:py-4 dark:bg-muted/50 [&>*+*]:border-t [&>*+*]:border-border">
         <SetupStep index={1} done={agentReady} title={m.home_setup_agent()} description={m.home_setup_agent_hint()}>
           <AgentChecklist agents={installed === undefined ? null : agents} />
         </SetupStep>

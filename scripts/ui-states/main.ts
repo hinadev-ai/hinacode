@@ -75,7 +75,10 @@ const resolveString = (value: string) => {
   const ago = /^@ago:(\d+)([mhd])$/.exec(value)
   if (ago) return new Date(Date.now() - CLOCK_SLACK_MS - Number(ago[1]) * AGO_UNITS[ago[2]!]!).toISOString()
   if (value.startsWith("asset:")) return assets.get(value.slice("asset:".length)) ?? value
-  return value.replaceAll("$MAIN", mainThread.id).replaceAll("$ORIGIN", location.origin)
+  return value
+    .replaceAll("$MAIN", mainThread.id)
+    .replaceAll("$PROJECT", mainProject.id)
+    .replaceAll("$ORIGIN", location.origin)
 }
 
 const resolveTokens = (value: unknown): unknown => {
@@ -94,7 +97,11 @@ const visibleProjects = projects
   )
 
 const visibleThreads: ReadonlyArray<typeof Thread.Encoded> = [
-  ...threads.filter((thread) => visibleProjects.some((project) => project.id === thread.projectId)),
+  ...threads
+    .filter((thread) => visibleProjects.some((project) => project.id === thread.projectId))
+    .map((thread) =>
+      thread.id === mainThread.id && scenario.mainStatus ? { ...thread, status: scenario.mainStatus } : thread,
+    ),
   ...decoyThreads.map((decoy, index) => ({
     ...mainThread,
     id: `decoy-${index}`,
@@ -110,9 +117,13 @@ const visibleThreads: ReadonlyArray<typeof Thread.Encoded> = [
   })),
 ]
 
-const builtIn: Partial<Record<RpcMethod, (real: Envelope) => Envelope>> = {
+const builtIn: Partial<Record<RpcMethod, (real: Envelope, payload: unknown) => Envelope>> = {
   "projects.list": () => ({ result: visibleProjects }),
   "threads.list": () => ({ result: visibleThreads }),
+  "threads.transcript": (real, payload) => {
+    if ("error" in real || (payload as { threadId: string }).threadId !== mainThread.id) return real
+    return { result: { ...(real.result as object), ...(resolveTokens(scenario.pending ?? {}) as object) } }
+  },
   "settings.get": (real) => {
     if ("error" in real) return real
     const settings = real.result as { experimental: object; pullRequestGuide: object }
@@ -149,7 +160,7 @@ const rpc = async (method: RpcMethod, payload: unknown, environment?: string): P
     if (reply !== undefined) return resolveTokens(structuredClone(reply)) as Envelope
   }
   const patch = builtIn[method]
-  if (patch) return patch(await forward(method, payload))
+  if (patch) return patch(await forward(method, payload), payload)
   if (methodKind[method] !== "read") return { result: undefined }
   return forward(method, payload, environment !== undefined && cloudIds.has(environment) ? undefined : environment)
 }
@@ -176,6 +187,34 @@ Object.defineProperty(window, "hinacode", { value: bridge })
 window.__uiState = { scenario: scenario.name, push, hover: scenario.hover ?? null, ready: false, error: null }
 
 localStorage.clear()
+localStorage.setItem(
+  "hinacode.unseen",
+  JSON.stringify({
+    state: {
+      byThreadId: Object.fromEntries(
+        decoyThreads.flatMap(({ unseen }, index) => (unseen === undefined ? [] : [[`decoy-${index}`, unseen]])),
+      ),
+    },
+    version: 0,
+  }),
+)
+localStorage.setItem(
+  "hinacode.workspaceTabs",
+  JSON.stringify({
+    state: {
+      tabs: [mainThread.id, ...decoyThreads.map((_, index) => `decoy-${index}`)].map((threadId) => ({
+        id: `thread:${threadId}`,
+        kind: "thread",
+        threadId,
+        pinned: false,
+      })),
+      activeId: `thread:${mainThread.id}`,
+      closed: [],
+      splitThreadId: null,
+    },
+    version: 1,
+  }),
+)
 localStorage.setItem("hinacode.location", resolveString(scenario.path ?? "/thread/$MAIN"))
 if (scenario.entry && !params.has("entry")) {
   params.set("entry", resolveString(scenario.entry))
@@ -185,11 +224,20 @@ if (scenario.entry && !params.has("entry")) {
 installWebviewShim()
 await import("@/main.tsx")
 
-const [{ useUi }, { useBrowserTabs, selectBrowserTabs }, { useDeviceTabs }, { openPullRequest }] = await Promise.all([
+const [
+  { useUi },
+  { useBrowserTabs, selectBrowserTabs },
+  { useDeviceTabs },
+  { openPullRequest },
+  { usePalette },
+  { useTerminals },
+] = await Promise.all([
   import("@/stores/ui.ts"),
   import("@/stores/browserTabs.ts"),
   import("@/stores/deviceTabs.ts"),
   import("@/lib/openPullRequest.ts"),
+  import("@/palette/usePalette.ts"),
+  import("@/stores/terminals.ts"),
 ])
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
@@ -207,6 +255,21 @@ const thread = mainThread.id
 const app: App = {
   thread,
   showView: (view) => useUi.getState().showView(thread, view),
+  showInbox: () => useUi.getState().setSidebarTab("inbox"),
+  openPalette: (query) => usePalette.getState().show(query),
+  openShortcuts: () => useUi.getState().setShortcutsOpen(true),
+  openAddProject: () => useUi.getState().setAddProjectOpen(true),
+  openTerminal: async () => {
+    await useTerminals.getState().load(thread)
+    await useTerminals.getState().toggle(thread)
+  },
+  contextMenu: async (selector) => {
+    const target = await waitFor(selector)
+    const { left, top } = target.getBoundingClientRect()
+    target.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: left + 40, clientY: top + 10 }),
+    )
+  },
   openBrowser: (url) => {
     const { activeId } = selectBrowserTabs(thread)(useBrowserTabs.getState())
     useBrowserTabs.getState().updateTab(thread, activeId, { url: url === null ? null : resolveString(url) })

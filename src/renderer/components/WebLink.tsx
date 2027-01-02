@@ -60,7 +60,7 @@ export function WebLink({ href, children }: { href: string; children: ReactNode 
   }
   const label = children === href ? href.replace(/\/$/, "") : children
   return (
-    <a href={href} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2">
+    <a href={href} target="_blank" rel="noreferrer" className="text-syntax-token underline underline-offset-2">
       <WithLinkIcon icon={<Favicon origin={originOf(href)} />}>{label}</WithLinkIcon>
     </a>
   )

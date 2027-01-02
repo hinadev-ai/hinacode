@@ -182,7 +182,7 @@ function ArtifactTitle({ artifact }: { artifact: Artifact }) {
         onClick={() => {
           if (!renaming) startRenaming(() => setEditing(true))
         }}
-        className="block max-w-full cursor-text truncate rounded-md px-1.5 py-0.5 text-sm font-medium text-artifact-title outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-disabled:cursor-default aria-disabled:hover:bg-transparent"
+        className="block max-w-full cursor-text truncate rounded-md px-1.5 py-0.5 text-sm font-medium text-artifact-title outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-disabled:cursor-default aria-disabled:hover:bg-transparent"
       >
         {title}
       </button>
@@ -231,7 +231,7 @@ function TitleInput({
         )
       }
       aria-label={m.artifacts_rename_label({ title })}
-      className="field-sizing-content h-6 max-w-full min-w-24 rounded-md border border-input bg-transparent px-1.5 text-sm font-medium text-artifact-title outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="field-sizing-content h-6 max-w-full min-w-24 rounded-md border border-input bg-transparent px-1.5 text-sm font-medium text-artifact-title outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring"
     />
   )
 }
@@ -398,7 +398,7 @@ function ArtifactList({ threadId }: { threadId: string }) {
                     onChange={(event) => setQuery(event.target.value)}
                     placeholder={m.artifacts_search_placeholder()}
                     aria-label={m.artifacts_search_placeholder()}
-                    className="h-7.5 w-full rounded-md border border-input bg-transparent py-1 pr-7 pl-8 text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 [&::-webkit-search-cancel-button]:hidden"
+                    className="h-7.5 w-full rounded-md border border-input bg-transparent py-1 pr-7 pl-8 text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:hidden"
                   />
                   {query !== "" && (
                     <button

@@ -20,7 +20,7 @@ function ScrollArea({
         ref={viewportRef}
         data-slot="scroll-area-viewport"
         className={cn(
-          "relative size-full scroll-fade rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:ring-inset data-has-overflow-y:pe-2.5",
+          "relative size-full scroll-fade rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:ring-inset data-has-overflow-y:pe-2.5",
           viewportClassName,
         )}
       >

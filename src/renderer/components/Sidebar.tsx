@@ -482,7 +482,7 @@ function InboxTabTrigger() {
 }
 
 const sidebarTabClass =
-  "h-8 w-full min-w-0 flex-none justify-start gap-2 rounded-md border-0 px-2.5 text-sm font-normal text-sidebar-meta outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring dark:text-sidebar-meta data-active:bg-sidebar-row-selected data-active:font-medium data-active:text-sidebar-foreground dark:data-active:text-sidebar-foreground aria-[current=page]:bg-sidebar-row-selected aria-[current=page]:font-medium aria-[current=page]:text-sidebar-foreground dark:aria-[current=page]:text-sidebar-foreground"
+  "h-8 w-full min-w-0 flex-none justify-start gap-2 rounded-md border-0 px-2.5 text-sm font-normal text-sidebar-title-read outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring dark:text-sidebar-title-read data-active:selected-bar data-active:bg-sidebar-row-selected data-active:font-medium data-active:text-sidebar-foreground dark:data-active:text-sidebar-foreground aria-[current=page]:selected-bar aria-[current=page]:bg-sidebar-row-selected aria-[current=page]:font-medium aria-[current=page]:text-sidebar-foreground dark:aria-[current=page]:text-sidebar-foreground"
 
 function SidebarTabTrigger({
   value,
@@ -498,7 +498,10 @@ function SidebarTabTrigger({
   return (
     <TabsTrigger
       value={value}
-      className={cn(sidebarTabClass, "group-has-[>a[aria-current=page]]/views:data-active:not-hover:bg-transparent")}
+      className={cn(
+        sidebarTabClass,
+        "group-has-[>a[aria-current=page]]/views:data-active:font-normal group-has-[>a[aria-current=page]]/views:data-active:not-hover:bg-transparent group-has-[>a[aria-current=page]]/views:data-active:before:hidden",
+      )}
     >
       <Icon aria-hidden />
       {label}
@@ -1224,7 +1227,7 @@ function ProjectGroup({ group, query, nested, focusAfterDelete }: ProjectGroupPr
             event.preventDefault()
             setMenuOpen(true)
           }}
-          className="group/project flex items-center gap-0.5 rounded-md hover:bg-sidebar-accent data-[menu-open=true]:bg-sidebar-accent"
+          className="group/project flex items-center gap-0.5 rounded-md hover:bg-sidebar-row-hover data-[menu-open=true]:bg-sidebar-row-hover"
         >
           <CollapsibleTrigger
             data-stale={isStale(cloud)}

@@ -33,7 +33,6 @@ import { useThreadEnvironment } from "../lib/environments.ts"
 import { useModJumpActive } from "../lib/useModJump.ts"
 import { useNow } from "../lib/useNow.ts"
 import { cn } from "../lib/utils.ts"
-import { observeVisibleAnimation } from "../lib/visibleAnimation.ts"
 import { NEW_THREAD_PREFIX, usePalette } from "../palette/usePalette.ts"
 import { useThreadFitsBeside } from "../lib/panelLayout.ts"
 import { openToSide, splitWith, toggleBeside } from "../lib/openBeside.ts"
@@ -54,7 +53,7 @@ import {
 } from "../stores/workspaceTabs.ts"
 import { BotMark } from "./ProjectMark.tsx"
 import { ThreadProviderIcon, providerLabel } from "./ProviderIcon.tsx"
-import { useThreadRowState } from "./SidebarThreadList.tsx"
+import { rowStateLabel, StatusIndicator, useThreadRowState } from "./SidebarThreadList.tsx"
 import { Button } from "./ui/button.tsx"
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./ui/context-menu.tsx"
 import {
@@ -109,71 +108,6 @@ const openNewWorkspaceTab = () =>
     },
   )
 
-const statusDotClass = (state: RowState): string | null => {
-  switch (state) {
-    case "running":
-    case "background":
-      return "animate-working-dot bg-working motion-reduce:animate-none"
-    case "awaiting_approval":
-    case "interrupted":
-    case "limited":
-    case "pr_conflicting":
-    case "pr_checksFailing":
-    case "pr_changesRequested":
-      return "bg-attention"
-    case "unseen_failed":
-      return "bg-destructive"
-    case "unseen_completed":
-      return "bg-success"
-    case "idle":
-    case "draft":
-    case "archived":
-      return null
-  }
-}
-
-function StatusDot({ state, className }: { readonly state: RowState; readonly className?: string }) {
-  const dotClass = statusDotClass(state)
-  if (dotClass === null) return null
-  const animated = state === "running" || state === "background"
-  return (
-    <span
-      ref={animated ? observeVisibleAnimation : undefined}
-      aria-hidden
-      className={cn("size-2 shrink-0 rounded-full", dotClass, className)}
-    />
-  )
-}
-
-const rowStateLabel = (state: RowState): string | null => {
-  switch (state) {
-    case "running":
-      return m.thread_status_running()
-    case "background":
-      return m.thread_status_background()
-    case "awaiting_approval":
-      return m.thread_status_awaiting_approval()
-    case "interrupted":
-      return m.thread_status_interrupted()
-    case "limited":
-      return m.thread_status_limited()
-    case "unseen_completed":
-      return m.thread_status_unseen_completed()
-    case "unseen_failed":
-      return m.thread_status_unseen_failed()
-    case "pr_conflicting":
-      return m.thread_status_pr_conflicting()
-    case "pr_checksFailing":
-      return m.thread_status_pr_checks_failing()
-    case "pr_changesRequested":
-      return m.thread_status_pr_changes_requested()
-    case "idle":
-    case "draft":
-    case "archived":
-      return null
-  }
-}
-
 const jumpKeyFor = (index: number, total: number): string | null => {
   if (index < 8) return String(index + 1)
   if (total >= 9 && index === total - 1) return "9"
@@ -195,8 +129,8 @@ const pickSplitCandidate = (
   return recent ?? candidates[0] ?? null
 }
 
-function ThreadTabDot({ thread }: { readonly thread: Thread }) {
-  return <StatusDot state={useThreadRowState(thread)} />
+function ThreadTabStatus({ thread }: { readonly thread: Thread }) {
+  return <StatusIndicator state={useThreadRowState(thread)} />
 }
 
 export function WorkspaceTabBar() {
@@ -623,7 +557,7 @@ function TabMenuRow({
           : threadTitle(thread, project)
 
   return (
-    <DropdownMenuItem onClick={onClick} className="gap-2">
+    <DropdownMenuItem label={label} onClick={onClick} className="gap-2">
       <span className="flex size-4 shrink-0 items-center justify-center">
         {tab.kind === "home" ? (
           <HomeIcon aria-hidden className="size-3.5" />
@@ -632,7 +566,7 @@ function TabMenuRow({
         ) : tab.kind === "projects" ? (
           <StackIcon aria-hidden className="size-3.5" />
         ) : (
-          thread && <ThreadTabDot thread={thread} />
+          thread && <ThreadTabStatus thread={thread} />
         )}
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
@@ -684,7 +618,7 @@ function ThreadWorkspaceTabItem({ thread, ...props }: WorkspaceTabItemProps & { 
       {...props}
       label={label}
       tooltip={tooltip}
-      leading={statusDotClass(rowState) === null ? null : <StatusDot state={rowState} />}
+      leading={rowStateLabel(rowState) === null ? null : <StatusIndicator state={rowState} />}
       mark={<BotMark project={project} className="size-3.5" />}
       hoverPreview={
         <ThreadTabHoverPreview
@@ -763,7 +697,7 @@ function ThreadTabHoverPreview({
   return (
     <div className="flex flex-col gap-2.5">
       <div className="flex items-start gap-2">
-        <StatusDot state={rowState} className="mt-1.5" />
+        <StatusIndicator state={rowState} />
         <div className="min-w-0 flex-1">
           <p className="line-clamp-2 text-xs font-medium text-foreground">{label}</p>
           {(projectName || branch) && (
@@ -787,7 +721,7 @@ function ThreadTabHoverPreview({
       {statusText && (
         <p className={cn("truncate text-2xs text-muted-foreground", detail?.code && "font-mono")}>{statusText}</p>
       )}
-      <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-2">
+      <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
         <div className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
           <ThreadProviderIcon provider={thread.provider} model={thread.model} className="size-3.5" />
           <span className="truncate">{thread.model || providerLabel[thread.provider]()}</span>
@@ -874,6 +808,7 @@ function TabShell({
       id={workspaceTabElementId(tab.id)}
       aria-selected={selected}
       aria-keyshortcuts="Delete"
+      aria-describedby={leading === null ? undefined : `${workspaceTabElementId(tab.id)}-status`}
       tabIndex={tabbable ? 0 : -1}
       title={hoverPreview ? undefined : tooltip}
       onClick={onSelect}
@@ -886,7 +821,15 @@ function TabShell({
       onKeyDown={onKeyDown}
       className="relative flex h-full min-w-0 flex-1 items-center gap-1.5 pr-6.5 pl-2.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
     >
-      {leading !== null && <span className="flex size-3.5 shrink-0 items-center justify-center">{leading}</span>}
+      {leading !== null && (
+        <span
+          aria-hidden
+          id={`${workspaceTabElementId(tab.id)}-status`}
+          className="flex size-3.5 shrink-0 items-center justify-center"
+        >
+          {leading}
+        </span>
+      )}
       {mark}
       <span className="min-w-0 truncate">{label}</span>
       {showCap && (

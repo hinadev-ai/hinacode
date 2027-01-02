@@ -249,7 +249,7 @@ export function SettingsNav() {
                   type="button"
                   aria-current={page.id === current.id && setting === undefined ? "page" : undefined}
                   onClick={() => onOpen(page.id)}
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground pressable outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground"
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-sidebar-title-read pressable outline-none hover:bg-sidebar-row-hover hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:selected-bar aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground"
                 >
                   <page.icon aria-hidden className="mt-0.5 size-4 shrink-0 self-start" />
                   {setting === undefined ? (

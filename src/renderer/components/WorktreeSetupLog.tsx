@@ -26,7 +26,7 @@ export function WorktreeSetupLog({ worktree }: { worktree: Worktree }) {
   return (
     <div className="flex flex-col gap-2">
       {worktree.status === "failed" && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-destructive/10 p-2.5">
+        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-destructive-tint p-2.5">
           <p role="alert" className="flex-1 basis-36 text-xs text-destructive">
             {m.panel_setup_failed()}
           </p>

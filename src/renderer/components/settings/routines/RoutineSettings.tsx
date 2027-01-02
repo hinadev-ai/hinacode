@@ -258,7 +258,7 @@ function RoutineRow({ routine, environment, machine, projectName, project, onEdi
           aria-expanded={expanded}
           aria-controls={detailsId}
           onClick={() => startTransition(() => setExpanded((open) => !open))}
-          className="group/row flex min-w-0 flex-1 items-start gap-2 rounded-md text-start outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="group/row flex min-w-0 flex-1 items-start gap-2 rounded-md text-start outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ChevronDownIcon
             aria-hidden
@@ -295,7 +295,7 @@ function RoutineRow({ routine, environment, machine, projectName, project, onEdi
               to="/thread/$threadId"
               params={{ threadId: lastRun.threadId }}
               title={m.routines_last_run({ time: formatTime(lastRun.createdAt) })}
-              className="rounded-full outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+              className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <RunStatusBadge status={lastRun.status} />
             </Link>

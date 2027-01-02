@@ -38,7 +38,7 @@ export function PeerMessageRow({
         <span className="min-w-0 truncate text-xs">{peerMessageSummary({ body })}</span>
         <ChevronRightIcon
           aria-hidden
-          className="size-3.5 shrink-0 opacity-60 transition-[rotate,opacity] duration-150 ease-out group-hover/trigger:opacity-100 group-data-panel-open/trigger:rotate-90 motion-reduce:transition-none"
+          className="size-3.5 shrink-0 transition-[rotate] duration-150 ease-out group-data-panel-open/trigger:rotate-90 motion-reduce:transition-none"
         />
       </CollapsibleTrigger>
       {note !== null && (

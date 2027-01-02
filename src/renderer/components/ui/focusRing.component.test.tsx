@@ -3,6 +3,9 @@ import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import "../../index.css"
 import { Button } from "./button.tsx"
+import { Checkbox } from "./checkbox.tsx"
+import { FieldLabel } from "./field.tsx"
+import { RadioGroup, RadioGroupItem } from "./radio-group.tsx"
 import { Slider } from "./slider.tsx"
 
 async function snapshotPixels() {
@@ -64,4 +67,27 @@ test("focus scrolls a partly visible button until its ring clears the scroller's
   const scroller = partlyVisible.parentElement!.getBoundingClientRect()
 
   expect(scroller.bottom - partlyVisible.getBoundingClientRect().bottom).toBeGreaterThanOrEqual(3)
+})
+
+test("a checked invalid control keeps its error border while its label has focus", async () => {
+  await render(
+    <>
+      <FieldLabel>
+        <Checkbox aria-label="Terms" aria-invalid defaultChecked />
+      </FieldLabel>
+      <RadioGroup defaultValue="a">
+        <FieldLabel>
+          <RadioGroupItem aria-label="Plan" aria-invalid value="a" />
+        </FieldLabel>
+      </RadioGroup>
+      <span data-testid="error" className="border border-destructive" />
+    </>,
+  )
+  const error = getComputedStyle(page.getByTestId("error").element()).borderTopColor
+  for (const slot of ["checkbox", "radio-group-item"]) {
+    const control = document.querySelector<HTMLElement>(`[data-slot=${slot}]`)!
+    control.focus({ focusVisible: true })
+    expect(control.matches(":focus-visible")).toBe(true)
+    await expect.poll(() => getComputedStyle(control).borderTopColor).toBe(error)
+  }
 })
