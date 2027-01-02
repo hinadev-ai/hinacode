@@ -14,7 +14,7 @@ import { useTheme } from "@/hooks/use-theme"
 import { useThreadTitle } from "@/hooks/use-thread-title"
 import { copy } from "@/lib/copy"
 import { openThread } from "@/lib/navigation"
-import { screensAbove } from "@/lib/thread-stack"
+import { chatOpenBelow } from "@/lib/thread-stack"
 import { useThreads } from "@/stores/threads"
 
 const GRABBER_ROOM = 12
@@ -29,7 +29,7 @@ export default function ThreadSheet() {
   const title = useThreadTitle(thread, copy("mobile_home_untitled"))
   const returnToThread = useReturnToThread()
   const navigation = useNavigation()
-  const [threadBelow] = useState(() => screensAbove(navigation.getState()?.routes ?? [], id) !== null)
+  const [announcedBelow] = useState(() => chatOpenBelow(navigation.getState()?.routes ?? [], id))
   useRemovedWhenCovered()
   useSeenThread(id)
 
@@ -69,7 +69,7 @@ export default function ThreadSheet() {
       </View>
       {thread !== undefined ? (
         <View style={styles.chat}>
-          <Chat thread={thread} active announces={!threadBelow} />
+          <Chat thread={thread} active announces={!announcedBelow} />
         </View>
       ) : loaded ? (
         <EmptyState icon="Question" title={copy("mobile_thread_missing")} />
