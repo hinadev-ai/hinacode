@@ -27,7 +27,7 @@ The sidebar's **Threads** tab started with a section that listed every [project]
 
 - Reordering pinned projects by drag. Pinned threads cannot be dragged either.
 - Archived projects on the page. Settings, Worktrees lists and restores them, as before.
-- The phone app. It would need its own Projects screen, a Pin action for a project that also works before the first message, and project rows in its pinned list. The pin itself already reaches it with the thread.
+- The phone app. It shows projects [on Home](2026-12-24-projects.md#on-the-phone) and does not follow the pin.
 
 ## Verification
 

@@ -10,7 +10,7 @@ import { NotFoundError, type PersistenceError, persistence } from "../errors.ts"
 import { Events } from "../Events.ts"
 import { Secrets } from "../Secrets.ts"
 import { makeGuardedFetch, secureUrl } from "./guardedFetch.ts"
-import { Authorization, refresh, revoke, signIn } from "./oauth.ts"
+import { Authorization, type OpenUrl, refresh, revoke, signIn } from "./oauth.ts"
 import { RemoteServiceError } from "./problem.ts"
 import { hasSecret } from "./secretInUrl.ts"
 import { makeServiceEndpoint } from "./serviceFetch.ts"
@@ -18,6 +18,7 @@ import {
   callTool,
   CallLostError,
   isForModel,
+  isShallow,
   isTransportFailure,
   listTools,
   ServiceAnswerError,
@@ -30,6 +31,7 @@ const MAX_NAME_LENGTH = 32
 const EXPIRY_MARGIN_MS = 30_000
 const LIST_TIMEOUT_MS = 30_000
 const MAX_LIST_BYTES = 4 * 1024 * 1024
+const MAX_SCHEMA_CHARS = 50_000
 const MAX_SIGN_IN_BYTES = 1024 * 1024
 const AGENT_LIST_WAIT = "5 seconds"
 
@@ -61,6 +63,18 @@ const digestOf = (tool: ToolDefinition) =>
       ),
     )
     .digest("hex")
+
+const shownSchema = ({ inputSchema }: ToolDefinition) => {
+  const compact = JSON.stringify(inputSchema, withSortedKeys)
+  const text = compact.length > MAX_SCHEMA_CHARS ? compact : JSON.stringify(inputSchema, withSortedKeys, 2)
+  return { inputSchema: text.slice(0, MAX_SCHEMA_CHARS), inputSchemaCut: text.length > MAX_SCHEMA_CHARS }
+}
+
+const shownLabels = (tool: ToolDefinition) => {
+  const { title, annotations } = tool
+  const labels = JSON.stringify({ title, annotations, visibility: visibilityOf(tool) ?? undefined }, null, 2)
+  return labels === "{}" ? "" : labels
+}
 
 const claimsReadOnly = ({ annotations }: ToolDefinition) =>
   annotations?.readOnlyHint === true && annotations.destructiveHint !== true
@@ -151,7 +165,7 @@ export class RemoteServices extends Context.Service<
     readonly add: (input: { readonly url: string; readonly name: string }) => Effect.Effect<RemoteService, ServiceError>
     readonly signIn: (input: {
       readonly id: string
-      readonly openUrl: (url: string) => Effect.Effect<void>
+      readonly openUrl: OpenUrl
       readonly onSignedIn: Effect.Effect<void>
     }) => Effect.Effect<void, ServiceError>
     readonly cancelSignIn: (id: string) => Effect.Effect<void>
@@ -202,7 +216,10 @@ const make = Effect.gen(function* () {
     execute: () =>
       sql`SELECT id, name, url, auth, tools, allowed, asks, account FROM remote_service ORDER BY created_at, name`,
   })
-  const rows = findRows(undefined).pipe(Effect.mapError(persistence("remoteServices.list")))
+  const rows = findRows(undefined).pipe(
+    Effect.map((all) => all.map((service): Row => ({ ...service, tools: service.tools.filter(isShallow) }))),
+    Effect.mapError(persistence("remoteServices.list")),
+  )
   const row = (id: string) =>
     Effect.flatMap(rows, (all) => {
       const found = all.find((candidate) => candidate.id === id)
@@ -415,6 +432,8 @@ const make = Effect.gen(function* () {
       tools: access(service).tools.map(({ definition, digest, readOnly, nowReadOnly, alwaysAllowed }) => ({
         name: definition.name,
         description: definition.description ?? "",
+        ...shownSchema(definition),
+        labels: shownLabels(definition),
         digest,
         readOnly,
         nowReadOnly,
@@ -486,7 +505,7 @@ const make = Effect.gen(function* () {
 
   const startSignIn = (
     id: string,
-    openUrl: (url: string) => Effect.Effect<void>,
+    openUrl: OpenUrl,
     onSignedIn: Effect.Effect<void>,
   ): Effect.Effect<void, ServiceError> =>
     Effect.gen(function* () {
@@ -518,7 +537,7 @@ const make = Effect.gen(function* () {
     onSignedIn,
   }: {
     readonly id: string
-    readonly openUrl: (url: string) => Effect.Effect<void>
+    readonly openUrl: OpenUrl
     readonly onSignedIn: Effect.Effect<void>
   }) =>
     Effect.gen(function* () {
@@ -563,13 +582,16 @@ const make = Effect.gen(function* () {
   const isOffered = ({ id, auth }: Row) =>
     auth === "none" ? Effect.succeed(true) : Effect.map(authorizationOf(id), Option.isSome)
 
-  const changeAllowed = (id: string, change: (service: Row) => Effect.Effect<Row["allowed"], PersistenceError>) =>
+  const changeTrust = (
+    id: string,
+    change: (service: Row) => Effect.Effect<Partial<Pick<Row, "allowed" | "asks">>, PersistenceError>,
+  ) =>
     Effect.gen(function* () {
       const service = yield* Effect.option(row(id))
       if (Option.isNone(service)) return
-      const allowed = JSON.stringify(yield* change(service.value))
-      yield* sql`UPDATE remote_service SET allowed = ${allowed} WHERE id = ${id}`.pipe(
-        Effect.mapError(persistence("remoteServices.allowed")),
+      const { allowed, asks } = { ...service.value, ...(yield* change(service.value)) }
+      yield* sql`UPDATE remote_service SET allowed = ${JSON.stringify(allowed)}, asks = ${JSON.stringify(asks)} WHERE id = ${id}`.pipe(
+        Effect.mapError(persistence("remoteServices.trust")),
       )
       yield* changed
     }).pipe(locked(id))
@@ -595,28 +617,29 @@ const make = Effect.gen(function* () {
       ),
     check: (id) => Effect.flatMap(row(id), updateTools).pipe(Effect.catchTag("RemoteServiceError", () => Effect.void)),
     askAgain: (id, tool) =>
-      changeAllowed(id, ({ allowed }) =>
-        Effect.succeed(Object.fromEntries(Object.entries(allowed).filter(([name]) => name !== tool))),
+      changeTrust(id, ({ allowed, asks }) =>
+        Effect.succeed({
+          allowed: Object.fromEntries(Object.entries(allowed).filter(([name]) => name !== tool)),
+          asks: [...new Set([...asks, tool])],
+        }),
       ),
     acceptReadOnly: (id, tool, digest) =>
-      Effect.gen(function* () {
-        const service = yield* Effect.option(row(id))
-        if (Option.isNone(service)) return
-        const { tools, asks } = service.value
+      changeTrust(id, ({ tools, asks }) => {
         const shown = tools.find((definition) => definition.name === tool)
-        if (shown === undefined || !claimsReadOnly(shown) || digestOf(shown) !== digest) return
-        const next = JSON.stringify(asks.filter((name) => name !== tool))
-        yield* sql`UPDATE remote_service SET asks = ${next} WHERE id = ${id}`.pipe(
-          Effect.mapError(persistence("remoteServices.asks")),
-        )
-        yield* changed
-      }).pipe(locked(id)),
+        const accepts = shown !== undefined && claimsReadOnly(shown) && digestOf(shown) === digest
+        return Effect.succeed(accepts ? { asks: asks.filter((name) => name !== tool) } : {})
+      }),
     alwaysAllow: ({ id, account }, tool, digest) =>
-      changeAllowed(id, (service) =>
+      changeTrust(id, (service) =>
         Effect.map(isOffered(service), (offers) =>
           offers && service.account === account
-            ? keepMatching(Object.fromEntries([...Object.entries(service.allowed), [tool, digest]]), service.tools)
-            : service.allowed,
+            ? {
+                allowed: keepMatching(
+                  Object.fromEntries([...Object.entries(service.allowed), [tool, digest]]),
+                  service.tools,
+                ),
+              }
+            : {},
         ),
       ),
     forAgents: Effect.map(offered, (services) =>

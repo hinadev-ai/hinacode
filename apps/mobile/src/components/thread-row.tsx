@@ -12,10 +12,12 @@ import { ProviderMark } from "@/components/ui"
 import { BAR_TEXT_MAX_SCALE, indicatorGlyph, mono, radius, subheading, type Palette } from "@/constants/theme"
 import { useActiveSignal, usePullRequestsActive, useThreadsActive } from "@/hooks/use-active"
 import { useNow } from "@/hooks/use-now"
+import { useProjectOfThread } from "@/hooks/use-project-of-thread"
 import { useProjectServer, useSeveralServers } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { useWatchedHistory } from "@/hooks/use-watched-history"
 import { copy } from "@/lib/copy"
+import { placeLabel } from "@/lib/project-threads"
 import { checksLabel, statusLabel as pullRequestStatusLabel } from "@/lib/pull-request-labels"
 import { relativeTime } from "@/lib/relative-time"
 import type { RowStatus } from "@/lib/row-reason"
@@ -44,10 +46,12 @@ export function ThreadRow({
   thread,
   status: { state, reason },
   showProject,
+  withinProject = false,
 }: {
   thread: Thread
   status: RowStatus
   showProject: boolean
+  withinProject?: boolean
 }) {
   const theme = useTheme()
   const signal = useActiveSignal()
@@ -56,6 +60,9 @@ export function ThreadRow({
     (threads) => (showProject ? threads.projects.find((candidate) => candidate.id === thread.projectId) : undefined),
     signal,
   )
+  const owner = useProjectOfThread(thread)
+  const shownOwner = withinProject ? undefined : owner
+  const place = showProject ? placeLabel(thread, shownOwner, project?.name) : undefined
   const worktree = useThreadsActive(
     (threads) => (thread.worktreeId === null ? undefined : threads.worktrees[thread.worktreeId]),
     signal,
@@ -87,7 +94,7 @@ export function ThreadRow({
     title,
     reason === null ? isIndicated(state) && statusLabel[state] : reason.label,
     several && server !== undefined && serverLabel(server),
-    project?.name,
+    place,
     branch && copy("mobile_row_branch", { branch: branch.name }),
     pullRequest,
     pullRequest !== undefined && summary !== null && pullRequestStatusLabel(summary.status),
@@ -105,9 +112,9 @@ export function ThreadRow({
           {state === "awaiting_approval" && <RequestReader threadId={thread.id} />}
           {project !== undefined && (
             <View style={styles.projectLine}>
-              <ProjectIcon projectId={project.id} kind={project.kind} size={12} />
+              <ProjectIcon projectId={(shownOwner ?? project).id} kind={(shownOwner ?? project).kind} size={12} />
               <Text numberOfLines={1} style={[styles.meta, styles.project, { color: theme.textMuted }]}>
-                {project.name}
+                {place}
               </Text>
             </View>
           )}
