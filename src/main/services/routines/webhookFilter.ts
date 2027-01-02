@@ -35,7 +35,7 @@ const GitHubCommit = Schema.Struct({
 })
 
 const GitHubWorkflowRun = Schema.Struct({
-  id: NullableNumber,
+  id: Schema.Number,
   name: NullableString,
   run_number: NullableNumber,
   run_attempt: NullableNumber,
@@ -53,7 +53,7 @@ const GitHubWorkflowRun = Schema.Struct({
 })
 
 const GitHubCheckSuite = Schema.Struct({
-  id: NullableNumber,
+  id: Schema.Number,
   status: NullableString,
   conclusion: NullableString,
   head_branch: NullableString,
@@ -63,7 +63,7 @@ const GitHubCheckSuite = Schema.Struct({
 })
 
 const GitHubCheckRun = Schema.Struct({
-  id: NullableNumber,
+  id: Schema.Number,
   name: NullableString,
   status: NullableString,
   conclusion: NullableString,
@@ -143,18 +143,7 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
   const repositoryId = repositoryRecord?.["id"]
 
   if (event === "workflow_run") {
-    const rawRun = payload["workflow_run"]
-    if (rawRun == null) {
-      return {
-        action,
-        conclusion: undefined,
-        branch: undefined,
-        workflow: workflowNameFrom(payload),
-        origin: "unproven",
-        summary: null,
-      }
-    }
-    const decoded = decodeWorkflowRun(rawRun)
+    const decoded = decodeWorkflowRun(payload["workflow_run"])
     if (Option.isNone(decoded)) return null
     const run = decoded.value
     const workflow = run.name ?? workflowNameFrom(payload)
@@ -185,18 +174,7 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
   }
 
   if (event === "check_suite") {
-    const rawSuite = payload["check_suite"]
-    if (rawSuite == null) {
-      return {
-        action,
-        conclusion: undefined,
-        branch: undefined,
-        workflow: undefined,
-        origin: "unproven",
-        summary: null,
-      }
-    }
-    const decoded = decodeCheckSuite(rawSuite)
+    const decoded = decodeCheckSuite(payload["check_suite"])
     if (Option.isNone(decoded)) return null
     const suite = decoded.value
     return {
@@ -219,18 +197,7 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
   }
 
   if (event === "check_run") {
-    const rawCheck = payload["check_run"]
-    if (rawCheck == null) {
-      return {
-        action,
-        conclusion: undefined,
-        branch: undefined,
-        workflow: undefined,
-        origin: "unproven",
-        summary: null,
-      }
-    }
-    const decoded = decodeCheckRun(rawCheck)
+    const decoded = decodeCheckRun(payload["check_run"])
     if (Option.isNone(decoded)) return null
     const check = decoded.value
     return {

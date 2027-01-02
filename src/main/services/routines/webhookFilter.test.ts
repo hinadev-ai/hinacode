@@ -245,6 +245,16 @@ describe("evaluateWebhook", () => {
     })
   })
 
+  it.each(["workflow_run", "check_suite", "check_run"])("refuses a %s without the run it names", (event) => {
+    const filter: GitHubWebhookFilter = { kind: "github", events: [event] }
+    for (const body of ["{}", JSON.stringify({ [event]: {} })]) {
+      expect(evaluateWebhook(filter, { "x-github-event": event }, body)).toEqual({
+        kind: "invalid",
+        error: "invalid_payload",
+      })
+    }
+  })
+
   it("decodes older machine Routine and routines.webhook responses missing new fields", () => {
     const routine = Schema.decodeUnknownSync(Routine)({
       id: "r1",
