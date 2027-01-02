@@ -131,6 +131,7 @@ test("linkInstructions puts the URL on its own line, so it can be clicked or cop
   expect(linkInstructions("https://relay.test/link?code=abc").split("\n")).toContain(
     "  https://relay.test/link?code=abc",
   )
+  expect(linkInstructions("https://relay.test/link")).toContain("reached from the internet by signed requests")
 })
 
 describe("boundServeLog", () => {

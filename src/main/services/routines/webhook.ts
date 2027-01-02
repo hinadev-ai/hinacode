@@ -57,12 +57,11 @@ const handleHook = (handlers: WebhookHandlers, bodies: Semaphore.Semaphore) =>
     if (id === undefined || credential === null || (yield* handlers.secret(id)) === undefined) return unauthorized()
     if (Number(request.headers["content-length"]) > MAX_BODY_BYTES) return json({ error: "body_too_large" }, 413)
     const body = yield* request.arrayBuffer.pipe(
-      Effect.timeoutOption(BODY_TIMEOUT),
+      Effect.timeoutOrElse({ duration: BODY_TIMEOUT, orElse: () => Effect.interrupt }),
       Semaphore.withPermitsIfAvailable(bodies, 1),
     )
     if (Option.isNone(body)) return json({ error: "busy" }, 503)
-    if (Option.isNone(body.value)) return json({ error: "body_timeout" }, 408)
-    const raw = new Uint8Array(body.value.value)
+    const raw = new Uint8Array(body.value)
     const secretNow = yield* handlers.secret(id)
     const verified = secretNow === undefined ? null : verify(secretNow, credential, raw, yield* Clock.currentTimeMillis)
     if (verified === null) return unauthorized()

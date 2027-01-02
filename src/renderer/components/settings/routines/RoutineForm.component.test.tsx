@@ -1,4 +1,5 @@
 import { RegistryProvider } from "@effect/atom-react"
+import { RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from "@tanstack/react-router"
 import { expect, test } from "vitest"
 import { cdp, page } from "vitest/browser"
 import { render } from "vitest-browser-react"
@@ -9,6 +10,7 @@ import { defaultClientSettings, defaultSettings, type Project, type Routine } fr
 import "../../../index.css"
 import { RoutineDetails } from "./RoutineDetails.tsx"
 import { RoutineDialog } from "./RoutineForm.tsx"
+import { RoutineSettings } from "./RoutineSettings.tsx"
 
 const project: Project = {
   id: "project-1",
@@ -37,6 +39,7 @@ const models: ReadonlyArray<ModelInfo> = [
 
 const created: Array<unknown> = []
 const updated: Array<unknown> = []
+let listed: ReadonlyArray<Routine> = []
 
 const saved: Routine = {
   id: "routine-1",
@@ -56,6 +59,7 @@ const saved: Routine = {
     workflows: ["Build, test", "Lint"],
   },
   nextRunAt: null,
+  webhookNeedsSecret: false,
   lastRun: null,
   createdAt: "1970-01-01T00:00:00.000Z",
   updatedAt: "1970-01-01T00:00:00.000Z",
@@ -78,7 +82,9 @@ const bridge: HinacodeBridge = {
       }
     if (method === "models.list") return { result: models }
     if (method === "commands.forProject") return { result: [] }
-    if (method === "routines.list") return { result: [] }
+    if (method === "routines.list") return { result: listed }
+    if (method === "projects.list") return { result: [project] }
+    if (method === "routines.rotateWebhookSecret") return { result: { secret: "whsec_demo" } }
     if (method === "routines.create") {
       created.push(payload)
       return { result: { ...saved, ...Object(payload) } }
@@ -252,4 +258,81 @@ test("escapes a quote in the event name of the curl example", async () => {
     </RegistryProvider>,
   )
   await expect.element(page.getByText(String.raw`-H 'X-GitHub-Event: it'\''s'`, { exact: false })).toBeVisible()
+})
+
+test.each([
+  ["push", { kind: "github", events: ["push"], branches: ["main"] }],
+  ["pull_request", { kind: "github", events: ["pull_request"], branches: ["main"] }],
+  ["issues", { kind: "github", events: ["issues"] }],
+  [
+    "workflow_run, push",
+    { kind: "github", events: ["workflow_run", "push"], conclusions: ["failure"], branches: ["main"] },
+  ],
+])("fits the untouched filter fields to %s", async (events, webhookFilter) => {
+  created.length = 0
+  render(
+    <RegistryProvider>
+      <RoutineDialog state={{ mode: "create" }} projects={[project]} onClose={() => {}} />
+    </RegistryProvider>,
+  )
+  await page.getByRole("textbox", { name: "Name" }).fill("On event")
+  await page.getByRole("combobox", { name: "Webhook filter" }).click()
+  await page.getByRole("option", { name: "GitHub events" }).click()
+  await expect.element(page.getByRole("textbox", { name: "Conclusions" })).toHaveValue("failure")
+  await page.getByRole("textbox", { name: "Events" }).fill(events)
+  await page.getByRole("combobox", { name: "Prompt" }).click()
+  await cdp().send("Input.insertText", { text: "Look at it" })
+  await page.getByRole("button", { name: "Create routine" }).click()
+  await expect.poll(() => created).toHaveLength(1)
+  expect((created[0] as Routine).webhookFilter).toEqual(webhookFilter)
+})
+
+test("keeps a filter field the user typed when the events change", async () => {
+  render(
+    <RegistryProvider>
+      <RoutineDialog state={{ mode: "edit", routine: saved }} projects={[project]} onClose={() => {}} />
+    </RegistryProvider>,
+  )
+  await page.getByRole("textbox", { name: "Actions" }).fill("opened")
+  await page.getByRole("textbox", { name: "Events" }).fill("pull_request")
+  await expect.element(page.getByRole("textbox", { name: "Actions" })).toHaveValue("opened")
+  await expect.element(page.getByRole("textbox", { name: "Branches" })).toHaveValue("release,canary")
+})
+
+test("says in the collapsed row that calls are refused, and only for a routine that needs a secret", async () => {
+  listed = [
+    { ...saved, webhookNeedsSecret: true },
+    { ...saved, id: "routine-2", name: "Other" },
+  ]
+  const rootRoute = createRootRoute()
+  const settingsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/settings",
+    component: RoutineSettings,
+  })
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([settingsRoute]),
+    history: createMemoryHistory({ initialEntries: ["/settings"] }),
+  })
+  await router.load()
+  render(
+    <RegistryProvider>
+      <RouterProvider router={router} />
+    </RegistryProvider>,
+  )
+  await expect.element(page.getByText("Other", { exact: true })).toBeVisible()
+  const notices = page.getByText("Webhook calls are refused.", { exact: false })
+  await expect.element(notices).toBeVisible()
+  expect(notices.elements()).toHaveLength(1)
+})
+
+test("says beside a new secret that the internet can reach the routine through the relay", async () => {
+  render(
+    <RegistryProvider>
+      <RoutineDetails routine={saved} environment={null} />
+    </RegistryProvider>,
+  )
+  await page.getByRole("button", { name: "Rotate secret" }).click()
+  await page.getByRole("alertdialog").getByRole("button", { name: "Rotate secret" }).click()
+  await expect.element(page.getByText("signed requests from the internet", { exact: false })).toBeVisible()
 })

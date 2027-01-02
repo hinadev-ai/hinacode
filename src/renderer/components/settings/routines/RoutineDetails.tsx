@@ -191,6 +191,7 @@ function SecretDialog({ secret, onClose }: { secret: string; onClose: () => void
             <code className="rounded-lg bg-muted px-2.5 py-1.5 font-mono text-xs wrap-anywhere">
               Authorization: Bearer &lt;secret&gt;
             </code>
+            <p className="text-muted-foreground">{m.routines_secret_public()}</p>
           </div>
         </div>
         <DialogFooter>

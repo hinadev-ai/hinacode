@@ -390,11 +390,11 @@ describe("a public routine address", () => {
           ),
         ),
       )
-      const bodies = ["1", "2", "3", "4"].map((body) => fromGitHub(secret, { body }))
+      const bodies = [1, 2, 3, 4].map((after) => fromGitHub(secret, { body: JSON.stringify({ after }) }))
       const answers = await Promise.all(bodies.map((captured) => viaRelay(app(), routine.id, captured)))
       expect(answers.map(({ status }) => status).toSorted()).toEqual([202, 429, 429, 429])
       await restart()
-      expect((await viaRelay(app(), routine.id, fromGitHub(secret, { body: "5" }))).status).toBe(429)
+      expect((await viaRelay(app(), routine.id, fromGitHub(secret, { body: '{"after":5}' }))).status).toBe(429)
       expect(await startedRuns(app(), routine.id)).toBe(1)
     }))
 

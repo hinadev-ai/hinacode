@@ -1,5 +1,5 @@
 import { Option, Predicate, Schema } from "effect"
-import type { GitHubWebhookFilter, RoutineWebhookFilter } from "../../../shared/domain.ts"
+import { type GitHubWebhookFilter, hasGitHubConclusion, type RoutineWebhookFilter } from "../../../shared/domain.ts"
 
 export type WebhookEvaluation =
   | { readonly kind: "deliver"; readonly payload: string | null }
@@ -84,7 +84,6 @@ interface GitHubExtracted {
   readonly conclusion: string | null | undefined
   readonly branch: string | null | undefined
   readonly workflow: string | null | undefined
-  readonly origin: Origin
   readonly summary: Record<string, unknown> | null
 }
 
@@ -99,8 +98,8 @@ const stringField = (record: Record<string, unknown> | null, key: string) => {
 const stripBranchPrefix = (ref: string | undefined) =>
   ref !== undefined && ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref
 
-const originOfRun = (repository: string | undefined, head: string | null | undefined): Origin => {
-  if (repository === undefined || head == null) return "unproven"
+const originOfHead = (repository: string | undefined, head: string | undefined): Origin => {
+  if (repository === undefined || head === undefined) return "unproven"
   return head.toLowerCase() === repository.toLowerCase() ? "repository" : "fork"
 }
 
@@ -116,6 +115,45 @@ const originOfCheck = (
   )
   if (heads.length === 0) return "unproven"
   return heads.every((id) => id === repositoryId) ? "repository" : "fork"
+}
+
+const originOf = (event: string, payload: Record<string, unknown>): Origin => {
+  const repository = asRecord(payload["repository"])
+  const fullName = stringField(repository, "full_name")
+  const originOfRun = () =>
+    originOfHead(fullName, stringField(asRecord(asRecord(payload["workflow_run"])?.["head_repository"]), "full_name"))
+
+  switch (event) {
+    case "workflow_run":
+    case "deployment":
+    case "deployment_status":
+    case "deployment_review":
+      return originOfRun()
+    case "check_suite":
+      return Option.match(decodeCheckSuite(payload["check_suite"]), {
+        onNone: () => "unproven",
+        onSome: (suite) => originOfCheck(repository?.["id"], suite.head_branch, suite.head_sha, suite.pull_requests),
+      })
+    case "check_run":
+      return Option.match(decodeCheckRun(payload["check_run"]), {
+        onNone: () => "unproven",
+        onSome: (check) =>
+          originOfCheck(repository?.["id"], check.check_suite?.head_branch, check.head_sha, check.pull_requests),
+      })
+    case "status":
+      return Array.isArray(payload["branches"]) && payload["branches"].length > 0 ? "repository" : "unproven"
+    case "workflow_job":
+    case "deployment_protection_rule":
+      return "unproven"
+    case "fork":
+      return "fork"
+  }
+  if (payload["workflow_run"] !== undefined) return originOfRun()
+  if (payload["pull_request"] !== undefined || event.startsWith("pull_request")) {
+    const head = asRecord(asRecord(payload["pull_request"])?.["head"])
+    return originOfHead(fullName, stringField(asRecord(head?.["repo"]), "full_name"))
+  }
+  return stringField(payload, "ref")?.startsWith("refs/pull/") ? "unproven" : "repository"
 }
 
 const pullRequestSummaries = (pullRequests: ReadonlyArray<typeof GitHubPullRequest.Type> | null | undefined) => {
@@ -138,9 +176,7 @@ const workflowNameFrom = (payload: Record<string, unknown>) => {
 
 const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubExtracted | null => {
   const action = stringField(payload, "action")
-  const repositoryRecord = asRecord(payload["repository"])
-  const repository = stringField(repositoryRecord, "full_name")
-  const repositoryId = repositoryRecord?.["id"]
+  const repository = stringField(asRecord(payload["repository"]), "full_name")
 
   if (event === "workflow_run") {
     const decoded = decodeWorkflowRun(payload["workflow_run"])
@@ -152,7 +188,6 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
       conclusion: run.conclusion,
       branch: run.head_branch,
       workflow,
-      origin: originOfRun(repository, run.head_repository?.full_name),
       summary: compact({
         event,
         action,
@@ -182,7 +217,6 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
       conclusion: suite.conclusion,
       branch: suite.head_branch,
       workflow: undefined,
-      origin: originOfCheck(repositoryId, suite.head_branch, suite.head_sha, suite.pull_requests),
       summary: compact({
         event,
         action,
@@ -205,7 +239,6 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
       conclusion: check.conclusion,
       branch: check.check_suite?.head_branch,
       workflow: check.name,
-      origin: originOfCheck(repositoryId, check.check_suite?.head_branch, check.head_sha, check.pull_requests),
       summary: compact({
         event,
         action,
@@ -226,7 +259,6 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
       conclusion: undefined,
       branch: stripBranchPrefix(stringField(payload, "ref")),
       workflow: workflowNameFrom(payload),
-      origin: "repository",
       summary: null,
     }
   }
@@ -237,7 +269,6 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
     conclusion: undefined,
     branch: stringField(prBase, "ref"),
     workflow: workflowNameFrom(payload),
-    origin: "repository",
     summary: null,
   }
 }
@@ -245,10 +276,18 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
 const matchesAllowed = (allowed: ReadonlyArray<string> | undefined, actual: string | null | undefined) =>
   allowed === undefined || (actual != null && allowed.includes(actual))
 
-const evaluateGitHub = (filter: GitHubWebhookFilter, event: string | undefined, rawBody: string): WebhookEvaluation => {
-  if (event === undefined || !filter.events.includes(event)) {
-    return { kind: "ignore", reason: "event_mismatch" }
+const mismatchOf = (filter: GitHubWebhookFilter, event: string, extracted: GitHubExtracted) => {
+  if (extracted.action !== undefined && !matchesAllowed(filter.actions, extracted.action)) return "action_mismatch"
+  if (hasGitHubConclusion(event) && !matchesAllowed(filter.conclusions, extracted.conclusion)) {
+    return "conclusion_mismatch"
   }
+  if (!matchesAllowed(filter.branches, extracted.branch)) return "branch_mismatch"
+  if (!matchesAllowed(filter.workflows, extracted.workflow)) return "workflow_mismatch"
+  return null
+}
+
+const evaluateGitHub = (filter: GitHubWebhookFilter | null, event: string, rawBody: string): WebhookEvaluation => {
+  if (filter !== null && !filter.events.includes(event)) return { kind: "ignore", reason: "event_mismatch" }
   let parsed: unknown
   try {
     parsed = JSON.parse(rawBody)
@@ -258,22 +297,16 @@ const evaluateGitHub = (filter: GitHubWebhookFilter, event: string | undefined, 
   const record = asRecord(parsed)
   if (record === null) return { kind: "invalid", error: "invalid_payload" }
 
-  const extracted = extractGitHub(event, record)
-  if (extracted === null) return { kind: "invalid", error: "invalid_payload" }
-  if (!matchesAllowed(filter.actions, extracted.action)) return { kind: "ignore", reason: "action_mismatch" }
-  if (!matchesAllowed(filter.conclusions, extracted.conclusion)) {
-    return { kind: "ignore", reason: "conclusion_mismatch" }
+  const extracted = filter === null ? null : extractGitHub(event, record)
+  if (filter !== null && extracted === null) return { kind: "invalid", error: "invalid_payload" }
+  const mismatch = filter === null || extracted === null ? null : mismatchOf(filter, event, extracted)
+  if (mismatch !== null) return { kind: "ignore", reason: mismatch }
+  const origin = originOf(event, record)
+  if (origin !== "repository") {
+    return { kind: "ignore", reason: origin === "fork" ? "fork_repository" : "unproven_origin" }
   }
-  if (!matchesAllowed(filter.branches, extracted.branch)) return { kind: "ignore", reason: "branch_mismatch" }
-  if (filter.branches !== undefined && extracted.origin !== "repository") {
-    return { kind: "ignore", reason: extracted.origin === "fork" ? "fork_repository" : "unproven_origin" }
-  }
-  if (!matchesAllowed(filter.workflows, extracted.workflow)) return { kind: "ignore", reason: "workflow_mismatch" }
 
-  return {
-    kind: "deliver",
-    payload: extracted.summary !== null ? JSON.stringify(extracted.summary) : rawBody.trim() === "" ? null : rawBody,
-  }
+  return { kind: "deliver", payload: extracted?.summary ? JSON.stringify(extracted.summary) : rawBody }
 }
 
 export const githubEvent = (headers: Readonly<Record<string, string | undefined>>) =>
@@ -294,9 +327,7 @@ export const evaluateWebhook = (
   if (isGitHubPing(headers)) return { kind: "ignore", reason: "github_ping", pong: true }
   const event = githubEvent(headers)
   const rawBody = event === undefined ? body : jsonBody(headers, body)
-  if (filter === null) return { kind: "deliver", payload: rawBody.trim() === "" ? null : rawBody }
-  switch (filter.kind) {
-    case "github":
-      return evaluateGitHub(filter, event, rawBody)
-  }
+  if (event !== undefined) return evaluateGitHub(filter, event, rawBody)
+  if (filter !== null) return { kind: "ignore", reason: "event_mismatch" }
+  return { kind: "deliver", payload: rawBody.trim() === "" ? null : rawBody }
 }

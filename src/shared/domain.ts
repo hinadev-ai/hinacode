@@ -1642,6 +1642,9 @@ export type GitHubWebhookFilter = typeof GitHubWebhookFilter.Type
 export const RoutineWebhookFilter = Schema.Union([GitHubWebhookFilter])
 export type RoutineWebhookFilter = typeof RoutineWebhookFilter.Type
 
+const GITHUB_CONCLUSION_EVENTS: ReadonlyArray<string> = ["workflow_run", "workflow_job", "check_run", "check_suite"]
+export const hasGitHubConclusion = (event: string) => GITHUB_CONCLUSION_EVENTS.includes(event)
+
 export const asksCheckSuiteForWorkflow = ({ events, workflows }: RoutineWebhookFilter) =>
   workflows !== undefined && events.includes("check_suite")
 
@@ -1675,6 +1678,7 @@ export const Routine = Schema.Struct({
   workspace: RoutineWorkspace,
   schedule: Schema.NullOr(RoutineSchedule),
   webhookFilter: Schema.NullOr(RoutineWebhookFilter).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  webhookNeedsSecret: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   nextRunAt: Schema.NullOr(Timestamp),
   lastRun: Schema.NullOr(RoutineRun),
   createdAt: Timestamp,

@@ -8,6 +8,7 @@ import { type AgentCommand, ProviderId } from "../../../../shared/agent.ts"
 import {
   asksCheckSuiteForWorkflow,
   enabledProviders,
+  hasGitHubConclusion,
   isCronExpression,
   type Project,
   type Routine,
@@ -51,41 +52,65 @@ interface WebhookFilterDraft {
   readonly mode: "any" | "github"
   readonly saved: RoutineWebhookFilter | null
   readonly events: string
-  readonly actions: string
-  readonly conclusions: string
-  readonly branches: string
+  readonly actions: string | null
+  readonly conclusions: string | null
+  readonly branches: string | null
   readonly workflows: string
 }
 
-const defaultGitHubFilterDraft: WebhookFilterDraft = {
-  mode: "github",
+const emptyFilterDraft: WebhookFilterDraft = {
+  mode: "any",
   saved: null,
   events: "workflow_run",
-  actions: "completed",
-  conclusions: "failure",
-  branches: "main",
+  actions: null,
+  conclusions: null,
+  branches: null,
   workflows: "",
 }
 
-const emptyFilterDraft: WebhookFilterDraft = {
-  ...defaultGitHubFilterDraft,
-  mode: "any",
+const hasGitHubBranch = (event: string) =>
+  hasGitHubConclusion(event) || event === "push" || event === "workflow_dispatch" || event.startsWith("pull_request")
+
+const defaultsForEvents = (raw: string) => {
+  const events = parseFilterValues(raw) ?? []
+  return {
+    actions: events.length > 0 && events.every(hasGitHubConclusion) ? "completed" : "",
+    conclusions: events.some(hasGitHubConclusion) ? "failure" : "",
+    branches: events.length > 0 && events.every(hasGitHubBranch) ? "main" : "",
+  }
+}
+
+const shownFilter = (draft: WebhookFilterDraft) => {
+  const defaults = defaultsForEvents(draft.events)
+  return {
+    events: draft.events,
+    actions: draft.actions ?? defaults.actions,
+    conclusions: draft.conclusions ?? defaults.conclusions,
+    branches: draft.branches ?? defaults.branches,
+    workflows: draft.workflows,
+  }
 }
 
 const joinFilterValues = (values: ReadonlyArray<string> | undefined) => values?.join(", ") ?? ""
 
-const filterDraftFrom = (filter: RoutineWebhookFilter | null): WebhookFilterDraft =>
-  filter === null
-    ? emptyFilterDraft
-    : {
-        mode: "github",
-        saved: filter,
-        events: joinFilterValues(filter.events),
-        actions: joinFilterValues(filter.actions),
-        conclusions: joinFilterValues(filter.conclusions),
-        branches: joinFilterValues(filter.branches),
-        workflows: joinFilterValues(filter.workflows),
-      }
+const filterDraftFrom = (filter: RoutineWebhookFilter | null): WebhookFilterDraft => {
+  if (filter === null) return emptyFilterDraft
+  const events = joinFilterValues(filter.events)
+  const defaults = defaultsForEvents(events)
+  const unlessDefault = (field: keyof typeof defaults) => {
+    const value = joinFilterValues(filter[field])
+    return value === defaults[field] ? null : value
+  }
+  return {
+    mode: "github",
+    saved: filter,
+    events,
+    actions: unlessDefault("actions"),
+    conclusions: unlessDefault("conclusions"),
+    branches: unlessDefault("branches"),
+    workflows: joinFilterValues(filter.workflows),
+  }
+}
 
 const parseFilterValues = (raw: string): readonly [string, ...Array<string>] | undefined => {
   const values = raw
@@ -97,7 +122,8 @@ const parseFilterValues = (raw: string): readonly [string, ...Array<string>] | u
 
 const filterValues = (draft: WebhookFilterDraft, field: Exclude<keyof RoutineWebhookFilter, "kind">) => {
   const saved = draft.saved?.[field]
-  return saved !== undefined && draft[field] === joinFilterValues(saved) ? saved : parseFilterValues(draft[field])
+  const shown = shownFilter(draft)[field]
+  return saved !== undefined && shown === joinFilterValues(saved) ? saved : parseFilterValues(shown)
 }
 
 const toWebhookFilter = (draft: WebhookFilterDraft): RoutineWebhookFilter | null => {
@@ -367,6 +393,7 @@ function WebhookFilterFields({
     { value: "any", label: m.routines_webhook_filter_any() },
     { value: "github", label: m.routines_webhook_filter_github() },
   ]
+  const shown = shownFilter(value)
   const update = (next: Partial<WebhookFilterDraft>) => onChange({ ...value, ...next })
   return (
     <div className="flex flex-col gap-2">
@@ -396,7 +423,7 @@ function WebhookFilterFields({
           <label className="flex flex-col gap-1">
             <span className="text-xs text-muted-foreground">{m.routines_webhook_events_label()}</span>
             <Input
-              value={value.events}
+              value={shown.events}
               onChange={(event) => update({ events: event.target.value })}
               placeholder={m.routines_webhook_events_placeholder()}
               spellCheck={false}
@@ -406,7 +433,7 @@ function WebhookFilterFields({
           <label className="flex flex-col gap-1">
             <span className="text-xs text-muted-foreground">{m.routines_webhook_actions_label()}</span>
             <Input
-              value={value.actions}
+              value={shown.actions}
               onChange={(event) => update({ actions: event.target.value })}
               placeholder={m.routines_webhook_actions_placeholder()}
               spellCheck={false}
@@ -416,7 +443,7 @@ function WebhookFilterFields({
           <label className="flex flex-col gap-1">
             <span className="text-xs text-muted-foreground">{m.routines_webhook_conclusions_label()}</span>
             <Input
-              value={value.conclusions}
+              value={shown.conclusions}
               onChange={(event) => update({ conclusions: event.target.value })}
               placeholder={m.routines_webhook_conclusions_placeholder()}
               spellCheck={false}
@@ -426,7 +453,7 @@ function WebhookFilterFields({
           <label className="flex flex-col gap-1">
             <span className="text-xs text-muted-foreground">{m.routines_webhook_branches_label()}</span>
             <Input
-              value={value.branches}
+              value={shown.branches}
               onChange={(event) => update({ branches: event.target.value })}
               placeholder={m.routines_webhook_branches_placeholder()}
               spellCheck={false}
@@ -436,7 +463,7 @@ function WebhookFilterFields({
           <label className="col-span-2 flex flex-col gap-1">
             <span className="text-xs text-muted-foreground">{m.routines_webhook_workflows_label()}</span>
             <Input
-              value={value.workflows}
+              value={shown.workflows}
               onChange={(event) => update({ workflows: event.target.value })}
               placeholder={m.routines_webhook_workflows_placeholder()}
               spellCheck={false}

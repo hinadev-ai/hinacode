@@ -558,6 +558,30 @@ const post = (port: number, id: string, init: { body?: string; headers?: Record<
 const sign = (secret: string, body: string) => `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`
 
 describe("routine webhook", () => {
+  it.live("says which routines refuse calls until they get a secret", () =>
+    withApp(({ projectId }) =>
+      Effect.gen(function* () {
+        const plain = yield* createRoutine(projectId)
+        const filtered = yield* createRoutine(projectId, { webhookFilter: { kind: "github", events: ["push"] } })
+        const called = yield* createRoutine(projectId)
+        yield* SqlClient.SqlClient.use(
+          (sql) =>
+            sql`INSERT INTO routine_run ${sql.insert({ id: "earlier", routineId: called.id, threadId: null, source: "webhook", payload: null, status: "started", error: null, createdAt: "2026-12-01T00:00:00.000Z" })}`,
+        )
+        const refusing = Routines.use((routines) => routines.list).pipe(
+          Effect.map((list) => list.filter((routine) => routine.webhookNeedsSecret).map(({ id }) => id)),
+        )
+        expect([plain.webhookNeedsSecret, filtered.webhookNeedsSecret]).toEqual([false, true])
+        expect(new Set(yield* refusing)).toEqual(new Set([filtered.id, called.id]))
+
+        yield* Routines.use((routines) => routines.rotateWebhookSecret(called.id))
+        expect(yield* refusing).toEqual([filtered.id])
+        yield* Routines.use((routines) => routines.rotateWebhookSecret(filtered.id))
+        expect(yield* refusing).toEqual([])
+      }),
+    ),
+  )
+
   it.live("refuses a body over 1 MB without starting a run", () =>
     withApp(({ projectId, port }) =>
       Effect.gen(function* () {

@@ -39,7 +39,7 @@ import { RoutineDialog, type RoutineDialogState } from "./RoutineForm.tsx"
 import { BotMark } from "../../ProjectMark.tsx"
 import { projectNameOf } from "../../../lib/projectName.ts"
 import { formatTime, RunStatusBadge, scheduleLabel } from "./shared.tsx"
-import { ChevronDownIcon, MoreIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon } from "@hinacode/icons"
+import { ChevronDownIcon, MoreIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon, WarningIcon } from "@hinacode/icons"
 
 const noProjects: ReadonlyArray<Project> = []
 
@@ -337,6 +337,12 @@ function RoutineRow({ routine, environment, projectName, project, onEdit }: Rout
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      {routine.webhookNeedsSecret && (
+        <p className="ms-6 flex items-start gap-1.5 text-xs text-attention">
+          <WarningIcon aria-hidden className="mt-px size-3.5 shrink-0" />
+          {m.routines_webhook_needs_secret()}
+        </p>
+      )}
       {error && <FieldError>{error}</FieldError>}
       {expanded && (
         <div id={detailsId} className="ps-6">

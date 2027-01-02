@@ -214,6 +214,7 @@ beforeEach(() => {
       schedule: { cron: "0 9 * * 1-5", timezone: "UTC" },
       webhookFilter: null,
       nextRunAt: "2026-12-02T09:00:00.000Z",
+      webhookNeedsSecret: false,
       lastRun: null,
       createdAt: at,
       updatedAt: at,
