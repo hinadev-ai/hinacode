@@ -99,7 +99,7 @@ const filterDraftFrom = (filter: RoutineWebhookFilter | null): WebhookFilterDraf
   const defaults = defaultsForEvents(events)
   const unlessDefault = (field: keyof typeof defaults) => {
     const value = joinFilterValues(filter[field])
-    return value === defaults[field] ? null : value
+    return value !== "" && value === defaults[field] ? null : value
   }
   return {
     mode: "github",

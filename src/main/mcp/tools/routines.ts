@@ -66,7 +66,7 @@ const SaveRoutineParameters = Schema.Struct({
   webhookFilter: Schema.optionalKey(
     Schema.NullOr(RoutineWebhookFilter).annotate({
       description:
-        "Optional inbound webhook filter. Pass `{ kind: 'github', events: ['workflow_run'], actions: ['completed'], conclusions: ['failure'], branches: ['main'] }` to trigger only on matching GitHub events. GitHub deliveries whose content comes from a fork, or that do not show where it comes from, never start a run, with or without a filter. So use workflow_run for CI: check_run and check_suite rarely show it, and workflow_job never does. `actions` and `conclusions` apply only to events that carry one, so a push passes them. `workflows` cannot be combined with check_suite, which carries no workflow name. Pass null to accept every authenticated webhook.",
+        "Optional inbound webhook filter. Pass `{ kind: 'github', events: ['workflow_run'], actions: ['completed'], conclusions: ['failure'], branches: ['main'] }` to trigger only on matching GitHub events. GitHub deliveries whose content comes from a fork, or that do not show where it comes from, never start a run, with or without a filter. So use workflow_run for CI: check_run and check_suite rarely show it, and workflow_job never does. Comments on pull requests never start one either, because GitHub does not say which repository the pull request comes from. `actions`, `conclusions` and `workflows` apply only to events that carry one, so a push passes them. `workflows` cannot be combined with check_suite, which carries no workflow name. Pass null to accept every authenticated webhook.",
     }),
   ),
 })

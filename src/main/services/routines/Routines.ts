@@ -38,8 +38,7 @@ import { Worktrees } from "../Worktrees.ts"
 import { hookPath, type WebhookOutcome, webhookServer } from "./webhook.ts"
 import { newWebhookSecret } from "./webhookAuth.ts"
 
-const WEBHOOK_SECRET_PREFIX = "routines.webhookSecret."
-export const webhookSecretName = (routineId: string) => `${WEBHOOK_SECRET_PREFIX}${routineId}`
+export const webhookSecretName = (routineId: string) => `routines.webhookSecret.${routineId}`
 export const MAX_WEBHOOK_RUNS_PER_HOUR = 30
 const HOUR_MS = 60 * 60_000
 export const AUTO_PAUSE_FAILURES = 3
@@ -241,19 +240,23 @@ const make = Effect.gen(function* () {
     execute: () => sql`SELECT DISTINCT routine_id FROM routine_run WHERE source = 'webhook'`,
   })
 
-  const webhookNeedsSecretCheck = Effect.gen(function* () {
-    const withSecret = new Set(yield* secrets.namesUnder(WEBHOOK_SECRET_PREFIX))
-    const called = new Set((yield* findWebhookCalled(undefined)).map(({ routineId }) => routineId))
-    return (row: RoutineRow) => (row.webhookFilter !== null || called.has(row.id)) && !withSecret.has(row.id)
-  })
+  const routinesNeedingSecret = (rows: ReadonlyArray<RoutineRow>) =>
+    Effect.gen(function* () {
+      const called = new Set((yield* findWebhookCalled(undefined)).map(({ routineId }) => routineId))
+      const expectCalls = rows.filter((row) => row.webhookFilter !== null || called.has(row.id))
+      const needing = yield* Effect.filter(expectCalls, (row) =>
+        Effect.map(secrets.has(webhookSecretName(row.id)), (has) => !has),
+      )
+      return new Set(needing.map(({ id }) => id))
+    })
 
   const toRoutine = (
     row: RoutineRow,
     latest: ReadonlyArray<RoutineRun>,
-    needsSecret: (row: RoutineRow) => boolean,
+    needingSecret: ReadonlySet<string>,
   ): Routine => ({
     ...row,
-    webhookNeedsSecret: needsSecret(row),
+    webhookNeedsSecret: needingSecret.has(row.id),
     lastRun: latest.find((run) => run.routineId === row.id) ?? null,
   })
 
@@ -272,15 +275,15 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const row = yield* getRow(id)
       const runs = yield* findRuns({ id, limit: 1 }).pipe(Effect.mapError(persistence("routines.get")))
-      const needsSecret = yield* webhookNeedsSecretCheck.pipe(Effect.mapError(persistence("routines.get")))
-      return toRoutine(row, runs, needsSecret)
+      const needingSecret = yield* routinesNeedingSecret([row]).pipe(Effect.mapError(persistence("routines.get")))
+      return toRoutine(row, runs, needingSecret)
     })
 
   const list = Effect.gen(function* () {
     const rows = yield* findRows(undefined)
     const latest = yield* findLatestRuns(undefined)
-    const needsSecret = yield* webhookNeedsSecretCheck
-    return rows.map((row) => toRoutine(row, latest, needsSecret))
+    const needingSecret = yield* routinesNeedingSecret(rows)
+    return rows.map((row) => toRoutine(row, latest, needingSecret))
   }).pipe(Effect.mapError(persistence("routines.list")))
 
   const publishRun = (runId: string) =>

@@ -336,3 +336,20 @@ test("says beside a new secret that the internet can reach the routine through t
   await page.getByRole("alertdialog").getByRole("button", { name: "Rotate secret" }).click()
   await expect.element(page.getByText("signed requests from the internet", { exact: false })).toBeVisible()
 })
+
+test("keeps an empty field of a saved filter empty when the events change", async () => {
+  const webhookFilter = { kind: "github", events: ["workflow_run", "issues"], conclusions: ["failure"] } as const
+  render(
+    <RegistryProvider>
+      <RoutineDialog
+        state={{ mode: "edit", routine: { ...saved, webhookFilter } }}
+        projects={[project]}
+        onClose={() => {}}
+      />
+    </RegistryProvider>,
+  )
+  await page.getByRole("textbox", { name: "Events" }).fill("workflow_run")
+  await expect.element(page.getByRole("textbox", { name: "Conclusions" })).toHaveValue("failure")
+  await expect.element(page.getByRole("textbox", { name: "Actions" })).toHaveValue("")
+  await expect.element(page.getByRole("textbox", { name: "Branches" })).toHaveValue("")
+})
