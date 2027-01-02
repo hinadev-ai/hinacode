@@ -1004,6 +1004,18 @@ it.live("a stored tool that is nested too deep does not hide the services, and i
   }).pipe(Effect.provide(testLayer())),
 )
 
+it.live("a visibility that is not text does not hide the services", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    mock.state.requiresSignIn = false
+    const _meta = { ui: { visibility: ["model", { toString: 1 }] } }
+    mock.state.tools = mock.state.tools.map((tool) => ({ ...tool, _meta }))
+    const added = yield* Effect.exit(services.add({ url: mock.url, name: "Studio" }))
+    expect((yield* services.list).map(({ name, tools }) => [name, tools.length])).toEqual([["studio", 3]])
+    expect(Exit.isSuccess(added)).toBe(true)
+  }).pipe(Effect.provide(testLayer())),
+)
+
 it.live("a long input schema is cut, and the service says so", () =>
   Effect.gen(function* () {
     const properties = Object.fromEntries(Array.from({ length: 20_000 }, (_, index) => [`field${index}`, {}]))

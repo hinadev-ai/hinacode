@@ -49,7 +49,9 @@ const AppVisibility = Schema.Struct({ ui: Schema.Struct({ visibility: Schema.Arr
 const declaresVisibility = Schema.is(AppVisibility)
 
 export const visibilityOf = ({ _meta }: ToolDefinition) =>
-  declaresVisibility(_meta) ? _meta.ui.visibility.map(String).toSorted() : null
+  declaresVisibility(_meta)
+    ? _meta.ui.visibility.map((entry) => (typeof entry === "string" ? entry : JSON.stringify(entry))).toSorted()
+    : null
 
 export const isForModel = (tool: ToolDefinition) => visibilityOf(tool)?.includes("model") ?? true
 
