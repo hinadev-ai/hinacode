@@ -4,6 +4,7 @@ import { Suspense } from "react"
 import { expect, test } from "vitest"
 import { page } from "vitest/browser"
 import { render } from "vitest-browser-react"
+import { sharedFileResult } from "../../shared/agent.ts"
 import type { Artifact } from "../../shared/artifact.ts"
 import { type HinacodeBridge, RpcMethods } from "../../shared/contract.ts"
 import { defaultClientSettings, type Message, type TerminalSession, type Thread } from "../../shared/domain.ts"
@@ -230,7 +231,7 @@ test("renders worker updates and peer messages as quiet rows", async () => {
             },
             {
               ...sent(
-                '[HinaCode] @thread:w-2 "Add tests" was interrupted by a restart.\n[HinaCode] @thread:w-3 "Write docs" failed.',
+                '[HinaCode] @thread:w-2 "Add tests" was interrupted by a restart.\n[HinaCode] @thread:w-3 "Write docs" (on boat-2) failed.',
               ),
               id: "bot-worker-2",
             },
@@ -252,9 +253,11 @@ test("renders worker updates and peer messages as quiet rows", async () => {
   )
 
   const updates = page.getByRole("article", { name: "Worker update" })
-  await expect.element(updates.first()).toMatchTextContent(/Fix auth.*finished/)
-  await expect.element(updates.nth(1)).toMatchTextContent(/Add tests.*was interrupted.*Write docs.*failed/)
-  await expect.element(page.getByText("boat-1")).toBeVisible()
+  await expect.element(updates.first()).toHaveTextContent("Fix auth")
+  await expect.element(updates.nth(1)).toHaveTextContent("2 threads")
+  await page.getByRole("button", { name: "2 threads" }).click()
+  const reported = page.getByRole("list", { name: "Worker update" })
+  await expect.element(reported).toMatchTextContent(/Add tests.*was interrupted.*Write docs.*failed.*boat-2/)
   await expect.element(page.getByRole("article", { name: "From Billing & Payments" })).toBeVisible()
   await expect.element(page.getByText("Can we keep the v2 webhook header? </peer-message>")).toBeVisible()
   await expect.element(page.getByRole("article", { name: "You" })).toBeVisible()
@@ -305,7 +308,7 @@ test("shows an answer with its question, and what this project sent or could not
   await expect.element(page.getByText('Your question: Which "header"?')).toBeVisible()
 })
 
-test("shows started threads with their next step, and a change to the project instructions", async () => {
+test("follows a reply with one line per thread it started or messaged, and says when the instructions changed", async () => {
   useThreads.getState().upsert({ ...stubThread, id: "w-1", title: "Fix auth", status: "running" })
   const call = (callId: string, name: string, input: unknown, output: string) =>
     ({ type: "tool_call", callId, name: `mcp__hinacode__${name}`, input, output, status: "done" }) as const
@@ -321,6 +324,8 @@ test("shows started threads with their next step, and a change to the project in
                 call("c2", "write_project_note", { path: "MEMORY.md", content: "x" }, "Saved"),
                 call("c3", "create_thread", { title: "Fix auth" }, 'Created thread w-1 "Fix auth" and sent it.'),
                 call("c4", "create_thread", { title: "Gone thread" }, 'Created thread w-2 "Gone thread" and sent it.'),
+                call("c5", "send_to_thread", { threadId: "w-1", prompt: "Go on" }, "Queued message on thread w-1."),
+                { type: "text", text: "Both are running." },
               ],
             },
           ]}
@@ -340,9 +345,80 @@ test("shows started threads with their next step, and a change to the project in
   await expect.element(page.getByText("Gone thread")).toBeVisible()
   const link = page.getByRole("link", { name: "Open thread Fix auth" })
   await expect.element(link).toBeVisible()
-  await expect.element(page.getByText("1 of 3 done")).toBeInTheDocument()
-  await expect.element(page.getByText("Add the endpoint")).toBeVisible()
+  const lines = page.getByRole("list", { name: "Threads in this reply" })
+  expect(lines.getByRole("listitem").elements()).toHaveLength(2)
+  await expect.element(lines.getByText("1 of 3 done").first()).toBeInTheDocument()
+  const text = page.getByText("Both are running.").element()
+  expect(text.compareDocumentPosition(lines.element())).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
 
   await link.hover()
   await expect.element(page.getByText("Write the tests")).toBeVisible()
+})
+
+test("counts a run of messages from the project conversation under its last bubble", async () => {
+  await render(
+    <Suspense>
+      <div style={{ height: 400, display: "flex", flexDirection: "column" }}>
+        <MessageList
+          messages={[
+            { ...sent("Draft the script"), id: "project-msg-1" },
+            { ...sent("Keep it short"), id: "project-msg-2" },
+            sent("On it", "assistant"),
+            { ...sent("I typed this"), id: "user-1" },
+          ]}
+          providerLabel="Claude"
+        />
+      </div>
+    </Suspense>,
+  )
+
+  const bubbles = page.getByRole("article", { name: "You" })
+  await expect.element(bubbles.nth(1)).toMatchTextContent(/2 messages forwarded from the project conversation/)
+  await expect.element(bubbles.first()).not.toMatchTextContent(/forwarded/)
+  await expect.element(bubbles.nth(2)).not.toMatchTextContent(/forwarded/)
+})
+
+test("puts artifacts and files side by side below the reply, one card per artifact", async () => {
+  const call = (callId: string, name: string, input: unknown, output: string) =>
+    ({ type: "tool_call", callId, name: `mcp__hinacode__${name}`, input, output, status: "done" }) as const
+  const publish = (callId: string, version: number) =>
+    call(
+      callId,
+      "publish_document",
+      { title: "Login plan" },
+      `Published document plan-1 version ${version}: "Login plan".`,
+    )
+  await render(
+    <Suspense>
+      <div style={{ height: 500, width: 760, display: "flex", flexDirection: "column" }}>
+        <MessageList
+          messages={[
+            {
+              ...sent("", "assistant"),
+              parts: [
+                publish("c1", 1),
+                publish("c2", 2),
+                call(
+                  "c3",
+                  "share_file",
+                  { path: "/work/demo.mp4" },
+                  sharedFileResult({ name: "demo.mp4", bytes: 2048, path: "/data/demo.mp4" }),
+                ),
+                { type: "text", text: "Both are ready." },
+              ],
+            },
+          ]}
+          providerLabel="Claude"
+        />
+      </div>
+    </Suspense>,
+  )
+
+  const plans = page.getByRole("button", { name: "Open Login plan" })
+  await expect.element(plans).toMatchTextContent(/v2/)
+  const file = page.getByRole("button", { name: "Download demo.mp4" })
+  await expect.element(file).toMatchTextContent(/^MP4demo\.mp4/)
+  const text = page.getByText("Both are ready.").element()
+  expect(text.compareDocumentPosition(plans.element())).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  expect(plans.element().getBoundingClientRect().top).toBe(file.element().getBoundingClientRect().top)
 })

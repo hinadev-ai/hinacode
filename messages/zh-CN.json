@@ -3015,7 +3015,6 @@
   "artifact_card_document": "文档",
   "artifact_card_page": "页面",
   "artifact_card_publishing": "发布中…",
-  "artifact_card_more_sections": "{sections} +{count}",
   "comments_title": "评论",
   "comments_add": "评论",
   "comments_new": "新评论",
@@ -4215,6 +4214,29 @@
   "bot_event_peer_sent": "发给 {project}",
   "bot_event_peer_refused": "未能发给 {project}",
   "bot_event_peer_unknown": "其他项目",
+  "thread_lines_contacted": "此回复中的对话",
+  "thread_line_starting": "正在启动",
+  "thread_line_gone": "已不存在的对话",
+  "thread_line_reports": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} 个对话",
+        "countPlural=other": "{count} 个对话"
+      }
+    }
+  ],
+  "thread_line_forwarded": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "从项目对话转发的 {count} 条消息",
+        "countPlural=other": "从项目对话转发的 {count} 条消息"
+      }
+    }
+  ],
   "bot_event_show_detail": "展开详情",
   "bot_event_hide_detail": "收起详情",
   "sidebar_thread_move_to_project": "移至项目",

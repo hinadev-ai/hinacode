@@ -2925,7 +2925,6 @@
   "artifact_card_document": "ドキュメント",
   "artifact_card_page": "ページ",
   "artifact_card_publishing": "公開中…",
-  "artifact_card_more_sections": "{sections} +{count}",
   "comments_title": "コメント",
   "comments_add": "コメント",
   "comments_new": "新しいコメント",
@@ -4088,6 +4087,29 @@
   "bot_event_peer_sent": "{project} へ",
   "bot_event_peer_refused": "{project} へ送信できませんでした",
   "bot_event_peer_unknown": "別のプロジェクト",
+  "thread_lines_contacted": "この返信のスレッド",
+  "thread_line_starting": "開始中",
+  "thread_line_gone": "存在しないスレッド",
+  "thread_line_reports": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} 件のスレッド",
+        "countPlural=other": "{count} 件のスレッド"
+      }
+    }
+  ],
+  "thread_line_forwarded": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "プロジェクトの会話から転送されたメッセージ {count} 件",
+        "countPlural=other": "プロジェクトの会話から転送されたメッセージ {count} 件"
+      }
+    }
+  ],
   "bot_event_show_detail": "詳細を表示",
   "bot_event_hide_detail": "詳細を隠す",
   "sidebar_thread_move_to_project": "プロジェクトに移動",

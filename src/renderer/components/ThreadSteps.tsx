@@ -8,7 +8,7 @@ import { threadTodosAtom } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
 import { TodoRow } from "./TodoActivity.tsx"
 
-const SEPARATE_TICKS = 12
+const MAX_DOTS = 5
 const DONE_SHOWN = 2
 const noTodos: ReadonlyArray<ThreadTodo> = []
 
@@ -22,29 +22,32 @@ export function useThreadSteps(threadId: string) {
 export const currentStep = (steps: ReadonlyArray<ThreadTodo>) =>
   steps.find(({ status }) => status === "in_progress") ?? steps.find(({ status }) => status === "pending")
 
-export function StepTicks({ steps, live }: { steps: ReadonlyArray<ThreadTodo>; live: boolean }) {
-  const current = currentStep(steps)
+export function StepDots({ steps, live }: { steps: ReadonlyArray<ThreadTodo>; live: boolean }) {
+  if (steps.length === 0) return null
+  const done = steps.filter(isDone).length
+  const shown = Math.min(steps.length, MAX_DOTS)
+  const solid = Math.floor((done * shown) / steps.length)
   return (
-    <span className={cn("relative inline-flex h-1 w-14 shrink-0", steps.length <= SEPARATE_TICKS && "gap-0.5")}>
-      <span className="sr-only">
-        {m.project_threads_progress({ done: steps.filter(isDone).length, total: steps.length })}
-      </span>
-      {steps.map((step, index) => (
-        <span
-          key={index}
-          ref={step === current && live && !isDone(step) ? observeVisibleAnimation : undefined}
-          aria-hidden
-          className={cn(
-            "h-full min-w-0 flex-1 transition-colors duration-200 ease-out motion-reduce:transition-none",
-            steps.length <= SEPARATE_TICKS && "rounded-full",
-            isDone(step)
-              ? "bg-foreground/45"
-              : step === current && live
-                ? "animate-pulse bg-working motion-reduce:animate-none"
-                : "bg-foreground/12",
-          )}
-        />
-      ))}
+    <span data-slot="step-dots" className="inline-flex shrink-0 items-center gap-1">
+      <span className="sr-only">{m.project_threads_progress({ done, total: steps.length })}</span>
+      {Array.from({ length: shown }, (_, index) => {
+        const current = live && index === solid
+        return (
+          <span
+            key={index}
+            ref={current ? observeVisibleAnimation : undefined}
+            aria-hidden
+            className={cn(
+              "size-1 rounded-full transition-colors duration-200 ease-out motion-reduce:transition-none",
+              index < solid
+                ? "bg-muted-foreground"
+                : current
+                  ? "animate-pulse bg-working motion-reduce:animate-none"
+                  : "bg-foreground/20",
+            )}
+          />
+        )
+      })}
     </span>
   )
 }

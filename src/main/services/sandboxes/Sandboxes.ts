@@ -146,6 +146,7 @@ export interface CloudThreadStart {
   readonly projectId: string
   readonly options: Omit<RpcRequest<"threads.create">, "projectId">
   readonly prompt: string
+  readonly fromProject?: boolean
 }
 
 export interface CloudDraftStart {
@@ -707,7 +708,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         ),
       )
 
-    const startThread = ({ projectId, options: thread, prompt }: CloudThreadStart) =>
+    const startThread = ({ projectId, options: thread, prompt, fromProject }: CloudThreadStart) =>
       Effect.gen(function* () {
         const { created, machine } = yield* onThreadMachine(
           yield* fromTemplate(projectId),
@@ -724,7 +725,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         )
         const sent = yield* environments.forward(machine.id, {
           method: "threads.steer",
-          payload: { threadId: created.id, text: prompt, by: thread.createdBy ?? "app:" },
+          payload: { threadId: created.id, text: prompt, by: thread.createdBy ?? "app:", fromProject },
         })
         if (!("error" in sent)) return { thread: created, machine }
         if (MAY_HAVE_ARRIVED.has(sent.error.tag))

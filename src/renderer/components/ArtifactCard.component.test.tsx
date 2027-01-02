@@ -54,7 +54,7 @@ test("says it is publishing while the call runs", async () => {
   )
 
   const card = page.getByRole("button", { name: "Open Release plan" })
-  await expect.element(card).toMatchTextContent(/^Document·Publishing…Release plan/)
+  await expect.element(card).toMatchTextContent(/^Release planDocument·Publishing…/)
   await expect.element(card).not.toMatchTextContent(/v2/)
 })
 
@@ -71,34 +71,7 @@ test("highlights a search match in the title", async () => {
   expect(document.querySelector("mark[data-find-match]")?.textContent).toBe("plan")
 })
 
-test("extracts a page summary and renders a whiteboard mini canvas from tool input", async () => {
-  const publishPage: ToolCall = {
-    type: "tool_call",
-    callId: "call-page",
-    name: "mcp__hinacode__publish_artifact",
-    input: {
-      title: "Latency Report",
-      files: [
-        {
-          path: "index.html",
-          content:
-            '<!doctype html><html><head><meta name="description" content="Regional API latency across clusters."></head><body><h1>Latency</h1></body></html>',
-        },
-      ],
-    },
-    status: "done",
-  }
-  await render(
-    <ArtifactCard
-      call={publishPage}
-      result='Published artifact page-1 version 1: "Latency Report".'
-      onOpen={() => {}}
-    />,
-  )
-  await expect
-    .element(page.getByRole("button", { name: "Open Latency Report" }))
-    .toMatchTextContent(/Regional API latency across clusters\./)
-
+test("renders a whiteboard mini canvas from tool input", async () => {
   const publishBoard: ToolCall = {
     type: "tool_call",
     callId: "call-board",
