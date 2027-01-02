@@ -178,7 +178,7 @@ test("a tool that became read-only can be accepted", async () => {
   await open()
   await page.getByRole("button", { name: "Tools (1)" }).click()
   await expect
-    .element(page.getByText("Added or changed by the service, which says it only reads.", { exact: false }))
+    .element(page.getByText("New, changed, or set to ask again. The service says it only reads.", { exact: false }))
     .toBeVisible()
   await page.getByRole("button", { name: "Accept delete_video as read-only" }).click()
   await expect

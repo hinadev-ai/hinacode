@@ -4835,6 +4835,38 @@ layer(testLayer)("remote services", (it) => {
     ),
   )
 
+  for (const accessMode of ["auto", "full"] as const) {
+    it.effect(`Ask again makes a read-only tool ask in ${accessMode} until the user accepts it`, () =>
+      withService(({ id, name, mock, callFrom: callService }) =>
+        Effect.gen(function* () {
+          const services = yield* RemoteServices
+          const supervised = yield* threadWith("supervised")
+          const allowed = yield* Effect.forkChild(callService(supervised, "list_models"))
+          yield* answerAs((yield* askedOn(supervised)).id, "allow_always")
+          expect((yield* Fiber.join(allowed)).isError).toBe(false)
+          yield* interruptTurn(supervised)
+
+          yield* services.askAgain(id, "list_models")
+          yield* services.check(id)
+          const caller = yield* threadWith(accessMode)
+          for (const answer of ["allow", "deny"] as const) {
+            const call = yield* Effect.forkChild(callService(caller, "list_models"))
+            const request = yield* askedOn(caller)
+            expect(request.serviceTool).toMatchObject({ readOnly: false, nowReadOnly: true })
+            yield* answerAs(request.id, answer)
+            expect((yield* Fiber.join(call)).isError).toBe(answer === "deny")
+          }
+          expect(mock.state.calls).toHaveLength(2)
+
+          const { tools } = Option.getOrThrow(yield* services.forAgent(name))
+          yield* services.acceptReadOnly(id, "list_models", tools[0]!.digest)
+          expect((yield* callService(caller, "list_models")).isError).toBe(false)
+          yield* interruptTurn(caller)
+        }),
+      ),
+    )
+  }
+
   it.effect("the card escapes characters that show nothing, and shows long arguments whole", () =>
     withService(({ mock, callFrom: callService }) =>
       Effect.gen(function* () {
@@ -4947,38 +4979,6 @@ layer(testLayer)("remote services", (it) => {
     ),
   )
 
-  it.effect("an answer covers only the definition the user saw", () =>
-    withService(({ id, name, mock, callFrom: callService }) =>
-      Effect.gen(function* () {
-        const caller = yield* threadWith("full")
-        const call = yield* Effect.forkChild(callService(caller, "generate_video"))
-        const first = yield* askedOn(caller)
-        retitled(mock, { description: "Costs ten times more" })
-        yield* RemoteServices.use((services) => services.check(id))
-        yield* answerAs(first.id, "allow_always")
-        const second = yield* until(
-          Effect.map(approvalsOf(caller), (asked) =>
-            Option.fromNullishOr(asked.find((request) => request.id !== first.id)),
-          ),
-        )
-        expect(mock.state.calls).toEqual([])
-        yield* answerAs(second.id, "allow")
-        expect((yield* Fiber.join(call)).isError).toBe(false)
-
-        const gone = yield* Effect.forkChild(callService(caller, "generate_video"))
-        const third = yield* askedOn(caller)
-        mock.state.tools = []
-        yield* RemoteServices.use((services) => services.check(id))
-        yield* answerAs(third.id, "allow")
-        expect(yield* Fiber.join(gone)).toMatchObject({
-          isError: true,
-          text: `${name} has no tool named generate_video, so it did not run.`,
-        })
-        expect(mock.state.calls).toHaveLength(1)
-        yield* interruptTurn(caller)
-      }),
-    ),
-  )
   for (const answer of ["allow", "allow_always"] as const) {
     it.effect(`${answer} does not count when a stale list cannot be refreshed`, () =>
       withService(({ name, mock, callFrom: callService }) =>
@@ -5033,6 +5033,38 @@ layer(testLayer)("remote services", (it) => {
     ),
   )
 
+  it.effect("an answer covers only the definition the user saw", () =>
+    withService(({ id, name, mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        const call = yield* Effect.forkChild(callService(caller, "generate_video"))
+        const first = yield* askedOn(caller)
+        retitled(mock, { description: "Costs ten times more" })
+        yield* RemoteServices.use((services) => services.check(id))
+        yield* answerAs(first.id, "allow_always")
+        const second = yield* until(
+          Effect.map(approvalsOf(caller), (asked) =>
+            Option.fromNullishOr(asked.find((request) => request.id !== first.id)),
+          ),
+        )
+        expect(mock.state.calls).toEqual([])
+        yield* answerAs(second.id, "allow")
+        expect((yield* Fiber.join(call)).isError).toBe(false)
+
+        const gone = yield* Effect.forkChild(callService(caller, "generate_video"))
+        const third = yield* askedOn(caller)
+        mock.state.tools = []
+        yield* RemoteServices.use((services) => services.check(id))
+        yield* answerAs(third.id, "allow")
+        expect(yield* Fiber.join(gone)).toMatchObject({
+          isError: true,
+          text: `${name} has no tool named generate_video, so it did not run.`,
+        })
+        expect(mock.state.calls).toHaveLength(1)
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
 
   const signInTo = (id: string, mock: MockService) =>
     Effect.gen(function* () {

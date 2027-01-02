@@ -563,13 +563,16 @@ const make = Effect.gen(function* () {
   const isOffered = ({ id, auth }: Row) =>
     auth === "none" ? Effect.succeed(true) : Effect.map(authorizationOf(id), Option.isSome)
 
-  const changeAllowed = (id: string, change: (service: Row) => Effect.Effect<Row["allowed"], PersistenceError>) =>
+  const changeTrust = (
+    id: string,
+    change: (service: Row) => Effect.Effect<Partial<Pick<Row, "allowed" | "asks">>, PersistenceError>,
+  ) =>
     Effect.gen(function* () {
       const service = yield* Effect.option(row(id))
       if (Option.isNone(service)) return
-      const allowed = JSON.stringify(yield* change(service.value))
-      yield* sql`UPDATE remote_service SET allowed = ${allowed} WHERE id = ${id}`.pipe(
-        Effect.mapError(persistence("remoteServices.allowed")),
+      const { allowed, asks } = { ...service.value, ...(yield* change(service.value)) }
+      yield* sql`UPDATE remote_service SET allowed = ${JSON.stringify(allowed)}, asks = ${JSON.stringify(asks)} WHERE id = ${id}`.pipe(
+        Effect.mapError(persistence("remoteServices.trust")),
       )
       yield* changed
     }).pipe(locked(id))
@@ -595,28 +598,29 @@ const make = Effect.gen(function* () {
       ),
     check: (id) => Effect.flatMap(row(id), updateTools).pipe(Effect.catchTag("RemoteServiceError", () => Effect.void)),
     askAgain: (id, tool) =>
-      changeAllowed(id, ({ allowed }) =>
-        Effect.succeed(Object.fromEntries(Object.entries(allowed).filter(([name]) => name !== tool))),
+      changeTrust(id, ({ allowed, asks }) =>
+        Effect.succeed({
+          allowed: Object.fromEntries(Object.entries(allowed).filter(([name]) => name !== tool)),
+          asks: [...new Set([...asks, tool])],
+        }),
       ),
     acceptReadOnly: (id, tool, digest) =>
-      Effect.gen(function* () {
-        const service = yield* Effect.option(row(id))
-        if (Option.isNone(service)) return
-        const { tools, asks } = service.value
+      changeTrust(id, ({ tools, asks }) => {
         const shown = tools.find((definition) => definition.name === tool)
-        if (shown === undefined || !claimsReadOnly(shown) || digestOf(shown) !== digest) return
-        const next = JSON.stringify(asks.filter((name) => name !== tool))
-        yield* sql`UPDATE remote_service SET asks = ${next} WHERE id = ${id}`.pipe(
-          Effect.mapError(persistence("remoteServices.asks")),
-        )
-        yield* changed
-      }).pipe(locked(id)),
+        const accepts = shown !== undefined && claimsReadOnly(shown) && digestOf(shown) === digest
+        return Effect.succeed(accepts ? { asks: asks.filter((name) => name !== tool) } : {})
+      }),
     alwaysAllow: ({ id, account }, tool, digest) =>
-      changeAllowed(id, (service) =>
+      changeTrust(id, (service) =>
         Effect.map(isOffered(service), (offers) =>
           offers && service.account === account
-            ? keepMatching(Object.fromEntries([...Object.entries(service.allowed), [tool, digest]]), service.tools)
-            : service.allowed,
+            ? {
+                allowed: keepMatching(
+                  Object.fromEntries([...Object.entries(service.allowed), [tool, digest]]),
+                  service.tools,
+                ),
+              }
+            : {},
         ),
       ),
     forAgents: Effect.map(offered, (services) =>
