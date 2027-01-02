@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { SAVE_TIMEOUT_MS } from "../shared/channels.ts"
-import { saveBeforeClose, savePending } from "./pendingSaves.ts"
+import { keepWindowsOpen, saveBeforeClose, savePending } from "./pendingSaves.ts"
 
 beforeEach(() => void vi.useFakeTimers())
 afterEach(() => void vi.useRealTimers())
@@ -42,6 +42,39 @@ test("closes after the limit when the save never answers", async () => {
   const { window } = openWindow(() => new Promise(() => {}))
 
   window.close()
+  await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS)
+
+  expect(window.isDestroyed()).toBe(true)
+})
+
+test("waits past the limit for a transcript the page still has to save", async () => {
+  let finish: (value?: unknown) => void = () => {}
+  const transcript = Promise.withResolvers<string>()
+  void keepWindowsOpen(transcript.promise)
+  const { window } = openWindow(() => new Promise((resolve) => (finish = resolve)))
+
+  window.close()
+  await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS * 5)
+  expect(window.isDestroyed()).toBe(false)
+
+  transcript.resolve("hello")
+  await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS - 1)
+  expect(window.isDestroyed()).toBe(false)
+
+  finish()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(window.isDestroyed()).toBe(true)
+})
+
+test("closes when the page never saves a transcript that has arrived", async () => {
+  const transcript = Promise.withResolvers<string>()
+  const kept = keepWindowsOpen(transcript.promise)
+  const { window } = openWindow(() => new Promise(() => {}))
+
+  window.close()
+  await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS)
+  transcript.reject(new Error("The speech engine stopped."))
+  await expect(kept).rejects.toThrow("stopped")
   await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS)
 
   expect(window.isDestroyed()).toBe(true)

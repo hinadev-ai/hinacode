@@ -2,6 +2,7 @@ import { finishDictation, useDictation } from "../stores/dictation.ts"
 import type { Thread } from "../../shared/domain.ts"
 import { flushDrafts } from "../stores/drafts.ts"
 import { useThreads } from "../stores/threads.ts"
+import { parentOf } from "../stores/threadWindows.ts"
 import { callPromise } from "./rpc.ts"
 import { inBrowser } from "./runtime.ts"
 import { windowRole } from "./windowEntry.ts"
@@ -15,7 +16,8 @@ export const opensInWindow = (thread: Thread) => canOpenThreadWindow() && hasWin
 export const openThreadWindow = async (threadId: string) => {
   const thread = useThreads.getState().byId[threadId]
   if (thread === undefined || !opensInWindow(thread)) return
-  if (useDictation.getState().current?.threadId === threadId) await finishDictation()
+  const { current } = useDictation.getState()
+  if (current !== null && parentOf(current.threadId) === threadId) await finishDictation()
   flushDrafts()
   await callPromise("windows.openThread", { threadId })
 }

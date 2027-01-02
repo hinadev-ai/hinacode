@@ -8,6 +8,25 @@ interface PageWindow {
 }
 
 const saved = new WeakSet<PageWindow>()
+const kept = new Set<Promise<unknown>>()
+
+export const keepWindowsOpen = async <A>(work: Promise<A>) => {
+  kept.add(work)
+  try {
+    return await work
+  } finally {
+    kept.delete(work)
+  }
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const timeToSave = async () => {
+  await sleep(SAVE_TIMEOUT_MS)
+  if (kept.size === 0) return
+  await Promise.allSettled(kept)
+  await sleep(SAVE_TIMEOUT_MS)
+}
 
 const askPage = async (window: PageWindow) => {
   if (!window.isDestroyed()) await window.webContents.executeJavaScript(`window.${SAVE_PENDING}?.()`)
@@ -15,8 +34,9 @@ const askPage = async (window: PageWindow) => {
 
 export const savePending = async (window: PageWindow) => {
   if (saved.has(window)) return
-  const limit = new Promise((resolve) => setTimeout(resolve, SAVE_TIMEOUT_MS))
-  await Promise.race([askPage(window), limit]).catch((cause: unknown) => console.error("could not save a page", cause))
+  await Promise.race([askPage(window), timeToSave()]).catch((cause: unknown) =>
+    console.error("could not save a page", cause),
+  )
   saved.add(window)
 }
 

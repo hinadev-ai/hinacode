@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { pipeline } from "node:stream/promises"
 import { Effect } from "effect"
 import { MessageChannelMain, net, systemPreferences, utilityProcess, type UtilityProcess } from "electron"
+import { keepWindowsOpen } from "./pendingSaves.ts"
 import type { DictationCalls, HandlerError } from "./rpc.ts"
 import type { TranscribeReply } from "./dictationWorker.ts"
 // oxlint-disable-next-line import/default -- electron-vite resolves ?modulePath to the built file's path
@@ -142,6 +143,9 @@ export const makeDictation = (dataDir: string, onDownload: (percent: number) => 
       return prepared
     }),
     transcribe: (pcm) =>
-      Effect.tryPromise({ try: async () => ({ text: await transcribe(pcm) }), catch: failure("DictationError") }),
+      Effect.tryPromise({
+        try: async () => ({ text: await keepWindowsOpen(transcribe(pcm)) }),
+        catch: failure("DictationError"),
+      }),
   }
 }

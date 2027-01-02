@@ -2,8 +2,10 @@ import { toast } from "sonner"
 import { create } from "zustand"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { type Microphone, openMicrophone } from "../lib/microphone.ts"
+import { saveBeforeLeaving } from "../lib/pendingSaves.ts"
 import { callPromise, onPushEvent } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
+import { flushDrafts } from "./drafts.ts"
 
 const LONGEST_RECORDING_MS = 5 * 60_000
 const HOLD_MS = 300
@@ -105,6 +107,12 @@ export const finishDictation = async () => {
   session.finishing ??= transcribe(session, session.microphone)
   await session.finishing
 }
+
+saveBeforeLeaving(async () => {
+  if (session === null) return
+  await finishDictation()
+  flushDrafts()
+})
 
 const transcribe = async (finished: Session, microphone: Microphone) => {
   show({ threadId: finished.threadId, phase: "transcribing" })

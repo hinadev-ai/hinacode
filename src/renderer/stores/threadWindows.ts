@@ -17,7 +17,7 @@ export const useThreadWindows = create<ThreadWindowsState>()((set, get) => ({
   },
 }))
 
-const parentOf = (threadId: string) =>
+export const parentOf = (threadId: string) =>
   Object.values(useThreads.getState().sidechats).find((sidechat) => sidechat.id === threadId)?.sideOf ?? threadId
 
 export const ownsThread = (threadId: string) => {

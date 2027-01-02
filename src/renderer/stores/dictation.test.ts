@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { callPromise } from "../lib/rpc.ts"
 import { openMicrophone } from "../lib/microphone.ts"
+import { savePending } from "../lib/pendingSaves.ts"
 import { openThreadWindow } from "../lib/threadWindow.ts"
 import {
   cancelDictation,
@@ -18,7 +19,12 @@ vi.mock("../lib/runtime.ts", () => ({ inBrowser: () => false }))
 vi.mock("../lib/windowEntry.ts", () => ({ windowRole: { kind: "main" } }))
 vi.mock("./drafts.ts", () => ({ flushDrafts: () => log.push("flush") }))
 vi.mock("./threads.ts", () => ({
-  useThreads: { getState: () => ({ byId: { a: { status: "idle" }, b: { status: "idle" } } }) },
+  useThreads: {
+    getState: () => ({
+      byId: { a: { status: "idle" }, b: { status: "idle" } },
+      sidechats: { a: { id: "a-side", sideOf: "a" } },
+    }),
+  },
 }))
 
 const log = vi.hoisted((): Array<string> => [])
@@ -55,11 +61,27 @@ describe("opening a thread in its own window", () => {
     expect(log).toStrictEqual(["insert hello", "flush", "windows.openThread"])
   })
 
+  test("waits for a recording in the thread's side chat", async () => {
+    await record("a-side")
+    const opened = openThreadWindow("a")
+    transcript.current.resolve({ text: "hello" })
+    await opened
+    expect(log).toStrictEqual(["insert hello", "flush", "windows.openThread"])
+  })
+
   test("leaves a recording in another thread running", async () => {
     await record("a")
     await openThreadWindow("b")
     expect(useDictation.getState().current?.phase).toBe("recording")
   })
+})
+
+test("closing the window finishes the recording and stores its text first", async () => {
+  await record("a")
+  const saved = savePending().then(() => log.push("saved"))
+  transcript.current.resolve({ text: "hello" })
+  await saved
+  expect(log).toStrictEqual(["insert hello", "flush", "saved"])
 })
 
 describe("holding the shortcut", () => {
