@@ -380,3 +380,93 @@ test("inserting above a layout on the last row drops it instead of refusing the 
   })
   expect(next.tabs[0]).toMatchObject({ heights: { "5": 50 }, hiddenRows: [] })
 })
+
+const listOf = (...labels: ReadonlyArray<string>): SheetTab["cells"] =>
+  Object.fromEntries(
+    labels.flatMap((label, row) =>
+      label === ""
+        ? []
+        : [
+            [`A${row + 1}`, { input: label }],
+            [`B${row + 1}`, { input: `=C${row + 1}*2` }],
+          ],
+    ),
+  )
+const BASE_ROWS = ["Team", "Ann", "Bob", "", "Total"]
+
+test.each([
+  ["a row inserted at the top", ["New", ...BASE_ROWS], 4, 5],
+  ["a row inserted at the top, for a blank row", ["New", ...BASE_ROWS], 3, 4],
+  ["a row inserted at the top, for a row below the data", ["New", ...BASE_ROWS], 9, 10],
+  ["a row inserted right above", ["Team", "Ann", "New", "Bob", "", "Total"], 2, 3],
+  ["a blank row inserted above", ["Team", "", "Ann", "Bob", "", "Total"], 2, 3],
+  ["a row inserted below", ["Team", "Ann", "Bob", "New", "", "Total"], 1, 1],
+  ["a row inserted before a blank row", ["Team", "Ann", "Bob", "New", "", "Total"], 3, 4],
+  ["a row deleted above", ["Team", "Bob", "", "Total"], 4, 3],
+  ["rows inserted and deleted above", ["New 1", "New 2", "Team", "Bob", "", "Total"], 4, 5],
+  ["the row itself deleted", ["Team", "Bob", "", "Total"], 1, null],
+  ["a blank row filled in", ["Team", "Ann", "Bob", "Cat", "Total"], 3, 3],
+  ["a row renamed", ["Team", "Ann", "Rob", "", "Total"], 2, 2],
+  ["a row appended", [...BASE_ROWS, "Note"], 9, 9],
+  ["a row moved to the end", ["Ann", "Bob", "", "Total", "Team"], 2, 1],
+])("a pending height and hidden flag follow their row past %s", (_, rows, before, after) => {
+  const base = sheetOf({ cells: listOf(...BASE_ROWS) })
+  const remote = sheetOf({ cells: listOf(...rows) })
+  const local = sheetOf({ cells: listOf(...BASE_ROWS), heights: { [before]: 60 }, hiddenRows: [before] })
+  const merged = mergeWorkbooks(base, remote, local).tabs[0]
+  expect(merged?.heights).toEqual(after === null ? undefined : { [after]: 60 })
+  expect(merged?.hiddenRows).toEqual(after === null ? undefined : [after])
+  expect(merged?.cells).toEqual(remote.tabs[0]?.cells)
+})
+
+test("a pending row layout survives an insert that also adds a column and moves saved layout", () => {
+  const base = sheetOf({
+    cells: { A1: { input: "Team" }, A2: { input: "Ann" }, A3: { input: "Total" }, B3: { input: "=SUM(B2:B2)" } },
+    heights: { "1": 40 },
+    hiddenRows: [2],
+  })
+  const remote = mergeWorkbook(base, {
+    tabs: [
+      {
+        id: "a",
+        rows: [{ kind: "insert", at: 2 }],
+        cells: {
+          C1: { input: "Cost" },
+          A2: { input: "New" },
+          C2: { input: 1 },
+          C3: { input: 2 },
+          B4: { input: "=SUM(B2:B3)" },
+          C4: { input: 3 },
+        },
+      },
+    ],
+  })
+  const local: SheetWorkbook = { ...base, tabs: [{ ...base.tabs[0]!, heights: { "1": 70 }, hiddenRows: [] }] }
+  const merged = mergeWorkbooks(base, remote, local).tabs[0]
+  expect(merged?.heights).toEqual({ "2": 70 })
+  expect(merged?.hiddenRows).toBeUndefined()
+})
+
+test.each([
+  ["insert" as const, 3],
+  ["delete" as const, 1],
+])("a pending width and hidden flag follow their column past a column %s on its left", (kind, after) => {
+  const base = sheetOf({
+    cells: { A1: { input: "Team" }, B1: { input: "Cost" }, C1: { input: "Sum" }, C2: { input: "=B2*2" } },
+  })
+  const remote = mergeWorkbook(base, { tabs: [{ id: "a", columns: [{ kind, at: 1 }] }] })
+  const local: SheetWorkbook = { ...base, tabs: [{ ...base.tabs[0]!, widths: { "2": 200 }, hiddenColumns: [2] }] }
+  expect(mergeWorkbooks(base, remote, local).tabs[0]).toMatchObject({
+    widths: { [after]: 200 },
+    hiddenColumns: [after],
+  })
+})
+
+test("aligns long sheets quickly", () => {
+  const rows = Array.from({ length: 25_000 }, (_, row) => `Row ${row}`)
+  const base = sheetOf({ cells: listOf(...rows) })
+  const remote = sheetOf({ cells: listOf("New", ...rows.map((row, index) => (index % 50 === 0 ? `${row}!` : row))) })
+  const hiddenRows = rows.map((_, row) => row).filter((row) => row % 2 === 1)
+  const local = sheetOf({ cells: base.tabs[0]!.cells, hiddenRows })
+  expect(mergeWorkbooks(base, remote, local).tabs[0]?.hiddenRows).toEqual(hiddenRows.map((row) => row + 1))
+}, 5000)

@@ -1,3 +1,5 @@
+import { alignLines, type Lines } from "./sheetAlign.ts"
+
 export type SheetCellValue = string | number | boolean
 export type SheetAlign = "left" | "center" | "right"
 export type SheetWrap = "overflow" | "wrap" | "clip"
@@ -206,16 +208,60 @@ const mergeHidden = (base: SheetHidden, remote: SheetHidden, local: SheetHidden)
     .toSorted((left, right) => left - right)
 }
 
+const REFERENCES = /\$?[A-Z]{1,3}\$?\d+|#REF!/gi
+
+const linesOf = (tab: SheetTab, axis: keyof CellCoordinate): Lines => {
+  const cells = Object.entries(tab.cells)
+    .flatMap(([address, { input }]) => {
+      const coordinate = parseAddress(address)
+      if (coordinate === null || input === "") return []
+      return [{ coordinate, text: isFormula(input) ? input.replace(REFERENCES, "#") : String(input) }]
+    })
+    .toSorted(
+      (left, right) => left.coordinate.row - right.coordinate.row || left.coordinate.column - right.coordinate.column,
+    )
+  const lines = new Map<number, string[]>()
+  for (const { coordinate, text } of cells) {
+    const line = lines.get(coordinate[axis])
+    if (line === undefined) lines.set(coordinate[axis], [text])
+    else line.push(text)
+  }
+  return lines
+}
+
+const mergeAxis = (
+  tabs: { readonly base: SheetTab | undefined; readonly remote: SheetTab; readonly local: SheetTab },
+  axis: keyof CellCoordinate,
+) => {
+  const { base, remote, local } = tabs
+  const [sizes, hidden] = axis === "row" ? (["heights", "hiddenRows"] as const) : (["widths", "hiddenColumns"] as const)
+  const hasLayout = [base, local].some((tab) => tab?.[sizes] !== undefined || tab?.[hidden] !== undefined)
+  const moved =
+    base !== undefined && hasLayout
+      ? alignLines(linesOf(base, axis), linesOf(remote, axis))
+      : (index: number): number | null => index
+  const moveSizes = (tab: SheetTab | undefined) =>
+    Object.fromEntries(
+      Object.entries(tab?.[sizes] ?? {}).flatMap(([key, size]) => {
+        const index = moved(Number(key))
+        return index === null ? [] : [[String(index), size]]
+      }),
+    )
+  const moveHidden = (tab: SheetTab | undefined) => (tab?.[hidden] ?? []).flatMap((index) => moved(index) ?? [])
+  return {
+    sizes: mergeSizes(moveSizes(base), remote[sizes], moveSizes(local)),
+    hidden: mergeHidden(moveHidden(base), remote[hidden], moveHidden(local)),
+  }
+}
+
 const mergeTab = (base: SheetTab | undefined, remote: SheetTab, local: SheetTab): SheetTab => {
   const cells: Record<string, SheetCell> = {}
   for (const key of keysOf(remote.cells, local.cells)) {
     const cell = sameCell(base?.cells[key], remote.cells[key]) ? local.cells[key] : remote.cells[key]
     if (cell !== undefined) cells[key] = cell
   }
-  const widths = mergeSizes(base?.widths, remote.widths, local.widths)
-  const heights = mergeSizes(base?.heights, remote.heights, local.heights)
-  const hiddenRows = mergeHidden(base?.hiddenRows, remote.hiddenRows, local.hiddenRows)
-  const hiddenColumns = mergeHidden(base?.hiddenColumns, remote.hiddenColumns, local.hiddenColumns)
+  const { sizes: heights, hidden: hiddenRows } = mergeAxis({ base, remote, local }, "row")
+  const { sizes: widths, hidden: hiddenColumns } = mergeAxis({ base, remote, local }, "column")
   const frozenRows = pick(base?.frozenRows ?? 0, remote.frozenRows ?? 0, local.frozenRows ?? 0)
   const frozenColumns = pick(base?.frozenColumns ?? 0, remote.frozenColumns ?? 0, local.frozenColumns ?? 0)
   return keepLayoutInRange({
