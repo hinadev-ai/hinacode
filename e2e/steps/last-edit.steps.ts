@@ -49,11 +49,11 @@ Given("the agent opens a whiteboard {string} with one box", async ({ app, agent 
     title,
     elements: [{ ...box, backgroundColor: "#ffec99", fillStyle: "solid" }],
   })
-  await expect(app.page.locator("canvas.interactive")).toBeVisible()
+  await expect(app.page.locator("canvas[data-whiteboard-canvas]")).toBeVisible()
 })
 
 When(/^I move the box and (close the window|reload the page)$/, async ({ app }, how: string) => {
-  await app.page.locator("canvas.interactive").click()
+  await app.page.locator("canvas[data-whiteboard-canvas]").click()
   await expect(app.page.getByRole("button", { name: "Ask", exact: true })).toBeEnabled()
   await app.page.keyboard.press("ArrowRight")
   await leave(app, how)

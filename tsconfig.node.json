@@ -10,7 +10,6 @@
     "vite.server.config.ts",
     "vite.paraglide.ts",
     "vite.react.ts",
-    "vite.excalidraw.ts",
     "vite.univer.ts",
     "vitest.config.ts",
     "vitest.global-setup.ts",

@@ -1,7 +1,6 @@
 import { resolve } from "node:path"
 import tailwindcss from "@tailwindcss/vite"
 import { defineConfig, type Plugin } from "vite"
-import { withoutExcalidrawMermaid } from "../../vite.excalidraw.ts"
 import { lazyLocales, paraglide } from "../../vite.paraglide.ts"
 import { react } from "../../vite.react.ts"
 import { withoutUniverHyphenation, withoutUniverScrollbarReset } from "../../vite.univer.ts"
@@ -47,7 +46,6 @@ export default defineConfig({
     tailwindcss(),
     paraglide(),
     lazyLocales(),
-    withoutExcalidrawMermaid(),
     withoutUniverHyphenation(),
     withoutUniverScrollbarReset(),
     contentSecurityPolicy(),

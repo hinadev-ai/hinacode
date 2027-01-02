@@ -4,7 +4,6 @@ import tailwindcss from "@tailwindcss/vite"
 import { playwright } from "@vitest/browser-playwright"
 import react from "@vitejs/plugin-react"
 import { defineConfig } from "vitest/config"
-import { withoutExcalidrawMermaid } from "./vite.excalidraw.ts"
 import { lazyLocales, paraglide } from "./vite.paraglide.ts"
 import { withoutUniverHyphenation, withoutUniverScrollbarReset } from "./vite.univer.ts"
 
@@ -51,7 +50,6 @@ export default defineConfig({
           tailwindcss(),
           paraglide(),
           lazyLocales(),
-          withoutExcalidrawMermaid(),
           withoutUniverHyphenation(),
           withoutUniverScrollbarReset(),
         ],
@@ -59,10 +57,11 @@ export default defineConfig({
         optimizeDeps: {
           include: [
             "pele/lazy",
+            "perfect-freehand",
             "react-dom/server",
+            "roughjs",
             "shiki/core",
             "shiki/engine/javascript",
-            "@excalidraw/excalidraw",
             "@observablehq/plot",
             "@hinacode/message-ui > acorn",
             "@hinacode/message-ui > acorn-jsx",

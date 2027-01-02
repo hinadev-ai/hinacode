@@ -57,10 +57,10 @@ const WHITEBOARD_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-sr
 
 const whiteboardSource = async (artifact: Artifact): Promise<ShareSource> => {
   const [{ exportToSvg }, { mergeScene }, { EMPTY_SNAPSHOT }, { WHITEBOARD_FONT }, { scene }] = await Promise.all([
-    import("@excalidraw/excalidraw"),
-    import("../components/whiteboard/excalidrawScene.ts"),
+    import("../components/whiteboard/engine/export.ts"),
+    import("../components/whiteboard/engine/scene.ts"),
     import("../components/whiteboard/whiteboardScene.ts"),
-    import("../components/whiteboard/whiteboardFonts.ts"),
+    import("../components/whiteboard/engine/types.ts"),
     callPromise("artifacts.readWhiteboard", { id: artifact.id }, { environment: artifact.environmentId }),
   ])
   const elements = mergeScene(EMPTY_SNAPSHOT, scene.elements).elements.map((element) =>
@@ -68,11 +68,12 @@ const whiteboardSource = async (artifact: Artifact): Promise<ShareSource> => {
   )
   const render = async (theme: string) => {
     const dark = parseArtifactTheme(theme)?.scheme === "dark"
-    const svg = await exportToSvg({
+    const svg = exportToSvg({
       elements: elements.filter((element) => !element.isDeleted),
-      appState: { exportBackground: true, exportWithDarkMode: dark, viewBackgroundColor: "#ffffff" },
       files: (scene.files ?? {}) as never,
-      exportPadding: 32,
+      darkMode: dark,
+      padding: 32,
+      exportBackground: true,
     })
     const background = dark ? "#121212" : "#ffffff"
     return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${WHITEBOARD_POLICY}"><title>${escapeText(artifact.title)}</title><style>html, body { margin: 0; background: ${background}; } body { display: grid; place-items: center; min-height: 100vh; } svg { display: block; max-width: 100vw; height: auto; }</style></head><body>${svg.outerHTML}</body></html>`

@@ -2,7 +2,6 @@ import { createRequire, isBuiltin } from "node:module"
 import { resolve } from "node:path"
 import tailwindcss from "@tailwindcss/vite"
 import { defineConfig, type UserConfig } from "electron-vite"
-import { withoutExcalidrawMermaid } from "./vite.excalidraw.ts"
 import { lazyLocales, paraglide } from "./vite.paraglide.ts"
 import { react } from "./vite.react.ts"
 import { withoutUniverHyphenation, withoutUniverScrollbarReset } from "./vite.univer.ts"
@@ -41,7 +40,6 @@ const config: UserConfig = {
       tailwindcss(),
       paraglide(),
       lazyLocales(),
-      withoutExcalidrawMermaid(),
       withoutUniverHyphenation(),
       withoutUniverScrollbarReset(),
     ],
