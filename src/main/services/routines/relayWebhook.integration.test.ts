@@ -8,6 +8,7 @@ import { Effect, Layer, ManagedRuntime, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { describe, expect, test, vi } from "vitest"
 import { type AgentEvent, unlistedModel } from "../../../shared/agent.ts"
+import type { RoutineWebhookFilter } from "../../../shared/domain.ts"
 import { AntigravityProvider } from "../../agents/antigravity/index.ts"
 import { ClaudeProvider } from "../../agents/claude/index.ts"
 import { CodexProvider } from "../../agents/codex/index.ts"
@@ -89,83 +90,161 @@ const postViaListener = (
     request.end(body)
   })
 
-describe("relay routine webhook forwarding", () => {
-  test("forwards /hooks/routines/:id over the relay hostname and spawns a thread on main CI failure", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "kk-relay-webhook-"))
-    const repo = join(dir, "repo")
-    mkdirSync(repo)
-    execFileSync("git", ["init", "-q", "-b", "main", repo])
-    execFileSync("git", [
-      "-C",
-      repo,
-      "-c",
-      "user.name=t",
-      "-c",
-      "user.email=t@t",
-      "-c",
-      "commit.gpgsign=false",
-      "commit",
-      "-q",
-      "--allow-empty",
-      "-m",
-      "init",
-    ])
-    const remotePort = await unusedLoopbackPort()
-    const webhookPort = await unusedLoopbackPort()
-    writeFileSync(
-      join(dir, "settings.json"),
-      JSON.stringify({
-        remote: { enabled: true, bindHost: "127.0.0.1", port: remotePort },
-        routines: { bindHost: "127.0.0.1", port: webhookPort },
+const makeRepo = (dir: string) => {
+  const repo = join(dir, "repo")
+  mkdirSync(repo)
+  execFileSync("git", ["init", "-q", "-b", "main", repo])
+  execFileSync("git", [
+    "-C",
+    repo,
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@t",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "init",
+  ])
+  return repo
+}
+
+const openApp = async (dir: string) => {
+  const remotePort = await unusedLoopbackPort()
+  const webhookPort = await unusedLoopbackPort()
+  writeFileSync(
+    join(dir, "settings.json"),
+    JSON.stringify({
+      remote: { enabled: true, bindHost: "127.0.0.1", port: remotePort },
+      routines: { bindHost: "127.0.0.1", port: webhookPort },
+    }),
+  )
+  const runtime = ManagedRuntime.make(makeTestAppLayer(join(dir, "hinacode.sqlite"), { providers, realRoutines: true }))
+  await vi.waitFor(async () => {
+    const status = await runtime.runPromise(RemoteAccess.use((access) => access.status))
+    const target = await runtime.runPromise(Routines.use((routines) => Effect.sync(() => routines.webhookTarget())))
+    expect(status.listening).toBe(true)
+    expect(target).toEqual({ host: "127.0.0.1", port: webhookPort })
+  }, WAIT)
+  await runtime.runPromise(
+    RemoteAccess.use((access) => access.report({ relay: { state: "connected", hostname: HOSTNAME } })),
+  )
+  return { runtime, remotePort, webhookPort }
+}
+type App = Awaited<ReturnType<typeof openApp>>
+
+const withRelayApp = async (
+  test: (context: {
+    readonly app: () => App
+    readonly projectId: string
+    readonly restart: () => Promise<void>
+  }) => Promise<void>,
+) => {
+  const dir = mkdtempSync(join(tmpdir(), "kk-relay-webhook-"))
+  const repo = makeRepo(dir)
+  let app = await openApp(dir)
+  try {
+    const projectId = crypto.randomUUID()
+    const now = new Date(0).toISOString()
+    await app.runtime.runPromise(
+      SqlClient.SqlClient.use(
+        (sql) =>
+          sql`INSERT INTO project ${sql.insert({ id: projectId, name: "hinacode", rootPath: repo, createdAt: now, updatedAt: now })}`,
+      ),
+    )
+    await test({
+      app: () => app,
+      projectId,
+      restart: async () => {
+        await app.runtime.dispose()
+        app = await openApp(dir)
+      },
+    })
+  } finally {
+    await app.runtime.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+const createRoutine = ({ runtime }: App, projectId: string, webhookFilter: RoutineWebhookFilter | null = null) =>
+  runtime.runPromise(
+    Routines.use((routines) =>
+      routines.create({
+        projectId,
+        name: "Fix main CI",
+        enabled: true,
+        prompt: "Investigate and fix the failed main CI run.",
+        provider: "claude",
+        model: "claude-model",
+        effort: null,
+        workspace: "local",
+        schedule: null,
+        webhookFilter,
       }),
-    )
-    const runtime = ManagedRuntime.make(
-      makeTestAppLayer(join(dir, "hinacode.sqlite"), { providers, realRoutines: true }),
-    )
-    try {
-      await vi.waitFor(async () => {
-        const status = await runtime.runPromise(RemoteAccess.use((access) => access.status))
-        const target = await runtime.runPromise(Routines.use((routines) => Effect.sync(() => routines.webhookTarget())))
-        expect(status.listening).toBe(true)
-        expect(target).toEqual({ host: "127.0.0.1", port: webhookPort })
-      }, WAIT)
+    ),
+  )
 
-      await runtime.runPromise(
-        RemoteAccess.use((access) => access.report({ relay: { state: "connected", hostname: HOSTNAME } })),
-      )
-      const projectId = crypto.randomUUID()
-      const now = new Date(0).toISOString()
-      await runtime.runPromise(
-        SqlClient.SqlClient.use(
-          (sql) =>
-            sql`INSERT INTO project ${sql.insert({ id: projectId, name: "hinacode", rootPath: repo, createdAt: now, updatedAt: now })}`,
-        ),
-      )
+const newSecret = ({ runtime }: App, _routineId: string) =>
+  runtime.runPromise(Routines.use((routines) => routines.rotateWebhookSecret)).then(({ secret }) => secret)
 
-      const routine = await runtime.runPromise(
-        Routines.use((routines) =>
-          routines.create({
-            projectId,
-            name: "Fix main CI",
-            enabled: true,
-            prompt: "Investigate and fix the failed main CI run.",
-            provider: "claude",
-            model: "claude-model",
-            effort: null,
-            workspace: "worktree",
-            schedule: null,
-            webhookFilter: {
-              kind: "github",
-              events: ["workflow_run"],
-              actions: ["completed"],
-              conclusions: ["failure"],
-              branches: ["main"],
-            },
-          }),
-        ),
-      )
+const startedRuns = async ({ runtime }: App, routineId: string) =>
+  (await runtime.runPromise(Routines.use((routines) => routines.runs(routineId, 100)))).filter(
+    ({ threadId }) => threadId !== null,
+  ).length
 
-      const { secret } = await runtime.runPromise(Routines.use((routines) => routines.rotateWebhookSecret))
+interface Captured {
+  readonly headers: Record<string, string>
+  readonly body: string
+}
+
+const fromGitHub = (
+  secret: string,
+  { event = "push", delivery = "delivery-1", body = '{"ref":"refs/heads/main"}' } = {},
+) => ({
+  headers: {
+    "content-type": "application/json",
+    "x-github-event": event,
+    "x-github-delivery": delivery,
+    "x-hub-signature-256": sign(secret, body),
+  },
+  body,
+})
+
+const viaRelay = ({ remotePort }: App, routineId: string, captured: Captured) =>
+  postViaListener(remotePort, HOSTNAME, `/hooks/routines/${routineId}`, captured)
+
+describe("a captured GitHub delivery", () => {
+  test("starts only the routine it was made for, and only once", () =>
+    withRelayApp(async ({ app, projectId }) => {
+      const a = await createRoutine(app(), projectId)
+      const b = await createRoutine(app(), projectId)
+      const captured = fromGitHub(await newSecret(app(), a.id))
+
+      expect((await viaRelay(app(), a.id, captured)).status).toBe(202)
+      await viaRelay(app(), a.id, captured)
+      await viaRelay(app(), b.id, captured)
+      const relabelled = { ...captured, headers: { ...captured.headers, "x-github-delivery": "delivery-2" } }
+      await viaRelay(app(), a.id, relabelled)
+
+      expect({ a: await startedRuns(app(), a.id), b: await startedRuns(app(), b.id) }).toEqual({ a: 1, b: 0 })
+    }))
+})
+
+describe("relay routine webhook forwarding", () => {
+  test("forwards /hooks/routines/:id over the relay hostname and spawns a thread on main CI failure", () =>
+    withRelayApp(async ({ app, projectId }) => {
+      const { runtime, remotePort } = app()
+      const routine = await createRoutine(app(), projectId, {
+        kind: "github",
+        events: ["workflow_run"],
+        actions: ["completed"],
+        conclusions: ["failure"],
+        branches: ["main"],
+      })
+      const secret = await newSecret(app(), routine.id)
       const webhook = await runtime.runPromise(Routines.use((routines) => routines.webhook(routine.id)))
       expect(webhook.relayUrl).toBe(`https://${HOSTNAME}/hooks/routines/${routine.id}`)
 
@@ -218,9 +297,5 @@ describe("relay routine webhook forwarding", () => {
         const transcript = await runtime.runPromise(AgentRunner.use((runner) => runner.transcript(parsed.threadId)))
         expect(transcript.messages.length).toBeGreaterThan(0)
       }, WAIT)
-    } finally {
-      await runtime.dispose()
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
+    }))
 })
