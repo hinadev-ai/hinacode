@@ -279,13 +279,19 @@ const evaluateGitHub = (filter: GitHubWebhookFilter, event: string | undefined, 
 export const isGitHubPing = (headers: Readonly<Record<string, string | undefined>>) =>
   headers["x-github-event"]?.trim() === "ping"
 
+const jsonBody = (headers: Readonly<Record<string, string | undefined>>, body: string) => {
+  const isForm = headers["content-type"]?.toLowerCase().startsWith("application/x-www-form-urlencoded") ?? false
+  return isForm && body.startsWith("payload=") ? (new URLSearchParams(body).get("payload") ?? body) : body
+}
+
 export const evaluateWebhook = (
   filter: RoutineWebhookFilter | null,
   headers: Readonly<Record<string, string | undefined>>,
-  rawBody: string,
+  body: string,
 ): WebhookEvaluation => {
   if (isGitHubPing(headers)) return { kind: "ignore", reason: "github_ping", pong: true }
   const githubEvent = headers["x-github-event"]?.trim() || undefined
+  const rawBody = githubEvent === undefined ? body : jsonBody(headers, body)
   if (filter === null) return { kind: "deliver", payload: rawBody.trim() === "" ? null : rawBody }
   switch (filter.kind) {
     case "github":

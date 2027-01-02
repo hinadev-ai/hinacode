@@ -726,6 +726,35 @@ describe("routine webhook", () => {
           expect(text.text).not.toContain("forks_url")
         }
 
+        const form = new URLSearchParams({
+          payload: JSON.stringify({
+            action: "completed",
+            repository: { full_name: "hinadev-ai/hinacode" },
+            workflow_run: {
+              id: 4,
+              name: "Build & test + lint",
+              conclusion: "failure",
+              head_branch: "main",
+              head_repository: { full_name: "hinadev-ai/hinacode" },
+            },
+          }),
+        }).toString()
+        const formHeaders = {
+          "content-type": "application/x-www-form-urlencoded",
+          "x-github-event": "workflow_run",
+          "x-github-delivery": "d-form",
+        }
+        const forged = yield* post(port, routine.id, {
+          body: form,
+          headers: { ...formHeaders, "x-hub-signature-256": sign(secret, new URLSearchParams(form).get("payload")!) },
+        })
+        expect(forged.status).toBe(401)
+        const formFail = yield* post(port, routine.id, {
+          body: form,
+          headers: { ...formHeaders, "x-hub-signature-256": sign(secret, form) },
+        })
+        expect(formFail.status).toBe(202)
+
         const duplicate = yield* sendGitHub(
           "workflow_run",
           {

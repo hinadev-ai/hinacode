@@ -67,6 +67,22 @@ describe("evaluateWebhook", () => {
     })
   })
 
+  it("reads the payload field of a GitHub form delivery, and leaves other form bodies alone", () => {
+    const form = { "content-type": "application/x-www-form-urlencoded" }
+    const body = new URLSearchParams({ payload: workflowRunBody({ workflow: "Build & test + lint" }) }).toString()
+    const matched = evaluateWebhook(ciMainFailure, { ...form, "x-github-event": "workflow_run" }, body)
+    expect(matched.kind).toBe("deliver")
+    if (matched.kind === "deliver") {
+      expect(JSON.parse(matched.payload!)).toMatchObject({ workflow: "Build & test + lint", runId: 123456 })
+    }
+    expect(evaluateWebhook(null, { ...form, "x-github-event": "push" }, "payload=%7B%22a%22%3A1%7D")).toEqual({
+      kind: "deliver",
+      payload: '{"a":1}',
+    })
+    expect(evaluateWebhook(null, form, "payload=%7B%7D")).toEqual({ kind: "deliver", payload: "payload=%7B%7D" })
+    expect(evaluateWebhook(null, form, "Extra context")).toEqual({ kind: "deliver", payload: "Extra context" })
+  })
+
   it("ignores non-matching GitHub events, actions, conclusions, branches, forks and workflows", () => {
     expect(evaluateWebhook(ciMainFailure, {}, workflowRunBody())).toEqual({
       kind: "ignore",
