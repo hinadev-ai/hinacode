@@ -23,6 +23,8 @@ const project = {
   updatedAt: "2026-12-01T00:00:00.000Z",
 }
 
+const cloudOwner = { ...project, id: "cloud-owner", name: "owner", kind: "bot", placement: "cloud" }
+
 const draftThread = (id: string) => ({
   id,
   projectId: "app",
@@ -55,7 +57,7 @@ const draftThread = (id: string) => ({
 let sandboxReady = Promise.withResolvers<void>()
 let placement: ThreadPlacement = "local"
 const rpc = vi.fn(async (method: string) => {
-  if (method === "projects.list") return { result: [project] }
+  if (method === "projects.list") return { result: [project, cloudOwner] }
   if (method === "settings.get")
     return { result: { ...defaultSettings, sandboxes: { ...defaultSettings.sandboxes, placement } } }
   if (method === "sandboxes.list") return { result: [{ provider: "instabox", status: "ready", sandboxes: [] }] }
@@ -83,8 +85,8 @@ vi.stubGlobal("hinacode", {
   runtime: { kind: "desktop" },
 })
 
-const renderSwitch = (threadId: string) => {
-  const thread = { id: threadId, projectId: "app", status: "draft", scheduled: [] } as unknown as Thread
+const renderSwitch = (threadId: string, ownerProjectId: string | null = null) => {
+  const thread = { id: threadId, projectId: "app", ownerProjectId, status: "draft", scheduled: [] } as unknown as Thread
   const router = createRouter({
     routeTree: createRootRoute({ component: () => <ThreadEnvironmentSwitch thread={thread} /> }),
     history: createMemoryHistory(),
@@ -105,6 +107,12 @@ test.each<[ThreadPlacement, string, string]>([
   await renderSwitch(`agrees-${chosen}`)
   await page.getByRole("button", { name: heading, exact: true }).click()
   await expect.element(page.getByRole("menuitemradio", { name: checked, exact: true })).toBeChecked()
+})
+
+test("a project's own placement wins over the setting", async () => {
+  placement = "local"
+  await renderSwitch("owned", "cloud-owner")
+  await expect.element(page.getByRole("button", { name: "a cloud sandbox" })).toBeVisible()
 })
 
 test("one thread can go somewhere else than the setting says", async () => {

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { Effect, Exit, Predicate, PubSub, Schema, type Scope, Semaphore, Stream } from "effect"
 import { applySettingsPatch, type SettingsPatch } from "../../shared/domain.ts"
@@ -16,10 +16,19 @@ interface SettingFiles<A> {
   readonly own?: { readonly [K in keyof A]?: string }
 }
 
+const fileStamp = (path: string): string => {
+  // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- stat-validated cache key avoids re-reading unchanged settings files
+  const stats = statSync(path, { bigint: true, throwIfNoEntry: false })
+  if (stats === undefined) return "missing"
+  return `${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`
+}
+
 const readJson = (path: string) =>
   Effect.try({
     try: () => {
+      // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- settings cache only reads on cache miss
       if (!existsSync(path)) return undefined
+      // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- settings cache only reads on cache miss
       return JSON.parse(readFileSync(path, "utf8")) as unknown
     },
     catch: persistence(`read ${path}`),
@@ -28,9 +37,12 @@ const readJson = (path: string) =>
 const writeJson = (path: string, value: unknown) =>
   Effect.try({
     try: () => {
+      // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- serialized atomic settings write behind semaphore
       mkdirSync(dirname(path), { recursive: true })
       const temp = `${path}.${randomUUID()}.tmp`
+      // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- serialized atomic settings write behind semaphore
       writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`)
+      // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- serialized atomic settings write behind semaphore
       renameSync(temp, path)
     },
     catch: persistence(`write ${path}`),
@@ -55,13 +67,31 @@ export const makeSettingStore = <A extends Record<string, unknown>>(
     const writes = yield* Semaphore.make(1)
     const ownFiles = Object.entries(own).filter((entry): entry is [string, string] => entry[1] !== undefined)
     const ownKeys = new Set(ownFiles.map(([key]) => key))
-    const files = [path, ...ownFiles.map(([, file]) => file)].join(" and ")
+    const watchedPaths = [path, ...ownFiles.map(([, file]) => file)]
+    const files = watchedPaths.join(" and ")
     const decode = Schema.decodeUnknownEffect(schema)
+    const fieldDecoders = new Map(
+      Object.keys(defaults).map((key) => [key, Schema.decodeUnknownEffect(schema.fields[key]!)] as const),
+    )
+
+    let cached: { readonly stamp: string; readonly value: A } | undefined
+
+    const currentStamp = () =>
+      Effect.sync(() => {
+        try {
+          return watchedPaths.map(fileStamp).join("|")
+        } catch {
+          return undefined
+        }
+      })
 
     const decodes = (key: string, value: unknown) =>
-      Effect.map(Effect.exit(Schema.decodeUnknownEffect(schema.fields[key]!)(value)), Exit.isSuccess)
+      Effect.map(Effect.exit(fieldDecoders.get(key)!(value)), Exit.isSuccess)
 
     const get = Effect.gen(function* () {
+      const stamp = yield* currentStamp()
+      if (stamp !== undefined && cached !== undefined && cached.stamp === stamp) return cached.value
+
       const stored = yield* readObject(path).pipe(
         Effect.catch((error) => Effect.as(broken(error), {} as Record<string, unknown>)),
       )
@@ -79,7 +109,9 @@ export const makeSettingStore = <A extends Record<string, unknown>>(
           return [key, fallback] as const
         }),
       ).pipe(Effect.map(Object.fromEntries))
-      return yield* decode(merged).pipe(Effect.mapError(persistence(`decode ${files}`)))
+      const decoded = yield* decode(merged).pipe(Effect.mapError(persistence(`decode ${files}`)))
+      if (stamp !== undefined) cached = { stamp, value: decoded }
+      return decoded
     })
 
     const set = (patch: SettingsPatch<A>) =>
@@ -99,6 +131,7 @@ export const makeSettingStore = <A extends Record<string, unknown>>(
           yield* readJson(file)
           yield* writeJson(file, patch[key])
         }
+        cached = undefined
         const next = yield* get
         yield* PubSub.publish(written, next)
         return next

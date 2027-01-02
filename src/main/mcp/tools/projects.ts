@@ -14,6 +14,7 @@ import {
   memoryLineCount,
   narrowerAccess,
   type Project,
+  type ProjectAccounts,
   ProjectPlacement,
   type ProjectThreadModel,
   type Thread,
@@ -21,6 +22,7 @@ import {
 import { providerInfo } from "../../../shared/providers.ts"
 import { installedProviders } from "../../agents/binary.ts"
 import { pickedSubagentModel } from "../../agents/runAgent.ts"
+import { AgentAccounts } from "../../services/AgentAccounts.ts"
 import { AgentRunner } from "../../services/AgentRunner.ts"
 import { Bots } from "../../services/Bots.ts"
 import { botChat } from "../../services/botChat.ts"
@@ -155,6 +157,12 @@ export const ProjectTools = Toolkit.make(
             "Model of the threads the project starts. Only when the user names one. Defaults to the conversation's model.",
         }),
       ),
+      accounts: Schema.optionalKey(
+        Schema.Record(Schema.String, Schema.String).annotate({
+          description:
+            "Account ids from `list_accounts`, keyed by agent (`claude`, `codex`), that the project's conversation and threads start on. Only when the user names an account. An agent left out uses the user's default account.",
+        }),
+      ),
     }),
   }),
   McpTool.make(ADD_PROJECT_FOLDERS_TOOL, {
@@ -195,6 +203,7 @@ export const projectToolsLayer = ProjectTools.toLayer(
     const bots = yield* Bots
     const events = yield* Events
     const settings = yield* Settings
+    const accounts = yield* AgentAccounts
     const writing = yield* Semaphore.make(1)
     const chatContext = yield* Effect.context<AgentRunner | Events | Settings | Threads>()
     const recentPeerSends = new Map<string, Array<number>>()
@@ -242,6 +251,20 @@ export const projectToolsLayer = ProjectTools.toLayer(
         }
         return { provider, model, effort: effort ?? null } satisfies ProjectThreadModel
       }).pipe(Effect.provide(chatContext))
+
+    const checkedAccounts = (chosen: Readonly<Record<string, string>>) =>
+      Effect.gen(function* () {
+        const known = yield* accounts.list
+        const unknown = Object.entries(chosen).flatMap(([provider, id]) =>
+          known.some((account) => account.id === id && account.provider === provider) ? [] : [`${provider} ${id}`],
+        )
+        if (unknown.length > 0) {
+          return yield* Effect.fail({
+            message: `No account matches ${unknown.join(", ")}. Nothing was created. Call list_accounts for the account ids and agents.`,
+          })
+        }
+        return chosen as ProjectAccounts
+      })
 
     const requireFolders = (byId: ReadonlyMap<string, Project>, folderIds: ReadonlyArray<string>) => {
       const unknown = folderIds.filter((id) => byId.get(id)?.kind !== "folder")
@@ -426,6 +449,7 @@ export const projectToolsLayer = ProjectTools.toLayer(
           const coordinatorModel =
             input.coordinatorModel === undefined ? undefined : yield* checkedModel(input.coordinatorModel)
           const threadModel = input.threadModel === undefined ? undefined : yield* checkedModel(input.threadModel)
+          const defaultAccount = input.accounts === undefined ? undefined : yield* checkedAccounts(input.accounts)
           const options =
             coordinatorModel === undefined
               ? yield* defaultOptions
@@ -460,6 +484,7 @@ export const projectToolsLayer = ProjectTools.toLayer(
           return yield* Effect.gen(function* () {
             const byId = yield* checked
             yield* requireStillApproved
+            if (input.accounts !== undefined) yield* checkedAccounts(input.accounts)
             const { accessMode: callerMode } = yield* threads.get(caller.id)
             const accessMode = narrowerAccess(callerMode, (yield* settings.get).defaultAccessMode)
             const project = yield* bots.create({
@@ -469,7 +494,9 @@ export const projectToolsLayer = ProjectTools.toLayer(
               placement: input.placement,
             })
             yield* Effect.gen(function* () {
-              if (threadModel !== undefined) yield* projects.update({ id: project.id, threadModel })
+              if (threadModel !== undefined || defaultAccount !== undefined) {
+                yield* projects.update({ id: project.id, threadModel, defaultAccount })
+              }
               const thread = yield* threads.latestActiveOrDraft({
                 projectId: project.id,
                 title: name,

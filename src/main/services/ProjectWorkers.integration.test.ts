@@ -19,6 +19,7 @@ import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
 import { GrokProvider } from "../agents/grok/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
+import botConnector from "../db/migrations/0066_bot_connector.ts"
 import { seedThread } from "../db/testing.ts"
 import { makeTestAppLayer } from "../testing.ts"
 import { AgentRunner } from "./AgentRunner.ts"
@@ -643,6 +644,14 @@ describe("ProjectWorkers across restarts", () => {
     )
   })
 
+  const beforeProjectUnpause = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE project DROP COLUMN default_account`
+    yield* sql`DROP TABLE remote_service`
+    yield* botConnector
+    yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 81`
+  })
+
   test("a project paused before the update stays quiet until the user writes, then hears once", async () => {
     const app = starts()
     const { owner, workers } = await app(
@@ -669,7 +678,7 @@ describe("ProjectWorkers across restarts", () => {
           updatedAt: at,
         })}`
         yield* sql`UPDATE project SET archived_at = NULL, paused = 1 WHERE id = ${id}`
-        yield* sql`DELETE FROM effect_sql_migrations WHERE name = 'project_unpause'`
+        yield* beforeProjectUnpause
         return seeded
       }),
     )
@@ -699,7 +708,7 @@ describe("ProjectWorkers across restarts", () => {
       yield* runWorker(seeded.workers[0]!)
       yield* put(threadId)
       yield* sql`UPDATE project SET archived_at = NULL, paused = 1 WHERE id = ${projectId}`
-      yield* sql`DELETE FROM effect_sql_migrations WHERE name = 'project_unpause'`
+      yield* beforeProjectUnpause
       return { projectId, conversation: threadId, worker: seeded.workers[0]! }
     })
   const writesThenHears = (conversation: string, worker: string) =>

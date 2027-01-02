@@ -1,6 +1,6 @@
 import { StrictMode, Suspense } from "react"
 import { Schema } from "effect"
-import { beforeEach, expect, test } from "vitest"
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest"
 import { page, userEvent } from "vitest/browser"
 import { cleanup, render } from "vitest-browser-react"
 import type { Artifact, ArtifactFeedback, SheetContent, SheetWorkbook } from "../../../shared/artifact.ts"
@@ -9,6 +9,8 @@ import { defaultClientSettings, type Thread } from "../../../shared/domain.ts"
 import "../../index.css"
 import { savePending } from "../../lib/pendingSaves.ts"
 import { useArtifacts } from "../../stores/artifacts.ts"
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogTitle } from "../ui/alert-dialog.tsx"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx"
 import { ArtifactsHeader, ArtifactsView } from "../sidePanel/ArtifactsView.tsx"
 import { workbookFromXlsx, workbookToCsv, workbookToXlsx } from "../../../../packages/artifacts/src/sheetXlsx.ts"
 import { liveSheet, liveSheetKey, registerLiveSheet } from "./liveSheets.ts"
@@ -106,6 +108,7 @@ const push = (event: typeof PushEvent.Encoded) => {
 }
 
 beforeEach(async ({ task }) => {
+  vi.useRealTimers()
   await cleanup()
   await savePending()
   sheetId = `sheet-${task.id}`
@@ -547,6 +550,144 @@ const clickCell = async (y: number, address: string) => {
     .toBe(address)
 }
 
+const openUnfinishedSheet = async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  await openSheet()
+  await userEvent.click(document.querySelector("[data-sheet-grid]")!, { position: { x: 90, y: 32 } })
+}
+
+const finishLoading = () => {
+  vi.advanceTimersByTime(5000)
+  vi.useRealTimers()
+}
+
+test("a grid that finishes loading late leaves the focus in the address box", async () => {
+  await openUnfinishedSheet()
+  const nameBox = page.getByRole("textbox", { name: "Cell or range address" })
+  await nameBox.click()
+  finishLoading()
+  await expect.element(nameBox).toHaveFocus()
+  await userEvent.keyboard("B5{Enter}")
+  await formulaBar().click()
+  await userEvent.keyboard("after{Enter}")
+  await savePending()
+  expect(lastCell("B5")?.input).toBe("after")
+  expect(lastCell("A1")?.input).toBe("Team")
+
+  await typeInFirstCell()
+})
+
+const typeInFirstCell = async () => {
+  await clickCell(32, "A1")
+  await userEvent.keyboard("typed{Enter}")
+  await savePending()
+  expect(lastCell("A1")?.input).toBe("typed")
+}
+
+test("a grid that finishes loading late leaves the focus in a confirmation", async () => {
+  await openUnfinishedSheet()
+  await render(
+    <AlertDialog defaultOpen>
+      <AlertDialogContent>
+        <AlertDialogTitle>Delete it?</AlertDialogTitle>
+        <AlertDialogCancel>Cancel</AlertDialogCancel>
+      </AlertDialogContent>
+    </AlertDialog>,
+  )
+  const cancel = page.getByRole("button", { name: "Cancel" })
+  await expect.element(cancel).toHaveFocus()
+  finishLoading()
+  await expect.element(cancel).toHaveFocus()
+  await userEvent.keyboard("{Enter}")
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument()
+  await typeInFirstCell()
+})
+
+test("a grid that finishes loading late leaves the focus in an open menu", async () => {
+  await openUnfinishedSheet()
+  await userEvent.click(page.getByRole("button", { name: "All sheets" }))
+  const menu = page.getByRole("menu")
+  await expect.poll(() => menu.element().contains(document.activeElement)).toBe(true)
+  finishLoading()
+  expect(menu.element().contains(document.activeElement)).toBe(true)
+  await userEvent.keyboard("{Escape}")
+  await expect.element(menu).not.toBeInTheDocument()
+  await typeInFirstCell()
+})
+
+test.each(["iframe", "webview"])("a grid that finishes loading late leaves the focus in a %s", async (tag) => {
+  await openUnfinishedSheet()
+  const frame = document.createElement(tag)
+  frame.tabIndex = 0
+  document.body.append(frame)
+  onTestFinished(() => frame.remove())
+  frame.focus()
+  finishLoading()
+  expect(document.activeElement).toBe(frame)
+  await typeInFirstCell()
+})
+
+const clickOnceAndType = async () => {
+  await userEvent.click(grid(), { position: { x: 90, y: 56 } })
+  await userEvent.keyboard("typed{Enter}")
+  await savePending()
+  expect(lastCell("A2")?.input).toBe("typed")
+  expect(lastCell("A1")?.input).toBe("Team")
+}
+
+test("a grid that finishes loading late leaves the focus in an open select", async () => {
+  await openUnfinishedSheet()
+  await render(
+    <Select defaultOpen defaultValue="squash">
+      <SelectTrigger aria-label="Merge method">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="squash">Squash</SelectItem>
+        <SelectItem value="rebase">Rebase</SelectItem>
+      </SelectContent>
+    </Select>,
+  )
+  const list = page.getByRole("listbox")
+  await expect.poll(() => list.element().contains(document.activeElement)).toBe(true)
+  finishLoading()
+  expect(list.element().contains(document.activeElement)).toBe(true)
+  await userEvent.keyboard("{Escape}")
+  await expect.element(list).not.toBeInTheDocument()
+  await clickOnceAndType()
+})
+
+test.each(['<canvas tabindex="-1"></canvas>', '<div role="tree" tabindex="-1"></div>'])(
+  "a grid that finishes loading late leaves the focus in %s",
+  async (html) => {
+    await openUnfinishedSheet()
+    document.body.insertAdjacentHTML("beforeend", html)
+    const outside = document.body.lastElementChild as HTMLElement
+    onTestFinished(() => outside.remove())
+    outside.focus()
+    finishLoading()
+    expect(document.activeElement).toBe(outside)
+    await clickOnceAndType()
+  },
+)
+
+test("a grid that finishes loading late takes typing when it was clicked last", async () => {
+  await openUnfinishedSheet()
+  finishLoading()
+  await userEvent.keyboard("typed{Enter}")
+  await savePending()
+  expect(lastCell("A1")?.input).toBe("typed")
+})
+
+test("typing after a jump from the address box goes to the grid", async () => {
+  await openSheet()
+  await clickCell(56, "A2")
+  await select("B5")
+  await userEvent.keyboard("typed{Enter}")
+  await savePending()
+  expect(lastCell("B5")?.input).toBe("typed")
+})
+
 test("a circle is marked when an unrelated cell changes during its calculation", async () => {
   const { tabs } = slowCircle()
   const cells = { ...tabs[0]!.cells, A3: { input: 5 }, C3: { input: 5 } }
@@ -646,7 +787,14 @@ test("an undo during a calculation is saved with its results", async () => {
   await clickCell(32, "A1")
   await userEvent.keyboard("7{Enter}note{Enter}{Control>}zz{/Control}")
   await type("B5", "after")
-  await expect.poll(() => lastCell("B5")?.input, { timeout: 15_000 }).toBe("after")
+  await expect
+    .poll(() => lastCell("B5")?.input, { timeout: 15_000 })
+    .toBe("after")
+    .catch((cause: unknown) => {
+      const saved = JSON.stringify(["A1", "A2", "B5"].map((address) => [address, lastCell(address)?.input]))
+      const { id, ariaLabel, tagName } = document.activeElement ?? {}
+      throw new Error(`Saved ${saved} with the focus in ${ariaLabel ?? id ?? tagName}`, { cause })
+    })
   expect(lastCell("A1")?.input).toBe(1)
   expect(saves.filter(({ workbook }) => !isConsistent(workbook, 6000))).toEqual([])
 }, 30_000)

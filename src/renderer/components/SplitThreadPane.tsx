@@ -7,11 +7,13 @@ import { RiArrowLeftRightLine } from "react-icons/ri"
 import type { Project, Thread } from "../../shared/domain.ts"
 import type { RowState } from "../../shared/threadStatus.ts"
 import { splitWith } from "../lib/openBeside.ts"
+import { InSplitPane } from "../lib/paneThread.ts"
 import { projectName as projectLabel } from "../lib/projectName.ts"
 import { projectsAtom } from "../lib/rpc.ts"
 import { threadTitle } from "../lib/threadTitle.ts"
 import { useMarkSeen } from "../lib/useMarkSeen.ts"
 import { cn } from "../lib/utils.ts"
+import { observeVisibleAnimation } from "../lib/visibleAnimation.ts"
 import { m } from "../paraglide/messages.js"
 import { selectOpenableThread, useThreads } from "../stores/threads.ts"
 import { useWorkspaceTabs } from "../stores/workspaceTabs.ts"
@@ -52,7 +54,14 @@ const splitDotClass = (state: RowState): string => {
 
 function SplitStatusDot({ thread }: { readonly thread: Thread }) {
   const state = useThreadRowState(thread)
-  return <span aria-hidden className={cn("size-2 shrink-0 rounded-full", splitDotClass(state))} />
+  const animated = state === "running" || state === "background"
+  return (
+    <span
+      ref={animated ? observeVisibleAnimation : undefined}
+      aria-hidden
+      className={cn("size-2 shrink-0 rounded-full", splitDotClass(state))}
+    />
+  )
 }
 
 export interface SplitThreadPaneProps {
@@ -151,7 +160,9 @@ export function SplitThreadPane({ threadId, primaryThreadId, style, className }:
         </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col">
-        <ThreadView key={splitThread.id} thread={splitThread} />
+        <InSplitPane value>
+          <ThreadView key={splitThread.id} thread={splitThread} />
+        </InSplitPane>
       </div>
     </section>
   )

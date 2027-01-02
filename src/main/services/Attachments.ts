@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { copyFile, mkdir, readdir, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, readdir, readFile, realpath, rm, rmdir, stat, writeFile } from "node:fs/promises"
 import { basename, dirname, extname, join, sep } from "node:path"
 import { Context, Effect, Layer, Schema, Semaphore } from "effect"
 import { SqlClient } from "effect/sql"
@@ -117,12 +117,27 @@ export const inlineSource = (path: string) =>
 
 const isImage = (path: string) => mimeOf(path).startsWith("image/")
 
+const showableImage = async (scratchRoot: string | undefined, path: string) => {
+  const file = await realpath(path)
+  if (!isImage(file)) return null
+  if (scratchRoot !== undefined) {
+    const scratch = await realpath(scratchRoot).catch(() => scratchRoot)
+    if (isInside(scratch, file) && !isShareableScratchFile(scratch, file)) return null
+  }
+  const info = await stat(file)
+  return info.isFile() && info.size <= MAX_BYTES ? file : null
+}
+
 const read = (root: string, scratchRoot: string | undefined) => (path: string) =>
-  isInside(root, path) || (scratchRoot !== undefined && isImage(path) && isShareableScratchFile(scratchRoot, path))
-    ? Effect.tryPromise({ try: () => readFile(path), catch: failure(`Cannot read ${basename(path)}`) }).pipe(
-        Effect.map((data) => ({ dataUrl: `data:${mimeOf(path)};base64,${data.toString("base64")}` })),
-      )
-    : Effect.fail(new AttachmentError({ message: `${path} is not a staged attachment` }))
+  Effect.gen(function* () {
+    const cannotRead = failure(`Cannot read ${basename(path)}`)
+    const file = isInside(root, path)
+      ? path
+      : yield* Effect.tryPromise({ try: () => showableImage(scratchRoot, path), catch: cannotRead })
+    if (file === null) return yield* new AttachmentError({ message: `${path} cannot be shown as an image` })
+    const data = yield* Effect.tryPromise({ try: () => readFile(file), catch: cannotRead })
+    return { dataUrl: `data:${mimeOf(file)};base64,${data.toString("base64")}` }
+  })
 
 const attachment = (id: string, name: string, path: string, mime: string, bytes: number): Attachment => ({
   id,

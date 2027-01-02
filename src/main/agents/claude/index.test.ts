@@ -60,13 +60,18 @@ const sdk = vi.hoisted(() => {
       }
     }
 
-    askTool(toolName: string, input: Record<string, unknown>): Promise<PermissionResult | null> {
+    askTool(
+      toolName: string,
+      input: Record<string, unknown>,
+      mcpServer?: { readonly name: string; readonly source: string },
+    ): Promise<PermissionResult | null> {
       const canUseTool = this.options.canUseTool
       if (canUseTool === undefined) throw new Error("canUseTool is not set")
       return canUseTool(toolName, input, {
         signal: new AbortController().signal,
         toolUseID: `tool-${this.prompts.length}`,
         requestId: `request-${this.prompts.length}`,
+        ...(mcpServer && { mcpServer }),
       })
     }
 
@@ -211,6 +216,7 @@ const turnInput = (overrides: Partial<RunTurnInput> = {}): RunTurnInput => ({
   forkAt: null,
   home: null,
   mcpServer: { url: "http://127.0.0.1:1/mcp", headers: { authorization: "Bearer test" } },
+  services: [],
   instructions: "Work in hinacode",
   unreadablePaths: [],
   ...overrides,
@@ -319,6 +325,73 @@ describe("Claude idle sessions", () => {
         yield* runTurn(turnInput({ autoCompactTokens: 300_000 }))
         expect(first.close).toHaveBeenCalled()
         expect(existsSync(file)).toBe(false)
+      }),
+    ),
+  )
+
+  const serviceNamed = (name: string, version = "1") => ({
+    name,
+    version,
+    connection: { url: `http://127.0.0.1:1/services/${name}/mcp`, headers: { authorization: "Bearer test" } },
+  })
+
+  it.effect("leaves approving a service's tools to the gateway, and asks about every other tool", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        sdk.respond = () => undefined
+        const { events, fiber } = yield* startTurn(turnInput({ services: [serviceNamed("studio")] }))
+        yield* until(() => sdk.clis.length > 0 && latestCli().prompts.length > 0)
+        const cli = latestCli()
+        expect(Object.keys(cli.options.mcpServers ?? {}).toSorted()).toEqual(["hinacode", "studio"])
+        const own = { name: "studio", source: "sdk" }
+        for (const tool of ["mcp__studio__generate_video", "mcp__studio__video__create"]) {
+          expect(yield* Effect.promise(() => cli.askTool(tool, { prompt: "a" }, own))).toEqual({
+            behavior: "allow",
+            updatedInput: { prompt: "a" },
+          })
+        }
+        const asked = () => events.filter(({ type }) => type === "approval_requested").length
+        expect(asked()).toBe(0)
+        const foreign = [
+          ["mcp__studio___write", { name: "studio.", source: "project" }],
+          ["mcp__studio__write", { name: "studio", source: "project" }],
+          ["mcp__studio__write", { name: "other", source: "sdk" }],
+          ["mcp__studio__write", undefined],
+        ] as const
+        for (const [index, [tool, server]] of foreign.entries()) {
+          void cli.askTool(tool, {}, server)
+          yield* until(() => asked() === index + 1)
+        }
+        yield* Fiber.interrupt(fiber)
+      }),
+    ),
+  )
+
+  it.effect("resumes in a new CLI when the services change", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        yield* runTurn()
+        const first = latestCli()
+        yield* runTurn(turnInput({ services: [serviceNamed("studio")] }))
+        expect(first.close).toHaveBeenCalled()
+        expect(sdk.clis).toHaveLength(2)
+        expect(latestCli().options.resume).toBe("session-1")
+        yield* runTurn(turnInput({ services: [serviceNamed("studio")] }))
+        expect(sdk.clis).toHaveLength(2)
+        yield* runTurn(turnInput({ services: [serviceNamed("studio", "2")] }))
+        expect(sdk.clis).toHaveLength(3)
+      }),
+    ),
+  )
+
+  it.effect("keeps the CLI and its background shell when the services change", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        sdk.respond = (cli) => cli.push(init("session-1"), backgroundTasks({ task_id: "shell-1" }), succeeded)
+        yield* runTurn()
+        yield* runTurn(turnInput({ services: [serviceNamed("studio")] }))
+        expect(sdk.clis).toHaveLength(1)
+        expect(latestCli().close).not.toHaveBeenCalled()
       }),
     ),
   )
@@ -1670,6 +1743,256 @@ describe("Claude background sub-agents", () => {
         yield* Fiber.join(replacement.fiber)
       }),
     ),
+  )
+
+  it.effect("drops a discarded wake's late unstamped output and result without ending a replacement turn", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        const provider = yield* ClaudeProvider
+        yield* runTurn()
+        const wake = yield* Stream.runHead(provider.wakes ?? Stream.empty).pipe(Effect.forkChild)
+        latestCli().push(sessionState("running"))
+        const woken = Option.getOrThrow(yield* Fiber.join(wake))
+
+        const hungInterrupt = Promise.withResolvers<undefined>()
+        latestCli().interrupt.mockImplementationOnce(() => hungInterrupt.promise)
+        const discarding = yield* Effect.forkDetach(woken.discard, { startImmediately: true })
+        expect(latestCli().interrupt).toHaveBeenCalledOnce()
+
+        sdk.respond = () => undefined
+        const replacement = yield* startTurn()
+        yield* until(() => latestCli().prompts.length === 2)
+
+        latestCli().push(
+          textDelta("stale wake output"),
+          {
+            type: "user",
+            message: {
+              role: "user",
+              content: [{ type: "tool_result", tool_use_id: "stale-tool", content: "ok" }],
+            },
+            parent_tool_use_id: null,
+            session_id: "session-1",
+          },
+          succeeded,
+          sessionState("idle"),
+        )
+        yield* Effect.yieldNow
+        expect(replacement.events).toEqual([])
+
+        hungInterrupt.resolve(undefined)
+        yield* Fiber.join(discarding)
+
+        latestCli().push(
+          { ...textDelta("replacement reply"), user_message_uuids: [latestCli().prompts[1]?.uuid] },
+          { ...succeeded, user_message_uuids: [latestCli().prompts[1]?.uuid] },
+          sessionState("idle"),
+        )
+        yield* Fiber.join(replacement.fiber)
+        expect(reported(replacement.events)).toEqual(["replacement reply", "turn_completed"])
+      }),
+    ),
+  )
+
+  it.effect("drops a late unstamped result when a wake is discarded after a held result", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        const provider = yield* ClaudeProvider
+        sdk.respond = (cli) =>
+          cli.push(
+            sessionState("running"),
+            init("session-1"),
+            { ...succeeded, user_message_uuids: [cli.prompts[0]?.uuid] },
+            sessionState("idle"),
+          )
+        yield* runTurn()
+        const wake = yield* Stream.runHead(provider.wakes ?? Stream.empty).pipe(Effect.forkChild)
+        latestCli().push(sessionState("running"))
+        const woken = Option.getOrThrow(yield* Fiber.join(wake))
+
+        latestCli().push(succeeded)
+        yield* Effect.yieldNow
+
+        yield* woken.discard
+        expect(latestCli().interrupt).toHaveBeenCalledOnce()
+
+        sdk.respond = () => undefined
+        const replacement = yield* startTurn()
+        yield* until(() => latestCli().prompts.length === 2)
+
+        latestCli().push(
+          { type: "system", subtype: "status", status: "compacting", session_id: "session-1" },
+          succeeded,
+          sessionState("idle"),
+        )
+        yield* Effect.yieldNow
+        expect(replacement.events).toEqual([])
+
+        latestCli().push(
+          { ...textDelta("replacement after held wake"), user_message_uuids: [latestCli().prompts[1]?.uuid] },
+          { ...succeeded, user_message_uuids: [latestCli().prompts[1]?.uuid] },
+          sessionState("idle"),
+        )
+        yield* Fiber.join(replacement.fiber)
+        expect(reported(replacement.events)).toEqual(["replacement after held wake", "turn_completed"])
+      }),
+    ),
+  )
+
+  it.effect("completes an unstamped replacement turn after discarding a held-result wake with no idle in between", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        const provider = yield* ClaudeProvider
+        yield* runTurn()
+        const wake = yield* Stream.runHead(provider.wakes ?? Stream.empty).pipe(Effect.forkChild)
+        latestCli().push(sessionState("running"))
+        const woken = Option.getOrThrow(yield* Fiber.join(wake))
+
+        latestCli().push(succeeded)
+        yield* Effect.yieldNow
+
+        yield* woken.discard
+        expect(latestCli().interrupt).toHaveBeenCalledOnce()
+
+        sdk.respond = () => undefined
+        const replacement = yield* startTurn()
+        yield* until(() => latestCli().prompts.length === 2)
+
+        latestCli().push(textDelta("unstamped replacement"), succeeded, sessionState("idle"))
+        yield* Fiber.join(replacement.fiber)
+        expect(reported(replacement.events)).toEqual(["unstamped replacement", "turn_completed"])
+      }),
+    ),
+  )
+
+  it.effect("drops multiple late unstamped results from a discarded wake before idle on a stamping CLI", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        const provider = yield* ClaudeProvider
+        sdk.respond = (cli) =>
+          cli.push(
+            sessionState("running"),
+            init("session-1"),
+            { ...succeeded, user_message_uuids: [cli.prompts[0]?.uuid] },
+            sessionState("idle"),
+          )
+        yield* runTurn()
+        const wake = yield* Stream.runHead(provider.wakes ?? Stream.empty).pipe(Effect.forkChild)
+        latestCli().push(sessionState("running"))
+        const woken = Option.getOrThrow(yield* Fiber.join(wake))
+
+        yield* woken.discard
+        expect(latestCli().interrupt).toHaveBeenCalledOnce()
+
+        sdk.respond = () => undefined
+        const replacement = yield* startTurn()
+        yield* until(() => latestCli().prompts.length === 2)
+
+        latestCli().push(succeeded, textDelta("second stale wake frame"), succeeded, sessionState("idle"))
+        yield* Effect.yieldNow
+        expect(replacement.events).toEqual([])
+
+        latestCli().push(
+          { ...textDelta("clean replacement reply"), user_message_uuids: [latestCli().prompts[1]?.uuid] },
+          { ...succeeded, user_message_uuids: [latestCli().prompts[1]?.uuid] },
+          sessionState("idle"),
+        )
+        yield* Fiber.join(replacement.fiber)
+        expect(reported(replacement.events)).toEqual(["clean replacement reply", "turn_completed"])
+      }),
+    ),
+  )
+
+  it.effect("reports a stopped replacement turn as interrupted when idle follows a withdrawn prompt", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        const provider = yield* ClaudeProvider
+        sdk.respond = (cli) =>
+          cli.push(
+            sessionState("running"),
+            init("session-1"),
+            { ...succeeded, user_message_uuids: [cli.prompts[0]?.uuid] },
+            sessionState("idle"),
+          )
+        yield* runTurn()
+        const wake = yield* Stream.runHead(provider.wakes ?? Stream.empty).pipe(Effect.forkChild)
+        latestCli().push(sessionState("running"))
+        const woken = Option.getOrThrow(yield* Fiber.join(wake))
+        latestCli().push(textDelta("wake still working"))
+        yield* Effect.yieldNow
+
+        yield* woken.discard
+
+        sdk.respond = () => undefined
+        const replacement = yield* startTurn(turnInput({ onWithdrawn: Effect.void }))
+        yield* until(() => latestCli().prompts.length === 2)
+        const prompt2 = latestCli().prompts[1]?.uuid
+
+        latestCli().interrupt.mockImplementationOnce(() => Promise.resolve({ still_queued: [], cancelled: [prompt2] }))
+        yield* provider.interrupt("thread-1")
+        yield* Effect.yieldNow
+        expect(replacement.events).toEqual([])
+
+        latestCli().push(succeeded, sessionState("idle"))
+        yield* Fiber.join(replacement.fiber)
+        expect(replacement.events.at(-1)).toStrictEqual({
+          type: "turn_failed",
+          message: "Turn interrupted",
+        })
+      }),
+    ),
+  )
+
+  it.effect(
+    "denies tool approval and question requests from a discarded wake without leaking into a replacement turn",
+    () =>
+      lifecycle(
+        Effect.gen(function* () {
+          const provider = yield* ClaudeProvider
+          sdk.respond = (cli) =>
+            cli.push(
+              sessionState("running"),
+              init("session-1"),
+              { ...succeeded, user_message_uuids: [cli.prompts[0]?.uuid] },
+              sessionState("idle"),
+            )
+          yield* runTurn()
+          const wake = yield* Stream.runHead(provider.wakes ?? Stream.empty).pipe(Effect.forkChild)
+          latestCli().push(sessionState("running"))
+          const woken = Option.getOrThrow(yield* Fiber.join(wake))
+
+          const hungInterrupt = Promise.withResolvers<undefined>()
+          latestCli().interrupt.mockImplementationOnce(() => hungInterrupt.promise)
+          const discarding = yield* Effect.forkDetach(woken.discard, { startImmediately: true })
+          expect(latestCli().interrupt).toHaveBeenCalledOnce()
+
+          sdk.respond = () => undefined
+          const replacement = yield* startTurn()
+          yield* until(() => latestCli().prompts.length === 2)
+
+          const deniedApproval = yield* Effect.promise(() => latestCli().askTool("Bash", { command: "echo stale" }))
+          expect(deniedApproval).toStrictEqual({ behavior: "deny", message: "Turn interrupted" })
+          const deniedQuestion = yield* Effect.promise(() =>
+            latestCli().askTool("AskUserQuestion", {
+              questions: [{ question: "Stale?", header: "Stale", options: [] }],
+            }),
+          )
+          expect(deniedQuestion).toStrictEqual({ behavior: "deny", message: "Turn interrupted" })
+          expect(replacement.events).toEqual([])
+
+          latestCli().push(succeeded, sessionState("idle"))
+          hungInterrupt.resolve(undefined)
+          yield* Fiber.join(discarding)
+
+          latestCli().push(
+            { ...textDelta("replacement done"), user_message_uuids: [latestCli().prompts[1]?.uuid] },
+            { ...succeeded, user_message_uuids: [latestCli().prompts[1]?.uuid] },
+            sessionState("idle"),
+          )
+          yield* Fiber.join(replacement.fiber)
+          expect(reported(replacement.events)).toEqual(["replacement done", "turn_completed"])
+        }),
+      ),
   )
 
   it.effect("hands the runner a turn the CLI starts by itself after going idle", () =>

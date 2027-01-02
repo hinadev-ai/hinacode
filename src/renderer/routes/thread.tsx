@@ -14,8 +14,7 @@ import { ThreadView } from "../components/ThreadView.tsx"
 import { ThreadInOtherWindow, ThreadWindowButton } from "../components/ThreadWindowControls.tsx"
 import { Dialog, DialogPortal, DialogTitle } from "../components/ui/dialog.tsx"
 import { CONTENT_MIN_WIDTH, usePanelLayout } from "../lib/panelLayout.ts"
-import { useThreadBeside } from "../lib/openBeside.ts"
-import { THREAD_PANEL_BOUNDS } from "../lib/panelSize.ts"
+import { useShownThreads } from "../lib/shownThreads.ts"
 import { useMarkSeen } from "../lib/useMarkSeen.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
@@ -56,21 +55,30 @@ export function ThreadRoute() {
   const docked = usePanelLayout() === "wide"
   const expanded = useSidePanelExpanded()
   const toggleRef = useRef<HTMLButtonElement>(null)
+  const overlayRef = useRef<HTMLDivElement>(null)
+  const returnFocusToToggle = () => {
+    const focused = document.activeElement
+    return (focused === document.body || overlayRef.current?.contains(focused)) && toggleRef.current
+  }
   const inOtherWindow = useThreadWindows((state) => state.threadIds.has(threadId))
   const splitInOtherWindow = useThreadWindows((state) => splitThreadId !== null && state.threadIds.has(splitThreadId))
+  const panelThreadId = useProjectPanels((state) => state.composerThreadId)
   const splitContainerRef = useRef<HTMLDivElement>(null)
   const [draggingSplit, setDraggingSplit] = useState(false)
   useMarkSeen(threadId)
   useVisit(threadId, bot)
-  const threadBeside = useThreadBeside(threadId)
-  const beside = bot && docked && dockedOpen && threadBeside !== null
+  const splitActive =
+    !bot && !expanded && splitThread !== undefined && splitThread.id !== threadId && !splitInOtherWindow
+  const besideId = bot ? panelThreadId : splitActive ? splitThread.id : null
+  const onScreen = thread !== undefined && !inOtherWindow
+  useShownThreads({
+    page: onScreen ? threadId : null,
+    beside: onScreen ? besideId : null,
+    pageHasComposer: agent === undefined && !expanded,
+  })
 
   if (inOtherWindow) return <ThreadInOtherWindow threadId={threadId} />
   if (!thread) return <MissingThread threadId={threadId} />
-
-  const contentMinWidth = beside ? THREAD_PANEL_BOUNDS.min : CONTENT_MIN_WIDTH
-  const splitActive =
-    !bot && !expanded && splitThread !== undefined && splitThread.id !== thread.id && !splitInOtherWindow
 
   const ratioForClientX = (clientX: number): number | null => {
     const rect = splitContainerRef.current?.getBoundingClientRect()
@@ -122,7 +130,7 @@ export function ThreadRoute() {
         ref={splitContainerRef}
         hidden={expanded}
         data-workspace-pane="content"
-        style={{ minWidth: splitActive ? `calc(2 * ${CONTENT_MIN_WIDTH} + 0.375rem)` : contentMinWidth }}
+        style={{ minWidth: splitActive ? `calc(2 * ${CONTENT_MIN_WIDTH} + 0.375rem)` : CONTENT_MIN_WIDTH }}
         className="flex min-h-0 flex-1"
       >
         <div
@@ -132,9 +140,7 @@ export function ThreadRoute() {
             onFocusCapture: focusConversation,
             onPointerDownCapture: focusConversation,
           })}
-          style={
-            splitActive ? { flexBasis: `${splitRatio}%`, minWidth: CONTENT_MIN_WIDTH } : { minWidth: contentMinWidth }
-          }
+          style={{ flexBasis: splitActive ? `${splitRatio}%` : undefined, minWidth: CONTENT_MIN_WIDTH }}
           className={cn("flex min-h-0 min-w-0 flex-col", splitActive ? "shrink grow-0" : "flex-1")}
         >
           <ThreadView
@@ -204,7 +210,8 @@ export function ThreadRoute() {
           <DialogPortal>
             <DialogPrimitive.Backdrop className="fixed inset-x-0 top-titlebar bottom-0 z-50 bg-background/60 transition-opacity duration-200 ease-out data-ending-style:opacity-0 data-ending-style:duration-150 data-starting-style:opacity-0" />
             <DialogPrimitive.Popup
-              finalFocus={toggleRef}
+              ref={overlayRef}
+              finalFocus={returnFocusToToggle}
               className="fixed top-titlebar right-0 bottom-0 z-50 flex w-[calc(24rem+2.75rem)] max-w-full flex-col overflow-hidden border-l border-border bg-background transition-transform duration-200 ease-drawer outline-none data-ending-style:translate-x-full data-ending-style:duration-150 data-starting-style:translate-x-full motion-reduce:transition-opacity motion-reduce:data-ending-style:translate-x-0 motion-reduce:data-ending-style:opacity-0 motion-reduce:data-starting-style:translate-x-0 motion-reduce:data-starting-style:opacity-0"
             >
               <DialogTitle className="sr-only">{m.panel_label()}</DialogTitle>

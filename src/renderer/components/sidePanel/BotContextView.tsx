@@ -32,7 +32,6 @@ import { useUi } from "../../stores/ui.ts"
 import { routineTiming } from "../settings/routines/shared.tsx"
 import { Button, buttonVariants } from "../ui/button.tsx"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu.tsx"
-import { BotConnections } from "./BotConnections.tsx"
 import { BotFiles } from "./BotFileSection.tsx"
 import { Section, ViewBody } from "./Section.tsx"
 
@@ -55,7 +54,6 @@ export function BotContextView({ thread }: { thread: Thread }) {
       />
       <BotFiles root={bot.rootPath} status={thread.status} />
       <BotRoutines projectId={bot.id} />
-      <BotConnections projectId={bot.id} botName={bot.name} environment={environment} />
       <BotVmSection threadId={thread.id} environment={environment} />
     </ViewBody>
   )

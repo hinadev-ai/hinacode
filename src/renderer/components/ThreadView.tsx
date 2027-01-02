@@ -15,7 +15,10 @@ import {
 import { useShallow } from "zustand/react/shallow"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Thread } from "../../shared/domain.ts"
+import { ComposerDock } from "../lib/composerDock.ts"
+import { useThreadEnvironment } from "../lib/environments.ts"
 import { findPattern } from "../lib/find.ts"
+import { useSettings } from "../lib/settings.ts"
 import { useDebouncedValue } from "../lib/useDebouncedValue.ts"
 import { useBotName, useIsChat } from "../lib/useIsChat.ts"
 import { artifactSkillCommands } from "../lib/artifactSkills.ts"
@@ -152,7 +155,9 @@ export function ThreadView({
           <div className="flex min-h-0 flex-1 scrollbar-gutter-auto flex-col overflow-auto">
             <ThreadRepository value={repository}>
               <ThreadFolder value={folder}>
-                <Transcript thread={thread} agent={agent} />
+                <ComposerDock value={dockRef}>
+                  <Transcript thread={thread} agent={agent} />
+                </ComposerDock>
               </ThreadFolder>
             </ThreadRepository>
           </div>
@@ -181,11 +186,11 @@ export function ThreadView({
           data-centered={centered}
           data-loaded={loaded || loadError !== null}
           className={cn(
-            "absolute inset-x-0 bottom-0 flex max-h-full clear-overview flex-col data-[centered=true]:translate-y-[calc(var(--dock-height)/2-50cqh)] data-[loaded=false]:opacity-0 data-[loaded=true]:data-[centered=false]:transition-transform data-[loaded=true]:data-[centered=false]:duration-300 data-[loaded=true]:data-[centered=false]:ease-drawer motion-reduce:transition-none",
+            "pointer-events-none absolute inset-x-0 bottom-0 flex max-h-full clear-overview flex-col data-[centered=true]:translate-y-[calc(var(--dock-height)/2-50cqh)] data-[loaded=false]:opacity-0 data-[loaded=true]:data-[centered=false]:transition-transform data-[loaded=true]:data-[centered=false]:duration-300 data-[loaded=true]:data-[centered=false]:ease-drawer motion-reduce:transition-none",
           )}
         >
           {loadError !== null ? (
-            <LoadError threadId={thread.id} message={loadError} className="mx-auto py-4" />
+            <LoadError threadId={thread.id} message={loadError} className="pointer-events-auto mx-auto py-4" />
           ) : agent === undefined ? (
             <Composer thread={thread}>{notices}</Composer>
           ) : (
@@ -360,6 +365,7 @@ function Transcript({ thread, agent }: { thread: Thread; agent: string | undefin
     FIND_DEBOUNCE_MS,
   )
   const pattern = findOpen ? findPattern(findQuery) : null
+  const interactive = useSettings(useThreadEnvironment(thread.id)).experimental.messageUi
   const listRef = useRef<LegendListRef>(null)
 
   if (history === undefined || history.status === "loading") {
@@ -371,7 +377,13 @@ function Transcript({ thread, agent }: { thread: Thread; agent: string | undefin
   return (
     <FindPatternContext value={pattern}>
       {findOpen && agent === undefined && (
-        <FindBar messages={history.messages} commands={commands} query={findQuery} listRef={listRef} />
+        <FindBar
+          messages={history.messages}
+          commands={commands}
+          query={findQuery}
+          interactive={interactive}
+          listRef={listRef}
+        />
       )}
       {agent !== undefined ? (
         <SubagentTranscript

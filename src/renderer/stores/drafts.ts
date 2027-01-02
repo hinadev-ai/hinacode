@@ -1,9 +1,14 @@
 import { create } from "zustand"
-import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
+import { persist, type PersistStorage } from "zustand/middleware"
 import type { Attachment, LineComment, RaceContender, RunsOn } from "../../shared/domain.ts"
-import { isLocalFile, unsentText } from "../../shared/outbox.ts"
+import { isLocalFile } from "../../shared/outbox.ts"
 import { formatReplyQuote, type ReplyQuote } from "../lib/replyQuote.ts"
-import { storedEntries, storedThreadEntry, threadPartitionedStorage, withForeignEntries } from "../lib/threadStorage.ts"
+import {
+  debouncedThreadPersistStorage,
+  storedEntries,
+  storedThreadEntry,
+  withForeignEntries,
+} from "../lib/threadStorage.ts"
 import { windowRole } from "../lib/windowEntry.ts"
 import { ownsThread } from "./threadWindows.ts"
 
@@ -19,62 +24,28 @@ export interface Draft {
   readonly runOn?: RunsOn | undefined
 }
 
-const notStored: StateStorage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }
-
-const DRAFT_SAVE_DEBOUNCE_MS = 250
-
-function debouncedStorage(backing: StateStorage): StateStorage & { readonly flush: () => void } {
-  const pending = new Map<string, string | null>()
-  let timer: ReturnType<typeof setTimeout> | null = null
-
-  const flush = () => {
-    if (timer !== null) {
-      clearTimeout(timer)
-      timer = null
-    }
-    const entries = [...pending]
-    pending.clear()
-    for (const [key, value] of entries) {
-      try {
-        if (value === null) backing.removeItem(key)
-        else backing.setItem(key, value)
-      } catch {
-        continue
-      }
-    }
-  }
-
-  if (typeof window !== "undefined") {
-    window.addEventListener("pagehide", flush)
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "hidden") flush()
-      })
-    }
-  }
-
-  return {
-    flush,
-    getItem: (name) => (pending.has(name) ? (pending.get(name) ?? null) : backing.getItem(name)),
-    setItem: (name, value) => {
-      pending.set(name, value)
-      if (timer !== null) clearTimeout(timer)
-      timer = setTimeout(flush, DRAFT_SAVE_DEBOUNCE_MS)
-    },
-    removeItem: (name) => {
-      pending.set(name, null)
-      if (timer !== null) clearTimeout(timer)
-      timer = setTimeout(flush, DRAFT_SAVE_DEBOUNCE_MS)
-    },
-  }
+interface PersistedDrafts {
+  readonly byThreadId: Readonly<Record<string, Draft>>
 }
 
+const notStored: PersistStorage<PersistedDrafts> = {
+  getItem: () => null,
+  setItem: () => undefined,
+  removeItem: () => undefined,
+}
+
+const DRAFT_SAVE_DEBOUNCE_MS = 250
 const STORAGE_KEY = "hinacode.drafts"
 
 const storage =
   windowRole.kind === "pullRequest" || typeof window === "undefined"
     ? null
-    : debouncedStorage(threadPartitionedStorage(window.localStorage, "byThreadId", ownsThread))
+    : debouncedThreadPersistStorage<PersistedDrafts>(
+        window.localStorage,
+        "byThreadId",
+        ownsThread,
+        DRAFT_SAVE_DEBOUNCE_MS,
+      )
 
 export const flushDrafts = () => storage?.flush()
 
@@ -95,10 +66,14 @@ const MAX_RACE_CONTENDERS = 3
 export const hasContent = (draft: Draft) =>
   draft.text.trim() !== "" || draft.attachments.length > 0 || draft.comments.length > 0 || draft.quotes.length > 0
 
+type KeepDraft = <T>(threadId: string, sent: Draft, work: () => Promise<T>) => Promise<T>
+
 interface DraftsState {
   readonly byThreadId: Readonly<Record<string, Draft>>
   readonly placing: Readonly<Record<string, Draft>>
-  readonly setText: (threadId: string, text: string) => void
+  readonly saving: Readonly<Record<string, Draft>>
+  readonly revisionByThreadId: Readonly<Record<string, number>>
+  readonly setText: (threadId: string, text: string, options?: { readonly fromEditor?: boolean }) => void
   readonly appendText: (threadId: string, text: string) => void
   readonly appendBlock: (threadId: string, block: string) => void
   readonly appendMention: (threadId: string, path: string) => void
@@ -115,8 +90,8 @@ interface DraftsState {
   readonly toggleRaceContender: (threadId: string, contender: RaceContender) => void
   readonly removeRaceContender: (threadId: string, contender: RaceContender) => void
   readonly take: (threadId: string) => Draft
-  readonly clearSent: (threadId: string, sent: Draft) => void
-  readonly place: <T>(threadId: string, sent: Draft, work: () => Promise<T>) => Promise<T>
+  readonly place: KeepDraft
+  readonly save: KeepDraft
   readonly restore: (
     threadId: string,
     draft: Omit<Draft, "raceContenders"> & { readonly raceContenders?: Draft["raceContenders"] },
@@ -150,8 +125,8 @@ const joined = (
   ...((draft.runOn ?? sent.runOn) && { runOn: draft.runOn ?? sent.runOn }),
 })
 
-const withPlacing = ({ byThreadId, placing }: Pick<DraftsState, "byThreadId" | "placing">) =>
-  Object.entries(placing).reduce(
+const withKept = ({ byThreadId, placing, saving }: Pick<DraftsState, "byThreadId" | "placing" | "saving">) =>
+  [...Object.entries(placing), ...Object.entries(saving)].reduce(
     (drafts, [threadId, sent]) => withDraft(drafts, threadId, joined(sent, drafts[threadId] ?? emptyDraft)),
     byThreadId,
   )
@@ -167,18 +142,58 @@ const restoredDrafts = (persisted: unknown): Record<string, Draft> => {
   )
 }
 
+const bumpRevision = (
+  revisions: Readonly<Record<string, number>>,
+  threadId: string,
+): Readonly<Record<string, number>> => ({
+  ...revisions,
+  [threadId]: (revisions[threadId] ?? 0) + 1,
+})
+
+const bumpRevisions = (
+  revisions: Readonly<Record<string, number>>,
+  threadIds: ReadonlyArray<string>,
+): Readonly<Record<string, number>> => {
+  if (threadIds.length === 0) return revisions
+  const next: Record<string, number> = { ...revisions }
+  for (const threadId of threadIds) next[threadId] = (next[threadId] ?? 0) + 1
+  return next
+}
+
 export const useDrafts = create<DraftsState>()(
   persist(
     (set, get) => {
-      const update = (threadId: string, change: (draft: Draft) => Draft) =>
-        set((state) => ({
-          byThreadId: withDraft(state.byThreadId, threadId, change(state.byThreadId[threadId] ?? emptyDraft)),
-        }))
+      const update = (threadId: string, change: (draft: Draft) => Draft, fromEditor = false) =>
+        set((state) => {
+          const current = state.byThreadId[threadId] ?? emptyDraft
+          const next = change(current)
+          return {
+            byThreadId: withDraft(state.byThreadId, threadId, next),
+            ...(!fromEditor && next.text !== current.text
+              ? { revisionByThreadId: bumpRevision(state.revisionByThreadId, threadId) }
+              : {}),
+          }
+        })
+
+      const keepingDraft =
+        (field: "placing" | "saving"): KeepDraft =>
+        async (threadId, sent, work) => {
+          const keep = (change: (kept: DraftsState[typeof field]) => DraftsState[typeof field]) =>
+            set((state) => ({ ...state, [field]: change(state[field]) }))
+          keep((kept) => ({ ...kept, [threadId]: sent }))
+          try {
+            return await work()
+          } finally {
+            keep(({ [threadId]: _done, ...kept }) => kept)
+          }
+        }
 
       return {
         byThreadId: {},
         placing: {},
-        setText: (threadId, text) => update(threadId, (draft) => ({ ...draft, text })),
+        saving: {},
+        revisionByThreadId: {},
+        setText: (threadId, text, options) => update(threadId, (draft) => ({ ...draft, text }), options?.fromEditor),
         appendText: (threadId, text) =>
           update(threadId, (draft) => ({
             ...draft,
@@ -244,30 +259,16 @@ export const useDrafts = create<DraftsState>()(
           update(threadId, () => emptyDraft)
           return draft
         },
-        clearSent: (threadId, sent) =>
-          update(threadId, (draft) => ({
-            ...emptyDraft,
-            text: unsentText(draft.text, sent.text),
-            attachments: draft.attachments.filter(({ id }) => !sent.attachments.some((other) => other.id === id)),
-            comments: draft.comments.filter(({ id }) => !sent.comments.some((other) => other.id === id)),
-            quotes: draft.quotes.filter(({ id }) => !sent.quotes.some((other) => other.id === id)),
-          })),
-        place: async (threadId, sent, work) => {
-          set(({ placing }) => ({ placing: { ...placing, [threadId]: sent } }))
-          try {
-            return await work()
-          } finally {
-            set(({ placing: { [threadId]: _placed, ...placing } }) => ({ placing }))
-          }
-        },
+        place: keepingDraft("placing"),
+        save: keepingDraft("saving"),
         restore: (threadId, sent) => update(threadId, (draft) => joined(sent, draft)),
         discard: (threadId) => update(threadId, () => emptyDraft),
       }
     },
     {
       name: STORAGE_KEY,
-      storage: createJSONStorage(() => storage ?? notStored),
-      partialize: (state) => ({ byThreadId: withPlacing(state) }),
+      storage: storage ?? notStored,
+      partialize: (state): PersistedDrafts => ({ byThreadId: withKept(state) }),
       merge: (persisted, current) => ({ ...current, byThreadId: restoredDrafts(persisted) }),
     },
   ),
@@ -277,12 +278,24 @@ export const reloadThreadDraft = (threadId: string) => {
   const stored = restoredDrafts({
     byThreadId: { [threadId]: storedThreadEntry(localStorage, STORAGE_KEY, "byThreadId", threadId) },
   })
-  useDrafts.setState((state) => ({ byThreadId: withDraft(state.byThreadId, threadId, stored[threadId] ?? emptyDraft) }))
+  useDrafts.setState((state) => ({
+    byThreadId: withDraft(state.byThreadId, threadId, stored[threadId] ?? emptyDraft),
+    revisionByThreadId: bumpRevision(state.revisionByThreadId, threadId),
+  }))
 }
 
 if (storage !== null)
   window.addEventListener("storage", ({ key, newValue }) => {
     if (key !== STORAGE_KEY) return
     const stored = restoredDrafts({ byThreadId: storedEntries(newValue, "byThreadId") })
-    useDrafts.setState((state) => ({ byThreadId: withForeignEntries(state.byThreadId, stored, ownsThread) }))
+    useDrafts.setState((state) => {
+      const nextByThreadId = withForeignEntries(state.byThreadId, stored, ownsThread)
+      const changedIds = [...new Set([...Object.keys(state.byThreadId), ...Object.keys(nextByThreadId)])].filter(
+        (id) => (state.byThreadId[id]?.text ?? "") !== (nextByThreadId[id]?.text ?? ""),
+      )
+      return {
+        byThreadId: nextByThreadId,
+        revisionByThreadId: bumpRevisions(state.revisionByThreadId, changedIds),
+      }
+    })
   })

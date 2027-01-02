@@ -2,10 +2,10 @@ import { _electron as electron, type ElectronApplication, type Page } from "@pla
 import electronBinary, { type BrowserWindow as ElectronWindow } from "electron"
 import { Schema } from "effect"
 import { type ChildProcess, spawn } from "node:child_process"
-import { mkdtempSync, rmSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
 import type { PushEvent } from "../../src/shared/contract.ts"
 import { Seed } from "./seed.ts"
 
@@ -78,7 +78,7 @@ const waitForRenderer = (page: Page) =>
   page.waitForFunction(() => (document.getElementById("root")?.childElementCount ?? 0) > 0)
 
 interface SpawnAppOptions {
-  readonly mockClaude?: "usage-limit" | "todos" | "activity"
+  readonly mockClaude?: "usage-limit" | "todos" | "activity" | "approvals"
   readonly mockResetMs?: number
 }
 
@@ -135,10 +135,25 @@ const launch = async (
   }
 }
 
+const STALL_LOG_FILES = ["stalls.ndjson", "stalls.ndjson.1", "renderer-stalls.ndjson", "renderer-stalls.ndjson.1"]
+
+const preserveStallLogs = (userData: string) => {
+  const targetRoot = process.env["HINACODE_E2E_STALLS_DIR"]
+  if (!targetRoot) return
+  const existing = STALL_LOG_FILES.filter((name) => existsSync(join(userData, name)))
+  if (existing.length === 0) return
+  const dest = join(targetRoot, basename(userData))
+  mkdirSync(dest, { recursive: true })
+  for (const name of existing) copyFileSync(join(userData, name), join(dest, name))
+}
+
 export const spawnApp = async (options: SpawnAppOptions = {}): Promise<HinacodeApp> => {
   const userData = mkdtempSync(join(tmpdir(), "kk-e2e-"))
   const dbPath = join(userData, "hinacode.sqlite")
-  const removeProfile = () => rmSync(userData, { recursive: true, force: true })
+  const removeProfile = () => {
+    preserveStallLogs(userData)
+    rmSync(userData, { recursive: true, force: true })
+  }
   let current: Awaited<ReturnType<typeof launch>>
   try {
     new Seed(dbPath).setting("routines", { bindHost: "127.0.0.1", port: await freePort() })

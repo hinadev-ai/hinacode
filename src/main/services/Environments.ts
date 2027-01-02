@@ -205,6 +205,7 @@ interface DialHandlers {
   readonly onBroken?: () => void
   readonly onPong?: () => void
   readonly onError?: (error: Error) => void
+  readonly onStartFailed: (error: Error) => void
   readonly onClose: (end: LinkEnd) => void
 }
 
@@ -237,7 +238,12 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
     socket.terminate()
   }
   socket.on("open", () => {
-    if (!session.start()) refuse()
+    try {
+      session.start()
+    } catch (error) {
+      handlers.onStartFailed(error instanceof Error ? error : new Error(String(error)))
+      socket.terminate()
+    }
   })
   socket.on("message", (raw, isBinary) => {
     const received = session.receive(isBinary ? binary(raw) : String(raw))
@@ -341,6 +347,10 @@ const probe = (target: DialTarget, credentials: Credentials) => {
             // FIXME: Node fails a host with several addresses with an AggregateError whose message is empty
             reason = error.message || reason
             errorCode = "code" in error && typeof error.code === "string" ? error.code : undefined
+          },
+          onStartFailed: (error) => {
+            const message = `This device could not start an encrypted connection to ${where}: ${error.message}`
+            Deferred.doneUnsafe(answered, Effect.fail(new EnvironmentUnreachable({ message })))
           },
           onClose: (end) => {
             const refusal = refusalOf(end, false)
@@ -834,6 +844,8 @@ const make = Effect.gen(function* () {
               }
             },
             onBroken: () => runFork(Effect.logWarning("closed a link whose frame did not decrypt", name)),
+            onStartFailed: (error) =>
+              runFork(Effect.logWarning("this device could not start encryption", name, error.message)),
             onPong: heard,
             onClose: (end) => {
               cloud.answerHost = null

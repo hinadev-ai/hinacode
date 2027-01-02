@@ -18,7 +18,6 @@ import {
   SIDEBAR_BOUNDS,
   SIDEBAR_DEFAULT_WIDTH,
   type SizeBounds,
-  THREAD_PANEL_BOUNDS,
 } from "../lib/panelSize.ts"
 import { hostOf, keepView, selectProjectPanel, showThreadView, useProjectPanels } from "./projectPanels.ts"
 import { isSidePanelViewId, type SidePanelViewId } from "./sidePanelViewIds.ts"
@@ -30,6 +29,10 @@ const sidebarTabs = ["inbox", "threads"] as const
 export type SidebarTab = (typeof sidebarTabs)[number]
 
 type VmPlacement = "panel" | "floating"
+export interface VmSoundState {
+  readonly sandboxId: string
+  readonly unavailable: string | null
+}
 type DevicePlacement = "panel" | "floating"
 export type ComposerPicker = "model" | "effort"
 export type ThreadAction = "rename" | "regenerateTitle" | "fork" | "pin" | "settle" | "reopen" | "archive"
@@ -79,7 +82,6 @@ const isPullRequestSection = (value: string): value is PullRequestSection =>
   pullRequestSections.some((section) => section === value)
 
 const SIDE_PANEL_WIDTH_KEY = "hinacode.sidePanelWidth"
-const THREAD_PANEL_WIDTH_KEY = "hinacode.threadPanelWidth"
 const SIDE_PANEL_VIEWS_KEY = "hinacode.sidePanelViews"
 
 const storedSidePanelViews = (value: unknown): Record<string, SidePanelViewId> =>
@@ -109,15 +111,16 @@ export interface UiState {
   readonly sidePanelViews: Readonly<Record<string, SidePanelViewId>>
   readonly lastSidePanelView: SidePanelViewId
   readonly sidePanelWidth: number | null
-  readonly threadPanelWidth: number | null
   readonly sidePanelExpanded: boolean
   readonly viewFocusRequest: SidePanelViewId | null
   readonly changesScopes: Readonly<Record<string, ChangesScope>>
   readonly setChangesScope: (threadId: string, scope: ChangesScope) => void
   readonly vmPlacements: Readonly<Record<string, VmPlacement>>
   readonly vmFloatingWidth: number
+  readonly vmSounds: Readonly<Record<string, VmSoundState>>
   readonly setVmPlacement: (threadId: string, placement: VmPlacement) => void
   readonly setVmFloatingWidth: (width: number | null) => void
+  readonly setVmSound: (threadId: string, sound: VmSoundState | null) => void
   readonly devicePlacements: Readonly<Record<string, DevicePlacement>>
   readonly deviceFloatingWidth: number
   readonly setDevicePlacement: (threadId: string, placement: DevicePlacement) => void
@@ -127,6 +130,7 @@ export interface UiState {
   readonly gitGraphSplit: number
   readonly setGitGraphSplit: (split: number, persist?: boolean) => void
   readonly composerFocusRequest: number
+  readonly threadFocusRequest: { readonly threadId: string } | null
   readonly threadActionRequest: { readonly threadId: string; readonly action: ThreadAction } | null
   readonly pickerRequest: { readonly picker: ComposerPicker; readonly inSidechat: boolean } | null
   readonly addProjectOpen: boolean
@@ -163,6 +167,7 @@ export interface UiState {
   readonly clearViewFocusRequest: () => void
   readonly requestViewFocus: (view: SidePanelViewId) => void
   readonly requestComposerFocus: () => void
+  readonly focusThread: (threadId: string) => void
   readonly requestThreadAction: (threadId: string, action: ThreadAction) => void
   readonly requestPicker: (picker: ComposerPicker) => void
   readonly setAddProjectOpen: (open: boolean, environment?: EnvironmentId) => void
@@ -179,7 +184,6 @@ export interface UiState {
   readonly revealFindMatch: (match: FindMatch | null) => void
   readonly setSidebarWidth: (width: number) => void
   readonly setSidePanelWidth: (width: number | null) => void
-  readonly setThreadPanelWidth: (width: number | null) => void
   readonly recentThreadIds: ReadonlyArray<string>
   readonly visitThread: (threadId: string) => void
   readonly threadSwitcher: ThreadSwitcher | null
@@ -239,7 +243,6 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
   sidePanelViews: {},
   lastSidePanelView: "details",
   sidePanelWidth: loadSize(SIDE_PANEL_WIDTH_KEY, SIDE_PANEL_BOUNDS),
-  threadPanelWidth: loadSize(THREAD_PANEL_WIDTH_KEY, THREAD_PANEL_BOUNDS),
   sidePanelExpanded: false,
   viewFocusRequest: null,
   changesScopes: {},
@@ -247,6 +250,7 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     set((state) => ({ changesScopes: { ...state.changesScopes, [threadId]: scope } })),
   vmPlacements: {},
   vmFloatingWidth: loadSize(VM_FLOATING_WIDTH_KEY, VM_FLOATING_BOUNDS) ?? VM_FLOATING_DEFAULT_WIDTH,
+  vmSounds: {},
   setVmPlacement: (threadId, placement) =>
     set((state) => ({ vmPlacements: { ...state.vmPlacements, [threadId]: placement } })),
   setVmFloatingWidth: (width) => {
@@ -254,6 +258,15 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     saveSize(VM_FLOATING_WIDTH_KEY, clamped)
     set({ vmFloatingWidth: clamped ?? VM_FLOATING_DEFAULT_WIDTH })
   },
+  setVmSound: (threadId, sound) =>
+    set((state) => {
+      if (sound === null) {
+        if (!(threadId in state.vmSounds)) return state
+        const { [threadId]: _removed, ...rest } = state.vmSounds
+        return { vmSounds: rest }
+      }
+      return { vmSounds: { ...state.vmSounds, [threadId]: sound } }
+    }),
   devicePlacements: {},
   deviceFloatingWidth: loadSize(DEVICE_FLOATING_WIDTH_KEY, DEVICE_FLOATING_BOUNDS) ?? DEVICE_FLOATING_DEFAULT_WIDTH,
   setDevicePlacement: (threadId, placement) =>
@@ -274,6 +287,7 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     set({ gitGraphSplit })
   },
   composerFocusRequest: 0,
+  threadFocusRequest: null,
   threadActionRequest: null,
   pickerRequest: null,
   addProjectOpen: false,
@@ -365,6 +379,7 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
   clearViewFocusRequest: () => set({ viewFocusRequest: null }),
   requestViewFocus: (view) => set({ viewFocusRequest: view }),
   requestComposerFocus: () => set((state) => ({ composerFocusRequest: state.composerFocusRequest + 1 })),
+  focusThread: (threadId) => set({ threadFocusRequest: { threadId } }),
   requestThreadAction: (threadId, action) => set({ threadActionRequest: { threadId, action } }),
   requestPicker: (picker) => {
     rememberOpener()
@@ -412,11 +427,6 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     const clamped = width === null ? null : clampSize(SIDE_PANEL_BOUNDS, width)
     saveSize(SIDE_PANEL_WIDTH_KEY, clamped)
     set({ sidePanelWidth: clamped })
-  },
-  setThreadPanelWidth: (width) => {
-    const clamped = width === null ? null : clampSize(THREAD_PANEL_BOUNDS, width)
-    saveSize(THREAD_PANEL_WIDTH_KEY, clamped)
-    set({ threadPanelWidth: clamped })
   },
   recentThreadIds: loadStrings(RECENT_THREADS_KEY),
   visitThread: (threadId) => {

@@ -6,7 +6,7 @@ import react from "@vitejs/plugin-react"
 import { defineConfig } from "vitest/config"
 import { withoutExcalidrawMermaid } from "./vite.excalidraw.ts"
 import { lazyLocales, paraglide } from "./vite.paraglide.ts"
-import { withoutUniverHyphenation } from "./vite.univer.ts"
+import { withoutUniverHyphenation, withoutUniverScrollbarReset } from "./vite.univer.ts"
 
 const MAX_WORKERS = 4
 
@@ -19,7 +19,12 @@ export default defineConfig({
         resolve: { alias: { "@": fileURLToPath(new URL("./src/renderer", import.meta.url)) } },
         test: {
           name: "unit",
-          include: ["src/**/*.test.ts", "packages/*/src/**/*.test.ts", "apps/web/src/**/*.test.ts"],
+          include: [
+            "src/**/*.test.ts",
+            "packages/*/src/**/*.test.ts",
+            "apps/web/src/**/*.test.ts",
+            "scripts/message-ui-evals/*.test.ts",
+          ],
           exclude: ["src/**/*.integration.test.ts"],
         },
       },
@@ -48,6 +53,7 @@ export default defineConfig({
           lazyLocales(),
           withoutExcalidrawMermaid(),
           withoutUniverHyphenation(),
+          withoutUniverScrollbarReset(),
         ],
         // FIXME: Vite finds lazily imported dependencies only when a test loads them, then re-optimizes and reloads mid-run
         optimizeDeps: {
@@ -57,6 +63,11 @@ export default defineConfig({
             "shiki/core",
             "shiki/engine/javascript",
             "@excalidraw/excalidraw",
+            "@observablehq/plot",
+            "@hinacode/message-ui > acorn",
+            "@hinacode/message-ui > acorn-jsx",
+            "@hinacode/message-ui > quickjs-emscripten-core",
+            "@hinacode/message-ui > @jitl/quickjs-singlefile-mjs-release-sync",
             "@univerjs/presets",
             "@univerjs/preset-sheets-core",
           ],

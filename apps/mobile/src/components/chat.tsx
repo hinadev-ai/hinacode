@@ -61,7 +61,6 @@ import { motion } from "@/lib/motion"
 import { call } from "@/lib/connection"
 import {
   ApprovalCard,
-  BotSenderCard,
   InterruptedCallout,
   PostedQuestionsCard,
   QuestionRequestCard,
@@ -71,7 +70,6 @@ import {
   useAction,
   VmHandOverCard,
 } from "@/components/request-cards"
-import { useWaitingSenders } from "@/lib/bots"
 import { handOverRequest, useThreadVm } from "@/lib/vm"
 import { loadHistoryAtom, useMessages } from "@/stores/messages"
 import { useQuestionDraft } from "@/stores/question-drafts"
@@ -151,6 +149,7 @@ export function Chat({
   const [seen, setSeen] = useState<{ ids: ReadonlySet<string>; fresh: ReadonlySet<string> } | null>(null)
   if (status === "ready") {
     if (seen === null) {
+      // oxlint-disable-next-line hinacode/no-render-set-state -- tracks newly arrived mobile message ids
       setSeen({ ids: new Set(messageIds), fresh: emptyIdSet })
     } else if (messageIds.length > 0 && !seen.ids.has(messageIds[0]!)) {
       const fresh = new Set<string>()
@@ -160,6 +159,7 @@ export function Chat({
       }
       const ids = new Set(seen.ids)
       for (const id of messageIds) ids.add(id)
+      // oxlint-disable-next-line hinacode/no-render-set-state -- tracks newly arrived mobile message ids
       setSeen({ ids, fresh })
     }
   }
@@ -328,14 +328,12 @@ export function Chat({
     const worktree = thread.worktreeId === null ? undefined : state.worktrees[thread.worktreeId]
     return worktree?.status === "failed" ? worktree : undefined
   })
-  const waitingSenders = useWaitingSenders(thread)
   const hasRequests =
     failedSetup !== undefined ||
     handOver !== undefined ||
     thread.status === "interrupted" ||
     thread.usageLimit !== null ||
-    hasPending ||
-    waitingSenders.length > 0
+    hasPending
 
   const jumpToLatest = () => {
     selectionTap()
@@ -466,9 +464,6 @@ export function Chat({
               <UsageLimitCallout key={thread.id} thread={thread} limit={thread.usageLimit} />
             )}
             {hasPending && <PendingRequestCards threadId={thread.id} since={thread.updatedAt} />}
-            {waitingSenders.map((sender) => (
-              <BotSenderCard key={`${sender.connectorId}:${sender.request.requestId}`} sender={sender} />
-            ))}
           </ScrollView>
         )}
         <ActivityTray thread={thread} />
@@ -887,7 +882,9 @@ export function AssistantMessage({
   const [activityShown, setActivityShown] = useState(revealsHidden)
   const [revealed, setRevealed] = useState(revealsHidden)
   if (revealsHidden !== revealed) {
+    // oxlint-disable-next-line hinacode/no-render-set-state -- reveals folded activity block when search matches inside it
     setRevealed(revealsHidden)
+    // oxlint-disable-next-line hinacode/no-render-set-state -- reveals folded activity block when search matches inside it
     if (revealsHidden) setActivityShown(true)
   }
   const parts = ownParts(message)

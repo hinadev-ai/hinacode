@@ -22,6 +22,7 @@ import {
 } from "effect"
 import { SqlClient } from "effect/sql"
 import { isStopped, senderMayNotStart } from "../../shared/threadLifecycle.ts"
+import { encodePipelineStageSummary, pipelineIdOf, pipelineStageRunIdOf } from "../../shared/pipeline.ts"
 import { messageText } from "../../shared/turns.ts"
 import { isPeerMessageId, parsePeerMessage, peerMessageSender } from "../../shared/peerMessage.ts"
 import { type RpcResponse, type TranscriptPush, transcriptThreadId } from "../../shared/contract.ts"
@@ -30,7 +31,6 @@ import type {
   AccountLimits,
   AgentCommand,
   AgentEvent,
-  ApprovalDecision,
   ApprovalRequest,
   ModelInfo,
   ProviderId,
@@ -40,7 +40,9 @@ import type {
   BackgroundTask,
   ContextBreakdown,
   SecretRequest,
+  ServiceToolCall,
   ThreadUsage,
+  UserApprovalDecision,
 } from "../../shared/agent.ts"
 import { WAIT_AGENT_TOOL } from "../../shared/agent.ts"
 import type {
@@ -90,6 +92,7 @@ import { GrokProvider } from "../agents/grok/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { connectionOf } from "../mcp/callLimit.ts"
 import { McpCredentials } from "../mcp/credentials.ts"
+import { servicePath } from "../mcp/servicePath.ts"
 import {
   AgentError,
   type AgentProvider,
@@ -126,7 +129,8 @@ import {
 } from "./errors.ts"
 import { Git, type CommandError } from "./Git.ts"
 import type { GitHubError, PullRequestUrlInvalidError } from "./GitHub.ts"
-import { Messages, type ToolCallRef } from "./Messages.ts"
+import { isValidReplaceAllTodoCall, Messages, type ToolCallRef } from "./Messages.ts"
+import { currentTodos as extractCurrentTodos, type Todo } from "../../shared/todos.ts"
 import { touchesPullRequest } from "./pullRequestCommand.ts"
 import { PullRequests } from "./PullRequests.ts"
 import { Attachments, extensionForMime } from "./Attachments.ts"
@@ -141,6 +145,7 @@ import { ThreadNaming } from "./ThreadNaming.ts"
 import { asksUserAboutFolders } from "./folderReach.ts"
 import { Projects } from "./Projects.ts"
 import { Threads, type UpdateThread } from "./Threads.ts"
+import { RemoteServices } from "./remoteServices/RemoteServices.ts"
 import { SourceControl } from "./SourceControl.ts"
 import { Worktrees } from "./Worktrees.ts"
 import { AgentAccounts } from "./AgentAccounts.ts"
@@ -191,6 +196,7 @@ interface StartOptions {
 
 interface SendOptions extends StartOptions {
   readonly workspace?: WorkspaceChoice | undefined
+  readonly workspaceIfUnstarted?: boolean | undefined
   readonly scheduledId?: string | undefined
 }
 
@@ -251,8 +257,15 @@ interface ScheduleInput {
   readonly messageId?: string | undefined
 }
 
+export interface UserQuestion {
+  readonly title: string
+  readonly detail: string
+  readonly serviceTool?: ServiceToolCall
+}
+
 export interface UserAnswer {
   readonly allowed: boolean
+  readonly always: boolean
   readonly note: string | undefined
 }
 
@@ -317,7 +330,15 @@ export class AgentRunner extends Context.Service<
       threadId: string,
       enabled: boolean,
     ) => Effect.Effect<Thread, AgentError | PersistenceError | NotFoundError | ThreadStartedError>
-    readonly continueInterrupted: (threadId: string) => Effect.Effect<void, SendError>
+    readonly resumeLimited: (
+      threadId: string,
+      prompt: string,
+      options: { readonly messageId: string; readonly limitSeq: number | null },
+    ) => Effect.Effect<boolean, SendError>
+    readonly continueInterrupted: (
+      threadId: string,
+      options?: { readonly messageId?: string },
+    ) => Effect.Effect<void, SendError>
     readonly switchAccount: (
       threadId: string,
       accountId: string | null,
@@ -348,13 +369,13 @@ export class AgentRunner extends Context.Service<
     readonly setAccessMode: (threadId: string, accessMode: AccessMode) => Effect.Effect<void, AgentError>
     readonly respondApproval: (
       requestId: string,
-      decision: ApprovalDecision,
+      decision: UserApprovalDecision,
       note?: string,
       byUser?: boolean,
     ) => Effect.Effect<void, PersistenceError | NotFoundError | UserOnlyApprovalError>
     readonly askUser: (
       threadId: string,
-      ask: { readonly title: string; readonly detail: string },
+      ask: UserQuestion,
     ) => Effect.Effect<UserAnswer, AgentError | PersistenceError | NotFoundError>
     readonly askedIn: (requestId: string) => Effect.Effect<string | null>
     readonly respondQuestion: (requestId: string, answers: QuestionAnswers) => Effect.Effect<boolean>
@@ -373,7 +394,10 @@ export class AgentRunner extends Context.Service<
       value: string,
     ) => Effect.Effect<void, PersistenceError | NotFoundError | SecretReferenceError>
     readonly transcript: (threadId: string) => Effect.Effect<RpcResponse<"threads.transcript">, PersistenceError>
-    readonly toolOutput: (call: ToolCallRef) => Effect.Effect<unknown, PersistenceError | NotFoundError>
+    readonly todos: (threadId: string) => Effect.Effect<ReadonlyArray<Todo>, PersistenceError>
+    readonly toolCall: (
+      call: ToolCallRef,
+    ) => Effect.Effect<{ readonly name: string; readonly output: unknown }, PersistenceError | NotFoundError>
     readonly listModels: (provider: ProviderId) => Effect.Effect<ReadonlyArray<ModelInfo>, AgentError>
     readonly limits: Effect.Effect<ReadonlyArray<AccountLimits>, PersistenceError>
     readonly refreshLimits: (target?: {
@@ -510,6 +534,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const push = yield* Events
   const mcp = yield* McpCredentials
+  const remoteServices = yield* RemoteServices
   const settings = yield* Settings
   const environments = yield* Effect.serviceOption(Environments)
   const naming = yield* ThreadNaming
@@ -665,7 +690,41 @@ const make = Effect.gen(function* () {
   const turns = yield* FiberMap.make<string>()
   const deliveries = yield* FiberMap.make<string>()
   const busyThreads = new Set<string>()
-  const wakingThreads = new Map<string, { isLifted: boolean }>()
+  interface PendingWake {
+    isLifted: boolean
+    stoppedBy?: { readonly by: string; readonly at: number }
+    readonly settled: Deferred.Deferred<void>
+  }
+  const wakeStoppedBy = (waking: PendingWake) => waking.stoppedBy
+  const wakingThreads = new Map<string, Set<PendingWake>>()
+  const stoppingThreads = new Map<string, { by: string; at: number; count: number }>()
+  const addWaking = (threadId: string, waking: PendingWake) => {
+    const activeStop = stoppingThreads.get(threadId)
+    if (activeStop !== undefined) {
+      waking.isLifted = false
+      waking.stoppedBy = { by: activeStop.by, at: activeStop.at }
+    }
+    let set = wakingThreads.get(threadId)
+    if (set === undefined) {
+      set = new Set()
+      wakingThreads.set(threadId, set)
+    }
+    set.add(waking)
+  }
+  const removeWaking = (threadId: string, waking: PendingWake) => {
+    const set = wakingThreads.get(threadId)
+    if (set === undefined) return
+    set.delete(waking)
+    if (set.size === 0) wakingThreads.delete(threadId)
+  }
+  const markWakingStopped = (threadId: string, by: string, press: { readonly by: string; readonly at: number }) => {
+    const set = wakingThreads.get(threadId)
+    if (set === undefined) return
+    for (const waking of set) {
+      waking.isLifted = false
+      if (by === "user" || waking.stoppedBy === undefined) waking.stoppedBy = press
+    }
+  }
   const warnedShortages = new Map<string, number>()
   const queuedLowMemory = new Map<string, StartOptions["lowMemory"]>()
   const pendingSends = new Map<string, PendingSend>()
@@ -774,7 +833,7 @@ const make = Effect.gen(function* () {
       return Semaphore.withPermit(lock, effect)
     }
 
-  const respondApproval = (requestId: string, decision: ApprovalDecision, note?: string, byUser = false) =>
+  const respondApproval = (requestId: string, decision: UserApprovalDecision, note?: string, byUser = false) =>
     Effect.suspend((): Effect.Effect<void, PersistenceError | NotFoundError | UserOnlyApprovalError> => {
       const request = approvals.get(requestId)
       if (request === undefined) return Effect.void
@@ -782,11 +841,13 @@ const make = Effect.gen(function* () {
       const asked = userApprovals.get(requestId)
       if (asked !== undefined) {
         if (decision !== "deny" && !byUser) return Effect.fail(new UserOnlyApprovalError({ requestId }))
-        return Effect.asVoid(Deferred.succeed(asked.answer, { allowed: decision !== "deny", note: text }))
+        const always = decision === "allow_always" && request.serviceTool !== undefined
+        return Effect.asVoid(Deferred.succeed(asked.answer, { allowed: decision !== "deny", always, note: text }))
       }
       return Effect.gen(function* () {
         if (decision === "deny" && request.callId !== undefined) deniedCalls.add(request.callId)
-        const delivered = yield* providers[request.provider].respondApproval(requestId, decision, text)
+        const providerDecision = decision === "allow_always" ? "allow" : decision
+        const delivered = yield* providers[request.provider].respondApproval(requestId, providerDecision, text)
         if (text === undefined || delivered) return
         const steers = activeTurns.get(request.threadId)?.provider.steer !== undefined
         const { queue } = yield* threads.get(request.threadId)
@@ -903,6 +964,22 @@ const make = Effect.gen(function* () {
       })),
     )
 
+  const serviceConnections = (threadId: string, provider: ProviderId) =>
+    Effect.gen(function* () {
+      const services = yield* remoteServices.forAgents.pipe(
+        Effect.catch((error) => Effect.as(Effect.logWarning("could not read the remote services", error), [])),
+      )
+      const connection = yield* mcp.connectionFor(threadId)
+      return services.map(({ name, version }) => ({
+        name,
+        version,
+        connection: connectionOf(provider, {
+          ...connection,
+          url: new URL(servicePath(name), connection.url).href,
+        }),
+      }))
+    })
+
   const sessionInput = (
     thread: Thread,
     provider: AgentProvider,
@@ -916,6 +993,7 @@ const make = Effect.gen(function* () {
         settings.get,
       ])
       const project = yield* projectRole(thread)
+      const services = yield* serviceConnections(thread.id, provider.id)
       const input: SessionInput = {
         threadId: thread.id,
         cwd,
@@ -929,6 +1007,7 @@ const make = Effect.gen(function* () {
         forkAt: thread.providerSessionId === null ? (thread.forkedFrom?.checkpoint ?? null) : null,
         home,
         mcpServer,
+        services,
         coordinator: project?.role === "coordinator",
         instructions: yield* subagentInstructions(experimental, environment, project),
         unreadablePaths: environment.unreadablePaths,
@@ -956,6 +1035,8 @@ const make = Effect.gen(function* () {
     initial: Message,
     stop: Deferred.Deferred<void>,
     checkpointMessageId?: string,
+    pipelineRunId: string | null = null,
+    pipelineStageRunId: string | null = pipelineStageRunIdOf(checkpointMessageId),
   ) => {
     let turnMessages: ReadonlyArray<Message> = [initial]
     let state = initialTurnState(thread.providerSessionId)
@@ -1035,12 +1116,20 @@ const make = Effect.gen(function* () {
         case "set_status":
           return Effect.andThen(
             isThreadBusy(effect.status) ? Effect.void : Effect.andThen(Effect.uninterruptible(persist), recordTurnEnd),
-            updateThread({
-              id: thread.id,
-              status: effect.status,
-              stop: effect.stop,
-              ...(effect.usageLimit !== undefined && { usageLimit: effect.usageLimit }),
-            }),
+            effect.status === "limited" && pipelineRunId !== null
+              ? persistPipelineLimitedStatus(
+                  thread.id,
+                  pipelineRunId,
+                  pipelineStageRunId,
+                  effect.stop,
+                  effect.usageLimit,
+                )
+              : updateThread({
+                  id: thread.id,
+                  status: effect.status,
+                  stop: effect.stop,
+                  ...(effect.usageLimit !== undefined && { usageLimit: effect.usageLimit }),
+                }),
           )
         case "fail_late":
           return updateThread({ id: thread.id, stop: "failed" })
@@ -1275,6 +1364,17 @@ const make = Effect.gen(function* () {
       }
       if (state.outcome !== "completed" || (yield* Deferred.isDone(stop))) return
       if (isStopped(yield* threads.get(thread.id))) return
+      if (pipelineRunId !== null && pipelineStageRunId !== null) {
+        yield* sql`
+          UPDATE pipeline_stage_run
+          SET summary = ${encodePipelineStageSummary({ code: "agent_completed", threadId: thread.id })}
+          WHERE id = ${pipelineStageRunId}
+            AND run_id = ${pipelineRunId}
+            AND stage_kind = 'agent'
+            AND status = 'running'
+            AND summary IS NULL
+        `
+      }
       const picked = yield* nextQueued(thread.id)
       if (!Deferred.isDoneUnsafe(stop)) next = picked
     }).pipe(
@@ -1295,6 +1395,11 @@ const make = Effect.gen(function* () {
     const follow = (events: Stream.Stream<AgentEvent, AgentError | PersistenceError>) =>
       openSecrets(thread).pipe(
         Effect.andThen(Stream.runForEach(events, handle)),
+        Effect.andThen(
+          Effect.suspend(() =>
+            isThreadBusy(state.status) && Deferred.isDoneUnsafe(stop) ? handle(interruptedTurn) : Effect.void,
+          ),
+        ),
         Effect.catchTag("AgentError", ({ message, loginCommand }) =>
           handle({
             type: "turn_failed",
@@ -1391,13 +1496,15 @@ const make = Effect.gen(function* () {
         (yield* provider.listModels.pipe(Effect.orElseSucceed(() => []))).find((listed) => listed.id === model)
           ?.defaultEffort
       const workspace = yield* activeWorkspace(threadId)
-      const [home, environment, mcpServer, { experimental, autoCompactTokens }, startedAt] = yield* Effect.all([
-        accounts.home(sameProvider ? thread.accountId : null),
-        readEnvironment(thread, workspace),
-        Effect.map(mcp.connectionFor(threadId), (connection) => connectionOf(request.provider, connection)),
-        settings.get,
-        nowIso,
-      ])
+      const [home, environment, mcpServer, services, { experimental, autoCompactTokens }, startedAt] =
+        yield* Effect.all([
+          accounts.home(sameProvider ? thread.accountId : null),
+          readEnvironment(thread, workspace),
+          Effect.map(mcp.connectionFor(threadId), (connection) => connectionOf(request.provider, connection)),
+          serviceConnections(threadId, request.provider),
+          settings.get,
+          nowIso,
+        ])
       const instructions = yield* subagentInstructions(experimental, environment)
 
       const id = randomUUID()
@@ -1491,6 +1598,7 @@ const make = Effect.gen(function* () {
           forkAt: null,
           home,
           mcpServer,
+          services,
           instructions,
           unreadablePaths: environment.unreadablePaths,
         })
@@ -1571,7 +1679,9 @@ const make = Effect.gen(function* () {
     Effect.suspend(() => {
       const turn = activeTurns.get(threadId)
       const waking = wakingThreads.get(threadId)
-      if (waking !== undefined) waking.isLifted = true
+      if (waking !== undefined) {
+        for (const pending of waking) if (pending.stoppedBy === undefined) pending.isLifted = true
+      }
       return turn === undefined || Deferred.isDoneUnsafe(turn.stop) ? Effect.void : threads.liftStop(threadId)
     })
 
@@ -1613,7 +1723,7 @@ const make = Effect.gen(function* () {
           thread = yield* threads.rebaseSidechat(threadId, parent, forkPoint)
           yield* push.publish({ type: "thread.updated", thread })
         }
-        if (options.workspace) {
+        if (options.workspace && (!options.workspaceIfUnstarted || (first && thread.worktreeId === null))) {
           const prepared = yield* threads.prepareWorkspace(threadId, options.workspace)
           thread = prepared.thread
           yield* push.publish({ type: "thread.updated", thread })
@@ -1689,11 +1799,12 @@ const make = Effect.gen(function* () {
             queuedLowMemory.delete(user.id)
             yield* publishTranscript({ type: "message.created", message: assistant })
             yield* push.publish({ type: "thread.updated", thread: running })
+            const pipelineRunId = pipelineIdOf(thread.createdBy) !== null ? yield* activePipelineRunId(thread.id) : null
             return {
               thread,
               environment,
               agentPrompt,
-              turn: makeTurn(thread, provider, cwd, home, assistant, stop, user.id),
+              turn: makeTurn(thread, provider, cwd, home, assistant, stop, user.id, pipelineRunId),
             }
           }),
         )
@@ -1885,17 +1996,96 @@ const make = Effect.gen(function* () {
       return queue(threadId, text, attachments, { messageId, when, lowMemory })
     })
 
+  const activePipelineRunId = (threadId: string) =>
+    sql<{ readonly id: string }>`
+      SELECT id FROM pipeline_run
+      WHERE thread_id = ${threadId} AND status IN ('queued', 'running', 'waiting_limit')
+      LIMIT 1
+    `.pipe(
+      Effect.map((rows) => rows[0]?.id ?? null),
+      Effect.mapError(persistence("agentRunner.activePipelineRunId")),
+    )
+
+  const hasActivePipelineRun = (threadId: string) => activePipelineRunId(threadId).pipe(Effect.map((id) => id !== null))
+
+  const persistPipelineLimitedStatus = (
+    threadId: string,
+    pipelineRunId: string,
+    pipelineStageRunId: string | null,
+    stop: Parameters<typeof threads.update>[0]["stop"],
+    usageLimit: Parameters<typeof threads.update>[0]["usageLimit"],
+  ) =>
+    Effect.gen(function* () {
+      const now = yield* nowIso
+      const updated = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* sql<{ readonly status: string }>`
+              SELECT status FROM pipeline_run WHERE id = ${pipelineRunId}
+            `
+            const runStatus = rows[0]?.status ?? null
+            const stillActive = runStatus === "queued" || runStatus === "running" || runStatus === "waiting_limit"
+            const sanitizedLimit =
+              usageLimit == null || usageLimit.reset === null
+                ? usageLimit
+                : stillActive
+                  ? { ...usageLimit, reset: { ...usageLimit.reset, autoResume: false } }
+                  : { ...usageLimit, reset: null }
+            const nextThread = yield* threads.update({
+              id: threadId,
+              status: "limited",
+              stop,
+              ...(sanitizedLimit !== undefined && { usageLimit: sanitizedLimit }),
+            })
+            if (pipelineStageRunId !== null && (runStatus === "running" || runStatus === "waiting_limit")) {
+              yield* sql`
+                UPDATE pipeline_run
+                SET status = 'waiting_limit', updated_at = ${now}
+                WHERE id = ${pipelineRunId}
+                  AND status IN ('running', 'waiting_limit')
+                  AND EXISTS (
+                    SELECT 1 FROM pipeline_stage_run
+                    WHERE id = ${pipelineStageRunId}
+                      AND run_id = pipeline_run.id
+                      AND stage_index = pipeline_run.current_stage_index
+                      AND stage_kind = 'agent'
+                      AND status = 'running'
+                  )
+              `
+            }
+            return nextThread
+          }),
+        )
+        .pipe(Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("agentRunner.pipelineLimit")(cause))))
+      yield* push.publish({ type: "thread.updated", thread: updated })
+      return updated
+    })
+
   const resumeAtReset = (threadId: string, enabled: boolean) =>
     Effect.gen(function* () {
-      const thread = yield* threads.get(threadId)
-      const limit = thread.usageLimit
-      if (thread.status !== "limited" || limit === null || limit.reset === null) {
-        return yield* new AgentError({ provider: thread.provider, message: "This limit has no automatic reset" })
-      }
-      return yield* updateThread({
-        id: threadId,
-        usageLimit: { ...limit, reset: { ...limit.reset, autoResume: enabled } },
-      })
+      const updated = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const thread = yield* threads.get(threadId)
+            const limit = thread.usageLimit
+            if (thread.status !== "limited" || limit === null || limit.reset === null) {
+              return yield* new AgentError({ provider: thread.provider, message: "This limit has no automatic reset" })
+            }
+            if (enabled && pipelineIdOf(thread.createdBy) !== null && (yield* hasActivePipelineRun(thread.id))) {
+              return yield* new AgentError({
+                provider: thread.provider,
+                message: "Active pipeline runs manage their own limit recovery",
+              })
+            }
+            return yield* threads.update({
+              id: threadId,
+              usageLimit: { ...limit, reset: { ...limit.reset, autoResume: enabled } },
+            })
+          }),
+        )
+        .pipe(Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("agentRunner.resumeAtReset")(cause))))
+      yield* push.publish({ type: "thread.updated", thread: updated })
+      return updated
     }).pipe(exclusive(threadId))
 
   const isInterrupted = (threadId: string) =>
@@ -1904,11 +2094,27 @@ const make = Effect.gen(function* () {
       Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
     )
 
-  const continueInterrupted = (threadId: string) =>
+  const resumeLimited = (
+    threadId: string,
+    prompt: string,
+    options: { readonly messageId: string; readonly limitSeq: number | null },
+  ) =>
+    sendWhen(
+      threadId,
+      prompt,
+      [],
+      { messageId: options.messageId },
+      threads.get(threadId).pipe(
+        Effect.map((thread) => thread.status === "limited" && (thread.lastStop?.seq ?? null) === options.limitSeq),
+        Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
+      ),
+    )
+
+  const continueInterrupted = (threadId: string, options?: { readonly messageId?: string }) =>
     Effect.suspend(() =>
       busyThreads.has(threadId)
         ? Effect.void
-        : sendWhen(threadId, CONTINUE_PROMPT, [], {}, isInterrupted(threadId)).pipe(Effect.asVoid),
+        : sendWhen(threadId, CONTINUE_PROMPT, [], options ?? {}, isInterrupted(threadId)).pipe(Effect.asVoid),
     )
 
   const consumeDueResume = (threadId: string, now: string) =>
@@ -1916,6 +2122,13 @@ const make = Effect.gen(function* () {
       const thread = yield* threads.get(threadId)
       const limit = thread.usageLimit
       if (busyThreads.has(thread.id) || limit?.reset == null || !resumeIsDue(thread, now)) return
+      if (pipelineIdOf(thread.createdBy) !== null && (yield* hasActivePipelineRun(thread.id))) {
+        yield* updateThread({
+          id: thread.id,
+          usageLimit: { ...limit, reset: { ...limit.reset, autoResume: false } },
+        })
+        return
+      }
       yield* updateThread({ id: thread.id, usageLimit: { ...limit, reset: { ...limit.reset, autoResume: false } } })
       return yield* lastPrompt(thread.id)
     }).pipe(exclusive(threadId))
@@ -2395,41 +2608,79 @@ const make = Effect.gen(function* () {
     Effect.suspend(() => {
       let claimed = false
       let adopted = false
-      const waking = { isLifted: false }
+      const waking: PendingWake = { isLifted: false, settled: Deferred.makeUnsafe<void>() }
       return Effect.gen(function* () {
+        addWaking(threadId, waking)
         while (busyThreads.has(threadId)) yield* Effect.sleep("50 millis")
         busyThreads.add(threadId)
-        wakingThreads.set(threadId, waking)
         claimed = true
-        const turn = yield* Effect.gen(function* () {
+        const prepared = yield* Effect.gen(function* () {
           const thread = yield* threads.get(threadId)
           if (thread.status === "archived") return null
           if (thread.provider !== source.id || thread.providerSessionId !== sessionId) return null
           const home = yield* accounts.home(thread.accountId)
           const { cwd } = yield* activeWorkspace(threadId)
           const assistant = openAssistantMessage(threadId, yield* nowIso)
-          yield* insertMessage(assistant)
-          yield* updateThread({ id: threadId, status: "running", startsItself: true })
-          return makeTurn(thread, source, cwd, home, assistant, Deferred.makeUnsafe<void>())
+          const committed = yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const runId = pipelineIdOf(thread.createdBy) !== null ? yield* activePipelineRunId(thread.id) : null
+                const stageRunId =
+                  runId === null
+                    ? null
+                    : pipelineStageRunIdOf(
+                        (yield* messages.list(threadId)).findLast((message) => message.role === "user")?.id,
+                      )
+                yield* messages.insert(assistant)
+                const next = yield* threads.update({ id: threadId, status: "running", startsItself: true })
+                return { updated: next, pipelineRunId: runId, pipelineStageRunId: stageRunId }
+              }),
+            )
+            .pipe(Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("agentRunner.startWake")(cause))))
+          yield* publishTranscript({ type: "message.created", message: assistant })
+          yield* push.publish({ type: "thread.updated", thread: committed.updated })
+          return {
+            turn: makeTurn(
+              thread,
+              source,
+              cwd,
+              home,
+              assistant,
+              Deferred.makeUnsafe<void>(),
+              undefined,
+              committed.pipelineRunId,
+              committed.pipelineStageRunId,
+            ),
+          }
         }).pipe(worktrees.exclusive, exclusive(threadId))
-        if (turn === null) return
-        activeTurns.set(threadId, turn)
-        wakingThreads.delete(threadId)
+        if (prepared === null) return
+        activeTurns.set(threadId, prepared.turn)
         if (waking.isLifted)
           yield* liftStop(threadId).pipe(
             Effect.catch((error) => Effect.logWarning("could not lift a pressed Stop", threadId, error)),
           )
-        yield* FiberMap.run(turns, threadId, turn.follow(events))
+        yield* FiberMap.run(turns, threadId, prepared.turn.follow(events))
+        removeWaking(threadId, waking)
         adopted = true
+        yield* Deferred.succeed(waking.settled, undefined)
+        const stoppedBy = wakeStoppedBy(waking)
+        if (stoppedBy !== undefined) {
+          yield* saveStop(threadId, stoppedBy)
+          yield* prepared.turn.interrupt().pipe(Effect.ignore)
+        }
       }).pipe(
         Effect.ensuring(
           Effect.suspend(() => {
-            if (adopted) return Effect.void
-            if (claimed) {
-              wakingThreads.delete(threadId)
-              busyThreads.delete(threadId)
+            if (!adopted) {
+              removeWaking(threadId, waking)
+              if (claimed) busyThreads.delete(threadId)
             }
-            return discard
+            return Deferred.succeed(waking.settled, undefined).pipe(
+              Effect.andThen(
+                adopted ? Effect.void : Effect.forkDetach(discard.pipe(Effect.ignore), { startImmediately: true }),
+              ),
+              Effect.asVoid,
+            )
           }),
         ),
       )
@@ -2603,27 +2854,48 @@ const make = Effect.gen(function* () {
   const interrupt = (threadId: string, by = "user") =>
     Effect.gen(function* () {
       const press = { by, at: Date.parse(yield* nowIso) }
-      const starting = pendingSends.get(threadId)
-      const running = activeTurns.get(threadId)
-      const waking = wakingThreads.get(threadId)
-      if (waking !== undefined) waking.isLifted = false
-      if (running !== undefined) {
-        yield* Deferred.succeed(running.stop, undefined)
-        yield* saveStop(threadId, press)
-      } else if (starting !== undefined) {
-        if (by === "user" || starting.pressed === undefined) starting.pressed = press
-        yield* Deferred.succeed(starting.stop, undefined)
+      const existingStop = stoppingThreads.get(threadId)
+      if (existingStop !== undefined) {
+        existingStop.count += 1
+        if (by === "user") {
+          existingStop.by = press.by
+          existingStop.at = press.at
+        }
+      } else {
+        stoppingThreads.set(threadId, { by: press.by, at: press.at, count: 1 })
       }
-      yield* stopBackgroundWork(threadId)
-      const pressedStop = running?.stop ?? starting?.stop
-      const turn = activeTurns.get(threadId)
-      if (turn !== undefined) {
-        const isPressed = pressedStop === undefined || turn.stop === pressedStop || (yield* staysStopped(threadId))
-        return isPressed ? yield* turn.interrupt() : undefined
-      }
-      if (pressedStop !== undefined) return
-      const pending = pendingSends.get(threadId)
-      if (pending !== undefined) yield* Deferred.succeed(pending.stop, undefined)
+      return yield* Effect.gen(function* () {
+        const starting = pendingSends.get(threadId)
+        const running = activeTurns.get(threadId)
+        markWakingStopped(threadId, by, press)
+        if (running !== undefined) {
+          yield* Deferred.succeed(running.stop, undefined)
+          yield* saveStop(threadId, press)
+        } else if (starting !== undefined) {
+          if (by === "user" || starting.pressed === undefined) starting.pressed = press
+          yield* Deferred.succeed(starting.stop, undefined)
+        }
+        yield* stopBackgroundWork(threadId)
+        markWakingStopped(threadId, by, press)
+        const pressedStop = running?.stop ?? starting?.stop
+        const turn = activeTurns.get(threadId)
+        if (turn !== undefined) {
+          const isPressed = pressedStop === undefined || turn.stop === pressedStop || (yield* staysStopped(threadId))
+          return isPressed ? yield* turn.interrupt() : undefined
+        }
+        if (pressedStop !== undefined) return
+        const pending = pendingSends.get(threadId)
+        if (pending !== undefined) yield* Deferred.succeed(pending.stop, undefined)
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            const currentStop = stoppingThreads.get(threadId)
+            if (currentStop === undefined) return
+            currentStop.count -= 1
+            if (currentStop.count <= 0) stoppingThreads.delete(threadId)
+          }),
+        ),
+      )
     })
 
   const abort = (threadId: string, message: string) =>
@@ -2635,7 +2907,7 @@ const make = Effect.gen(function* () {
       yield* release(threadId, Effect.void)
     })
 
-  const askUser = (threadId: string, ask: { readonly title: string; readonly detail: string }) =>
+  const askUser = (threadId: string, ask: UserQuestion) =>
     Effect.gen(function* () {
       const turn = activeTurns.get(threadId)
       const { provider } = yield* threads.get(threadId)
@@ -2733,6 +3005,7 @@ const make = Effect.gen(function* () {
     unschedule,
     sendDueSchedules,
     resumeAtReset,
+    resumeLimited,
     continueInterrupted,
     switchAccount,
     removeAccount,
@@ -2747,7 +3020,14 @@ const make = Effect.gen(function* () {
       ),
     steerWhen,
     interrupt,
-    stop: (threadId) => Effect.andThen(interrupt(threadId), turnEnded(threadId)),
+    stop: (threadId) =>
+      Effect.gen(function* () {
+        const seen = new Set<PendingWake>(wakingThreads.get(threadId))
+        yield* interrupt(threadId)
+        for (const waking of wakingThreads.get(threadId) ?? []) seen.add(waking)
+        yield* Effect.forEach([...seen], (waking) => Deferred.await(waking.settled), { discard: true })
+        yield* turnEnded(threadId)
+      }),
     abort,
     isBusy: (threadId) => Effect.sync(() => isBusy(threadId)),
     isStopping: (threadId) =>
@@ -2794,14 +3074,30 @@ const make = Effect.gen(function* () {
           sequenceScope: "thread" as const,
         }
       }).pipe(exclusive(threadId)),
-    toolOutput: (call) => {
+    todos: (threadId) =>
+      Effect.gen(function* () {
+        const turnBeforeRead = activeTurns.get(threadId)
+        const latestLive = turnBeforeRead?.messages().at(-1)
+        if (
+          latestLive !== undefined &&
+          latestLive.completedAt === null &&
+          latestLive.parts.some(isValidReplaceAllTodoCall)
+        ) {
+          return extractCurrentTodos([latestLive])
+        }
+        return yield* messages.currentTodos(threadId, () => {
+          const active = [turnBeforeRead, activeTurns.get(threadId)]
+          return new Map(active.flatMap((turn) => turn?.messages() ?? []).map((message) => [message.id, message]))
+        })
+      }).pipe(exclusive(threadId)),
+    toolCall: (call) => {
       const live = activeTurns
         .get(call.threadId)
         ?.messages()
         .filter((message) => call.messageId === undefined || message.id === call.messageId)
         .flatMap((message) => message.parts)
         .find((part) => part.type === "tool_call" && part.callId === call.callId)
-      const persisted = messages.toolOutput(call).pipe(
+      const persisted = messages.toolCall(call).pipe(
         Effect.flatMap(
           Option.match({
             onNone: () => Effect.fail(new NotFoundError({ entity: "tool call", id: call.callId })),
@@ -2809,7 +3105,9 @@ const make = Effect.gen(function* () {
           }),
         ),
       )
-      return live?.type === "tool_call" && live.output !== undefined ? Effect.succeed(live.output) : persisted
+      return live?.type === "tool_call" && live.output !== undefined
+        ? Effect.succeed({ name: live.name, output: live.output })
+        : persisted
     },
     listModels: (id) => providers[id].listModels,
     limits: readAllLimits,
@@ -2864,7 +3162,10 @@ const make = Effect.gen(function* () {
     listProjectCommands: (projectId, provider) =>
       Effect.gen(function* () {
         const { rootPath } = yield* projects.get(projectId)
-        const home = yield* accounts.home((yield* settings.get).defaultAccount[provider])
+        const accountId =
+          (yield* threads.projectAccount({ projectId, ownerProjectId: null }, provider)) ??
+          (yield* settings.get).defaultAccount[provider]
+        const home = yield* accounts.home(accountId)
         return withDocumentCommand(
           yield* providers[provider].listCommands({ threadId: `project:${projectId}`, cwd: rootPath, home }),
         )

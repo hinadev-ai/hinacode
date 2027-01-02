@@ -32,7 +32,6 @@ import {
   enabledProviders,
   type OpenPullRequest,
   type Project,
-  type RunsOn,
   type Thread,
   type ThreadPlacement,
 } from "../../shared/domain.ts"
@@ -56,6 +55,7 @@ import { inBrowser } from "../lib/runtime.ts"
 import { ProjectDialog } from "./ProjectDialog.tsx"
 import { groupProjects } from "../../shared/projectGroups.ts"
 import { moveDraft } from "../lib/startThread.ts"
+import { type Place, useDraftPlace, useDraftPlacement } from "../lib/draftPlace.ts"
 import { useInstalledProviders, useSettings } from "../lib/settings.ts"
 import { useAltHeld } from "../lib/useModifierHeld.ts"
 import { m } from "../paraglide/messages.js"
@@ -280,6 +280,9 @@ export function ThreadPicker({
   const selected = current ?? unlistedModel(thread.model, thread.provider)
   const tabs = useAgentTabs(thread, canSwitchAgent)
   const threadTab = tabs.find((tab) => isThreadTab(tab, thread))?.value ?? thread.provider
+  const accountName = tabs.find(
+    (tab) => tab.provider === thread.provider && tab.accountId !== undefined && tab.accountId === thread.accountId,
+  )?.label
   const [open, setOpen] = useState(false)
   const [tabValue, setTabValue] = useState(threadTab)
   const [focus, setFocus] = useState<ComposerPicker>("model")
@@ -297,6 +300,7 @@ export function ThreadPicker({
   const listing = useAtomValue(modelsAtom(environment, tab.provider))
   const showsHints = tabs.some((candidate) => candidate.hint !== undefined)
   const [listRows, setListRows] = useState(0)
+  // oxlint-disable-next-line hinacode/no-render-set-state -- remembers peak open list height to prevent menu shrink jitter
   if (open && models.length > listRows) setListRows(models.length)
   const clouds = useClouds()
   const set = (patch: Omit<RpcRequest<"threads.update">, "id">) => {
@@ -434,6 +438,7 @@ export function ThreadPicker({
   const effort = thread.effort ?? current?.defaultEffort ?? null
   const summary = [
     selected.label,
+    accountName ?? null,
     effort === null ? null : effortLabel(effort),
     thread.fastMode ? m.thread_fast_mode() : null,
     thread.accessMode === "full" ? accessCopy(thread, "full", current).label() : null,
@@ -463,6 +468,7 @@ export function ThreadPicker({
       >
         <ProviderIcon provider={thread.provider} />
         <span className="min-w-0 truncate text-foreground">{selected.label}</span>
+        {accountName !== undefined && <span className="max-w-32 min-w-0 truncate">{accountName}</span>}
         {effort !== null && <span className="shrink-0">{effortLabel(effort)}</span>}
         {thread.fastMode && <BoltIcon aria-hidden className="shrink-0" />}
         {thread.accessMode === "full" && <AccessIcon aria-hidden className="shrink-0 text-destructive" />}
@@ -1018,10 +1024,6 @@ export function ThreadProjectSwitch({ thread }: { thread: Thread }) {
   )
 }
 
-type Place = RunsOn | "auto"
-
-const defaultPlace: Record<ThreadPlacement, Place> = { local: "here", cloud: "cloud", auto: "auto" }
-
 const places = (placement: ThreadPlacement): ReadonlyArray<Place> =>
   placement === "auto" ? ["auto", "here", "cloud"] : ["here", "cloud"]
 
@@ -1037,9 +1039,9 @@ const placeInline: Record<Place, () => string> = {
   cloud: m.environment_cloud_sandbox_inline,
 }
 
-function usePlaceChoice(threadId: string, isPlaceable: boolean) {
-  const { placement } = useSettings(null).sandboxes
-  const place = useDrafts((state) => state.byThreadId[threadId]?.runOn) ?? defaultPlace[placement]
+function usePlaceChoice(thread: Thread, projects: ReadonlyArray<Project>, isPlaceable: boolean) {
+  const placement = useDraftPlacement(thread, projects)
+  const place = useDraftPlace(thread, projects)
   if (!isPlaceable) return null
   return {
     place,
@@ -1048,7 +1050,7 @@ function usePlaceChoice(threadId: string, isPlaceable: boolean) {
     choose: (value: string) => {
       const chosen = places(placement).find((candidate) => candidate === value)
       if (chosen === undefined) return false
-      useDrafts.getState().setRunOn(threadId, chosen === "auto" ? undefined : chosen)
+      useDrafts.getState().setRunOn(thread.id, chosen === "auto" ? undefined : chosen)
       return true
     },
   }
@@ -1077,7 +1079,11 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
   const inlineName = (id: EnvironmentId) =>
     id === null ? m.environment_this_machine_inline() : environmentName(id, clouds)
   const sandboxProject = current?.repository !== undefined && !inBrowser() ? current : undefined
-  const choice = usePlaceChoice(thread.id, environment === null && sandboxProject?.kind === "folder")
+  const choice = usePlaceChoice(
+    thread,
+    projects,
+    thread.status === "draft" && environment === null && sandboxProject?.kind === "folder",
+  )
   const options = members.flatMap((project) =>
     choice !== null && project.id === thread.projectId
       ? choice.options

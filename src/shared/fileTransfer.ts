@@ -2,6 +2,7 @@ import { Schema } from "effect"
 
 export const MAX_TRANSFER_CHUNK_BYTES = 256 * 1024
 export const MAX_TRANSFER_FILE_BYTES = 10 * 1024 ** 3
+export const MAX_SHARED_FILE_BYTES = 200 * 1024 ** 2
 export const TRANSFER_FOLDER = "HinaCode"
 
 const MAX_NAME_BYTES = 200
@@ -73,6 +74,15 @@ export const ReceiveEnd = Schema.Struct({
 export type ReceiveEnd = typeof ReceiveEnd.Type
 
 export const ReceiveCancel = Schema.Struct({ id: TransferId })
+
+export const SHARED_FILE_LIMIT = `${MAX_SHARED_FILE_BYTES / 1024 ** 2} MB`
+
+export const SharedFileRef = Schema.Struct({
+  threadId: Schema.String,
+  messageId: Schema.String,
+  callId: Schema.String,
+})
+export type SharedFileRef = typeof SharedFileRef.Type
 
 export const TransferSource = Schema.Union([
   Schema.Struct({ root: Schema.String, path: Schema.String }),

@@ -76,6 +76,7 @@ const make = Effect.gen(function* () {
       const own = attachments.folderOf(thread.id)
       const root = dirname(own)
       const liveFolders = new Set(live.map(({ id }) => attachments.folderOf(id)))
+      // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- rare user-initiated thread export checks root presence
       const names = existsSync(root) ? yield* Effect.promise(() => readdir(root)) : []
       const folders = names
         .map((name) => join(root, name))
@@ -111,6 +112,7 @@ const make = Effect.gen(function* () {
           { kind: "attachments" as const, path: attachments.folderOf(threadId) },
           { kind: "scratch" as const, path: yield* scratch.ensure(thread) },
           ...own.map(({ id }) => ({ kind: "artifact" as const, path: join(artifacts.store.root, id) })),
+          // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- rare user-initiated thread export filters existing folders
         ].filter(({ path }) => existsSync(path)),
       }
     })

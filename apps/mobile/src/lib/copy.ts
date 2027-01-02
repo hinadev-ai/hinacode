@@ -31,7 +31,6 @@ type Key = Extract<
   | `vm_${string}`
   | `routines_${string}`
   | `usage_${string}`
-  | `bot_connection_${string}`
   | `bot_event_${string}`
   | `project_threads_${"needs_you" | "review" | "working" | "finished" | "empty"}`
   | "bots_title"

@@ -119,6 +119,12 @@ if (!heavy && !footprint) {
   ).run(projectId, repo, iso(0), iso(0))
 }
 
+const cjkPrompts = [
+  "請檢查這個分支的效能回歸並整理查詢計畫。",
+  "渲染效能とメインスレッドの遅延を確認してください。",
+  "確認工作區同步與訊息列表捲動是否流暢。",
+]
+
 const plan: [string, number][] = footprint
   ? Array.from({ length: 30 }, (_, i) => [i < 5 ? `long ${i}` : `small ${i}`, i < 5 ? 1000 : 5])
   : heavy
@@ -146,11 +152,13 @@ plan.forEach(([title, turns], index) => {
   insertThread.run(threadId, currentProject, title, sortIndex, iso(0), iso(0))
   for (let turn = 0; turn < turns; turn++) {
     const t = (turns - turn) * 60_000
+    const userPrompt =
+      turn % 10 === 0 ? `${sentence(10)} ${cjkPrompts[(index + turn) % cjkPrompts.length]}` : `${sentence(14)}?`
     insertMessage.run(
       id(),
       threadId,
       "user",
-      JSON.stringify([{ type: "text", text: `${sentence(14)}?` }]),
+      JSON.stringify([{ type: "text", text: userPrompt }]),
       iso(t),
       iso(t),
       null,

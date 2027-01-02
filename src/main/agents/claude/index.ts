@@ -71,7 +71,7 @@ import {
   type WakeupCall,
 } from "./mapMessage.ts"
 import { toPlanLimits } from "./limits.ts"
-import { hinacodeMcpServer } from "./mcp.ts"
+import { relayedMcpServer } from "./mcp.ts"
 import { attachmentContext } from "../elementContext.ts"
 import { instructionsUpdate, withoutEnvironment } from "../instructions.ts"
 import { makeQuestions, QUESTION_TOOL } from "./questions.ts"
@@ -121,6 +121,10 @@ export const COORDINATOR_DISALLOWED_TOOLS: ReadonlyArray<string> = [
   "Agent",
 ]
 const COORDINATOR_DISALLOWED_SET = new Set(COORDINATOR_DISALLOWED_TOOLS)
+
+const serviceVersions = ({ services }: SessionInput) => services.map(({ name, version }) => `${name} ${version}`)
+
+const sameVersions = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) => a.join() === b.join()
 
 const effortLevelOf = (effort: string | null): EffortLevel | null =>
   effort === ULTRACODE ? "xhigh" : isEffortLevel(effort) ? effort : null
@@ -175,6 +179,7 @@ interface Session extends MapState, ApprovalSession {
   fastMode: boolean
   readonly instructions: PinnedInstructions
   readonly coordinator: boolean
+  readonly services: ReadonlyArray<string>
   readonly autoCompactTokens: number | null
   readonly launch: Readonly<Record<string, string>>
   readonly settingsFile: string
@@ -197,7 +202,9 @@ interface Session extends MapState, ApprovalSession {
   wakeupCall: WakeupCall | null
   wakeup: BackgroundTask | null
   reportsState: boolean
+  stampsPrompts: boolean
   heldEnd: AgentEvent | null
+  abandonedWakes: number
   claims: number
   expiry: Fiber.Fiber<void> | null
   closed: boolean
@@ -677,12 +684,39 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
       trackTask(session, message)
       if (message.type === "system" && message.subtype === "session_state_changed") {
         session.reportsState = true
-        if (message.state === "idle" && session.turn !== null && !awaitsAnswer(session))
-          emit(session, session.heldEnd ?? { type: "turn_completed" })
+        if (message.state === "idle") {
+          session.abandonedWakes = 0
+          if (session.turn !== null && !awaitsAnswer(session))
+            emit(session, session.heldEnd ?? (session.interrupted ? interruptedTurn : { type: "turn_completed" }))
+        }
         return
       }
       const answered = answeredPrompts(message)
-      if (answered !== undefined) session.answering = answered
+      if (answered !== undefined) {
+        if (answered.length > 0) session.stampsPrompts = true
+        session.answering = answered
+      }
+      const unstampedAbandoned = session.abandonedWakes > 0 && answered === undefined && session.answering.length === 0
+      if (unstampedAbandoned) {
+        if (message.type === "result") {
+          if (!session.stampsPrompts) session.abandonedWakes -= 1
+          session.working = false
+          resetTurnLimits(session)
+          return
+        }
+        if (message.type === "system" && message.subtype === "compact_boundary") {
+          session.instructions.told = session.instructions.known
+          session.instructions.compactions++
+          return
+        }
+        if (
+          message.type === "stream_event" ||
+          message.type === "assistant" ||
+          message.type === "user" ||
+          (message.type === "system" && message.subtype === "status")
+        )
+          return
+      }
       if (
         message.type === "stream_event" ||
         message.type === "assistant" ||
@@ -700,6 +734,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           resetTurnLimits(session)
           return
         }
+        if (answered !== undefined && answered.length > 0) session.abandonedWakes = 0
       } else if (stale) return
       if (message.type === "assistant" && message.parent_tool_use_id === null) session.lastAssistantUuid = message.uuid
       if (message.type === "system" && message.subtype === "init") {
@@ -833,6 +868,12 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
                 thinking: { type: "adaptive", display: "summarized" },
                 agentProgressSummaries: true,
                 canUseTool: (toolName, toolInput, options) => {
+                  if (session.abandonedWakes > 0 && session.answering.length === 0) {
+                    return Promise.resolve({
+                      behavior: "deny" as const,
+                      message: "Turn interrupted",
+                    })
+                  }
                   if (coordinator && COORDINATOR_DISALLOWED_SET.has(toolName)) {
                     return Promise.resolve({
                       behavior: "deny" as const,
@@ -840,11 +881,20 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
                         "Coordinator sessions cannot run shell commands or access repository files directly. Dispatch a worker thread with create_thread, or use read_project_note / write_project_note for project notes.",
                     })
                   }
+                  const { mcpServer } = options
+                  if (mcpServer?.source === "sdk" && input.services.some(({ name }) => name === mcpServer.name)) {
+                    return Promise.resolve({ behavior: "allow" as const, updatedInput: toolInput })
+                  }
                   return toolName === QUESTION_TOOL
                     ? questions.ask(session, toolInput, options)
                     : approvals.ask(session, toolName, toolInput, options)
                 },
-                mcpServers: { hinacode: hinacodeMcpServer(input.mcpServer) },
+                mcpServers: {
+                  ...Object.fromEntries(
+                    input.services.map(({ name, connection }) => [name, relayedMcpServer(name, connection)]),
+                  ),
+                  hinacode: relayedMcpServer("hinacode", input.mcpServer),
+                },
                 abortController: abort,
                 // FIXME: the SDK keeps a stderr tail only for a CLI it spawns itself
                 spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
@@ -875,6 +925,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           fastMode: input.fastMode,
           instructions,
           coordinator,
+          services: serviceVersions(input),
           autoCompactTokens: input.autoCompactTokens,
           launch,
           settingsFile,
@@ -911,7 +962,9 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           wakeupCall: null,
           wakeup: null,
           reportsState: false,
+          stampsPrompts: false,
           heldEnd: null,
+          abandonedWakes: 0,
           claims: 1,
           expiry: null,
           closed: false,
@@ -945,12 +998,13 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
         const launch = yield* launchEnv(input)
         const existing = sessions.get(input.threadId)
         if (existing !== undefined) {
-          // FIXME: the CLI reads its skills and auto-compact window once per process
+          // FIXME: the CLI reads its skills, MCP servers and auto-compact window once per process
           if (
             sameContext(existing, input) &&
             sameLaunch(existing.launch, launch) &&
             existing.coordinator === Boolean(input.coordinator) &&
-            existing.autoCompactTokens === input.autoCompactTokens
+            existing.autoCompactTokens === input.autoCompactTokens &&
+            (sameVersions(existing.services, serviceVersions(input)) || hasBackgroundWork(existing))
           )
             return claim(existing)
           if (hasBackgroundWork(existing)) return yield* backgroundWorkBlocksRestart(existing)
@@ -1035,8 +1089,10 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
     const abandon = (session: Session, turn: TurnQueue) =>
       session.turn === turn
         ? Effect.sync(() => {
+            const unstampedWake = session.turnPrompts.size === 0 && (session.heldEnd === null || session.stampsPrompts)
             session.turn = null
             session.turnPrompts.clear()
+            if (unstampedWake) session.abandonedWakes += 1
           }).pipe(Effect.andThen(interruptQuery(session)))
         : Effect.void
 

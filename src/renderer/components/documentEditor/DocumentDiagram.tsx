@@ -22,7 +22,9 @@ export function DiagramBlock({ node, updateAttributes }: ReactNodeViewProps) {
   const failed = AsyncResult.isFailure(useAtomValue(diagramAtom(settled.code, settled.uiFont)))
   const [wasFailed, setWasFailed] = useState(false)
   if (failed !== wasFailed) {
+    // oxlint-disable-next-line hinacode/no-render-set-state -- opens diagram source when render failure transitions
     setWasFailed(failed)
+    // oxlint-disable-next-line hinacode/no-render-set-state -- opens diagram source when render failure transitions
     if (failed) setSourceOpen(true)
   }
   return (

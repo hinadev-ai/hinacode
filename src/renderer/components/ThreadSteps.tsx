@@ -3,6 +3,7 @@ import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
 import { isThreadBusy, type Thread, type ThreadTodo } from "../../shared/domain.ts"
 import { useThreadEnvironment } from "../lib/environments.ts"
+import { observeVisibleAnimation } from "../lib/visibleAnimation.ts"
 import { threadTodosAtom } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
 import { TodoRow } from "./TodoActivity.tsx"
@@ -31,6 +32,7 @@ export function StepTicks({ steps, live }: { steps: ReadonlyArray<ThreadTodo>; l
       {steps.map((step, index) => (
         <span
           key={index}
+          ref={step === current && live && !isDone(step) ? observeVisibleAnimation : undefined}
           aria-hidden
           className={cn(
             "h-full min-w-0 flex-1 transition-colors duration-200 ease-out motion-reduce:transition-none",

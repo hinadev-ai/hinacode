@@ -13,13 +13,20 @@ import { ImageEditorHost } from "./components/imageEditor/ImageEditorHost.tsx"
 import { Toaster } from "./components/ui/sonner.tsx"
 import { TooltipProvider } from "./components/ui/tooltip.tsx"
 import { applyAppearance, themes, useTheme } from "./lib/appearance.ts"
+import { startLoafMonitor } from "./lib/loafMonitor.ts"
 import { registry } from "./lib/registry.ts"
 import { artifactsAtom, callPromise, clientSettingsAtom, onPushEvent, projectsAtom, settingsAtom } from "./lib/rpc.ts"
 import { terminalExited, writeTerminal } from "./lib/terminalScreens.ts"
 import { useClientSettings } from "./lib/settings.ts"
+import { clearShownThreads } from "./lib/shownThreads.ts"
 import { windowRole } from "./lib/windowEntry.ts"
 import { inBrowser } from "./lib/runtime.ts"
-import { notifyPullRequestAlert, notifyThreadEvent, recordUnseenOutcome } from "./lib/threadNotifications.ts"
+import {
+  notifyPullRequestAlert,
+  notifyThreadEvent,
+  openThread,
+  recordUnseenOutcome,
+} from "./lib/threadNotifications.ts"
 import { notifyDevicesChanged } from "./lib/deviceNotifications.ts"
 import { m } from "./paraglide/messages.js"
 import { router } from "./router.tsx"
@@ -50,6 +57,7 @@ import { useWorktrees } from "./stores/worktrees.ts"
 if (window.hinacode.liquidGlass) document.documentElement.dataset.glass = ""
 
 const activeRouter = windowRole.kind === "pullRequest" ? pullRequestWindowRouter(windowRole.entry) : router
+startLoafMonitor(() => activeRouter.state.location.pathname)
 
 const setupNoticeMessage = {
   backgroundOutput: m.panel_setup_background_output,
@@ -108,11 +116,16 @@ async function revealArtifact(threadId: string, id: string) {
 onPushEvent((event) => {
   switch (event.type) {
     case "thread.updated":
+      if (event.thread.status === "archived") useTerminals.getState().disposeThread(event.thread.id)
       return useThreads.getState().upsert(event.thread)
     case "thread.removed": {
       const sidechat = useThreads.getState().sidechats[event.id]
-      if (sidechat !== undefined) useDrafts.getState().discard(sidechat.id)
+      if (sidechat !== undefined) {
+        useDrafts.getState().discard(sidechat.id)
+        useTerminals.getState().disposeThread(sidechat.id)
+      }
       useDrafts.getState().discard(event.id)
+      useTerminals.getState().disposeThread(event.id)
       useActivity.getState().forget(event.id)
       useUnseen.getState().clear(event.id)
       useWorkspaceTabs.getState().removeThread(event.id)
@@ -153,9 +166,9 @@ onPushEvent((event) => {
     }
     case "thread.reveal":
       if (windowRole.kind !== "main") return
-      if (!ownsThread(event.threadId)) return void callPromise("windows.openThread", { threadId: event.threadId })
-      void router.navigate({ to: "/thread/$threadId", params: { threadId: event.threadId } })
-      return void callPromise("app.focus", undefined)
+      openThread(event.threadId)
+      if (ownsThread(event.threadId)) void callPromise("app.focus", undefined)
+      return
     case "artifact.opened":
       return void revealArtifact(event.threadId, event.id)
     case "notification.reply":
@@ -253,6 +266,7 @@ const reattachTerminals = (environmentId: string) => {
 }
 
 if (windowRole.kind !== "pullRequest") startOutbox()
+if (windowRole.kind === "main") clearShownThreads()
 
 const [settings] = await Promise.all([
   Effect.runPromise(AtomRegistry.getResult(registry, clientSettingsAtom)),

@@ -12,6 +12,7 @@ interface Screen {
   readonly stream: TerminalStream
   wantsFocus: boolean
   paused: boolean
+  replaying: boolean
 }
 
 const SCROLLBACK_BYTES = 4 * 1024 * 1024
@@ -49,6 +50,7 @@ const screenFor = (id: string) => {
     ),
     wantsFocus: false,
     paused: false,
+    replaying: false,
   }
   screens.set(id, screen)
   return screen
@@ -77,13 +79,13 @@ const start = async (id: string, screen: Screen) => {
       }),
     )
   }
-  let replaying = true
+  screen.replaying = true
   const term = new WTerm(element, {
     core,
     renderingPaused: screen.paused,
     onData: (data) => void callPromise("terminal.write", { id, data }).catch(ignore),
     onClipboardWrite: (text) => {
-      if (!replaying) void navigator.clipboard.writeText(text).catch(ignore)
+      if (!screen.replaying) void navigator.clipboard.writeText(text).catch(ignore)
     },
     onResize: resize,
   })
@@ -95,8 +97,8 @@ const start = async (id: string, screen: Screen) => {
   const replay = screen.backlog.drain()
   for (const data of replay.chunks) term.write(data)
   if (replay.truncated) term.write(`\r\n\x1b[0m\x1b[2m${m.terminal_output_truncated()}\x1b[22m\r\n`)
-  replaying = false
-  if (screen.wantsFocus) term.focus()
+  screen.replaying = false
+  if (screen.wantsFocus && !screen.paused) term.focus()
 }
 
 export const isInTerminal = (target: EventTarget | null) =>

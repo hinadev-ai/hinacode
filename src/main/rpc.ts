@@ -8,7 +8,6 @@ import { MAGPIE_KEY_SECRET, SAKANA_KEY_SECRET } from "../shared/providers.ts"
 import { AgentError } from "./agents/provider.ts"
 import { compactMessage, previewTranscriptMessage, transcriptPage } from "../shared/compactTranscript.ts"
 import { compactSubagentWork, previewSubagentWork } from "../shared/subagents.ts"
-import { currentTodos } from "../shared/todos.ts"
 import { isSwitchedOff, isWiderAccess } from "../shared/domain.ts"
 import { claimHolds, senderMayNotStart, stoppedSince } from "../shared/threadLifecycle.ts"
 import { isUserMessageId } from "../shared/userMessageId.ts"
@@ -31,7 +30,13 @@ import { type RpcEnvelope, type RpcMethod, RpcMethods, type RpcRequest, type Rpc
 import type { ArtifactExportRequest } from "../shared/artifact.ts"
 import { type ArtifactSnapshot, withEntry } from "../shared/artifactShare.ts"
 import type { BrowserProfile, BrowserTouch } from "../shared/browser.ts"
-import { downloadProjectFile, localFileOf } from "./projectFileCopy.ts"
+import {
+  downloadProjectFile,
+  downloadSharedFile,
+  findSharedFile,
+  localFileOf,
+  readSharedChunk,
+} from "./projectFileCopy.ts"
 import { AgentAccounts } from "./services/AgentAccounts.ts"
 import { AgentLogins } from "./services/AgentLogins.ts"
 import { AgentRunner } from "./services/AgentRunner.ts"
@@ -64,6 +69,7 @@ import { GitHub, pullRequestFiles } from "./services/GitHub.ts"
 import { type RepositoryRoot, SourceControl } from "./services/SourceControl.ts"
 import { codeHostOfUrl } from "../shared/codeHost.ts"
 import { Routines } from "./services/routines/Routines.ts"
+import { Pipelines } from "./services/pipelines/Pipelines.ts"
 import { Linear } from "./services/Linear.ts"
 import { AppConnections } from "./apps/AppConnections.ts"
 import { McpCredentials } from "./mcp/index.ts"
@@ -75,13 +81,14 @@ import { sshAccess, sshHostOf } from "./ssh.ts"
 import type { SshEndpoint } from "./sshConfig.ts"
 import { RemoteAccess } from "./remote/access.ts"
 import { Relay } from "./remote/relay.ts"
-import { BotConnectors } from "./services/BotConnectors.ts"
 import { Bots } from "./services/Bots.ts"
 import { Deliveries } from "./services/Deliveries.ts"
 import { Projects } from "./services/Projects.ts"
 import { PullRequestGuides } from "./services/PullRequestGuides.ts"
 import { PullRequests } from "./services/PullRequests.ts"
 import { RelayAccount } from "./services/RelayAccount.ts"
+import { MediaSources } from "./services/MediaSources.ts"
+import type { SharedFiles } from "./services/SharedFiles.ts"
 import { Search } from "./services/Search.ts"
 import { Secrets } from "./services/Secrets.ts"
 import { Settings } from "./services/Settings.ts"
@@ -102,7 +109,6 @@ export type AppServices =
   | Messages
   | AgentAccounts
   | Bots
-  | BotConnectors
   | AppConnections
   | Sandboxes
   | Placement
@@ -131,11 +137,14 @@ export type AppServices =
   | ArtifactInspector
   | Browser
   | Routines
+  | Pipelines
   | Git
   | GitHub
   | SourceControl
   | Linear
   | Files
+  | MediaSources
+  | SharedFiles
   | FileReceiver
   | FileSender
   | Favicons
@@ -203,12 +212,14 @@ type Handlers = {
   ) => Effect.Effect<RpcResponse<M>, HandlerError, AppServices>
 }
 
-const rememberNewThreadOptions = (thread: Thread) =>
+const rememberNewThreadOptions = (thread: Thread, { account }: { readonly account: boolean }) =>
   Effect.gen(function* () {
     if (yield* Threads.use((threads) => threads.started(thread.id))) return
     if ((yield* Projects.use((projects) => projects.get(thread.projectId))).kind === "bot") return
     const settings = yield* Settings.use((service) => service.get)
     const provider = thread.provider
+    const remembersAccount =
+      account && (yield* Threads.use((threads) => threads.projectAccount(thread, provider))) === null
     yield* Settings.use((service) =>
       service.set({
         defaultProvider: provider,
@@ -216,7 +227,9 @@ const rememberNewThreadOptions = (thread: Thread) =>
         defaultEffort: { ...settings.defaultEffort, [provider]: thread.effort },
         defaultFastMode: { ...settings.defaultFastMode, [provider]: thread.fastMode },
         defaultAccessMode: thread.accessMode,
-        defaultAccount: { ...settings.defaultAccount, [provider]: thread.accountId },
+        ...(remembersAccount && {
+          defaultAccount: { ...settings.defaultAccount, [provider]: thread.accountId },
+        }),
       }),
     )
   })
@@ -494,7 +507,7 @@ const handlers: Handlers = {
       }
       const { provider, model, effort, fastMode, accessMode } = input
       if ([provider, model, effort, fastMode, accessMode].some((option) => option !== undefined)) {
-        yield* rememberNewThreadOptions(thread)
+        yield* rememberNewThreadOptions(thread, { account: false })
       }
       yield* Events.use((events) => events.publish({ type: "thread.updated", thread }))
       return thread
@@ -529,7 +542,7 @@ const handlers: Handlers = {
     }),
   "threads.switchAccount": ({ id, accountId, resend }) =>
     AgentRunner.use((runner) => runner.switchAccount(id, accountId, { resend: resend ?? false })).pipe(
-      Effect.tap(rememberNewThreadOptions),
+      Effect.tap((thread) => rememberNewThreadOptions(thread, { account: true })),
     ),
 
   "worktrees.list": () => Worktrees.use((worktrees) => worktrees.list),
@@ -617,6 +630,10 @@ const handlers: Handlers = {
       ? Effect.map(downloadProjectFile(root, path, desktop.downloadsFolder), (saved) => ({ path: saved }))
       : Effect.fail({ _tag: "DesktopOnly", message: "Downloads need the desktop app." }),
 
+  "shell.downloadShared": (ref, desktop) =>
+    desktop
+      ? Effect.map(downloadSharedFile(ref, desktop.downloadsFolder), (path) => ({ path }))
+      : Effect.fail({ _tag: "DesktopOnly", message: "Downloads need the desktop app." }),
   "settings.get": () => Settings.use((settings) => settings.get),
   "settings.set": (patch) => Settings.use((settings) => settings.set(patch)),
   "clientSettings.get": () => ClientSettings.use((settings) => settings.get),
@@ -718,6 +735,11 @@ const handlers: Handlers = {
   "files.list": ({ threadId }) => Threads.use((threads) => threads.listFiles(threadId)),
   "search.threads": ({ query, limit }) => Search.use((search) => search.threads(query, limit)),
   "search.files": ({ threadId, query, limit }) => Search.use((search) => search.files(threadId, query, limit)),
+  "media.check": ({ threadId, source, kind }) => MediaSources.use((media) => media.check(threadId, source, kind)),
+  "media.read": ({ threadId, source, kind }) => MediaSources.use((media) => media.read(threadId, source, kind)),
+  "sharedFiles.find": (ref) => findSharedFile(ref),
+  "sharedFiles.open": (ref) => findSharedFile(ref),
+  "sharedFiles.readChunk": ({ offset, ...ref }) => readSharedChunk(ref, offset),
   "fs.list": ({ root, path }) => Files.use((files) => files.list(root, path)),
   "fs.read": ({ root, path }) => Files.use((files) => files.read(root, path)),
   "fs.preview": ({ root, path }) => Files.use((files) => files.preview(root, path)),
@@ -743,9 +765,12 @@ const handlers: Handlers = {
           : { ...transcript, ...transcriptPage(messages, page.before) }
       }),
     ),
-  "threads.todos": ({ threadId }) =>
-    AgentRunner.use((runner) => runner.transcript(threadId)).pipe(Effect.map(({ messages }) => currentTodos(messages))),
-  "threads.toolOutput": (input) => AgentRunner.use((runner) => runner.toolOutput(input)),
+  "threads.todos": ({ threadId }) => AgentRunner.use((runner) => runner.todos(threadId)),
+  "threads.toolOutput": (input) =>
+    Effect.map(
+      AgentRunner.use((runner) => runner.toolCall(input)),
+      ({ output }) => output,
+    ),
   "threads.send": (input, _, byUser) => sendMessage(input, byUser),
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
   "threads.steer": ({ threadId, text, attachments = [], by, queuedId }, _, byUser) =>
@@ -934,6 +959,7 @@ const handlers: Handlers = {
   "vm.screen.read": ({ streamId, offset }) => TinyVm.use((vm) => vm.readScreen(streamId, offset)),
   "vm.screen.send": ({ streamId, data }) => TinyVm.use((vm) => vm.sendScreen(streamId, data)),
   "vm.screen.close": ({ streamId }) => TinyVm.use((vm) => vm.closeScreen(streamId)),
+  "vm.audio": ({ threadId, after, encoding }) => TinyVm.use((vm) => vm.audio(threadId, after, encoding)),
   "vm.files.drop": ({ threadId, paths }) => TinyVm.use((vm) => vm.dropFiles(threadId, paths)),
   "vm.profile.save": ({ threadId }) => TinyVm.use((vm) => vm.saveProfile(threadId)),
   "vm.screenshot.save": ({ threadId }) =>
@@ -962,11 +988,6 @@ const handlers: Handlers = {
   "fileTransfers.dismiss": ({ id }) => FileSender.use((sender) => sender.dismiss(id)),
 
   "routines.list": () => Routines.use((routines) => routines.list),
-  "bots.connectors": ({ projectId }) => BotConnectors.use((connectors) => connectors.list(projectId)),
-  "bots.connect": (input) => BotConnectors.use((connectors) => connectors.connect(input)),
-  "bots.disconnect": (input) => BotConnectors.use((connectors) => connectors.disconnect(input)),
-  "bots.allow": (input) => BotConnectors.use((connectors) => connectors.allow(input)),
-  "bots.forget": (input) => BotConnectors.use((connectors) => connectors.forget(input)),
   "artifacts.list": () => Artifacts.use((artifacts) => artifacts.list),
   "artifacts.file": ({ id, path }) => Artifacts.use((artifacts) => artifacts.preview(id, path)),
   "artifacts.preview": ({ id, scheme }) =>
@@ -1003,6 +1024,18 @@ const handlers: Handlers = {
   "routines.runs": ({ id, limit }) => Routines.use((routines) => routines.runs(id, limit)),
   "routines.webhook": ({ id }) => Routines.use((routines) => routines.webhook(id)),
   "routines.rotateWebhookSecret": () => Routines.use((routines) => routines.rotateWebhookSecret),
+  "pipelines.list": () => Pipelines.use((pipelines) => pipelines.list),
+  "pipelines.create": (input) => Pipelines.use((pipelines) => pipelines.create(input)),
+  "pipelines.update": (input) => Pipelines.use((pipelines) => pipelines.update(input)),
+  "pipelines.delete": ({ id }) => Pipelines.use((pipelines) => pipelines.remove(id)),
+  "pipelines.run": ({ id, input }) => Pipelines.use((pipelines) => pipelines.startRun(id, input)),
+  "pipelines.runs": ({ limit }) => Pipelines.use((pipelines) => pipelines.listRuns({ limit })),
+  "pipelines.attention": () => Pipelines.use((pipelines) => pipelines.attentionRuns),
+  "pipelines.getRun": ({ id }) => Pipelines.use((pipelines) => pipelines.getRun(id)),
+  "pipelines.decide": ({ id, stageRunId, decision }) =>
+    Pipelines.use((pipelines) => pipelines.decide(id, stageRunId, decision)),
+  "pipelines.cancelRun": ({ id }) => Pipelines.use((pipelines) => pipelines.cancelRun(id)),
+  "pipelines.resumeRun": ({ id }) => Pipelines.use((pipelines) => pipelines.resumeRun(id)),
   "commands.forProject": ({ projectId, provider }) =>
     AgentRunner.use((runner) => runner.listProjectCommands(projectId, provider)),
 
@@ -1034,14 +1067,36 @@ export const RpcCall = Schema.Struct({
   payload: Schema.Unknown,
 })
 
-const call = <M extends RpcMethod>(method: M, payload: unknown, desktop: DesktopCalls | null, byUser: boolean) => {
+const decodeRpcCall = Schema.decodeUnknownEffect(RpcCall)
+
+type CompiledCall = (
+  payload: unknown,
+  desktop: DesktopCalls | null,
+  byUser: boolean,
+) => Effect.Effect<unknown, HandlerError | Schema.SchemaError, AppServices>
+
+const compiledCalls = new Map<RpcMethod, CompiledCall>()
+
+const compileCall = <M extends RpcMethod>(method: M): CompiledCall => {
   const spec = RpcMethods[method]
   const handler: Handlers[M] = handlers[method]
-  return Schema.decodeUnknownEffect(spec.request)(payload).pipe(
-    Effect.flatMap((request) => handler(request, desktop, byUser)),
-    Effect.flatMap(Schema.encodeEffect(spec.response)),
-    Effect.withSpan(`rpc ${method}`),
-  )
+  const decodeRequest = Schema.decodeUnknownEffect(spec.request)
+  const encodeResponse = Schema.encodeEffect(spec.response)
+  return (payload, desktop, byUser) =>
+    decodeRequest(payload).pipe(
+      Effect.flatMap((request) => handler(request, desktop, byUser)),
+      Effect.flatMap(encodeResponse),
+      Effect.withSpan(`rpc ${method}`),
+    )
+}
+
+const call = (method: RpcMethod, payload: unknown, desktop: DesktopCalls | null, byUser: boolean) => {
+  let invoke = compiledCalls.get(method)
+  if (invoke === undefined) {
+    invoke = compileCall(method)
+    compiledCalls.set(method, invoke)
+  }
+  return invoke(payload, desktop, byUser)
 }
 
 export const dispatch = (
@@ -1049,7 +1104,7 @@ export const dispatch = (
   desktop: DesktopCalls | null,
   byUser = desktop !== null,
 ): Effect.Effect<RpcEnvelope<unknown>, never, AppServices> =>
-  Schema.decodeUnknownEffect(RpcCall)(raw).pipe(
+  decodeRpcCall(raw).pipe(
     Effect.flatMap(({ method, payload }) => call(method, payload, desktop, byUser)),
     Effect.map((result) => ({ result })),
     Effect.catch((error: HandlerError) => Effect.succeed({ error: { tag: error._tag, message: error.message } })),
