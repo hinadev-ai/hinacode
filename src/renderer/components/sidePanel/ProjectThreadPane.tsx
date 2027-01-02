@@ -17,7 +17,7 @@ import { ThreadHeader, ThreadView } from "../ThreadView.tsx"
 import { ThreadInOtherWindow } from "../ThreadWindowControls.tsx"
 import { Button } from "../ui/button.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip.tsx"
-import { threadRowId } from "./BotView.tsx"
+import { threadRowId } from "./ProjectThreadRow.tsx"
 import { focusSidePanel } from "./surfaces.ts"
 import type { SidePanelView } from "./views.ts"
 

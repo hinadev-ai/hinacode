@@ -17,7 +17,6 @@ export type ProjectPanel = typeof ProjectPanel.Type
 export const EMPTY_PROJECT_PANEL: ProjectPanel = { threadId: null, threadView: null, threadViews: [], views: [] }
 
 export const projectOnlyViews: ReadonlyArray<SidePanelViewId> = ["bot", "context"]
-export const fixedProjectViews: ReadonlyArray<SidePanelViewId> = [...projectOnlyViews, "agents"]
 
 export const showsComposer = (threadView: SidePanelViewId | null) => threadView === null || threadView === "changes"
 
@@ -48,7 +47,7 @@ export const closeThreadView = (panel: ProjectPanel, view: SidePanelViewId): Pro
 })
 
 export const keepView = (panel: ProjectPanel, view: SidePanelViewId): ProjectPanel =>
-  fixedProjectViews.includes(view) ? panel : { ...panel, views: withView(panel.views, view) }
+  projectOnlyViews.includes(view) ? panel : { ...panel, views: withView(panel.views, view) }
 
 export const closeView = (panel: ProjectPanel, view: SidePanelViewId): ProjectPanel => ({
   ...panel,

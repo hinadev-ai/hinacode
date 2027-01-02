@@ -86,6 +86,7 @@ export class Messages extends Context.Service<
       threadId: string,
       liveMessages?: () => ReadonlyMap<string, Message>,
     ) => Effect.Effect<ReadonlyArray<Todo>, PersistenceError>
+    readonly lastReply: (threadId: string) => Effect.Effect<Option.Option<Message>, PersistenceError>
     readonly userWroteAt: (threadId: string) => Effect.Effect<number | null, PersistenceError>
     readonly userAnswered: (threadId: string) => Effect.Effect<void>
     readonly has: (id: string) => Effect.Effect<boolean, PersistenceError>
@@ -145,6 +146,19 @@ const make = Effect.gen(function* () {
     execute: ({ projectId, id }) => sql`
       SELECT ${messageColumns} FROM message JOIN thread ON thread.id = message.thread_id
       WHERE message.id = ${id} AND thread.project_id = ${projectId}
+    `,
+  })
+
+  const findLastReply = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: MessageReadRow,
+    execute: (threadId) => sql`
+      SELECT ${messageColumns} FROM message
+      WHERE thread_id = ${threadId} AND role = 'assistant' AND EXISTS (
+        SELECT 1 FROM json_each(message.parts) AS part
+        WHERE part.value ->> '$.type' = 'text' AND trim(part.value ->> '$.text', char(9, 10, 13, 32)) <> ''
+      )
+      ORDER BY created_at DESC, rowid DESC LIMIT 1
     `,
   })
 
@@ -391,6 +405,11 @@ const make = Effect.gen(function* () {
         Effect.mapError(persistence("messages.list")),
       ),
     currentTodos,
+    lastReply: (threadId) =>
+      findLastReply(threadId).pipe(
+        Effect.map(Option.map(toMessage)),
+        Effect.mapError(persistence("messages.lastReply")),
+      ),
     userWroteAt: (threadId) =>
       sql<{ readonly at: number | null }>`
         SELECT max(min(CAST(substr(id, 6, 13) AS INTEGER), CAST(unixepoch(created_at, 'subsec') * 1000 AS INTEGER))) AS at

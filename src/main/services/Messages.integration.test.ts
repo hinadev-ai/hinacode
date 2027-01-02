@@ -617,3 +617,32 @@ describe("Messages.currentTodos", () => {
     ),
   )
 })
+
+describe("Messages.lastReply", () => {
+  it.effect("is the newest reply with words, not a change of agent or a turn without text", () =>
+    withMessages(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const { threadId } = yield* seedThread({ rootPath: `/repo/${crypto.randomUUID()}` })
+        const messages = yield* Messages.Messages
+        expect(Option.isNone(yield* messages.lastReply(threadId))).toBe(true)
+        const store = (id: string, minute: number, parts: ReadonlyArray<object>) =>
+          sql`INSERT INTO message ${sql.insert({
+            id,
+            threadId,
+            role: "assistant",
+            parts: JSON.stringify(parts),
+            createdAt: `2026-10-31T00:0${minute}:00.000Z`,
+            completedAt: `2026-10-31T00:0${minute}:30.000Z`,
+          })}`
+        yield* store("older", 1, [{ type: "text", text: "Not yet." }])
+        yield* store("question", 2, [{ type: "text", text: "Shall I merge it?" }])
+        yield* store("blank", 3, [
+          { ...runningCall, status: "done" },
+          { type: "text", text: "\n\n" },
+        ])
+        expect(Option.getOrThrow(yield* messages.lastReply(threadId)).id).toBe("question")
+      }),
+    ),
+  )
+})

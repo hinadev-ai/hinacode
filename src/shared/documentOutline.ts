@@ -47,7 +47,7 @@ type Read = {
 
 const isBlank = (line: string) => line.trim() === ""
 
-const plainText = (inline: string) =>
+export const plainText = (inline: string) =>
   inline
     .slice(0, SCANNED_INLINE_LENGTH)
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")

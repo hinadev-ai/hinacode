@@ -20,22 +20,28 @@ import {
 } from "react"
 import { RiDownload2Line } from "react-icons/ri"
 import { toast } from "sonner"
-import { type Artifact, type ArtifactExportRequest, type ArtifactKind, isDocument } from "../../../shared/artifact.ts"
+import {
+  type Artifact,
+  type ArtifactExportRequest,
+  type ArtifactKind,
+  artifactKindOf,
+  isDocument,
+} from "../../../shared/artifact.ts"
 import type { Thread } from "../../../shared/domain.ts"
 import { artifactMention } from "../../../shared/mentions.ts"
-import { useTheme } from "../../lib/appearance.ts"
+import { useArtifactPreview } from "../../lib/artifactPreview.ts"
 import { environmentName, useClouds, useThreadEnvironment } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { rootFontSize } from "../../lib/panelLayout.ts"
 import { formatRelativeTime } from "../../lib/relativeTime.ts"
 import { useArtifactTheme } from "../../lib/artifactTheme.ts"
-import { artifactPreviewAtom, artifactsAtom, callPromise, relayAccountAtom } from "../../lib/rpc.ts"
-import { useClientSettings } from "../../lib/settings.ts"
+import { artifactsAtom, callPromise, relayAccountAtom } from "../../lib/rpc.ts"
 import { useNow } from "../../lib/useNow.ts"
 import { cn } from "../../lib/utils.ts"
 import { m } from "../../paraglide/messages.js"
 import { getLocale } from "../../paraglide/runtime.js"
 import { useArtifacts } from "../../stores/artifacts.ts"
+import { useSeenArtifacts } from "../../stores/seenArtifacts.ts"
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -78,8 +84,6 @@ const SheetView = lazy(() => import("../sheet/SheetView.tsx").then((module) => (
 const noArtifacts: ReadonlyArray<Artifact> = []
 
 type ArtifactKindFilter = "all" | ArtifactKind
-
-const artifactKindOf = (artifact: Artifact): ArtifactKind => artifact.kind ?? "page"
 
 function useSelectedArtifact(threadId: string) {
   const id = useArtifacts((state) => state.selected[threadId])
@@ -331,6 +335,8 @@ export function ArtifactsView({ thread }: { thread: Thread }) {
 
 function ArtifactDetail({ threadId, artifact }: { threadId: string; artifact: Artifact }) {
   const theme = useArtifactTheme()
+  const { id, version } = artifact
+  useEffect(() => useSeenArtifacts.getState().see({ id, version }), [id, version])
   if (artifact.kind === "whiteboard") return <WhiteboardView threadId={threadId} artifact={artifact} />
   if (artifact.kind === "sheet") return <SheetView threadId={threadId} artifact={artifact} />
   if (isDocument(artifact)) return <DocumentView threadId={threadId} artifact={artifact} />
@@ -639,24 +645,6 @@ function ArtifactRows({
       />
     </div>
   )
-}
-
-const previewedRevisions = new WeakMap<ReturnType<typeof artifactPreviewAtom>, number>()
-
-function useArtifactPreview(threadId: string, artifact: Artifact) {
-  const { scheme } = useTheme(useClientSettings().appearance.theme)
-  const previewAtom = artifactPreviewAtom(artifact.environmentId ?? null, artifact.id, artifact.version, scheme)
-  const preview = useAtomValue(previewAtom)
-  const refreshPreview = useAtomRefresh(previewAtom)
-  const open = useArtifacts((state) => state.selected[threadId] === artifact.id)
-  const revision = artifact.revision ?? 0
-  useEffect(() => {
-    const previewed = previewedRevisions.get(previewAtom)
-    if (previewed === revision || (open && previewed !== undefined)) return
-    previewedRevisions.set(previewAtom, revision)
-    if (previewed !== undefined) refreshPreview()
-  }, [open, revision, previewAtom, refreshPreview])
-  return preview
 }
 
 function ArtifactRow({

@@ -305,8 +305,10 @@ test("the composer keeps its text, focus target and undo history between the thr
   expect(composer().element()).toBe(input)
 })
 
-test("a layout stored while Agents was a closable tab shows it once, fixed, and keeps the other tabs", async () => {
+test("Agents opens from + and closes again, while Threads and Context stay", async () => {
   await openPanel(worker.id)
+  await expect.element(tab("Context")).toBeVisible()
+  await expect.element(tab("Agents")).not.toBeInTheDocument()
   useProjectPanels.setState({
     panels: normalizePanels({
       [chat.id]: { threadId: worker.id, threadView: null, threadViews: [], views: ["agents", "artifacts"] },
@@ -314,10 +316,10 @@ test("a layout stored while Agents was a closable tab shows it once, fixed, and 
   })
 
   await expect.element(tab("Artifacts")).toBeVisible()
-  expect(tab("Agents").elements()).toHaveLength(1)
   await tab("Agents").click()
   await userEvent.keyboard("{Delete}")
-  await expect.element(tab("Agents")).toHaveAttribute("aria-selected", "true")
+  await expect.element(tab("Agents")).not.toBeInTheDocument()
+  await expect.element(tab("Artifacts")).toBeVisible()
 })
 
 test("the Agents shortcut opens the agents of the side that has the focus", async () => {
