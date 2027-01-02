@@ -5,6 +5,7 @@ import { createRequire } from "node:module"
 import { join, resolve } from "node:path"
 import type axe from "axe-core"
 import { chromium, type Page } from "playwright"
+import "./check.ts"
 import { scenarios } from "./scenarios.ts"
 
 const [label, only = "."] = process.argv.slice(2).filter((arg) => arg !== "--check")
@@ -93,15 +94,20 @@ const audit = async (page: Page) => {
   }))
 }
 
+const shots = scenarios
+  .filter((each) => new RegExp(only).test(each.name))
+  .flatMap(({ name, width }) => themes.map((theme) => ({ name, theme, width: width ?? 1600 })))
+if (shots.length === 0) {
+  console.error(`No scenario matches ${only}`)
+  process.exit(2)
+}
+
 const server = await startServer()
 const browser = await chromium.launch(
   process.env["CHROMIUM_PATH"] ? { executablePath: process.env["CHROMIUM_PATH"] } : {},
 )
 const contrast: Record<string, ReadonlyArray<string>> = {}
 const errors: Array<string> = []
-const shots = scenarios
-  .filter((each) => new RegExp(only).test(each.name))
-  .flatMap(({ name, width }) => themes.map((theme) => ({ name, theme, width: width ?? 1600 })))
 
 const capture = async ({ name, theme, width }: (typeof shots)[number]) => {
   const shot = `${name}-${theme}`
