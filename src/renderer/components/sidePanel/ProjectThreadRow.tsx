@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
-import { type ReactNode, Suspense } from "react"
+import { Suspense } from "react"
 import { toast } from "sonner"
 import { type Artifact, artifactKindOf } from "../../../shared/artifact.ts"
 import type { PullRequest, PullRequestLink, Thread } from "../../../shared/domain.ts"
@@ -89,9 +89,13 @@ const reviewSummary = (pullRequests: ReadonlyArray<PullRequest | undefined>) => 
   return open.some((pullRequest) => pullRequest?.checks === "passing") ? checksIndicator.passing.label() : null
 }
 
-function Line({ children }: { children: ReactNode }) {
+function Line({ children }: { children: string }) {
   return (
-    <p dir="auto" className="truncate text-xs leading-relaxed text-muted-foreground first-letter:uppercase">
+    <p
+      dir="auto"
+      title={children}
+      className="truncate text-xs leading-relaxed text-muted-foreground first-letter:uppercase"
+    >
       {children}
     </p>
   )
