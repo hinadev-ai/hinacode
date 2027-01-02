@@ -143,8 +143,6 @@ const EVENTS_OF_THE_REPOSITORY: ReadonlyArray<string> = [
   "milestone",
   "dependabot_alert",
   "secret_scanning_alert",
-  "package",
-  "registry_package",
   "page_build",
   "star",
   "watch",
@@ -355,13 +353,34 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
     }
   }
 
-  const prBase = asRecord(asRecord(payload["pull_request"])?.["base"])
+  const pullRequest = asRecord(payload["pull_request"])
+  const head = asRecord(pullRequest?.["head"])
+  const base = stringField(asRecord(pullRequest?.["base"]), "ref")
   return {
     action,
     conclusion: undefined,
-    branch: stringField(prBase, "ref"),
+    branch: base,
     workflow: workflowNameFrom(payload),
-    summary: null,
+    summary:
+      pullRequest === null
+        ? null
+        : compact({
+            event,
+            action,
+            repository,
+            number: pullRequest["number"],
+            head: stringField(head, "ref"),
+            base,
+            sha: stringField(head, "sha"),
+            state: stringField(pullRequest, "state"),
+            draft: pullRequest["draft"],
+            merged: pullRequest["merged"],
+            author: stringField(asRecord(pullRequest["user"]), "login"),
+            actor: stringField(asRecord(payload["sender"]), "login"),
+            label: stringField(asRecord(payload["label"]), "name"),
+            reviewState: stringField(asRecord(payload["review"]), "state"),
+            url: stringField(pullRequest, "html_url"),
+          }),
   }
 }
 
