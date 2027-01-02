@@ -89,6 +89,8 @@ function Routes() {
               <Stack.Screen name="thread/[id]/subagent" options={page} />
               <Stack.Screen name="thread/[id]/document" options={page} />
               <Stack.Screen name="thread/[id]/artifact" options={page} />
+              <Stack.Screen name="thread/[id]/note" options={page} />
+              <Stack.Screen name="thread/[id]/panel" options={page} />
               <Stack.Screen
                 name="thread/[id]/chat"
                 options={{
@@ -100,6 +102,10 @@ function Routes() {
               />
               <Stack.Screen name="thread/[id]/vm" options={page} />
               <Stack.Screen name="find" options={{ title: copy("mobile_search_title") }} />
+              <Stack.Screen
+                name="project/create"
+                options={{ title: copy("bot_dialog_title"), presentation: "modal" }}
+              />
               <Stack.Screen
                 name="project/new"
                 options={{ title: copy("mobile_project_new_title"), presentation: "modal" }}

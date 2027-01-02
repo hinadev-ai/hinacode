@@ -9,6 +9,7 @@ import { ConversationOutline } from "@/components/conversation-outline"
 import { FilesPanel } from "@/components/files"
 import { isIOS } from "@/components/glass"
 import { ProjectBar } from "@/components/project-bar"
+import { ProjectContext } from "@/components/project-context"
 import { ProjectThreads } from "@/components/project-threads"
 import { KeyboardPadding } from "@/components/keyboard-padding"
 import { PullRequests } from "@/components/pull-requests"
@@ -94,6 +95,7 @@ export default function ThreadScreen() {
   const focused = useIsFocused()
   const screenActive = useActiveSource(focused)
   const threadsActive = useActiveSource(focused && tab === "threads")
+  const contextActive = useActiveSource(focused && tab === "context")
 
   const title = useThreadTitle(thread, copy("mobile_notify_untitled"))
 
@@ -185,6 +187,13 @@ export default function ThreadScreen() {
               <TabPanel shown={tab === "threads"} readable>
                 <ActiveContext value={threadsActive}>
                   <ProjectThreads project={project} conversation={thread} />
+                </ActiveContext>
+              </TabPanel>
+            )}
+            {project !== undefined && opened.has("context") && (
+              <TabPanel shown={tab === "context"} readable>
+                <ActiveContext value={contextActive}>
+                  <ProjectContext project={project} conversation={thread} />
                 </ActiveContext>
               </TabPanel>
             )}

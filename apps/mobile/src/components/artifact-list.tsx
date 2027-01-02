@@ -3,7 +3,7 @@ import type { Artifact } from "@shared/artifact.ts"
 import { Cause, Effect, Option } from "effect"
 import { AsyncResult, AtomRegistry } from "effect/reactivity"
 import { useFocusEffect } from "expo-router"
-import { useState, useTransition } from "react"
+import { type ReactNode, useState, useTransition } from "react"
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native"
 import { PublishedThumbnail } from "@/components/artifact-thumbnail"
 import { Icon } from "@/components/icon"
@@ -32,8 +32,10 @@ type Loaded =
 const newestFirst = (artifacts: readonly Artifact[]) =>
   [...artifacts].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 
-const shown = (artifacts: readonly Artifact[], threadId: string | undefined) =>
-  threadId === undefined ? artifacts : artifacts.filter((artifact) => artifact.threadId === threadId)
+const shown = (artifacts: readonly Artifact[], threadIds: ReadonlySet<string> | undefined) =>
+  threadIds === undefined
+    ? artifacts
+    : artifacts.filter(({ threadId }) => threadId !== undefined && threadIds.has(threadId))
 
 const loaded = (result: AsyncResult.AsyncResult<readonly Artifact[], RpcError>): Loaded => {
   const artifacts = AsyncResult.value(result)
@@ -42,7 +44,15 @@ const loaded = (result: AsyncResult.AsyncResult<readonly Artifact[], RpcError>):
   return { status: "loading" }
 }
 
-export function ArtifactList({ threadId }: { threadId?: string }) {
+export function ArtifactList({
+  threadId,
+  among,
+  children,
+}: {
+  threadId?: string
+  among?: ReadonlySet<string>
+  children?: ReactNode
+}) {
   const theme = useTheme()
   const connected = useConnection((state) => state.status === "connected")
   const read = artifactsAtom(undefined)
@@ -62,7 +72,8 @@ export function ArtifactList({ threadId }: { threadId?: string }) {
     )
   }
 
-  const artifacts = state.status === "ready" ? shown(state.artifacts, threadId) : []
+  const threadIds = among ?? (threadId === undefined ? undefined : new Set([threadId]))
+  const artifacts = state.status === "ready" ? shown(state.artifacts, threadIds) : []
 
   return (
     <FlatList
@@ -86,6 +97,7 @@ export function ArtifactList({ threadId }: { threadId?: string }) {
       ListHeaderComponent={
         <View style={styles.column}>
           {!connected && <Notice text={copy("mobile_overview_offline")} />}
+          {children}
           {threadId !== undefined && <NewDocument threadId={threadId} />}
         </View>
       }
@@ -110,7 +122,7 @@ export function ArtifactList({ threadId }: { threadId?: string }) {
             index === artifacts.length - 1 && styles.last,
           ]}
         >
-          <ArtifactRow artifact={item} showThread={threadId === undefined} />
+          <ArtifactRow artifact={item} showThread={item.threadId !== threadId} />
         </View>
       )}
     />
