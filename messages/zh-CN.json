@@ -2837,6 +2837,7 @@
   "project_instructions_hint": "告诉代理如何在这个项目中工作",
   "project_memory_hint": "查看项目记住的内容",
   "project_pinned_title": "已置顶",
+  "project_pinned_note": "置顶内容只保存在这台设备上，智能体看不到。",
   "project_pinned_drop": "将文件拖到这里即可置顶，或",
   "project_pinned_choose": "选择文件",
   "project_pinned_refused": "只能置顶这台电脑上的文件。",

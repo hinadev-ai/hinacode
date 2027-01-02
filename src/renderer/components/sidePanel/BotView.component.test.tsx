@@ -504,6 +504,26 @@ test("the instructions open in a dialog, and Escape leaves the editor first", as
   await expect.element(card).toHaveFocus()
 })
 
+test("a note's title, Edit and close share one row, and close stays while editing", async () => {
+  await open(<BotContextView thread={botChat} />)
+  await page.getByRole("button", { name: /^Instructions/ }).click()
+  const dialog = page.getByRole("dialog")
+  const heading = dialog.getByRole("heading", { name: "Instructions", level: 3 })
+  const edit = dialog.getByRole("button", { name: "Edit INSTRUCTIONS.md" })
+  const close = dialog.getByRole("button", { name: "Close" })
+  await expect.element(edit).toBeVisible()
+
+  const box = (locator: typeof close) => locator.element().getBoundingClientRect()
+  const middle = (locator: typeof close) => box(locator).top + box(locator).height / 2
+  expect(Math.abs(middle(close) - middle(heading))).toBeLessThan(2)
+  expect(box(close).left).toBeGreaterThanOrEqual(box(edit).right)
+
+  await edit.click()
+  await expect.element(dialog.getByRole("textbox")).toHaveFocus()
+  await close.click()
+  await expect.element(dialog).not.toBeInTheDocument()
+})
+
 test("the project bar stays away until the project is archived or holds reports", async () => {
   await open(<ProjectBar thread={botChat} />)
   await expect.element(page.getByRole("region", { name: "Project overview" })).not.toBeInTheDocument()

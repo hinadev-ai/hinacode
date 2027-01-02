@@ -2,7 +2,16 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { type KeyboardEvent, startTransition, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react"
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  startTransition,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useTransition,
+} from "react"
 import {
   INSTRUCTIONS_FILE,
   isThreadBusy,
@@ -34,7 +43,17 @@ const emptyTexts: Record<BotFileName, () => string> = {
   [MEMORY_FILE]: m.bot_memory_empty,
 }
 
-export function BotFile({ root, path, status }: { root: string; path: BotFileName; status: ThreadStatus }) {
+export function BotFile({
+  root,
+  path,
+  status,
+  close,
+}: {
+  root: string
+  path: BotFileName
+  status: ThreadStatus
+  close: ReactNode
+}) {
   useEffect(() => {
     callPromise("fs.watch", { root, paths: [""] }).catch(() => undefined)
     return () => void callPromise("fs.watch", { root, paths: [] }).catch(() => undefined)
@@ -47,6 +66,7 @@ export function BotFile({ root, path, status }: { root: string; path: BotFileNam
       path={path}
       title={botFileTitles[path]()}
       empty={emptyTexts[path]()}
+      close={close}
     />
   )
 }
@@ -87,9 +107,10 @@ interface BotFileSectionProps extends BotFileLocation {
   readonly busy: boolean
   readonly title: string
   readonly empty: string
+  readonly close: ReactNode
 }
 
-function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps) {
+function BotFileSection({ root, busy, path, title, empty, close }: BotFileSectionProps) {
   const { result, reload } = useBotFile({ root, path, busy })
   const [editing, setEditing] = useState(false)
   const [saved, setSaved] = useState<string | null>(null)
@@ -113,10 +134,17 @@ function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps)
   }, [editing])
 
   const shown = saved ?? disk
+  const header = (edit: ReactNode = null) => (
+    <div className="flex shrink-0 items-center gap-2">
+      <span className="font-mono text-xs text-muted-foreground">{path}</span>
+      {edit}
+      {close}
+    </div>
+  )
 
   if (editing) {
     return (
-      <Section title={title} action={<FileName path={path} />}>
+      <Section title={title} action={header()}>
         <BotFileEditor
           root={root}
           path={path}
@@ -136,7 +164,7 @@ function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps)
 
   if (AsyncResult.isInitial(result)) {
     return (
-      <Section title={title}>
+      <Section title={title} action={header()}>
         <p className="text-sm text-muted-foreground">{m.bot_file_loading()}</p>
       </Section>
     )
@@ -144,7 +172,7 @@ function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps)
 
   if (readFailure !== null && !missing) {
     return (
-      <Section title={title}>
+      <Section title={title} action={header()}>
         <FieldError>{m.bot_file_read_failed({ file: path, message: errorMessage(readFailure) })}</FieldError>
       </Section>
     )
@@ -155,31 +183,24 @@ function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps)
   return (
     <Section
       title={title}
-      action={
-        <div className="flex items-center gap-2">
-          <FileName path={path} />
-          {editable && (
-            <Button
-              ref={editButtonRef}
-              variant="ghost"
-              size="xs"
-              aria-label={m.bot_file_edit_label({ file: path })}
-              action={() => setEditing(true)}
-            >
-              {m.bot_file_edit()}
-            </Button>
-          )}
-        </div>
-      }
+      action={header(
+        editable && (
+          <Button
+            ref={editButtonRef}
+            variant="ghost"
+            size="xs"
+            aria-label={m.bot_file_edit_label({ file: path })}
+            action={() => setEditing(true)}
+          >
+            {m.bot_file_edit()}
+          </Button>
+        ),
+      )}
     >
       <BotFileText path={path} text={shown} empty={empty} />
       <MemoryLines path={path} text={shown ?? ""} />
     </Section>
   )
-}
-
-function FileName({ path }: Pick<BotFileLocation, "path">) {
-  return <span className="font-mono text-xs text-muted-foreground">{path}</span>
 }
 
 function BotFileText({ path, text, empty }: Pick<BotFileLocation, "path"> & { text: string | null; empty: string }) {

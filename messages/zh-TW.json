@@ -2810,6 +2810,7 @@
   "project_instructions_hint": "告訴代理如何在這個專案中工作",
   "project_memory_hint": "查看專案記住的內容",
   "project_pinned_title": "已釘選",
+  "project_pinned_note": "釘選內容只儲存在這台裝置上，代理看不到。",
   "project_pinned_drop": "將檔案拖曳到這裡即可釘選，或",
   "project_pinned_choose": "選擇檔案",
   "project_pinned_refused": "只能釘選這台電腦上的檔案。",

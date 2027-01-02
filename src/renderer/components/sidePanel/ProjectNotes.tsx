@@ -1,8 +1,9 @@
-import { BookIcon, BrainIcon, type IconComponent } from "@hinacode/icons"
+import { BookIcon, BrainIcon, CloseIcon, type IconComponent } from "@hinacode/icons"
 import { useRef, useState } from "react"
 import type { ThreadStatus } from "../../../shared/domain.ts"
 import { m } from "../../paraglide/messages.js"
-import { Dialog, DialogContent, DialogTitle } from "../ui/dialog.tsx"
+import { Button } from "../ui/button.tsx"
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "../ui/dialog.tsx"
 import { BotFile, type BotFileName, botFileTitles } from "./BotFileSection.tsx"
 
 const notes: ReadonlyArray<{
@@ -51,9 +52,29 @@ export function ProjectNotes({ root, status }: { root: string; status: ThreadSta
           setOpen(null)
         }}
       >
-        <DialogContent ref={popupRef} className="max-w-2xl p-6 pt-10">
+        <DialogContent ref={popupRef} showCloseButton={false} className="max-w-2xl p-6">
           <DialogTitle className="sr-only">{botFileTitles[shown]()}</DialogTitle>
-          <BotFile key={shown} root={root} path={shown} status={status} />
+          <BotFile
+            key={shown}
+            root={root}
+            path={shown}
+            status={status}
+            close={
+              <DialogClose
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={m.common_close()}
+                    title={m.common_close()}
+                    className="-me-1.5"
+                  />
+                }
+              >
+                <CloseIcon aria-hidden />
+              </DialogClose>
+            }
+          />
         </DialogContent>
       </Dialog>
     </>

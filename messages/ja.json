@@ -2747,6 +2747,7 @@
   "project_instructions_hint": "このプロジェクトでの作業方法をエージェントに伝えます",
   "project_memory_hint": "プロジェクトが覚えていることを確認します",
   "project_pinned_title": "ピン留め",
+  "project_pinned_note": "ピン留めはこのデバイスにだけ保存され、エージェントには見えません。",
   "project_pinned_drop": "ここにファイルをドラッグしてピン留めするか、",
   "project_pinned_choose": "ファイルを選択",
   "project_pinned_refused": "ピン留めできるのは、このコンピュータ上のファイルだけです。",

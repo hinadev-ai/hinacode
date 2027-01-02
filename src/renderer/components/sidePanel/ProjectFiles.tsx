@@ -157,6 +157,7 @@ function PinnedItems({ bot, host, folders }: ProjectFilesProps) {
 
   return (
     <Section title={m.project_pinned_title()}>
+      <p className="text-xs text-muted-foreground">{m.project_pinned_note()}</p>
       <div
         data-pin-drop
         onDragOver={(event) => {
