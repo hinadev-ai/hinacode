@@ -343,9 +343,13 @@ function PeerEventRow({
   )
 }
 
+function Forwarded({ messageId }: { messageId: string }) {
+  const count = use(ForwardedContext).get(messageId)
+  return count === undefined ? null : <ForwardedLine count={count} />
+}
+
 function MessageBody({ message }: { message: Message }) {
   const { showElapsedTime, commands } = use(TranscriptContext)
-  const forwardedCount = use(ForwardedContext).get(message.id)
   if (message.role === "user") {
     const text = message.parts.map((part) => (part.type === "text" ? part.text : "")).join("")
     const attachments = message.parts.flatMap((part) => (part.type === "attachment" ? [part.attachment] : []))
@@ -372,7 +376,7 @@ function MessageBody({ message }: { message: Message }) {
             </FindPartContext>
           </div>
         )}
-        {forwardedCount !== undefined && <ForwardedLine count={forwardedCount} />}
+        <Forwarded messageId={message.id} />
         <MessageActions message={message} className="-mt-1" />
       </article>
     )
@@ -393,6 +397,9 @@ function MessageBody({ message }: { message: Message }) {
 
 const startsThread = (part: MessagePart) => part.type === "tool_call" && createsThread(part)
 
+const isRunningCall = (block: TranscriptBlock | undefined) =>
+  block?.type === "part" && block.part.type === "tool_call" && block.part.status === "running"
+
 function AssistantBody({ message, showElapsedTime }: { message: Message; showElapsedTime: boolean }) {
   const parts = ownParts(message)
   const streaming = message.completedAt === null
@@ -407,9 +414,6 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
   const blocks = allBlocks.filter(
     (block) => block.type === "activity" || !(isDelivered(block.part) || startsThread(block.part)),
   )
-  const lastBlock = allBlocks.at(-1)
-  const runningCard =
-    lastBlock?.type === "part" && lastBlock.part.type === "tool_call" && lastBlock.part.status === "running"
   return (
     <article
       aria-busy={streaming}
@@ -439,7 +443,7 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
           streaming={streaming}
           showElapsedTime={showElapsedTime}
           writingIndex={writingIndex}
-          cardFollows={runningCard}
+          cardFollows={isRunningCall(allBlocks.at(-1))}
         />
       </PartMessage>
       {streaming && parts.length === 0 && (
