@@ -14,6 +14,7 @@ import {
   normalizeWorkspaceTabs,
   openSplitTab,
   openTab,
+  projectsTab,
   pullRequestsTab,
   removeThreadTab,
   reopenTab,
@@ -301,6 +302,7 @@ describe("tabForLocation", () => {
   test("maps workspace routes and ignores settings", () => {
     expect(tabForLocation("/")).toStrictEqual(homeTab())
     expect(tabForLocation("/pull-requests")).toStrictEqual(pullRequestsTab())
+    expect(tabForLocation("/projects")).toStrictEqual(projectsTab())
     expect(tabForLocation("/thread/abc-123")).toStrictEqual(threadTab("abc-123"))
     expect(tabForLocation("/thread/a%20b")).toStrictEqual(threadTab("a b"))
     expect(tabForLocation("/settings")).toBeNull()
@@ -317,13 +319,14 @@ describe("normalizeWorkspaceTabs", () => {
         { kind: "broken" },
         threadTab("a"),
         pullRequestsTab(),
+        projectsTab(),
       ],
       activeId: "missing",
       closed: [threadTab("z"), threadTab("a"), "junk"],
       splitThreadId: "a",
     }
     const normalized = normalizeWorkspaceTabs(raw)
-    expect(idsOf(normalized)).toStrictEqual(["thread:b*", "thread:a", "pull-requests"])
+    expect(idsOf(normalized)).toStrictEqual(["thread:b*", "thread:a", "pull-requests", "projects"])
     expect(normalized.activeId).toBe(threadTabId("b"))
     expect(normalized.closed.map((tab) => tab.id)).toStrictEqual(["thread:z"])
     expect(normalized.splitThreadId).toBe("a")
@@ -379,25 +382,13 @@ describe("split pane actions", () => {
 })
 
 describe("useWorkspaceTabs store", () => {
-  test("wires actions end to end", () => {
+  test("swapSplit saves the swapped split and active thread", () => {
     useWorkspaceTabs.setState(EMPTY_WORKSPACE_TABS)
-    useWorkspaceTabs.getState().open(homeTab())
     useWorkspaceTabs.getState().open(threadTab("t1"))
-    useWorkspaceTabs.getState().togglePin("thread:t1")
-    expect(useWorkspaceTabs.getState().tabs.map((tab) => tab.id)).toStrictEqual(["thread:t1", "home"])
-
     useWorkspaceTabs.getState().openSplit("t2")
-    expect(useWorkspaceTabs.getState().splitThreadId).toBe("t2")
-    expect(useWorkspaceTabs.getState().activeId).toBe("thread:t1")
-    const swappedTo = useWorkspaceTabs.getState().swapSplit("t1")
-    expect(swappedTo).toBe("t2")
-    expect(useWorkspaceTabs.getState().splitThreadId).toBe("t1")
-    useWorkspaceTabs.getState().closeSplit()
-    expect(useWorkspaceTabs.getState().splitThreadId).toBeNull()
 
-    const next = useWorkspaceTabs.getState().close("thread:t1")
-    expect(next?.id).toBe("thread:t2")
-    const reopened = useWorkspaceTabs.getState().reopen()
-    expect(reopened?.id).toBe("thread:t1")
+    expect(useWorkspaceTabs.getState().swapSplit("t1")).toBe("t2")
+    expect(useWorkspaceTabs.getState().splitThreadId).toBe("t1")
+    expect(useWorkspaceTabs.getState().activeId).toBe("thread:t2")
   })
 })

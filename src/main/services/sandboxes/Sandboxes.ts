@@ -41,6 +41,7 @@ import { missingSnapshotMessage } from "../boat/Boat.ts"
 import { skillEntries } from "../boat/skills.ts"
 import { encodeTar } from "../tinyVm/tar.ts"
 import type { NotFoundError, PersistenceError } from "../errors.ts"
+import { GitHub } from "../GitHub.ts"
 import { Projects } from "../Projects.ts"
 import { RelayAccount } from "../RelayAccount.ts"
 import { Settings } from "../Settings.ts"
@@ -58,6 +59,7 @@ import {
 import { type SandboxRecord, SandboxRecords } from "./records.ts"
 import { type KeeperError, SandboxKeeper } from "./SandboxKeeper.ts"
 import { branchScript } from "./branchScript.ts"
+import { hasOwnGitHubLogin, machineGitHubLogin, sendGitHubLogin } from "./githubLogin.ts"
 import { WORK_CHECK_TIMEOUT_SECONDS, workCheckLines, workCheckScript } from "./workCheck.ts"
 import { DEV_PACKAGE_PATH, type MachineRelay, machineScript } from "./machineScript.ts"
 
@@ -65,6 +67,72 @@ export class SandboxMachineError extends Schema.TaggedError<SandboxMachineError>
   message: Schema.String,
   threadId: Schema.optionalKey(Schema.String),
 }) {}
+
+const BOAT_ENVIRONMENT_PAGE = "https://boat.dev/dashboard?tab=environment"
+
+export class BoatGitHubNotConnectedError extends Schema.TaggedError<BoatGitHubNotConnectedError>()(
+  "BoatGitHubNotConnectedError",
+  { repository: Schema.String },
+) {
+  override get message(): string {
+    return `The boat.dev account has no GitHub connected, so a sandbox cannot clone the private repository ${this.repository}. Ask the user to connect GitHub at ${BOAT_ENVIRONMENT_PAGE}, or to turn on "Send this machine's GitHub login" in Settings > Sandboxes.`
+  }
+}
+
+export class BoatGitHubWithheldError extends Schema.TaggedError<BoatGitHubWithheldError>()("BoatGitHubWithheldError", {
+  repository: Schema.String,
+}) {
+  override get message(): string {
+    return `The sandbox's boat.dev environment passes no GitHub access, so it cannot clone the private repository ${this.repository}. Ask the user to pick an environment in Settings > Sandboxes that passes GitHub repositories and is not marked safe for third parties. Environments are set up at ${BOAT_ENVIRONMENT_PAGE}.`
+  }
+}
+
+export class BoatNoEnvError extends Schema.TaggedError<BoatNoEnvError>()("BoatNoEnvError", {
+  repository: Schema.String,
+}) {
+  override get message(): string {
+    return `With No env on, the sandbox gets no GitHub access and cannot clone the private repository ${this.repository}. Turn off No env.`
+  }
+}
+
+export class GitHubLoginMissingError extends Schema.TaggedError<GitHubLoginMissingError>()(
+  "GitHubLoginMissingError",
+  {},
+) {
+  override get message(): string {
+    return "Cloud sandboxes use this machine's GitHub login, but gh is not installed or not signed in here. Ask the user to install the GitHub CLI if it is missing, then run gh auth login in a terminal on this machine."
+  }
+}
+
+export class BoatRepositoryUnreadableError extends Schema.TaggedError<BoatRepositoryUnreadableError>()(
+  "BoatRepositoryUnreadableError",
+  { repository: Schema.String },
+) {
+  override get message(): string {
+    return `The GitHub access that boat.dev gives the sandbox does not cover ${this.repository}. Ask the user to connect GitHub with access to it at ${BOAT_ENVIRONMENT_PAGE}. If the environment sets a GH_TOKEN or GITHUB_TOKEN, or the setup script signs in to GitHub, that login is used instead and has to be replaced or removed.`
+  }
+}
+
+export class GitHubLoginUnreadableError extends Schema.TaggedError<GitHubLoginUnreadableError>()(
+  "GitHubLoginUnreadableError",
+  { repository: Schema.String },
+) {
+  override get message(): string {
+    return `This machine's GitHub login, which the sandbox uses, cannot read ${this.repository}. Ask the user to run gh auth login on this machine with an account that can.`
+  }
+}
+
+export class InstaboxRepositoryUnreadableError extends Schema.TaggedError<InstaboxRepositoryUnreadableError>()(
+  "InstaboxRepositoryUnreadableError",
+  { repository: Schema.String },
+) {
+  override get message(): string {
+    return `The sandbox has no GitHub login that can read ${this.repository}. Ask the user to add a GH_TOKEN that can to their InstaBox secrets, and to keep "Use my InstaBox secrets" on.`
+  }
+}
+
+const UNREADABLE_REPOSITORY =
+  /could not read Username|Authentication failed|Bad credentials|Could not resolve to a Repository|Repository not found|repository '[^']*' not found|returned error: 403/i
 
 const PROVIDERS: ReadonlyArray<SandboxProvider> = ["boat", "instabox"]
 const MACHINE_SCRIPT_TIMEOUT_SECONDS = 300
@@ -142,6 +210,13 @@ export type SetupError =
   | SandboxError
   | SandboxNotConfiguredError
   | SandboxMachineError
+  | BoatGitHubNotConnectedError
+  | BoatGitHubWithheldError
+  | BoatNoEnvError
+  | GitHubLoginMissingError
+  | BoatRepositoryUnreadableError
+  | GitHubLoginUnreadableError
+  | InstaboxRepositoryUnreadableError
   | InvalidPairingUrl
   | EnvironmentUnreachable
   | EnvironmentUnauthorized
@@ -176,6 +251,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
     const relayAccount = yield* RelayAccount
     const projects = yield* Projects
     const settings = yield* Settings
+    const github = yield* GitHub
     const records = yield* SandboxRecords
     const keeper = yield* SandboxKeeper
 
@@ -437,6 +513,35 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
           })
       })
 
+    const gitHubPlan = (create: SandboxCreate, repository: GitHubRepository) =>
+      Effect.gen(function* () {
+        const named = { repository: `${repository.owner}/${repository.name}` }
+        if (create.provider !== "boat")
+          return { login: null, refusal: new InstaboxRepositoryUnreadableError(named), needsScript: false }
+        const { githubAccess } = yield* hosts.boat
+        const access = yield* (githubAccess?.(create) ?? Effect.succeed("passed" as const)).pipe(
+          Effect.catch((error) =>
+            Effect.as(Effect.logWarning("could not check boat's GitHub access", error.message), "passed" as const),
+          ),
+        )
+        if (access === "passed")
+          return { login: null, refusal: new BoatRepositoryUnreadableError(named), needsScript: false }
+        const isAllowed = access === "notConnected" && (yield* settings.get).sandboxes.sendGitHubLogin
+        const login = isAllowed ? yield* Effect.provideService(machineGitHubLogin, GitHub, github) : null
+        const hasScript = create.setupScript.trim() !== ""
+        if (login !== null) return { login, refusal: new GitHubLoginUnreadableError(named), needsScript: hasScript }
+        const refusal = create.noEnv
+          ? new BoatNoEnvError(named)
+          : access === "withheld"
+            ? new BoatGitHubWithheldError(named)
+            : isAllowed
+              ? new GitHubLoginMissingError()
+              : new BoatGitHubNotConnectedError(named)
+        const isPrivate = yield* github.isPrivate(repository)
+        if (isPrivate && !hasScript && create.from.trim() === "") return yield* refusal
+        return { login, refusal, needsScript: isPrivate && hasScript }
+      })
+
     const onThreadMachine = <A, E>(
       input: SandboxThread,
       projectId: string | null,
@@ -452,27 +557,46 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
           })
         const relay = yield* relayConfig
         yield* requireSnapshot(input.create)
+        const { login, refusal, needsScript } = yield* gitHubPlan(input.create, repository)
         const record = yield* startingRecord(input.create.provider, projectId)
         const { host, id } = yield* threadSandbox(input.create, record)
+        if (needsScript && host.waitForSetupScript !== null) yield* host.waitForSetupScript(id)
         const environment = yield* pair(host, id, "thread", relay)
         yield* records.patch(record.id, { environmentId: environment.id })
+        const hasOwnLogin = login !== null && needsScript && (yield* hasOwnGitHubLogin(host, id))
+        const isSent =
+          login !== null &&
+          !hasOwnLogin &&
+          (yield* Effect.provideService(sendGitHubLogin(host, id, login), Settings, settings))
+        if (isSent) yield* records.patch(record.id, { githubLoginSent: true })
         const linked = yield* Effect.forkScoped(relay.mode === "relay" ? linkRelay(environment.id) : Effect.void)
-        const project = yield* forwarded(
-          environment.id,
-          {
-            method: "projects.clone",
-            payload: {
-              cloneId: randomUUID(),
-              repository,
-              rootPath: `~/${repository.name}`,
-              name: input.projectName,
-              setupScript: input.setupScript,
+        const project = yield* Effect.gen(function* () {
+          const cloned = yield* forwarded(
+            environment.id,
+            {
+              method: "projects.clone",
+              payload: {
+                cloneId: randomUUID(),
+                repository,
+                rootPath: `~/${repository.name}`,
+                name: input.projectName,
+                setupScript: input.setupScript,
+              },
             },
-          },
-          decodeProject,
+            decodeProject,
+          )
+          // FIXME: a snapshot can already hold the repository, and `projects.clone` then leaves it as old as the snapshot
+          yield* forwarded(environment.id, { method: "projects.fetch", payload: { id: cloned.id } }, Option.some)
+          return cloned
+        }).pipe(
+          Effect.mapError((error) => {
+            if (!UNREADABLE_REPOSITORY.test(error.message)) return error
+            if (login === null || isSent) return refusal
+            return hasOwnLogin
+              ? new BoatRepositoryUnreadableError({ repository: input.repository })
+              : new BoatGitHubNotConnectedError({ repository: input.repository })
+          }),
         )
-        // FIXME: a snapshot can already hold the repository, and `projects.clone` then leaves it as old as the snapshot
-        yield* forwarded(environment.id, { method: "projects.fetch", payload: { id: project.id } }, Option.some)
         if (branch !== null) yield* switchTo(host, id, repository.name, branch)
         const baseline = yield* templateWork(host, id)
         yield* Fiber.join(linked)
@@ -600,7 +724,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         )
         const sent = yield* environments.forward(machine.id, {
           method: "threads.steer",
-          payload: { threadId: created.id, text: prompt },
+          payload: { threadId: created.id, text: prompt, by: thread.createdBy ?? "app:" },
         })
         if (!("error" in sent)) return { thread: created, machine }
         if (MAY_HAVE_ARRIVED.has(sent.error.tag))

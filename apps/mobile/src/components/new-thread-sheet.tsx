@@ -20,7 +20,7 @@ import { copy } from "@/lib/copy"
 import { refIcon } from "@/lib/workspace-ref"
 import { errorText } from "@/lib/error-text"
 import { openThread } from "@/lib/navigation"
-import { projectKindIcon, projectsByActivity } from "@/lib/projects"
+import { projectIcon, projectKindIcon, projectsByActivity } from "@/lib/projects"
 import { familyOf, beforeFirstHandshake, reportFailure } from "@/lib/remote"
 import { createThread } from "@/lib/start-thread"
 import { useDrafts } from "@/stores/drafts"
@@ -187,7 +187,7 @@ function NewThreadSheetBody({
                     key={candidate.id}
                     label={candidate.name}
                     hint={server === undefined ? undefined : serverName(server)}
-                    icon={projectKindIcon[candidate.kind]}
+                    icon={projectIcon(candidate)}
                     selected={candidate === project}
                     onPress={() => pickProject(candidate)}
                   />
@@ -315,7 +315,7 @@ function NewThreadSheetBody({
         ) : (
           <ValueRow
             testID="new-thread-project"
-            icon={projectKindIcon[project.kind]}
+            icon={projectIcon(project)}
             label={copy("mobile_new_thread_project")}
             value={project.name}
             onPress={() => setPicking("project")}

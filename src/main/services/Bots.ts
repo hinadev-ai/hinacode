@@ -14,6 +14,7 @@ export class Bots extends Context.Service<
       readonly purpose: string
       readonly folderIds: ReadonlyArray<string>
       readonly placement?: ProjectPlacement | null | undefined
+      readonly icon?: string | null | undefined
     }) => Effect.Effect<Project, PersistenceError>
   }
 >()("hinacode/Bots") {}
@@ -46,13 +47,13 @@ export const layer = (root: string) =>
       )
 
       return Bots.of({
-        create: ({ name, purpose, folderIds, placement = null }) =>
+        create: ({ name, purpose, folderIds, placement = null, icon = null }) =>
           Effect.gen(function* () {
             const home = join(root, randomUUID())
             yield* fs.makeDirectory(join(home, "memory"), { recursive: true })
             yield* fs.writeFileString(join(home, INSTRUCTIONS_FILE), instructionsStarter(name, purpose))
             yield* fs.writeFileString(join(home, MEMORY_FILE), memoryStarter)
-            return yield* projects.insertBot({ name, rootPath: home, folderIds, placement })
+            return yield* projects.insertBot({ name, rootPath: home, folderIds, placement, icon })
           }).pipe(Effect.mapError(persistence("bots.create"))),
       })
     }),

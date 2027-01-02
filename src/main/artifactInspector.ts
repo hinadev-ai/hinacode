@@ -1,6 +1,7 @@
 import { Option, Schema } from "effect"
-import type { ArtifactTheme } from "../shared/artifactTheme.ts"
+import { FALLBACK_THEMES } from "../shared/artifactTheme.ts"
 import { artifactUrl } from "../shared/channels.ts"
+import { captureCoverPage } from "./artifactCover.ts"
 import { withArtifactPage } from "./artifactPage.ts"
 import {
   type ArtifactInspection,
@@ -94,9 +95,14 @@ const inspectPage: InspectPage = async (id, entry, theme) => {
     {
       url: `${artifactUrl(id, entry)}${query}`,
       size: INSPECTION_VIEWPORT,
-      onProblem: (message) => {
-        const problem = decodeProblem(message)
-        if (Option.isSome(problem) && errors.size < MAX_ERRORS) errors.add(errorLine(root, problemText(problem.value)))
+      prepare: async ({ debugger: devtools }) => {
+        devtools.attach("1.3")
+        devtools.on("message", (_event, method, params) => {
+          const problem = decodeProblem({ method, params })
+          if (Option.isSome(problem) && errors.size < MAX_ERRORS)
+            errors.add(errorLine(root, problemText(problem.value)))
+        })
+        await Promise.all([devtools.sendCommand("Runtime.enable"), devtools.sendCommand("Log.enable")])
       },
     },
     async (page) => {
@@ -110,67 +116,6 @@ const inspectPage: InspectPage = async (id, entry, theme) => {
       }
     },
   )
-}
-
-const FALLBACK_THEMES: Record<"light" | "dark", ArtifactTheme> = {
-  light: {
-    scheme: "light",
-    tokens: {
-      "--background": "oklch(1 0 0)",
-      "--foreground": "oklch(0.145 0 0)",
-      "--popover": "oklch(1 0 0)",
-      "--secondary": "oklch(0.97 0 0)",
-      "--muted": "oklch(0.97 0 0)",
-      "--muted-foreground": "oklch(0.54 0 0)",
-      "--accent": "oklch(0.97 0 0)",
-      "--accent-foreground": "oklch(0.145 0 0)",
-      "--border": "oklch(0.922 0 0)",
-      "--input": "oklch(0.922 0 0)",
-      "--ring": "oklch(0.25 0 0)",
-      "--primary": "oklch(0.205 0 0)",
-      "--primary-foreground": "oklch(0.985 0 0)",
-      "--working": "oklch(0.541 0.247 293.009)",
-      "--destructive": "oklch(0.577 0.245 27.325)",
-      "--attention": "oklch(0.473 0.137 46.201)",
-      "--success": "oklch(0.508 0.118 165.612)",
-      "--graph-lane-0": "oklch(0.55 0 0)",
-      "--graph-lane-1": "oklch(0.55 0.13 250)",
-      "--graph-lane-2": "oklch(0.56 0.11 175)",
-      "--graph-lane-3": "oklch(0.58 0.14 55)",
-      "--graph-lane-4": "oklch(0.55 0.15 350)",
-      "--graph-lane-5": "oklch(0.56 0.12 130)",
-      "--radius": "0.625rem",
-    },
-  },
-  dark: {
-    scheme: "dark",
-    tokens: {
-      "--background": "oklch(0.145 0 0)",
-      "--foreground": "oklch(0.92 0 0)",
-      "--popover": "oklch(0.205 0 0)",
-      "--secondary": "oklch(0.269 0 0)",
-      "--muted": "oklch(0.269 0 0)",
-      "--muted-foreground": "oklch(0.66 0 0)",
-      "--accent": "oklch(0.269 0 0)",
-      "--accent-foreground": "oklch(0.92 0 0)",
-      "--border": "oklch(1 0 0 / 10%)",
-      "--input": "oklch(1 0 0 / 15%)",
-      "--ring": "oklch(0.8 0 0)",
-      "--primary": "oklch(0.922 0 0)",
-      "--primary-foreground": "oklch(0.205 0 0)",
-      "--working": "oklch(0.702 0.183 293.541)",
-      "--destructive": "oklch(0.704 0.191 22.216)",
-      "--attention": "oklch(0.828 0.189 84.429)",
-      "--success": "oklch(0.765 0.177 163.223)",
-      "--graph-lane-0": "oklch(0.6 0 0)",
-      "--graph-lane-1": "oklch(0.7 0.12 250)",
-      "--graph-lane-2": "oklch(0.72 0.1 175)",
-      "--graph-lane-3": "oklch(0.75 0.12 65)",
-      "--graph-lane-4": "oklch(0.7 0.13 350)",
-      "--graph-lane-5": "oklch(0.74 0.12 130)",
-      "--radius": "0.625rem",
-    },
-  },
 }
 
 const capturePreviewPage: CapturePreviewPage = async (id, entry, scheme, activeTheme) => {
@@ -188,4 +133,4 @@ const capturePreviewPage: CapturePreviewPage = async (id, entry, scheme, activeT
   )
 }
 
-export const electronArtifactInspector = layerWith(inspectPage, capturePreviewPage)
+export const electronArtifactInspector = layerWith(inspectPage, capturePreviewPage, captureCoverPage)

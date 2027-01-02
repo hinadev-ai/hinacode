@@ -11,6 +11,7 @@ import {
   HomeIcon,
   PinIcon,
   PlusIcon,
+  StackIcon,
   UnpinIcon,
 } from "@hinacode/icons"
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router"
@@ -22,6 +23,7 @@ import { RiGitPullRequestLine, RiLayoutColumnFill, RiLayoutColumnLine } from "re
 import type { Project, PullRequestLink, Thread } from "../../shared/domain.ts"
 import type { RowState } from "../../shared/threadStatus.ts"
 import { keepSelectedTabInView } from "../lib/keepSelectedTabInView.ts"
+import { scrollSidewaysOnWheel } from "../lib/scrollSidewaysOnWheel.ts"
 import { projectName as projectLabel } from "../lib/projectName.ts"
 import { registry } from "../lib/registry.ts"
 import { rowDetail } from "../lib/rowDetail.ts"
@@ -31,13 +33,17 @@ import { useThreadEnvironment } from "../lib/environments.ts"
 import { useModJumpActive } from "../lib/useModJump.ts"
 import { useNow } from "../lib/useNow.ts"
 import { cn } from "../lib/utils.ts"
+import { observeVisibleAnimation } from "../lib/visibleAnimation.ts"
 import { NEW_THREAD_PREFIX, usePalette } from "../palette/usePalette.ts"
+import { useThreadFitsBeside } from "../lib/panelLayout.ts"
+import { openToSide, splitWith, toggleBeside } from "../lib/openBeside.ts"
 import { m } from "../paraglide/messages.js"
 import { getLocale } from "../paraglide/runtime.js"
 import { useActivity } from "../stores/activity.ts"
 import { usePullRequests } from "../stores/pullRequests.ts"
+import { selectProjectPanel, useProjectPanels } from "../stores/projectPanels.ts"
 import { selectOpenableThread, useThreads } from "../stores/threads.ts"
-import { useUi } from "../stores/ui.ts"
+import { selectSidePanelShown, useUi } from "../stores/ui.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
 import {
   navigateToTab,
@@ -46,6 +52,7 @@ import {
   useWorkspaceTabs,
   type WorkspaceTab,
 } from "../stores/workspaceTabs.ts"
+import { BotMark } from "./ProjectMark.tsx"
 import { ThreadProviderIcon, providerLabel } from "./ProviderIcon.tsx"
 import { useThreadRowState } from "./SidebarThreadList.tsx"
 import { Button } from "./ui/button.tsx"
@@ -128,7 +135,14 @@ const statusDotClass = (state: RowState): string | null => {
 function StatusDot({ state, className }: { readonly state: RowState; readonly className?: string }) {
   const dotClass = statusDotClass(state)
   if (dotClass === null) return null
-  return <span aria-hidden className={cn("size-2 shrink-0 rounded-full", dotClass, className)} />
+  const animated = state === "running" || state === "background"
+  return (
+    <span
+      ref={animated ? observeVisibleAnimation : undefined}
+      aria-hidden
+      className={cn("size-2 shrink-0 rounded-full", dotClass, className)}
+    />
+  )
 }
 
 const rowStateLabel = (state: RowState): string | null => {
@@ -191,7 +205,12 @@ export function WorkspaceTabBar() {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const tabs = useWorkspaceTabs((state) => state.tabs)
   const closed = useWorkspaceTabs((state) => state.closed)
-  const splitThreadId = useWorkspaceTabs((state) => state.splitThreadId)
+  const workspaceSplitId = useWorkspaceTabs((state) => state.splitThreadId)
+  const hostId = useProjectPanels((state) => state.hostId)
+  const besideId = useProjectPanels((state) => (hostId === null ? null : selectProjectPanel(hostId)(state).threadId))
+  const fitsBeside = useThreadFitsBeside()
+  const panelShown = useUi(selectSidePanelShown)
+  const splitThreadId = hostId === null ? workspaceSplitId : fitsBeside && panelShown ? besideId : null
   const recentThreadIds = useUi((state) => state.recentThreadIds)
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => noProjects)
   const modJumpActive = useModJumpActive()
@@ -235,7 +254,10 @@ export function WorkspaceTabBar() {
   const hasAnyClosable = tabs.some((tab) => !tab.pinned)
   const splitCandidate = pickSplitCandidate(tabs, activeThreadId, recentThreadIds)
   const canOpenSplit =
-    activeThreadId !== null ? splitCandidate !== null : tabs.filter((tab) => tab.kind === "thread").length >= 2
+    (hostId === null || fitsBeside) &&
+    (activeThreadId !== null
+      ? splitCandidate !== null || besideId !== null
+      : tabs.filter((tab) => tab.kind === "thread").length >= 2)
 
   const activateAndNavigate = (tab: WorkspaceTab) => {
     useWorkspaceTabs.getState().activate(tab.id)
@@ -251,29 +273,27 @@ export function WorkspaceTabBar() {
     if (activeThreadId === null) {
       const other = pickSplitCandidate(tabs, threadId, recentThreadIds)
       if (other !== null) {
-        useWorkspaceTabs.getState().openSplit(threadId)
+        splitWith(other, threadId)
         void navigate({ to: "/thread/$threadId", params: { threadId: other } })
         return
       }
       void navigate({ to: "/thread/$threadId", params: { threadId } })
       return
     }
-    if (activeThreadId === threadId) return
-    useWorkspaceTabs.getState().openSplit(threadId)
+    if (activeThreadId === threadId || openToSide(threadId)) return
+    void navigate({ to: "/thread/$threadId", params: { threadId } })
   }
 
   const toggleSplit = () => {
-    if (splitThreadId !== null) {
-      useWorkspaceTabs.getState().closeSplit()
-      return
-    }
+    if (hostId !== null && toggleBeside(hostId)) return
+    if (hostId === null && splitThreadId !== null) return useWorkspaceTabs.getState().closeSplit()
     if (activeThreadId !== null) {
-      if (splitCandidate !== null) useWorkspaceTabs.getState().openSplit(splitCandidate)
+      if (splitCandidate !== null) openToSide(splitCandidate)
       return
     }
     const threadTabs = tabs.filter((tab): tab is Extract<WorkspaceTab, { kind: "thread" }> => tab.kind === "thread")
     if (threadTabs.length >= 2) {
-      useWorkspaceTabs.getState().openSplit(threadTabs[1]!.threadId)
+      splitWith(threadTabs[0]!.threadId, threadTabs[1]!.threadId)
       void navigate({ to: "/thread/$threadId", params: { threadId: threadTabs[0]!.threadId } })
     }
   }
@@ -341,7 +361,7 @@ export function WorkspaceTabBar() {
   const unpinnedTabs = tabs.filter((tab) => !tab.pinned)
 
   return (
-    <div className="relative flex h-titlebar shrink-0 items-end gap-1 bg-sidebar/40 px-1.5 select-none window-drag before:pointer-events-none before:absolute before:inset-x-0 before:bottom-0 before:h-px before:bg-border">
+    <div className="relative isolate flex h-titlebar shrink-0 gap-1 bg-sidebar pr-1.5 select-none window-drag after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:z-10 after:h-px after:bg-border">
       <DragDropProvider
         sensors={sensors}
         onDragEnd={(event) => {
@@ -367,11 +387,16 @@ export function WorkspaceTabBar() {
               <div
                 ref={(list) => {
                   listRef.current = list
-                  return keepSelectedTabInView(list)
+                  const stopKeepingInView = keepSelectedTabInView(list)
+                  const stopScrolling = scrollSidewaysOnWheel(list)
+                  return () => {
+                    stopKeepingInView?.()
+                    stopScrolling?.()
+                  }
                 }}
                 role="tablist"
                 aria-label={m.workspace_tabs_label()}
-                className="relative flex h-full min-w-0 flex-1 scrollbar-none items-end gap-0.5 overflow-x-auto pt-1.5"
+                className="relative flex min-w-0 flex-1 scrollbar-none overflow-x-auto overflow-y-hidden"
               />
             }
           >
@@ -441,7 +466,7 @@ export function WorkspaceTabBar() {
           )}
         </ContextMenu>
       </DragDropProvider>
-      <div className="mb-1 flex shrink-0 items-center gap-0.5">
+      <div className="flex shrink-0 items-center gap-0.5">
         <Tooltip>
           <TooltipTrigger
             render={
@@ -593,7 +618,9 @@ function TabMenuRow({
       ? m.workspace_tab_home()
       : tab.kind === "pull-requests"
         ? m.workspace_tab_pull_requests()
-        : threadTitle(thread, project)
+        : tab.kind === "projects"
+          ? m.bots_title()
+          : threadTitle(thread, project)
 
   return (
     <DropdownMenuItem onClick={onClick} className="gap-2">
@@ -602,12 +629,17 @@ function TabMenuRow({
           <HomeIcon aria-hidden className="size-3.5" />
         ) : tab.kind === "pull-requests" ? (
           <RiGitPullRequestLine aria-hidden className="size-3.5" />
+        ) : tab.kind === "projects" ? (
+          <StackIcon aria-hidden className="size-3.5" />
         ) : (
           thread && <ThreadTabDot thread={thread} />
         )}
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-xs font-medium">{label}</span>
+        <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium">
+          <BotMark project={project} className="size-3.5 text-muted-foreground" />
+          <span className="truncate">{label}</span>
+        </span>
         {project && <span className="truncate text-2xs text-muted-foreground">{projectLabel(project)}</span>}
       </span>
       {isSplit && <RiLayoutColumnLine aria-hidden className="size-3.5 shrink-0 text-working" />}
@@ -653,11 +685,13 @@ function ThreadWorkspaceTabItem({ thread, ...props }: WorkspaceTabItemProps & { 
       label={label}
       tooltip={tooltip}
       leading={statusDotClass(rowState) === null ? null : <StatusDot state={rowState} />}
+      mark={<BotMark project={project} className="size-3.5" />}
       hoverPreview={
         <ThreadTabHoverPreview
           label={label}
           thread={thread}
           rowState={rowState}
+          project={project}
           projectName={projectName}
           onSplit={props.onSplit}
         />
@@ -672,13 +706,17 @@ function StaticWorkspaceTabItem(props: WorkspaceTabItemProps) {
       ? m.workspace_tab_home()
       : props.tab.kind === "pull-requests"
         ? m.workspace_tab_pull_requests()
-        : m.mobile_notify_untitled()
+        : props.tab.kind === "projects"
+          ? m.bots_title()
+          : m.mobile_notify_untitled()
 
   const leading =
     props.tab.kind === "home" ? (
       <HomeIcon aria-hidden className="size-3.5 shrink-0" />
     ) : props.tab.kind === "pull-requests" ? (
       <RiGitPullRequestLine aria-hidden className="size-3.5 shrink-0" />
+    ) : props.tab.kind === "projects" ? (
+      <StackIcon aria-hidden className="size-3.5 shrink-0" />
     ) : null
 
   return <TabShell {...props} label={label} tooltip={label} leading={leading} />
@@ -688,12 +726,14 @@ function ThreadTabHoverPreview({
   label,
   thread,
   rowState,
+  project,
   projectName,
   onSplit,
 }: {
   readonly thread: Thread
   readonly label: string
   readonly rowState: RowState
+  readonly project: Project | undefined
   readonly projectName: string | undefined
   readonly onSplit: () => void
 }) {
@@ -728,7 +768,12 @@ function ThreadTabHoverPreview({
           <p className="line-clamp-2 text-xs font-medium text-foreground">{label}</p>
           {(projectName || branch) && (
             <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
-              {projectName && <span className="truncate">{projectName}</span>}
+              {projectName && (
+                <span className="flex min-w-0 items-center gap-1">
+                  <BotMark project={project} className="size-3" />
+                  <span className="truncate">{projectName}</span>
+                </span>
+              )}
               {branch && (
                 <span className="inline-flex max-w-36 items-center gap-0.5 truncate font-mono">
                   <BranchIcon aria-hidden className="size-3 shrink-0" />
@@ -766,6 +811,7 @@ interface TabShellProps extends WorkspaceTabItemProps {
   readonly label: string
   readonly tooltip: string
   readonly leading: ReactNode
+  readonly mark?: ReactNode
   readonly hoverPreview?: ReactNode
 }
 
@@ -781,6 +827,7 @@ function TabShell({
   label,
   tooltip,
   leading,
+  mark,
   hoverPreview,
   onSelect,
   onClose,
@@ -837,12 +884,10 @@ function TabShell({
         }
       }}
       onKeyDown={onKeyDown}
-      className={cn(
-        "relative flex h-full min-w-0 flex-1 items-center gap-1.5 pr-6.5 pl-2.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-        selected ? "rounded-t-lg" : "rounded-md",
-      )}
+      className="relative flex h-full min-w-0 flex-1 items-center gap-1.5 pr-6.5 pl-2.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
     >
       {leading !== null && <span className="flex size-3.5 shrink-0 items-center justify-center">{leading}</span>}
+      {mark}
       <span className="min-w-0 truncate">{label}</span>
       {showCap && (
         <span
@@ -864,12 +909,12 @@ function TabShell({
       data-split={isSplit || undefined}
       data-dragging={isDragSource || undefined}
       className={cn(
-        "group relative flex min-w-0 shrink-0 items-center transition-[color,background-color,border-color,scale] duration-150 ease-out active:scale-97 motion-reduce:transition-none",
+        "group relative flex h-full min-w-0 shrink-0 items-center border-r border-border transition-[color,background-color] duration-0 ease-out",
         tab.pinned ? "max-w-36" : "max-w-52 min-w-24",
         selected
-          ? "z-10 h-full rounded-t-lg border border-b-0 border-border bg-sidebar-row-selected text-sidebar-foreground"
+          ? "z-20 bg-background text-foreground before:absolute before:inset-x-0 before:top-0 before:h-0.5 before:bg-primary"
           : cn(
-              "mb-1 h-7 rounded-md text-sidebar-title-read hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+              "bg-sidebar text-sidebar-title-read hover:bg-sidebar-row-hover hover:text-sidebar-foreground motion-safe:hover:duration-150",
               isSplit && "text-sidebar-foreground",
             ),
         isDragSource && "opacity-75",

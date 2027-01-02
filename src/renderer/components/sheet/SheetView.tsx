@@ -4,7 +4,6 @@ import {
   diffCells,
   formatRange,
   parseAddress,
-  parseCellInput,
   parseRange,
   sameCell,
 } from "@hinacode/artifacts/sheet-model"
@@ -15,8 +14,11 @@ import {
   createUniver,
   type FUniver,
   type ICellData,
+  CellValueType,
+  ICommandService,
   IContextService,
   IUniverInstanceService,
+  LifecycleService,
   mergeLocales,
   WrapStrategy,
 } from "@univerjs/presets"
@@ -24,6 +26,10 @@ import {
   DISABLE_AUTO_FOCUS_KEY,
   type FWorkbook,
   type FWorksheet,
+  ErrorType,
+  SetActivateCellEditOperation,
+  SetRangeValuesMutation,
+  SheetsSelectionsService,
   UniverSheetsCorePreset,
 } from "@univerjs/preset-sheets-core"
 import "@univerjs/preset-sheets-core/lib/index.css"
@@ -33,6 +39,7 @@ import { startTransition, use, useEffect, useRef, useState } from "react"
 import type { Artifact, ArtifactComment, SheetContent, SheetTab, SheetWorkbook } from "../../../shared/artifact.ts"
 import { useTheme } from "../../lib/appearance.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
+import { saveBeforeLeaving } from "../../lib/pendingSaves.ts"
 import { call, callPromise, type EnvironmentId, familyOf, onPushEvent } from "../../lib/rpc.ts"
 import { useClientSettings } from "../../lib/settings.ts"
 import { cn } from "../../lib/utils.ts"
@@ -44,13 +51,14 @@ import { liveSheetKey, registerLiveSheet } from "./liveSheets.ts"
 import { SheetFormatDock, type SheetFormatAction, type SheetSelectionFormat } from "./SheetFormatDock.tsx"
 import { type SheetCellTarget, SheetFormulaBar } from "./SheetFormulaBar.tsx"
 import { SheetTabBar, type SheetTabInfo } from "./SheetTabBar.tsx"
+import { type CircularCells, trackSettling } from "./settling.ts"
 import { createSheetSync, type SheetSaveStatus } from "./sheetSync.ts"
 import { univerLocale } from "./univerLocale.ts"
 import {
   fromUniverWorkbookData,
   replaceUniverCell,
+  typedUniverCell,
   toUniverWorkbookData,
-  univerContent,
   univerFreeze,
   univerSize,
 } from "./univerWorkbook.ts"
@@ -71,6 +79,14 @@ const IGNORED_COMMANDS = new Set([
   "sheet.operation.set-zoom-ratio",
   "sheet.mutation.set-selections",
 ])
+
+const OWNS_FOCUS =
+  "input, textarea, select, [contenteditable], [role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox'], [role='tree'], iframe, webview, canvas"
+
+const isFocusOwnedOutside = (host: HTMLElement) => {
+  const focused = document.activeElement
+  return focused !== null && !host.contains(focused) && focused.closest(OWNS_FOCUS) !== null
+}
 
 const loadFailed = (message: string) => (
   <p role="alert" className="p-4 text-xs wrap-anywhere text-destructive">
@@ -127,11 +143,23 @@ const adjustDecimalPattern = (pattern: string | undefined, delta: 1 | -1): strin
   return nextCount === 0 ? `${base}${suffix}` : `${base}.${"0".repeat(nextCount)}${suffix}`
 }
 
-const readRangeSelection = (sheet: FWorksheet | null | undefined): SheetSelection => {
+const activeRangeOf = (sheet: FWorksheet, selections: SheetsSelectionsService) => {
+  const selected = selections.getCurrentSelections().find(({ primary }) => primary)?.range
+  const endRow = Math.min(selected?.endRow ?? 0, sheet.getMaxRows() - 1)
+  const endColumn = Math.min(selected?.endColumn ?? 0, sheet.getMaxColumns() - 1)
+  const startRow = Math.min(selected?.startRow ?? 0, endRow)
+  const startColumn = Math.min(selected?.startColumn ?? 0, endColumn)
+  return sheet.getRange(startRow, startColumn, endRow - startRow + 1, endColumn - startColumn + 1)
+}
+
+const readRangeSelection = (
+  sheet: FWorksheet | null | undefined,
+  selections: SheetsSelectionsService,
+): SheetSelection => {
   if (sheet === null || sheet === undefined) {
     return { rangeLabel: "A1", formulaValue: "", format: EMPTY_FORMAT, frozenRows: 0 }
   }
-  const activeRange = sheet.getActiveRange() ?? sheet.getRange(0, 0)
+  const activeRange = activeRangeOf(sheet, selections)
   const rect = activeRange.getRange()
   const rangeLabel = formatRange({
     start: { row: rect.startRow, column: rect.startColumn },
@@ -191,7 +219,12 @@ const syncTabIntoUniver = (sheet: FWorksheet, tab: SheetTab, current: SheetTab |
   if (xSplit !== freeze.xSplit || ySplit !== freeze.ySplit) sheet.setFreeze(freeze)
 }
 
-const readBook = (book: FWorkbook) => fromUniverWorkbookData(book.save(), book.getActiveSheet()?.getSheetId())
+const readBook = (book: FWorkbook) =>
+  fromUniverWorkbookData(
+    book.save(),
+    (sheetId, row, column) => book.getSheetBySheetId(sheetId)?.getRange(row, column).getFormula(),
+    book.getActiveSheet()?.getSheetId(),
+  )
 
 const syncBookIntoUniver = (
   book: FWorkbook,
@@ -222,15 +255,37 @@ type SheetHandle = {
   readonly univerAPI: FUniver
   readonly book: FWorkbook
   readonly highlights: AgentHighlights
+  readonly selections: SheetsSelectionsService
 }
 
-const readBookUi = (book: FWorkbook): SheetUi => {
+const readBookUi = (book: FWorkbook, selections: SheetsSelectionsService): SheetUi => {
   const sheet = book.getActiveSheet()
   return {
     tabs: book.getSheets().map((item) => ({ id: item.getSheetId(), name: item.getSheetName() })),
     activeTabId: sheet?.getSheetId() ?? "",
-    selection: readRangeSelection(sheet),
+    selection: readRangeSelection(sheet, selections),
   }
+}
+
+const MARKS_CIRCLE = "marksCircle"
+
+const markCircular = (univerAPI: FUniver, book: FWorkbook, circular: CircularCells) => {
+  let marked = false
+  for (const [sheetId, references] of Map.groupBy(circular, (cell) => cell.sheetId)) {
+    const sheet = book.getSheetBySheetId(sheetId)?.getSheet()
+    const cellValue: Record<number, Record<number, ICellData>> = {}
+    for (const { row, column } of references) {
+      const cell = sheet?.getCellRaw(row, column)
+      if ((!cell?.f && !cell?.si) || cell.v === ErrorType.CYCLE) continue
+      const cells = (cellValue[row] ??= {})
+      cells[column] = { f: cell.f, si: cell.si, v: ErrorType.CYCLE, t: CellValueType.STRING }
+    }
+    if (Object.keys(cellValue).length === 0) continue
+    marked = true
+    const params = { unitId: book.getId(), subUnitId: sheetId, cellValue }
+    univerAPI.syncExecuteCommand(SetRangeValuesMutation.id, params, { [MARKS_CIRCLE]: true })
+  }
+  return marked
 }
 
 function SheetWorkspace({
@@ -271,6 +326,11 @@ function SheetWorkspace({
     }),
   )
 
+  const refreshUi = () => {
+    const handle = handleRef.current
+    if (handle !== null) setUi(readBookUi(handle.book, handle.selections))
+  }
+
   const jumpTo = (targetTab: string | null, rangeText: string) => {
     const book = handleRef.current?.book
     if (book === undefined) return
@@ -298,7 +358,7 @@ function SheetWorkspace({
       parsed.end.column - parsed.start.column + 1,
     )
     range.activate()
-    setUi(readBookUi(book))
+    refreshUi()
   }
 
   useEffect(() => {
@@ -340,60 +400,87 @@ function SheetWorkspace({
     host.addEventListener("pointerdown", activateGrid, { once: true, capture: true })
 
     const highlights = createAgentHighlights(book)
-    handleRef.current = { univerAPI, book, highlights }
+    const selections = univer.__getInjector().get(SheetsSelectionsService)
+    handleRef.current = { univerAPI, book, highlights, selections }
 
     const readLive = () => readBook(book)
-    sync.attach((workbook, agentChanges) => {
-      syncBookIntoUniver(book, workbook, agentChanges, highlights)
-      setAgentEditCount(highlights.count())
-      setUi(readBookUi(book))
+    const injector = univer.__getInjector()
+    const commands = injector.get(ICommandService)
+    const settling = trackSettling(commands, injector.get(LifecycleService), (cells) =>
+      markCircular(univerAPI, book, cells),
+    )
+    // FIXME: Univer focuses the grid when it activates a cell, even after the user moved elsewhere
+    const focusSub = commands.beforeCommandExecuted(({ id }) => {
+      const context = injector.get(IContextService)
+      if (id !== SetActivateCellEditOperation.id || context.getContextValue(DISABLE_AUTO_FOCUS_KEY)) return
+      if (!isFocusOwnedOutside(host)) return
+      context.setContextValue(DISABLE_AUTO_FOCUS_KEY, true)
+      queueMicrotask(() => context.setContextValue(DISABLE_AUTO_FOCUS_KEY, false))
     })
+    let left = false
+    const grid = {
+      isSettled: settling.isSettled,
+      onRemote: (remote: SheetWorkbook, agentChanges: ReadonlyArray<ChangedCell>) => {
+        syncBookIntoUniver(book, remote, left ? [] : agentChanges, highlights)
+        if (left) return
+        setAgentEditCount(highlights.count())
+        setUi(readBookUi(book, selections))
+      },
+    }
+    sync.attach(grid)
 
     const unregisterLive = registerLiveSheet(liveSheetKey(artifact.environmentId, artifact.id), {
-      workbook: readLive,
+      workbook: () => sync.settled().then(() => (left ? sync.current() : readLive())),
       activeTabId: () => book.getActiveSheet()?.getSheetId(),
     })
 
     const selectionSub = book.onSelectionChange(() => {
-      setUi(readBookUi(book))
+      setUi(readBookUi(book, selections))
     })
 
     const activeSheetSub = univerAPI.addEvent(univerAPI.Event.ActiveSheetChanged, () => {
       highlights.draw()
-      setUi(readBookUi(book))
+      setUi(readBookUi(book, selections))
     })
 
-    const commandSub = book.onCommandExecuted((command) => {
+    const commandSub = commands.onCommandExecuted((command, options) => {
       if (IGNORED_COMMANDS.has(command.id)) return
       if (!MUTATION_COMMAND_PREFIX.test(command.id)) return
       if (sync.isApplying()) return
       const live = readLive()
+      if (left) return sync.drained(live)
       highlights.drop(diffCells(sync.current(), live))
       setAgentEditCount(highlights.count())
-      setUi(readBookUi(book))
-      sync.changed(live)
+      setUi(readBookUi(book, selections))
+      sync.changed(live, options?.["fromFormula"] !== true && options?.[MARKS_CIRCLE] !== true)
     })
 
-    const stopEvents = onPushEvent((event) => {
-      if (event.type === "artifact.updated" && event.artifact.id === artifact.id) {
+    const stopEvents = onPushEvent("artifact.updated", (event) => {
+      if (event.artifact.id === artifact.id) {
         sync.published(event.artifact.revision)
       }
     })
 
     sync.open()
+    const stopSaving = saveBeforeLeaving(sync.saveOnLeaving)
 
     return () => {
       stopEvents()
       selectionSub.dispose()
       activeSheetSub.dispose()
-      commandSub.dispose()
       unregisterLive()
-      sync.detach()
       highlights.clear()
-      sync.close()
       handleRef.current = null
       host.remove()
-      queueMicrotask(() => univer.dispose())
+      left = true
+      void sync.close().finally(() => {
+        stopSaving()
+        commandSub.dispose()
+        focusSub.dispose()
+        settling.dispose()
+        sync.detach(grid)
+        univer.dispose()
+      })
     }
   }, [artifact.environmentId, artifact.id, locale, sync])
 
@@ -410,8 +497,8 @@ function SheetWorkspace({
     const book = handleRef.current?.book
     const range = book?.getSheetBySheetId(tabId)?.getRange(address)
     if (book === undefined || range === undefined) return
-    range.setValue(univerContent(value === "" ? undefined : { input: parseCellInput(value) }))
-    setUi(readBookUi(book))
+    range.setValue(typedUniverCell(value, range.getNumberFormat()))
+    refreshUi()
   }
 
   const toggleFreezeHeader = () => {
@@ -420,14 +507,15 @@ function SheetWorkspace({
     if (book === undefined || sheet === null || sheet === undefined) return
     const next = sheet.getFreeze().ySplit > 0 ? 0 : 1
     sheet.setFrozenRows(next)
-    setUi(readBookUi(book))
+    refreshUi()
   }
 
   const applyFormatAction = (action: SheetFormatAction) => {
-    const book = handleRef.current?.book
-    const sheet = book?.getActiveSheet()
-    if (book === undefined || sheet === null || sheet === undefined) return
-    const range = sheet.getActiveRange() ?? sheet.getRange(0, 0)
+    const handle = handleRef.current
+    const sheet = handle?.book.getActiveSheet()
+    if (handle === null || sheet === null || sheet === undefined) return
+    const { book, selections } = handle
+    const range = activeRangeOf(sheet, selections)
     const rect = range.getRange()
     const setStyle = (type: "ul" | "st" | "bg", value: object | null) =>
       handleRef.current?.univerAPI.syncExecuteCommand("sheet.command.set-style", {
@@ -499,7 +587,7 @@ function SheetWorkspace({
         range.clearFormat()
         break
     }
-    setUi(readBookUi(book))
+    refreshUi()
   }
 
   const selectTab = (tabId: string) => {
@@ -508,7 +596,7 @@ function SheetWorkspace({
     const sheet = book.getSheetBySheetId(tabId)
     if (sheet === null || sheet === undefined) return
     book.setActiveSheet(sheet)
-    setUi(readBookUi(book))
+    refreshUi()
   }
 
   const addTab = () => {
@@ -519,7 +607,7 @@ function SheetWorkspace({
     while (existing.has(`Sheet ${index}`)) index += 1
     const created = book.insertSheet(`Sheet ${index}`)
     book.setActiveSheet(created)
-    setUi(readBookUi(book))
+    refreshUi()
   }
 
   const renameTab = (tabId: string, name: string) => {
@@ -527,7 +615,7 @@ function SheetWorkspace({
     const sheet = book?.getSheetBySheetId(tabId)
     if (book === undefined || sheet === null || sheet === undefined) return
     sheet.setName(name)
-    setUi(readBookUi(book))
+    refreshUi()
   }
 
   const duplicateTab = (tabId: string) => {
@@ -537,7 +625,7 @@ function SheetWorkspace({
     if (sheet === null || sheet === undefined) return
     book.setActiveSheet(sheet)
     book.duplicateActiveSheet()
-    setUi(readBookUi(book))
+    refreshUi()
   }
 
   const deleteTab = (tabId: string) => {
@@ -546,7 +634,7 @@ function SheetWorkspace({
     const sheet = book.getSheetBySheetId(tabId)
     if (sheet === null || sheet === undefined) return
     book.deleteSheet(sheet)
-    setUi(readBookUi(book))
+    refreshUi()
   }
 
   const activeTabName = tabs.find((tab) => tab.id === activeTabId)?.name ?? tabs[0]?.name ?? "Sheet 1"

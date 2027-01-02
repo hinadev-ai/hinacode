@@ -7,14 +7,18 @@ import { SqlClient, SqlError, SqlSchema } from "effect/sql"
 import {
   BotName,
   Project,
+  ProjectAccounts,
+  type ProjectAccountsPatch,
   ProjectAction,
   type ProjectKind,
+  patchProjectAccounts,
   ProjectPlacement,
   ProjectThreadModel,
   type RepoConfig,
 } from "../../shared/domain.ts"
 import { readRepoConfig } from "./projectConfig.ts"
 import { type GitHubRepository, parseGitHubRepository, type RepositoryVisibility } from "../../shared/github.ts"
+import { PEER_MESSAGE_LIMIT } from "../../shared/peerMessage.ts"
 import { nowIso } from "./clock.ts"
 import {
   BotNameInvalidError,
@@ -56,10 +60,13 @@ interface UpdateProject {
   readonly linearReview?: boolean | undefined
   readonly actions?: ReadonlyArray<ProjectAction> | undefined
   readonly folderIds?: ReadonlyArray<string> | undefined
-  readonly paused?: boolean | undefined
+  readonly seenFolderIds?: ReadonlyArray<string> | undefined
+  readonly peerMessages?: boolean | undefined
   readonly placement?: ProjectPlacement | null | undefined
   readonly threadModel?: ProjectThreadModel | null | undefined
+  readonly defaultAccount?: ProjectAccountsPatch | undefined
   readonly archived?: boolean | undefined
+  readonly icon?: string | null | undefined
 }
 
 type RootError = ProjectRootInvalidError | ProjectRootDeniedError
@@ -89,7 +96,12 @@ export class Projects extends Context.Service<
       readonly rootPath: string
       readonly folderIds: ReadonlyArray<string>
       readonly placement?: ProjectPlacement | null | undefined
+      readonly icon?: string | null | undefined
     }) => Effect.Effect<Project, WriteError>
+    readonly exchangeMessages: (senderId: string, receiverId: string) => Effect.Effect<boolean, PersistenceError>
+    readonly countPeerMessage: (senderId: string, receiverId: string) => Effect.Effect<boolean, PersistenceError>
+    readonly uncountPeerMessage: (senderId: string, receiverId: string) => Effect.Effect<void, PersistenceError>
+    readonly resetPeerCount: (id: string) => Effect.Effect<void, PersistenceError>
     readonly icon: (id: string) => Effect.Effect<string | null, PersistenceError | NotFoundError>
     readonly repoConfig: (id: string) => Effect.Effect<RepoConfig | null, PersistenceError | NotFoundError>
   }
@@ -134,10 +146,12 @@ const ICON_LIMIT_BYTES = 100 * 1024
 const ProjectRow = Schema.Struct({
   ...Project.fields,
   linearReview: Schema.BooleanFromBit,
-  paused: Schema.BooleanFromBit,
+  peerMessages: Schema.BooleanFromBit,
   placement: Schema.NullOr(ProjectPlacement),
   threadModel: Schema.NullOr(Schema.fromJsonString(ProjectThreadModel)),
+  defaultAccount: Schema.fromJsonString(ProjectAccounts),
   archivedAt: Schema.NullOr(Schema.String),
+  icon: Schema.NullOr(Schema.String),
   actions: Schema.fromJsonString(Schema.Array(ProjectAction)),
   folderIds: Schema.fromJsonString(Schema.Array(Schema.String)),
 })
@@ -208,24 +222,29 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(rootError(rootPath)(error))))
 
   const linkFolders = (projectId: string, folders: ReadonlyArray<string>) =>
-    sql`DELETE FROM project_folder WHERE project_id = ${projectId}`.pipe(
-      Effect.andThen(
-        sql`INSERT INTO project_folder (project_id, folder_id)
-          SELECT ${projectId}, id FROM project WHERE kind = 'folder' AND ${sql.in("id", folders)}`,
-      ),
+    sql`INSERT OR IGNORE INTO project_folder (project_id, folder_id)
+      SELECT ${projectId}, id FROM project WHERE kind = 'folder' AND ${sql.in("id", folders)}`
+
+  const changeFolders = (projectId: string, seen: ReadonlyArray<string>, wanted: ReadonlyArray<string>) => {
+    const removed = seen.filter((id) => !wanted.includes(id))
+    const added = wanted.filter((id) => !seen.includes(id))
+    return sql`DELETE FROM project_folder WHERE project_id = ${projectId} AND ${sql.in("folder_id", removed)}`.pipe(
+      Effect.andThen(linkFolders(projectId, added)),
     )
+  }
 
   const insert = (
     input: CreateProject,
     kind: ProjectKind = "folder",
     folders: ReadonlyArray<string> = [],
     placement: ProjectPlacement | null = null,
+    icon: string | null = null,
   ) =>
     Effect.gen(function* () {
       const now = yield* nowIso
       const {
         linearReview,
-        paused,
+        peerMessages,
         actions,
         folderIds: _,
         ...row
@@ -233,8 +252,9 @@ const make = Effect.gen(function* () {
         id: randomUUID(),
         ...input,
         linearReview: false,
-        paused: false,
+        peerMessages: false,
         placement: kind === "bot" ? placement : null,
+        icon: kind === "bot" ? icon : null,
         kind,
         actions: [],
         folderIds: [],
@@ -248,7 +268,7 @@ const make = Effect.gen(function* () {
       )
       yield* Cache.invalidate(repositories, input.rootPath)
       yield* events.publish({ type: "projects.changed" })
-      return { ...row, linearReview, paused, actions, folderIds: folders }
+      return { ...row, linearReview, peerMessages, actions, folderIds: folders }
     })
 
   const publish = (rootPath: string, visibility: RepositoryVisibility) =>
@@ -353,24 +373,19 @@ const make = Effect.gen(function* () {
       return yield* findChats(undefined).pipe(Effect.mapError(persistence("projects.ensureChats")))
     })
 
-  const update = (input: UpdateProject) =>
+  const write = (input: UpdateProject, newRoot: string | undefined) =>
     Effect.gen(function* () {
       const current = yield* get(input.id)
-      if (current.kind === "bot" && input.name !== undefined && !Schema.is(BotName)(input.name))
-        return yield* new BotNameInvalidError({ name: input.name })
-      const rootPath = input.rootPath === undefined ? current.rootPath : yield* resolveRoot(input.rootPath)
-      if (rootPath !== current.rootPath) yield* ensureDirectory(rootPath)
       const now = yield* nowIso
       const isBot = current.kind === "bot"
       const next: Project = {
         ...current,
         name: input.name ?? current.name,
-        rootPath,
+        rootPath: newRoot ?? current.rootPath,
         setupScript: input.setupScript === undefined ? current.setupScript : input.setupScript,
         linearReview: input.linearReview ?? current.linearReview,
         actions: input.actions ?? current.actions,
-        folderIds: current.kind === "bot" ? (input.folderIds ?? current.folderIds) : [],
-        paused: current.kind === "bot" ? (input.paused ?? current.paused ?? false) : false,
+        peerMessages: isBot && (input.peerMessages ?? current.peerMessages ?? false),
         placement:
           current.kind === "bot"
             ? input.placement === undefined
@@ -378,32 +393,87 @@ const make = Effect.gen(function* () {
               : input.placement
             : null,
         threadModel: isBot && input.threadModel !== undefined ? input.threadModel : (current.threadModel ?? null),
+        defaultAccount: patchProjectAccounts(current.defaultAccount ?? {}, input.defaultAccount ?? {}),
         archivedAt:
           isBot && input.archived !== undefined
             ? input.archived
               ? (current.archivedAt ?? now)
               : null
             : (current.archivedAt ?? null),
+        icon: isBot && input.icon !== undefined ? input.icon : (current.icon ?? null),
         updatedAt: now,
       }
       yield* sql`
         UPDATE project
         SET name = ${next.name}, root_path = ${next.rootPath}, setup_script = ${next.setupScript},
             linear_review = ${next.linearReview ? 1 : 0}, actions = ${JSON.stringify(next.actions)},
-            paused = ${next.paused ? 1 : 0}, placement = ${next.placement ?? null},
+            peer_messages = ${next.peerMessages ? 1 : 0}, placement = ${next.placement ?? null},
             thread_model = ${next.threadModel === null ? null : JSON.stringify(next.threadModel)},
-            archived_at = ${next.archivedAt ?? null}, updated_at = ${next.updatedAt}
+            default_account = ${JSON.stringify(next.defaultAccount)},
+            archived_at = ${next.archivedAt ?? null}, icon = ${next.icon ?? null}, updated_at = ${next.updatedAt}
         WHERE id = ${next.id}
-      `.pipe(
-        Effect.andThen(linkFolders(next.id, next.folderIds)),
-        sql.withTransaction,
-        Effect.mapError(mapWriteError("projects.update", next.rootPath)),
-      )
-      yield* Cache.invalidate(repositories, current.rootPath)
-      yield* Cache.invalidate(repositories, next.rootPath)
-      yield* events.publish({ type: "projects.changed" })
-      return next
+      `
+      if (isBot && input.folderIds !== undefined) {
+        yield* changeFolders(current.id, input.seenFolderIds ?? current.folderIds, input.folderIds)
+      }
+      return yield* get(current.id)
     })
+
+  const update = (input: UpdateProject) =>
+    Effect.gen(function* () {
+      const before = yield* get(input.id)
+      if (before.kind === "bot" && input.name !== undefined && !Schema.is(BotName)(input.name))
+        return yield* new BotNameInvalidError({ name: input.name })
+      const newRoot = input.rootPath === undefined ? undefined : yield* resolveRoot(input.rootPath)
+      if (newRoot !== undefined && newRoot !== before.rootPath) yield* ensureDirectory(newRoot)
+      const saved = yield* write(input, newRoot).pipe(
+        sql.withTransaction,
+        Effect.catchTag("SqlError", (error) =>
+          Effect.fail(mapWriteError("projects.update", newRoot ?? before.rootPath)(error)),
+        ),
+      )
+      yield* Cache.invalidate(repositories, before.rootPath)
+      yield* Cache.invalidate(repositories, saved.rootPath)
+      yield* events.publish({ type: "projects.changed" })
+      return saved
+    })
+
+  const exchangeMessages = (senderId: string, receiverId: string) =>
+    sql`
+      SELECT 1 FROM project receiver JOIN project sender ON sender.id = ${senderId}
+      WHERE receiver.id = ${receiverId} AND receiver.kind = 'bot' AND receiver.peer_messages = 1
+        AND receiver.archived_at IS NULL
+        AND (sender.kind != 'bot' OR sender.peer_messages = 1)
+    `.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.mapError(persistence("projects.exchangeMessages")),
+    )
+
+  const countPeerMessage = (senderId: string, receiverId: string) => {
+    const [firstId, secondId] = [senderId, receiverId].toSorted()
+    return sql`
+      INSERT INTO project_peer_count ${sql.insert({ firstId, secondId, count: 1 })}
+      ON CONFLICT (first_id, second_id) DO UPDATE SET count = count + 1 WHERE count < ${PEER_MESSAGE_LIMIT}
+      RETURNING count
+    `.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.mapError(persistence("projects.countPeerMessage")),
+    )
+  }
+
+  const uncountPeerMessage = (senderId: string, receiverId: string) => {
+    const [firstId, secondId] = [senderId, receiverId].toSorted()
+    return sql`
+      UPDATE project_peer_count SET count = count - 1
+      WHERE first_id = ${firstId} AND second_id = ${secondId} AND count > 0
+    `.pipe(Effect.asVoid, Effect.mapError(persistence("projects.uncountPeerMessage")))
+  }
+
+  const resetPeerCount = (id: string) =>
+    sql`DELETE FROM project_peer_count WHERE first_id = ${id} OR second_id = ${id}`.pipe(
+      Effect.asVoid,
+      Effect.mapError(persistence("projects.resetPeerCount")),
+    )
 
   const readIcon = (path: string) =>
     Effect.gen(function* () {
@@ -431,6 +501,10 @@ const make = Effect.gen(function* () {
     clone,
     cancelClone,
     update,
+    exchangeMessages,
+    countPeerMessage,
+    uncountPeerMessage,
+    resetPeerCount,
     icon,
     repoConfig: (id) =>
       get(id).pipe(
@@ -439,8 +513,8 @@ const make = Effect.gen(function* () {
         ),
       ),
     ensureChats,
-    insertBot: ({ name, rootPath, folderIds, placement = null }) =>
-      insert({ name, rootPath, setupScript: null }, "bot", folderIds, placement),
+    insertBot: ({ name, rootPath, folderIds, placement = null, icon: chosenIcon = null }) =>
+      insert({ name, rootPath, setupScript: null }, "bot", folderIds, placement, chosenIcon),
     remove: (id) =>
       sql`UPDATE thread SET owner_project_id = NULL, project_brief = NULL WHERE owner_project_id = ${id}`.pipe(
         Effect.andThen(sql`UPDATE routine SET owner_project_id = NULL WHERE owner_project_id = ${id}`),

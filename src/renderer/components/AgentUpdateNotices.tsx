@@ -1,9 +1,12 @@
+import { useAtom } from "@effect/atom-react"
 import { useNavigate } from "@tanstack/react-router"
-import { useEffect, useState, useTransition } from "react"
+import { Cause, Exit, Option } from "effect"
+import { AsyncResult } from "effect/reactivity"
+import { useEffect } from "react"
 import { toast } from "sonner"
-import type { AgentUpdate, ProviderId } from "../../shared/agent.ts"
+import type { AgentUpdate, ProviderId, UpdatableProviderId } from "../../shared/agent.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
-import { callPromise } from "../lib/rpc.ts"
+import { callPromise, installAgentUpdateAtom } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
 import { useDismissedUpdates } from "../stores/dismissedUpdates.ts"
 import { ProviderIcon, providerLabel } from "./ProviderIcon.tsx"
@@ -11,6 +14,9 @@ import { Button } from "./ui/button.tsx"
 import { ArrowDownCircleFillIcon, CloseIcon } from "@hinacode/icons"
 
 const CHECK_EVERY_MS = 4 * 60 * 60_000
+
+const noticeId = (provider: UpdatableProviderId) => `agent-update:${provider}`
+const failureId = (provider: UpdatableProviderId) => `agent-update-failed:${provider}`
 
 export function useAgentUpdateNotices() {
   const navigate = useNavigate()
@@ -28,7 +34,7 @@ export function useAgentUpdateNotices() {
                 <AgentUpdateNotice update={update} toastId={id} onSettings={() => openSettings(update.provider)} />
               ),
               {
-                id: `agent-update:${update.provider}`,
+                id: noticeId(update.provider),
                 duration: Infinity,
               },
             )
@@ -41,6 +47,35 @@ export function useAgentUpdateNotices() {
   }, [navigate])
 }
 
+const isSameUpdate = (a: AgentUpdate | undefined, b: AgentUpdate) => a?.current === b.current && a.latest === b.latest
+
+export function useInstallAgentUpdate(update: AgentUpdate) {
+  const { provider } = update
+  const [result, startInstall] = useAtom(installAgentUpdateAtom(provider), { mode: "promiseExit" })
+
+  const install = () => {
+    toast.dismiss(failureId(provider))
+    void startInstall(update).then((exit) => {
+      if (Exit.isSuccess(exit)) {
+        const done = provider === "codex" ? m.agent_update_done_restart : m.agent_update_done
+        toast.dismiss(noticeId(provider))
+        toast.success(done({ agent: providerLabel[provider](), version: exit.value }))
+        return
+      }
+      const failed = Option.getOrNull(Cause.findErrorOption(exit.cause))
+      if (failed !== null && failed.remaining === undefined)
+        toast.error(errorMessage(failed.error), { id: failureId(provider), duration: Infinity })
+    })
+  }
+
+  const failure =
+    AsyncResult.isFailure(result) && !result.waiting ? Option.getOrNull(Cause.findErrorOption(result.cause)) : null
+  const concerns =
+    failure !== null && [failure.attempted, failure.remaining].some((known) => isSameUpdate(known, update))
+  const error = concerns ? errorMessage(failure.error) : null
+  return { install, isInstalling: result.waiting, error }
+}
+
 interface AgentUpdateNoticeProps {
   readonly update: AgentUpdate
   readonly toastId: string | number
@@ -48,26 +83,12 @@ interface AgentUpdateNoticeProps {
 }
 
 function AgentUpdateNotice({ update, toastId, onSettings }: AgentUpdateNoticeProps) {
-  const [isInstalling, startInstalling] = useTransition()
-  const [error, setError] = useState<string | null>(null)
+  const { install, isInstalling, error } = useInstallAgentUpdate(update)
   const agent = providerLabel[update.provider]()
 
   const dismiss = () => {
     useDismissedUpdates.getState().dismiss(update.provider, update.latest)
     toast.dismiss(toastId)
-  }
-
-  const install = () => {
-    setError(null)
-    startInstalling(async () => {
-      try {
-        const version = await callPromise("agents.update", { provider: update.provider })
-        toast.dismiss(toastId)
-        toast.success(m.agent_update_done({ agent, version }))
-      } catch (cause) {
-        setError(errorMessage(cause))
-      }
-    })
   }
 
   return (
@@ -101,7 +122,14 @@ function AgentUpdateNotice({ update, toastId, onSettings }: AgentUpdateNoticePro
         <Button variant="outline" size="sm" onClick={onSettings}>
           {m.agent_update_settings()}
         </Button>
-        <Button variant="outline" size="sm" onClick={install} disabled={isInstalling}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={install}
+          disabled={isInstalling}
+          focusableWhenDisabled
+          aria-busy={isInstalling || undefined}
+        >
           {isInstalling ? m.agent_update_installing() : m.agent_update_install()}
         </Button>
       </div>

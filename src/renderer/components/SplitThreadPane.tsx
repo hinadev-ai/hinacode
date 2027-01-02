@@ -2,18 +2,22 @@ import { useAtomValue } from "@effect/atom-react"
 import { CloseIcon, ExpandIcon } from "@hinacode/icons"
 import { useNavigate } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
-import { type CSSProperties, useEffect } from "react"
+import type { CSSProperties } from "react"
 import { RiArrowLeftRightLine } from "react-icons/ri"
 import type { Project, Thread } from "../../shared/domain.ts"
 import type { RowState } from "../../shared/threadStatus.ts"
+import { splitWith } from "../lib/openBeside.ts"
+import { InSplitPane } from "../lib/paneThread.ts"
 import { projectName as projectLabel } from "../lib/projectName.ts"
 import { projectsAtom } from "../lib/rpc.ts"
 import { threadTitle } from "../lib/threadTitle.ts"
+import { useMarkSeen } from "../lib/useMarkSeen.ts"
 import { cn } from "../lib/utils.ts"
+import { observeVisibleAnimation } from "../lib/visibleAnimation.ts"
 import { m } from "../paraglide/messages.js"
 import { selectOpenableThread, useThreads } from "../stores/threads.ts"
-import { useUnseen } from "../stores/unseen.ts"
 import { useWorkspaceTabs } from "../stores/workspaceTabs.ts"
+import { BotMark } from "./ProjectMark.tsx"
 import { useThreadRowState } from "./SidebarThreadList.tsx"
 import { ThreadView } from "./ThreadView.tsx"
 import { Button } from "./ui/button.tsx"
@@ -50,7 +54,14 @@ const splitDotClass = (state: RowState): string => {
 
 function SplitStatusDot({ thread }: { readonly thread: Thread }) {
   const state = useThreadRowState(thread)
-  return <span aria-hidden className={cn("size-2 shrink-0 rounded-full", splitDotClass(state))} />
+  const animated = state === "running" || state === "background"
+  return (
+    <span
+      ref={animated ? observeVisibleAnimation : undefined}
+      aria-hidden
+      className={cn("size-2 shrink-0 rounded-full", splitDotClass(state))}
+    />
+  )
 }
 
 export interface SplitThreadPaneProps {
@@ -65,12 +76,7 @@ export function SplitThreadPane({ threadId, primaryThreadId, style, className }:
   const splitThread = useThreads(selectOpenableThread(threadId))
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => noProjects)
 
-  useEffect(() => {
-    const markSeen = () => useUnseen.getState().clear(threadId)
-    markSeen()
-    window.addEventListener("focus", markSeen)
-    return () => window.removeEventListener("focus", markSeen)
-  }, [threadId])
+  useMarkSeen(threadId)
 
   if (!splitThread) return null
 
@@ -80,7 +86,9 @@ export function SplitThreadPane({ threadId, primaryThreadId, style, className }:
 
   const handleSwap = () => {
     const nextThreadId = useWorkspaceTabs.getState().swapSplit(primaryThreadId)
-    if (nextThreadId !== null) return navigate({ to: "/thread/$threadId", params: { threadId: nextThreadId } })
+    if (nextThreadId === null) return
+    splitWith(nextThreadId, primaryThreadId)
+    return navigate({ to: "/thread/$threadId", params: { threadId: nextThreadId } })
   }
 
   const handlePromote = () => {
@@ -99,10 +107,11 @@ export function SplitThreadPane({ threadId, primaryThreadId, style, className }:
         <SplitStatusDot thread={splitThread} />
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
           {projectName && (
-            <span className="max-w-28 min-w-8 shrink-[100] truncate text-muted-foreground" title={projectName}>
+            <span className="max-w-28 min-w-8 shrink-100 truncate text-muted-foreground" title={projectName}>
               {projectName}
             </span>
           )}
+          <BotMark project={project} className="size-3.5 text-muted-foreground" />
           <span className="min-w-0 truncate font-medium text-foreground" title={title}>
             {title}
           </span>
@@ -151,7 +160,9 @@ export function SplitThreadPane({ threadId, primaryThreadId, style, className }:
         </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col">
-        <ThreadView key={splitThread.id} thread={splitThread} />
+        <InSplitPane value>
+          <ThreadView key={splitThread.id} thread={splitThread} />
+        </InSplitPane>
       </div>
     </section>
   )

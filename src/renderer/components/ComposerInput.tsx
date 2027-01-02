@@ -61,12 +61,14 @@ const mentionChips = (
 export interface ComposerInputHandle {
   focus(): void
   insertToken(token: string): void
+  insertAfterSelection(token: string): void
 }
 
 interface ComposerInputProps {
   readonly ref?: Ref<ComposerInputHandle>
   readonly threadId?: string
   readonly value: string
+  readonly valueVersion?: number
   readonly onValueChange: (value: string) => void
   readonly commands: ReadonlyArray<AgentCommand>
   readonly files: ReadonlyArray<string>
@@ -86,6 +88,7 @@ export function ComposerInput({
   ref,
   threadId,
   value,
+  valueVersion,
   onValueChange,
   commands,
   files,
@@ -103,14 +106,17 @@ export function ComposerInput({
   const listId = useId()
   const parentRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
-  const lastValueRef = useRef(value)
+  const lastDocTextRef = useRef(value)
+  const lastPropValueRef = useRef(value)
+  const lastVersionRef = useRef(valueVersion)
   const lastThreadIdRef = useRef(threadId)
   const [attributes] = useState(() => new Compartment())
   const [historyCompartment] = useState(() => new Compartment())
   const [caretState, setCaretState] = useState<{
     readonly threadId: string | undefined
     readonly caret: number | null
-  }>({ threadId, caret: null })
+    readonly completion: CompletionQuery | null
+  }>({ threadId, caret: null, completion: null })
   const [selected, setSelected] = useState({ start: -1, index: 0 })
   const [dismissedState, setDismissedState] = useState<{
     readonly threadId: string | undefined
@@ -118,11 +124,12 @@ export function ComposerInput({
   }>({ threadId, at: null })
   const caret = caretState.threadId === threadId ? caretState.caret : null
   const dismissedAt = dismissedState.threadId === threadId ? dismissedState.at : null
-  const setCaret = (next: number | null) => setCaretState({ threadId, caret: next })
+  const setCaret = (next: number | null, nextCompletion: CompletionQuery | null) =>
+    setCaretState({ threadId, caret: next, completion: nextCompletion })
   const setDismissedAt = (at: number | null) => setDismissedState({ threadId, at })
   const { codeTheme, scheme } = useTheme(useClientSettings().appearance.theme)
 
-  const completion = caret === null ? null : completionAt(value, caret)
+  const completion = caret === null ? null : (caretState.completion ?? completionAt(value, caret))
   const active = completion && completion.start !== dismissedAt ? completion : null
   const pullRequests = usePullRequestSearch(projectId, active?.trigger === "#" ? active.query : null)
   const suggestions = active ? suggestionsFor(active, commands, files, threads, terminals, artifacts, pullRequests) : []
@@ -134,7 +141,7 @@ export function ComposerInput({
     const view = viewRef.current
     if (view === null || completion === null) return
     const insert = `${suggestion.insert} `
-    const to = completion.end + (value[completion.end] === " " ? 1 : 0)
+    const to = completion.end + (view.state.sliceDoc(completion.end, completion.end + 1) === " " ? 1 : 0)
     view.dispatch({
       changes: { from: completion.start, to, insert },
       selection: { anchor: completion.start + insert.length },
@@ -164,32 +171,45 @@ export function ComposerInput({
       setDismissedAt(completion.start)
       return true
     }
+    if (event.key !== "Backspace" && event.key !== "Enter" && event.key !== "Tab" && event.key !== "ArrowDown") {
+      return false
+    }
     const { main } = view.state.selection
-    const text = view.state.doc.toString()
-    const listEdit =
-      event.key === "Backspace" && main.empty
-        ? (listBackspace(text, main.head) ?? quoteBackspace(text, main.head))
-        : event.key === "Enter" && event.shiftKey
-          ? (continueList(text, main.from, main.to) ?? continueQuote(text, main.from, main.to))
-          : event.key === "Tab" && !event.altKey && !event.ctrlKey && !event.metaKey
-            ? indentList(text, main.head, event.shiftKey ? -1 : 1)
-            : null
-    if (listEdit !== null) {
-      view.dispatch({ changes: listEdit, selection: { anchor: listEdit.anchor }, scrollIntoView: true })
-      return true
+    const needsListEdit =
+      (event.key === "Backspace" && main.empty) ||
+      (event.key === "Enter" && event.shiftKey) ||
+      (event.key === "Tab" && !event.altKey && !event.ctrlKey && !event.metaKey)
+    if (needsListEdit) {
+      const text = view.state.doc.toString()
+      const listEdit =
+        event.key === "Backspace"
+          ? (listBackspace(text, main.head) ?? quoteBackspace(text, main.head))
+          : event.key === "Enter"
+            ? (continueList(text, main.from, main.to) ?? continueQuote(text, main.from, main.to))
+            : indentList(text, main.head, event.shiftKey ? -1 : 1)
+      if (listEdit !== null) {
+        view.dispatch({ changes: listEdit, selection: { anchor: listEdit.anchor }, scrollIntoView: true })
+        return true
+      }
     }
-    const chip = main.empty ? atomicBefore(view, main.head) : null
-    if (event.key === "Backspace" && chip !== null) {
-      const spaceAfter = view.state.sliceDoc(chip.to, chip.to + 1) === " " ? 1 : 0
-      view.dispatch({ changes: { from: chip.from, to: chip.to + spaceAfter } })
-      return true
+    if (event.key === "Backspace" && main.empty) {
+      const chip = atomicBefore(view, main.head)
+      if (chip !== null) {
+        const spaceAfter = view.state.sliceDoc(chip.to, chip.to + 1) === " " ? 1 : 0
+        view.dispatch({ changes: { from: chip.from, to: chip.to + spaceAfter } })
+        return true
+      }
+      return false
     }
-    const onLastLine = main.empty && view.state.doc.lineAt(main.head).number === view.state.doc.lines
-    const plainKey = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey
-    if (event.key === "ArrowDown" && plainKey && onLastLine && endsWithClosedFence(text)) {
-      const end = view.state.doc.length
-      view.dispatch({ changes: { from: end, insert: "\n" }, selection: { anchor: end + 1 }, scrollIntoView: true })
-      return true
+    if (event.key === "ArrowDown") {
+      const plainKey = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey
+      const onLastLine = main.empty && view.state.doc.lineAt(main.head).number === view.state.doc.lines
+      if (plainKey && onLastLine && endsWithClosedFence(view.state.doc.toString())) {
+        const end = view.state.doc.length
+        view.dispatch({ changes: { from: end, insert: "\n" }, selection: { anchor: end + 1 }, scrollIntoView: true })
+        return true
+      }
+      return false
     }
     if (event.key !== "Enter") return false
     if (event.shiftKey || onEnter === undefined) insertNewline(view)
@@ -198,17 +218,18 @@ export function ComposerInput({
   })
 
   const changed = useEffectEvent((update: ViewUpdate) => {
+    if (!update.docChanged && !update.selectionSet) return
     const text = update.state.doc.toString()
     if (update.docChanged) {
-      lastValueRef.current = text
-      if (text !== value) onValueChange(text)
+      const previous = lastDocTextRef.current
+      lastDocTextRef.current = text
+      if (text !== previous) onValueChange(text)
     }
-    if (!update.docChanged && !update.selectionSet) return
     const { head } = update.state.selection.main
     const next = completionAt(text, head)
-    if (next !== null) setCaret(head)
-    else if (caret !== null) setCaret(null)
-    if (next?.start !== dismissedAt) setDismissedAt(null)
+    if (next !== null) setCaret(head, next)
+    else if (caret !== null) setCaret(null, null)
+    if (dismissedAt !== null && (next?.start ?? null) !== dismissedAt) setDismissedAt(null)
     if (next?.trigger === "@" && next.start !== completion?.start) onMentionStart()
   })
   const pasted = useEffectEvent((event: ClipboardEvent) => onPaste?.(event))
@@ -265,40 +286,59 @@ export function ComposerInput({
       viewRef.current = null
     }
   }, [attributes, historyCompartment])
-  useImperativeHandle(
-    ref,
-    () => ({
+  useImperativeHandle(ref, () => {
+    const insertAt = (view: EditorView, token: string, from: number, to: number) => {
+      const before = from === 0 ? "" : view.state.sliceDoc(from - 1, from)
+      const insert = `${before === "" || /\s/.test(before) ? "" : " "}${token} `
+      view.dispatch({
+        changes: { from, to, insert },
+        selection: { anchor: from + insert.length },
+        scrollIntoView: true,
+        userEvent: "input",
+      })
+      view.focus()
+    }
+    return {
       focus: () => viewRef.current?.focus(),
       insertToken: (token) => {
         const view = viewRef.current
-        if (view === null) return
-        const { from } = view.state.selection.main
-        const before = from === 0 ? "" : view.state.sliceDoc(from - 1, from)
-        const insert = `${before === "" || /\s/.test(before) ? "" : " "}${token} `
-        view.dispatch({ ...view.state.replaceSelection(insert), scrollIntoView: true, userEvent: "input" })
-        view.focus()
+        if (view !== null) insertAt(view, token, view.state.selection.main.from, view.state.selection.main.to)
       },
-    }),
-    [],
-  )
+      insertAfterSelection: (token) => {
+        const view = viewRef.current
+        if (view !== null) insertAt(view, token, view.state.selection.main.to, view.state.selection.main.to)
+      },
+    }
+  }, [])
 
   useEffect(() => {
     const view = viewRef.current
     if (view === null) return
     const switched = lastThreadIdRef.current !== threadId
     lastThreadIdRef.current = threadId
-    const valueChanged = lastValueRef.current !== value
-    lastValueRef.current = value
-    if (!switched && !valueChanged) return
+    const propChanged = lastPropValueRef.current !== value || lastVersionRef.current !== valueVersion
+    lastPropValueRef.current = value
+    lastVersionRef.current = valueVersion
+    if (!switched && !propChanged) return
     const needsDocUpdate = view.state.doc.toString() !== value
     if (!switched && !needsDocUpdate) return
+    const shown = lastDocTextRef.current
+    const restoresBefore = !switched && shown !== "" && value.endsWith(shown)
+    const restored = value.length - shown.length
+    const { anchor, head } = view.state.selection.main
+    lastDocTextRef.current = value
     view.dispatch({
-      ...(needsDocUpdate
-        ? { changes: { from: 0, to: view.state.doc.length, insert: value }, selection: { anchor: value.length } }
-        : {}),
+      ...(restoresBefore
+        ? {
+            changes: { from: 0, insert: value.slice(0, -shown.length) },
+            selection: { anchor: anchor + restored, head: head + restored },
+          }
+        : needsDocUpdate
+          ? { changes: { from: 0, to: view.state.doc.length, insert: value }, selection: { anchor: value.length } }
+          : {}),
       ...(switched ? { effects: historyCompartment.reconfigure(history()) } : {}),
     })
-  }, [threadId, value, historyCompartment])
+  }, [threadId, value, valueVersion, historyCompartment])
 
   const activeOptionId = open ? optionId(activeIndex) : ""
   useEffect(() => {

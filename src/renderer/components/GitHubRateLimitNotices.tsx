@@ -7,8 +7,7 @@ import { getLocale } from "../paraglide/runtime.js"
 export function useGitHubRateLimitNotices() {
   useEffect(
     () =>
-      onPushEvent((event) => {
-        if (event.type !== "github.rateLimit") return
+      onPushEvent("github.rateLimit", (event) => {
         const { remaining, limit, resetsAt } = event.rateLimit
         const time = new Date(resetsAt).toLocaleTimeString(getLocale(), { hour: "numeric", minute: "2-digit" })
         const text =

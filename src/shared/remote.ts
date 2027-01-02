@@ -10,6 +10,10 @@ export const REMOTE_MAX_FRAME_BYTES = 16 * 1024 * 1024
 
 export const REMOTE_SEALED_FRAME_BYTES = REMOTE_MAX_FRAME_BYTES + 16
 
+export const WS_DROP_STREAM_HIGH_WATER_BYTES = 2 * 1024 * 1024
+
+export const WS_MAX_BUFFERED_BYTES = 16 * 1024 * 1024
+
 export const REMOTE_PRE_READY_MAX_BYTES = 1024
 
 export const REMOTE_PROTOCOL_VERSION = 2
@@ -43,6 +47,10 @@ export const AskableMethod = Schema.Literals([
   "threads.update",
   "threads.steer",
   "threads.interrupt",
+  "files.receive.begin",
+  "files.receive.chunk",
+  "files.receive.end",
+  "files.receive.cancel",
 ] satisfies ReadonlyArray<RpcMethod>)
 export type AskableMethod = typeof AskableMethod.Type
 
@@ -72,9 +80,10 @@ export const ClientFrame = Schema.Union([
     method: Schema.String,
     payload: Schema.optionalKey(Schema.Unknown),
     key: Schema.optionalKey(Schema.String),
+    byUser: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({ type: Schema.Literal("ping"), at: Schema.Number }),
-  Schema.Struct({ type: Schema.Literal("hub") }),
+  Schema.Struct({ type: Schema.Literal("hub"), deliversFiles: Schema.optionalKey(Schema.Boolean) }),
   Schema.Struct({ type: Schema.Literal("answer"), id: Schema.Int, envelope: Envelope }),
   Schema.Struct({ type: Schema.Literal("watch"), threadIds: Schema.Array(Schema.String) }),
 ])
@@ -99,6 +108,7 @@ export const ServerFrame = Schema.Union([
     id: Schema.Int,
     method: AskableMethod,
     payload: Schema.optionalKey(Schema.Unknown),
+    machine: Schema.optionalKey(Schema.String),
   }),
 ])
 export type ServerFrame = typeof ServerFrame.Type
@@ -137,17 +147,47 @@ export const noticeEvents: ReadonlySet<string> = new Set([
   "secret_requested",
 ])
 
-const transcriptThreadId = (event: typeof PushEvent.Encoded) =>
-  event.type === "thread.event" || event.type === "transcript.truncated"
-    ? event.threadId
-    : event.type === "message.created" || event.type === "message.updated"
-      ? event.message.threadId
-      : undefined
+const droppableStreamEvents: ReadonlySet<(typeof PushEvent.Encoded)["type"]> = new Set([
+  "worktree.setupLog",
+  "project.cloneProgress",
+])
 
-export const reachesPhone = (event: typeof PushEvent.Encoded, isWatched: (threadId: string) => boolean) => {
+export const isDroppableStreamFrame = (frame: typeof ServerFrame.Encoded): boolean => {
+  if (frame.type !== "event") return false
+  if (frame.event.type === "terminal.data") return frame.event.offset !== undefined
+  return droppableStreamEvents.has(frame.event.type)
+}
+
+export interface PeerWatch {
+  readonly isThreadWatched: (threadId: string) => boolean
+  readonly isSubagentWatched?: (threadId: string) => boolean
+  readonly isWorktreeWatched: (worktreeId: string) => boolean
+  readonly isTerminalWatched: (terminalId: string) => boolean
+}
+
+const watchedThreadId = (event: typeof PushEvent.Encoded) => {
+  switch (event.type) {
+    case "thread.event":
+    case "transcript.truncated":
+    case "thread.backgroundTasks":
+      return event.threadId
+    case "message.created":
+    case "message.updated":
+      return event.message.threadId
+    default:
+      return undefined
+  }
+}
+
+export const reachesPeer = (event: typeof PushEvent.Encoded, watch: PeerWatch) => {
   if (event.type === "thread.event" && noticeEvents.has(event.event.type)) return true
-  const threadId = transcriptThreadId(event)
-  return threadId === undefined || isWatched(threadId)
+  if (event.type === "terminal.data") return watch.isTerminalWatched(event.id)
+  if (event.type === "worktree.setupLog") return watch.isWorktreeWatched(event.id)
+  if (event.type === "thread.subagents") {
+    return (watch.isSubagentWatched ?? watch.isThreadWatched)(event.threadId)
+  }
+  const threadId = watchedThreadId(event)
+  return threadId === undefined || watch.isThreadWatched(threadId)
 }
 
 export interface PairingTarget {

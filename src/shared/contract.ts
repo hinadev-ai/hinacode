@@ -1,5 +1,14 @@
 import { Effect, Predicate, Schema, Struct } from "effect"
 import {
+  FileTransfer,
+  ReceiveBegin,
+  ReceiveCancel,
+  ReceiveChunk,
+  ReceiveEnd,
+  SharedFileRef,
+  TransferRequest,
+} from "./fileTransfer.ts"
+import {
   Artifact,
   ArtifactExportRequest,
   ArtifactFeedback,
@@ -18,7 +27,7 @@ import {
   WhiteboardSaveResult,
   WhiteboardScene,
 } from "./artifact.ts"
-import { ArtifactSnapshot, ShareLink } from "./artifactShare.ts"
+import { ArtifactSnapshot, ShareLink, SnapshotFile } from "./artifactShare.ts"
 import { ArtifactTheme } from "./artifactTheme.ts"
 import { GITHUB_ASSET_ID } from "./channels.ts"
 import {
@@ -33,7 +42,6 @@ import {
   AgentBinaryStatus,
   AgentUpdate,
   AgentBinary,
-  ApprovalDecision,
   ApprovalRequest,
   ModelInfo,
   ProviderId,
@@ -45,6 +53,7 @@ import {
   SecretRequest,
   ThreadUsage,
   UpdatableProviderId,
+  UserApprovalDecision,
 } from "./agent.ts"
 import {
   LineComment,
@@ -66,8 +75,6 @@ import {
   ScheduledMessage,
   Routine,
   ThreadTodo,
-  BotConnector,
-  BotConnectRequest,
   Changes,
   UndoneTurn,
   RewindFilesMode,
@@ -83,6 +90,8 @@ import {
   FsEntry,
   DirectorySuggestion,
   FsFileContent,
+  MediaKind,
+  MediaStatus,
   CommitDiff,
   GitCommit,
   Machine,
@@ -103,6 +112,7 @@ import {
   ProjectAction,
   ProjectBrief,
   ProjectPlacement,
+  ProjectAccountsPatch,
   ProjectThreadModel,
   RepoConfig,
   GitHubAuth,
@@ -114,6 +124,7 @@ import {
   PullRequestEdit,
   PullRequestFile,
   PullRequestGuideState,
+  PullRequestAlert,
   PullRequestLink,
   LinearIssue,
   MachineResources,
@@ -132,12 +143,15 @@ import {
   ExternalSession,
   NativeSessionId,
   Thread,
+  ThreadReset,
   PlacedDraft,
   Timestamp,
   ThreadSearchHit,
   UpdateStatus,
   ThreadStatus,
   ThreadVm,
+  VmAudio,
+  VmAudioEncoding,
   VmScreenChunk,
   VmScreenOffset,
   VmControl,
@@ -163,6 +177,8 @@ import {
   type SettingsPatch,
 } from "./domain.ts"
 import { GitHubRepository, GitRefName, RepositoryPath, RepositoryVisibility } from "./github.ts"
+import { Pipeline, PipelineDecision, PipelineInput, PipelineRunDetail, PipelineStage } from "./pipeline.ts"
+import { ProjectIconChoice } from "./projectIcons.ts"
 import { RelayHost } from "./relayMachines.ts"
 import { SECRET_NAME } from "./mentions.ts"
 import {
@@ -232,10 +248,9 @@ const settingsPatch = <A>(settings: Schema.Codec<A, unknown> & { readonly fields
 
 const rpc = <Req extends Schema.Top, Res extends Schema.Top>(request: Req, response: Res) => ({ request, response })
 
-export const FileSource = Schema.Union([
-  Schema.Struct({ path: Schema.String }),
-  Schema.Struct({ dataUrl: Schema.String, name: Schema.String }),
-])
+const InlineFile = Schema.Struct({ dataUrl: Schema.String, name: Schema.String })
+
+export const FileSource = Schema.Union([Schema.Struct({ path: Schema.String }), InlineFile])
 export type FileSource = typeof FileSource.Type
 
 export const RpcMethods = {
@@ -472,6 +487,7 @@ export const RpcMethods = {
       purpose: Schema.String,
       folderIds: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
       placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
+      icon: Schema.optional(Schema.NullOr(ProjectIconChoice)),
     }),
     Project,
   ),
@@ -495,10 +511,13 @@ export const RpcMethods = {
       linearReview: Schema.optional(Schema.Boolean),
       actions: Schema.optional(Schema.Array(ProjectAction)),
       folderIds: Schema.optional(Schema.Array(Schema.String)),
-      paused: Schema.optional(Schema.Boolean),
+      seenFolderIds: Schema.optional(Schema.Array(Schema.String)),
+      peerMessages: Schema.optional(Schema.Boolean),
       placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
       threadModel: Schema.optional(Schema.NullOr(ProjectThreadModel)),
+      defaultAccount: Schema.optional(ProjectAccountsPatch),
       archived: Schema.optional(Schema.Boolean),
+      icon: Schema.optional(Schema.NullOr(ProjectIconChoice)),
     }),
     Project,
   ),
@@ -550,7 +569,7 @@ export const RpcMethods = {
     Schema.Void,
   ),
   "threads.resumeAtReset": rpc(Schema.Struct({ id: Schema.String, enabled: Schema.Boolean }), Thread),
-  "threads.continue": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
+  "threads.continue": rpc(Schema.Struct({ threadId: Schema.String, by: Schema.optional(Schema.String) }), Schema.Void),
   "threads.switchAccount": rpc(
     Schema.Struct({
       id: Schema.String,
@@ -579,6 +598,7 @@ export const RpcMethods = {
     Schema.Struct({ threadId: Schema.String, messageId: Schema.String, files: RewindFilesMode }),
     RewoundTurn,
   ),
+  "threads.reset": rpc(Schema.Struct({ threadId: Schema.String }), ThreadReset),
   "threads.race": rpc(
     Schema.Struct({
       threadId: Schema.String,
@@ -621,6 +641,7 @@ export const RpcMethods = {
   "projects.currentBranch": rpc(Schema.Struct({ id: Schema.String }), Schema.String),
   "projects.defaultBranch": rpc(Schema.Struct({ id: Schema.String }), Schema.String),
   "projects.branches": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(Schema.String)),
+  "projects.takenBranches": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(Schema.String)),
   "projects.pullRequests": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(OpenPullRequest)),
   "projects.repositoryPullRequests": rpc(
     Schema.Struct({ id: Schema.String, fresh: Schema.optionalKey(Schema.Boolean) }),
@@ -652,6 +673,7 @@ export const RpcMethods = {
     Schema.Struct({ root: Schema.String, path: Schema.String }),
     Schema.Struct({ path: Schema.String }),
   ),
+  "shell.downloadShared": rpc(SharedFileRef, Schema.Struct({ path: Schema.String })),
   "settings.get": rpc(Schema.Void, Settings),
   "notifications.permission": rpc(Schema.Void, NotificationPermission),
   "notifications.askPermission": rpc(
@@ -659,7 +681,10 @@ export const RpcMethods = {
     PermissionRequestOutcome,
   ),
   "notifications.show": rpc(NativeNotification, Schema.Boolean),
-  "notifications.close": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
+  "notifications.close": rpc(
+    Schema.Struct({ threadId: Schema.String, questionId: Schema.optional(Schema.String) }),
+    Schema.Void,
+  ),
   "notifications.test": rpc(Schema.Struct({ title: Schema.String, body: Schema.String }), Schema.Boolean),
   "settings.set": rpc(settingsPatch(Settings), Settings),
   "clientSettings.get": rpc(Schema.Void, ClientSettings),
@@ -686,7 +711,14 @@ export const RpcMethods = {
   "relayAccount.setShown": rpc(Schema.Struct({ id: Schema.String, enabled: Schema.Boolean }), Schema.Array(RelayHost)),
   "relayAccount.removeMachine": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(RelayHost)),
   "artifactShares.get": rpc(Schema.Struct({ artifactId: Schema.String }), Schema.NullOr(ShareLink)),
-  "artifactShares.publish": rpc(Schema.Struct({ artifactId: Schema.String, snapshot: ArtifactSnapshot }), ShareLink),
+  "artifactShares.publish": rpc(
+    Schema.Struct({
+      artifactId: Schema.String,
+      snapshot: ArtifactSnapshot,
+      lightEntry: Schema.optionalKey(SnapshotFile),
+    }),
+    ShareLink,
+  ),
   "artifactShares.stop": rpc(Schema.Struct({ artifactId: Schema.String }), Schema.Void),
   "relay.useSelfHosted": rpc(Schema.Struct({ url: Schema.String, token: Schema.String }), Schema.Void),
   "relay.stopSelfHosted": rpc(Schema.Void, Schema.Void),
@@ -748,6 +780,14 @@ export const RpcMethods = {
     Schema.Struct({ threadId: Schema.String, query: Schema.String, limit: Schema.optional(Schema.Number) }),
     Schema.Array(FileSearchHit),
   ),
+  "media.check": rpc(
+    Schema.Struct({ threadId: Schema.String, source: Schema.String, kind: MediaKind }),
+    Schema.Struct({ status: MediaStatus, readable: Schema.Boolean }),
+  ),
+  "media.read": rpc(
+    Schema.Struct({ threadId: Schema.String, source: Schema.String, kind: MediaKind }),
+    Schema.Struct({ dataUrl: Schema.String }),
+  ),
   "fs.list": rpc(Schema.Struct({ root: Schema.String, path: Schema.String }), Schema.Array(FsEntry)),
   "fs.read": rpc(Schema.Struct({ root: Schema.String, path: Schema.String }), FsFileContent),
   "fs.preview": rpc(
@@ -759,9 +799,25 @@ export const RpcMethods = {
       root: Schema.String,
       path: Schema.String,
       offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      length: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
     }),
     Schema.Struct({ data: Schema.String, size: Schema.Number }),
   ),
+  "sharedFiles.find": rpc(SharedFileRef, Schema.NullOr(Schema.Struct({ name: Schema.String, bytes: Schema.Number }))),
+  "sharedFiles.open": rpc(SharedFileRef, Schema.NullOr(Schema.Struct({ name: Schema.String, bytes: Schema.Number }))),
+  "sharedFiles.readChunk": rpc(
+    Schema.Struct({ ...SharedFileRef.fields, offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
+    Schema.Struct({ data: Schema.String, size: Schema.Number }),
+  ),
+  "files.receive.begin": rpc(ReceiveBegin, Schema.Struct({ id: Schema.String })),
+  "files.receive.chunk": rpc(ReceiveChunk, Schema.Void),
+  "files.receive.end": rpc(ReceiveEnd, Schema.Struct({ path: Schema.String })),
+  "files.receive.cancel": rpc(ReceiveCancel, Schema.Void),
+  "fileTransfers.list": rpc(Schema.Void, Schema.Array(FileTransfer)),
+  "fileTransfers.start": rpc(TransferRequest, FileTransfer),
+  "fileTransfers.retry": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
+  "fileTransfers.cancel": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
+  "fileTransfers.dismiss": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
   "fs.write": rpc(
     Schema.Struct({
       root: Schema.String,
@@ -810,6 +866,24 @@ export const RpcMethods = {
       prompt: Schema.String,
       attachments: Schema.optional(Schema.Array(Attachment)),
       workspace: Schema.optional(WorkspaceChoice),
+      by: Schema.optional(Schema.String),
+    }),
+    Schema.Void,
+  ),
+  "threads.deliver": rpc(
+    Schema.Struct({
+      id: Schema.String.check(Schema.isNonEmpty()),
+      threadId: Schema.String,
+      text: Schema.String,
+      attachments: Schema.Array(Attachment),
+      files: Schema.Array(InlineFile),
+      workspace: Schema.optional(WorkspaceChoice),
+      steer: Schema.Boolean,
+      seen: Schema.NullOr(Timestamp),
+      reopen: Schema.Boolean,
+      access: AccessMode,
+      stop: Schema.NullOr(Schema.Int),
+      by: Schema.optional(Schema.String),
     }),
     Schema.Void,
   ),
@@ -823,18 +897,21 @@ export const RpcMethods = {
     }),
     PlacedDraft,
   ),
-  "threads.interrupt": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
+  "threads.interrupt": rpc(Schema.Struct({ threadId: Schema.String, by: Schema.optional(Schema.String) }), Schema.Void),
   "threads.warm": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
   "threads.reveal": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
   "approvals.respond": rpc(
     Schema.Struct({
       requestId: Schema.String,
-      decision: ApprovalDecision,
+      decision: UserApprovalDecision,
       note: Schema.optionalKey(Schema.String),
     }),
     Schema.Void,
   ),
-  "questions.respond": rpc(Schema.Struct({ requestId: Schema.String, answers: QuestionAnswers }), Schema.Void),
+  "questions.respond": rpc(
+    Schema.Struct({ requestId: Schema.String, answers: QuestionAnswers, by: Schema.optional(Schema.String) }),
+    Schema.Union([Schema.Literal("stale"), Schema.Void]),
+  ),
   "secrets.has": rpc(Schema.Struct({ name: Schema.String }), Schema.Boolean),
   "secrets.storage": rpc(Schema.Void, KeyringBackend),
   "secrets.set": rpc(Schema.Struct({ name: Schema.String, value: Schema.String }), Schema.Void),
@@ -954,6 +1031,14 @@ export const RpcMethods = {
   "vm.screen.read": rpc(Schema.Struct({ streamId: Schema.String, offset: VmScreenOffset }), VmScreenChunk),
   "vm.screen.send": rpc(Schema.Struct({ streamId: Schema.String, data: Schema.Uint8ArrayFromBase64 }), Schema.Void),
   "vm.screen.close": rpc(Schema.Struct({ streamId: Schema.String }), Schema.Void),
+  "vm.audio": rpc(
+    Schema.Struct({
+      threadId: Schema.String,
+      after: Schema.Int.check(Schema.isGreaterThanOrEqualTo(-1)),
+      encoding: Schema.optional(VmAudioEncoding),
+    }),
+    VmAudio,
+  ),
   "vm.files.drop": rpc(
     Schema.Struct({ threadId: Schema.String, paths: Schema.Array(Schema.String) }),
     Schema.Array(Schema.String),
@@ -965,6 +1050,8 @@ export const RpcMethods = {
       threadId: Schema.String,
       text: Schema.String,
       attachments: Schema.optional(Schema.Array(Attachment)),
+      by: Schema.optional(Schema.String),
+      queuedId: Schema.optional(Schema.String),
     }),
     Schema.Void,
   ),
@@ -973,6 +1060,7 @@ export const RpcMethods = {
       threadId: Schema.String,
       text: Schema.String,
       attachments: Schema.optional(Schema.Array(Attachment)),
+      by: Schema.optional(Schema.String),
     }),
     Schema.Void,
   ),
@@ -1005,34 +1093,6 @@ export const RpcMethods = {
   "attachments.read": rpc(Schema.Struct({ path: Schema.String }), Schema.Struct({ dataUrl: Schema.String })),
   "dialog.pickFiles": rpc(Schema.Void, Schema.Array(Schema.String)),
   "routines.list": rpc(Schema.Void, Schema.Array(Routine)),
-  "bots.connectors": rpc(Schema.Struct({ projectId: Schema.String }), Schema.Array(BotConnector)),
-  "bots.connect": rpc(
-    Schema.Struct({
-      projectId: Schema.String,
-      config: BotConnectRequest,
-      secrets: Schema.optional(
-        Schema.Struct({
-          token: Schema.optional(Schema.String.check(Schema.isNonEmpty())),
-          appToken: Schema.optional(Schema.String.check(Schema.isNonEmpty())),
-        }),
-      ),
-    }),
-    BotConnector,
-  ),
-  "bots.disconnect": rpc(Schema.Struct({ projectId: Schema.String, connectorId: Schema.String }), Schema.Void),
-  "bots.allow": rpc(
-    Schema.Struct({
-      projectId: Schema.String,
-      connectorId: Schema.String,
-      senderId: Schema.String,
-      requestId: Schema.String,
-    }),
-    BotConnector,
-  ),
-  "bots.forget": rpc(
-    Schema.Struct({ projectId: Schema.String, connectorId: Schema.String, senderId: Schema.String }),
-    BotConnector,
-  ),
   "artifacts.list": rpc(Schema.Void, Schema.Array(Artifact)),
   "artifacts.file": rpc(
     Schema.Struct({ id: Schema.String, path: Schema.String }),
@@ -1122,6 +1182,37 @@ export const RpcMethods = {
     }),
   ),
   "routines.rotateWebhookSecret": rpc(Schema.Struct({ id: Schema.String }), Schema.Struct({ secret: Schema.String })),
+  "pipelines.list": rpc(Schema.Void, Schema.Array(Pipeline)),
+  "pipelines.create": rpc(PipelineInput, Pipeline),
+  "pipelines.update": rpc(
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.optional(Schema.String),
+      description: Schema.optional(Schema.String),
+      workspace: Schema.optional(RoutineWorkspace),
+      provider: Schema.optional(ProviderId),
+      model: Schema.optional(Schema.String),
+      effort: Schema.optional(Schema.NullOr(Schema.String)),
+      stages: Schema.optional(Schema.Array(PipelineStage)),
+    }),
+    Pipeline,
+  ),
+  "pipelines.delete": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
+  "pipelines.run": rpc(Schema.Struct({ id: Schema.String, input: Schema.String }), PipelineRunDetail),
+  "pipelines.runs": rpc(
+    Schema.Struct({
+      limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
+    }),
+    Schema.Array(PipelineRunDetail),
+  ),
+  "pipelines.attention": rpc(Schema.Void, Schema.Array(PipelineRunDetail)),
+  "pipelines.getRun": rpc(Schema.Struct({ id: Schema.String }), PipelineRunDetail),
+  "pipelines.decide": rpc(
+    Schema.Struct({ id: Schema.String, stageRunId: Schema.String, decision: PipelineDecision }),
+    PipelineRunDetail,
+  ),
+  "pipelines.cancelRun": rpc(Schema.Struct({ id: Schema.String }), PipelineRunDetail),
+  "pipelines.resumeRun": rpc(Schema.Struct({ id: Schema.String }), PipelineRunDetail),
   "commands.forProject": rpc(
     Schema.Struct({ projectId: Schema.String, provider: ProviderId }),
     Schema.Array(AgentCommand),
@@ -1221,6 +1312,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "threads.changes": "read",
   "threads.undoTurn": "mutation",
   "threads.rewind": "mutation",
+  "threads.reset": "mutation",
   "threads.race": "mutation",
   "threads.pickRaceWinner": "mutation",
   "threads.fork": "mutation",
@@ -1235,6 +1327,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "projects.currentBranch": "read",
   "projects.defaultBranch": "read",
   "projects.branches": "read",
+  "projects.takenBranches": "read",
   "projects.pullRequests": "read",
   "projects.repositoryPullRequests": "read",
   "projects.searchPullRequests": "read",
@@ -1248,6 +1341,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "shell.openWith": "mutation",
   "shell.dragFile": "mutation",
   "shell.download": "mutation",
+  "shell.downloadShared": "mutation",
   "settings.get": "read",
   "notifications.permission": "read",
   "notifications.askPermission": "mutation",
@@ -1305,10 +1399,24 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "files.list": "read",
   "search.threads": "read",
   "search.files": "read",
+  "media.check": "read",
+  "media.read": "read",
   "fs.list": "read",
   "fs.read": "read",
   "fs.preview": "read",
   "fs.readChunk": "read",
+  "sharedFiles.find": "read",
+  "sharedFiles.open": "mutation",
+  "sharedFiles.readChunk": "read",
+  "files.receive.begin": "mutation",
+  "files.receive.chunk": "read",
+  "files.receive.end": "mutation",
+  "files.receive.cancel": "mutation",
+  "fileTransfers.list": "read",
+  "fileTransfers.start": "mutation",
+  "fileTransfers.retry": "mutation",
+  "fileTransfers.cancel": "mutation",
+  "fileTransfers.dismiss": "mutation",
   "fs.write": "mutation",
   "fs.create": "mutation",
   "fs.rename": "mutation",
@@ -1323,6 +1431,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "threads.todos": "read",
   "threads.toolOutput": "read",
   "threads.send": "mutation",
+  "threads.deliver": "mutation",
   "threads.place": "mutation",
   "threads.queue": "mutation",
   "threads.unqueue": "mutation",
@@ -1395,6 +1504,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "vm.screen.read": "read",
   "vm.screen.send": "mutation",
   "vm.screen.close": "mutation",
+  "vm.audio": "read",
   "vm.files.drop": "mutation",
   "vm.profile.save": "mutation",
   "vm.screenshot.save": "mutation",
@@ -1403,11 +1513,6 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "attachments.read": "read",
   "dialog.pickFiles": "mutation",
   "routines.list": "read",
-  "bots.connectors": "read",
-  "bots.connect": "mutation",
-  "bots.disconnect": "mutation",
-  "bots.allow": "mutation",
-  "bots.forget": "mutation",
   "artifacts.list": "read",
   "artifacts.file": "read",
   "artifacts.preview": "read",
@@ -1439,6 +1544,17 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "routines.runs": "read",
   "routines.webhook": "read",
   "routines.rotateWebhookSecret": "mutation",
+  "pipelines.list": "read",
+  "pipelines.create": "mutation",
+  "pipelines.update": "mutation",
+  "pipelines.delete": "mutation",
+  "pipelines.run": "mutation",
+  "pipelines.runs": "read",
+  "pipelines.attention": "read",
+  "pipelines.getRun": "read",
+  "pipelines.decide": "mutation",
+  "pipelines.cancelRun": "mutation",
+  "pipelines.resumeRun": "mutation",
   "commands.forProject": "read",
   "network.addresses": "read",
   "network.ssh": "read",
@@ -1487,6 +1603,12 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "shell.openWith",
   "shell.dragFile",
   "shell.download",
+  "shell.downloadShared",
+  "fileTransfers.list",
+  "fileTransfers.start",
+  "fileTransfers.retry",
+  "fileTransfers.cancel",
+  "fileTransfers.dismiss",
   "notifications.permission",
   "notifications.askPermission",
   "notifications.show",
@@ -1542,8 +1664,11 @@ export const desktopOnlyPushes: ReadonlySet<PushEvent["type"]> = new Set<PushEve
   "notification.action",
   "quit.armed",
   "environments.changed",
+  "fileTransfer.changed",
+  "fileTransfer.dismissed",
   "environment.status",
   "appConnections.changed",
+  "services.changed",
 ])
 export type RpcRequest<M extends RpcMethod> = (typeof RpcMethods)[M]["request"]["Type"]
 export type RpcResponse<M extends RpcMethod> = (typeof RpcMethods)[M]["response"]["Type"]
@@ -1611,7 +1736,6 @@ export const PushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("worktree.setupLog"), id: Schema.String, chunk: Schema.String }),
   Schema.Struct({ type: Schema.Literal("project.cloneProgress"), cloneId: Schema.String, progress: CloneProgress }),
   Schema.Struct({ type: Schema.Literal("projects.changed") }),
-  Schema.Struct({ type: Schema.Literal("bot.connectors.changed"), projectId: Schema.String }),
   Schema.Struct({
     type: Schema.Literal("worktree.setupNotice"),
     id: Schema.String,
@@ -1622,6 +1746,7 @@ export const PushEvent = Schema.Union([
     type: Schema.Literal("thread.pullRequests"),
     threadId: Schema.String,
     links: Schema.Array(PullRequestLink),
+    alert: Schema.optional(PullRequestAlert),
   }),
   Schema.Struct({ type: Schema.Literal("pullRequest.guide"), url: Schema.String, state: PullRequestGuideState }),
   Schema.Struct({ type: Schema.Literal("github.pullRequest"), url: Schema.String }),
@@ -1644,6 +1769,8 @@ export const PushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("fs.changed"), root: Schema.String, path: Schema.String }),
   Schema.Struct({ type: Schema.Literal("routine.run"), run: RoutineRun }),
   Schema.Struct({ type: Schema.Literal("routines.changed") }),
+  Schema.Struct({ type: Schema.Literal("pipeline.run"), run: PipelineRunDetail }),
+  Schema.Struct({ type: Schema.Literal("pipelines.changed") }),
   Schema.Struct({ type: Schema.Literal("artifact.updated"), artifact: Artifact }),
   Schema.Struct({ type: Schema.Literal("artifact.removed"), id: Schema.String }),
   Schema.Struct({ type: Schema.Literal("artifact.feedback"), id: Schema.String }),
@@ -1660,7 +1787,10 @@ export const PushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("update.changed") }),
   Schema.Struct({ type: Schema.Literal("environment.status"), id: Schema.String, status: EnvironmentStatus }),
   Schema.Struct({ type: Schema.Literal("environments.changed") }),
+  Schema.Struct({ type: Schema.Literal("fileTransfer.changed"), transfer: FileTransfer }),
+  Schema.Struct({ type: Schema.Literal("fileTransfer.dismissed"), id: Schema.String }),
   Schema.Struct({ type: Schema.Literal("appConnections.changed"), status: AppConnectionsStatus }),
+  Schema.Struct({ type: Schema.Literal("services.changed") }),
   Schema.Struct({
     type: Schema.Literal("remote.devices.changed"),
     reason: RemoteDevicesChange,
@@ -1676,7 +1806,12 @@ export const PushEvent = Schema.Union([
   }),
   Schema.Struct({ type: Schema.Literal("menu.command"), command: MenuCommand }),
   Schema.Struct({ type: Schema.Literal("windows.threads"), threadIds: Schema.Array(Schema.String) }),
-  Schema.Struct({ type: Schema.Literal("notification.reply"), threadId: Schema.String, reply: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("notification.reply"),
+    threadId: Schema.String,
+    reply: Schema.String,
+    questionId: Schema.NullOr(Schema.String),
+  }),
   Schema.Struct({
     type: Schema.Literal("notification.action"),
     threadId: Schema.String,
@@ -1692,6 +1827,28 @@ export const putAwayThreadId = (event: typeof PushEvent.Encoded): string | undef
   return undefined
 }
 
+export const RendererStallScript = Schema.Struct({
+  invoker: Schema.String,
+  invokerType: Schema.String,
+  sourceURL: Schema.String,
+  sourceFunctionName: Schema.String,
+  duration: Schema.Number,
+  forcedStyleAndLayoutDuration: Schema.Number,
+})
+export type RendererStallScript = typeof RendererStallScript.Type
+
+export const RendererStall = Schema.Struct({
+  kind: Schema.Literal("loaf"),
+  at: Schema.String,
+  duration: Schema.Number,
+  blockingDuration: Schema.Number,
+  styleAndLayoutDuration: Schema.Number,
+  route: Schema.String,
+  lastInteraction: Schema.String,
+  scripts: Schema.Array(RendererStallScript),
+})
+export type RendererStall = typeof RendererStall.Type
+
 export interface HinacodeBridge {
   readonly rpc: <M extends RpcMethod>(
     method: M,
@@ -1699,6 +1856,7 @@ export interface HinacodeBridge {
     environment?: string,
   ) => Promise<RpcEnvelope<RpcResponseEncoded<M>>>
   readonly onEvent: (listener: (event: typeof PushEvent.Encoded) => void) => () => void
+  readonly reportStall?: (entry: RendererStall) => void
   readonly pathForFile: (file: File) => string
   readonly liquidGlass: boolean
   readonly runtime: { readonly kind: "desktop" } | { readonly kind: "web" }

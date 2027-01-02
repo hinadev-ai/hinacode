@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react"
 import { CheckCircleIcon } from "@hinacode/icons"
-import { Link } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import type { ReactNode } from "react"
 import { isThreadBusy, type Thread } from "../../shared/domain.ts"
@@ -8,7 +7,9 @@ import type { RowState } from "../../shared/threadStatus.ts"
 import { projectNameOf } from "../lib/projectName.ts"
 import { projectsAtom } from "../lib/rpc.ts"
 import { lastActivity } from "../stores/threads.ts"
+import { BotMark } from "./ProjectMark.tsx"
 import { ActivityTime, StatusIndicator, useRowDetail, useThreadRowState } from "./SidebarThreadList.tsx"
+import { ThreadLink } from "./ThreadLink.tsx"
 import { currentStep, StepList, StepTicks, useThreadSteps } from "./ThreadSteps.tsx"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card.tsx"
 
@@ -30,11 +31,7 @@ interface ThreadPeekLinkProps {
 export function ThreadPeekLink({ thread, className, label, children }: ThreadPeekLinkProps) {
   return (
     <HoverCard>
-      <HoverCardTrigger
-        delay={300}
-        render={<Link to="/thread/$threadId" params={{ threadId: thread.id }} aria-label={label} />}
-        className={className}
-      >
+      <HoverCardTrigger delay={300} render={<ThreadLink thread={thread} aria-label={label} />} className={className}>
         {children}
       </HoverCardTrigger>
       <HoverCardContent align="start" className="w-80 p-3">
@@ -68,7 +65,10 @@ function Peek({ thread }: { thread: Thread }) {
         </p>
       )}
       <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-        <span className="min-w-0 flex-1 truncate">{projectNameOf(projects, thread.projectId)}</span>
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          <BotMark project={projects.find(({ id }) => id === thread.projectId)} className="size-3.5" />
+          <span className="truncate">{projectNameOf(projects, thread.projectId)}</span>
+        </span>
         <ActivityTime updatedAt={lastActivity(thread)} snoozedUntil={null} />
       </div>
     </div>

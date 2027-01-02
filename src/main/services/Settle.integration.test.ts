@@ -557,6 +557,19 @@ describe("Settle", () => {
       }),
     )
 
+    it.effect("does not archive a thread that was reset after it had been settled for days", () =>
+      Effect.gen(function* () {
+        const { threadId } = yield* seedThread({ rootPath: "/archive-reset" })
+        yield* TestClock.setTime(Date.parse((yield* Threads.use((threads) => threads.get(threadId))).updatedAt))
+        yield* Settle.use((settle) => settle.settle(threadId))
+        yield* Settings.use((settings) => settings.set({ archive: archiveSettings({ archiveAfterSettledDays: 3 }) }))
+        yield* TestClock.adjust("4 days")
+        yield* Threads.use((threads) => threads.reset(threadId))
+        yield* Settle.use((settle) => settle.sweep)
+        expect(yield* statusOf(threadId)).toBe("idle")
+      }),
+    )
+
     it.effect("never archives a bot's chat, which would reset the conversation", () =>
       Effect.gen(function* () {
         const { threadId } = yield* seedThread({ rootPath: "/archive-bot", kind: "bot" })

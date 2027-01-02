@@ -22,7 +22,9 @@ export function ChartBlock({ node, updateAttributes }: ReactNodeViewProps) {
   const parsed = parseChart(source)
   const [wasFailed, setWasFailed] = useState(false)
   if (!parsed.ok !== wasFailed) {
+    // oxlint-disable-next-line hinacode/no-render-set-state -- opens chart source panel when parse error transitions
     setWasFailed(!parsed.ok)
+    // oxlint-disable-next-line hinacode/no-render-set-state -- opens chart source panel when parse error transitions
     if (!parsed.ok) setPanel("source")
   }
   const toggle = (next: Panel) => setPanel((current) => (current === next ? "none" : next))

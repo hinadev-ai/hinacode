@@ -15,12 +15,15 @@ export const SandboxRecord = Schema.Struct({
   phase: Schema.Literals(["starting", "ready", "deleting"]),
   baseline: Schema.NullOr(Schema.fromJsonString(Schema.Array(Schema.String))),
   kept: Schema.NullOr(Schema.fromJsonString(SandboxKept)),
+  githubLoginSent: Schema.BooleanFromBit,
   createdAt: Schema.String,
 })
 export type SandboxRecord = typeof SandboxRecord.Type
 
 type Fresh = Pick<SandboxRecord, "provider" | "use" | "projectId">
-type Patch = Partial<Pick<SandboxRecord, "sandboxId" | "environmentId" | "phase" | "baseline" | "kept">>
+type Patch = Partial<
+  Pick<SandboxRecord, "sandboxId" | "environmentId" | "phase" | "baseline" | "kept" | "githubLoginSent">
+>
 
 export class SandboxRecords extends Context.Service<
   SandboxRecords,
@@ -67,6 +70,7 @@ const make = Effect.gen(function* () {
           ...fresh,
           baseline: null,
           kept: null,
+          githubLoginSent: false,
           createdAt: yield* nowIso,
         }
         if (record.phase === "starting") inHand.add(record.id)
@@ -78,12 +82,13 @@ const make = Effect.gen(function* () {
         yield* sql`INSERT INTO sandbox_machine ${sql.insert(yield* encode(record))}`
         return record
       }).pipe(sql.withTransaction, Effect.mapError(failed)),
-    patch: (id, { baseline, kept, ...plain }) =>
+    patch: (id, { baseline, kept, githubLoginSent, ...plain }) =>
       Effect.gen(function* () {
         const row = {
           ...plain,
           ...(baseline !== undefined && { baseline: yield* encodeBaseline(baseline) }),
           ...(kept !== undefined && { kept: yield* encodeKept(kept) }),
+          ...(githubLoginSent !== undefined && { githubLoginSent: Number(githubLoginSent) }),
         }
         yield* sql`UPDATE sandbox_machine SET ${sql.update(row)} WHERE id = ${id}`
       }).pipe(Effect.mapError(failed)),

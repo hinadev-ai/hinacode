@@ -87,6 +87,7 @@ const input = (cwd: string, prompt: string): RunTurnInput => ({
   forkAt: null,
   home: null,
   mcpServer: { url: "http://127.0.0.1:9/mcp", headers: { authorization: `Bearer ${randomUUID()}` } },
+  services: [],
   instructions: "You run inside HinaCode.",
   unreadablePaths: [],
 })

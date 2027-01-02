@@ -1,7 +1,8 @@
+import { useAtomValue } from "@effect/atom-react"
 import { todosInCall } from "../../shared/todos.ts"
 import { TodoRow } from "./TodoActivity.tsx"
 import { RiGitPullRequestLine, RiSendToBack } from "react-icons/ri"
-import { useParams } from "@tanstack/react-router"
+import { useShownThreadId } from "../lib/paneThread.ts"
 import { createContext, Fragment, type ReactNode, use, useId, useState } from "react"
 import { AnimatePresence, m as Motion, type Transition } from "motion/react"
 import { toast } from "sonner"
@@ -32,7 +33,8 @@ import { type FindRevealRequest } from "../lib/find.ts"
 import { statusOfCall } from "../../shared/subagents.ts"
 import { ownToolName } from "../../shared/toolNames.ts"
 import { useOpenSubagent } from "../lib/subagents.ts"
-import { callPromise } from "../lib/rpc.ts"
+import { sendsToProject } from "../../shared/peerMessage.ts"
+import { botProjectsAtom, callPromise } from "../lib/rpc.ts"
 import {
   activeActivityState,
   type ActivityPart,
@@ -50,7 +52,7 @@ import {
   toolRowLabel,
   type ToolRowLabel,
 } from "../lib/toolCall.ts"
-import { onSharedClock } from "../lib/sharedClock.ts"
+import { observeSharedVisibleAnimation } from "../lib/visibleAnimation.ts"
 import { useSecondsNow } from "../lib/useNow.ts"
 import { type SteadyActivity, useSteadyActivity } from "../lib/useSteadyActivity.ts"
 import { decodeUnicodeEscapes } from "../lib/unicodeEscapes.ts"
@@ -71,6 +73,7 @@ import { CopyButton } from "./CopyButton.tsx"
 import { FindPartContext, FindPatternContext, Highlighted } from "./FindHighlight.tsx"
 import { HighlightedCode } from "./HighlightedCode.tsx"
 import { Markdown } from "./Markdown.tsx"
+import { PeerMessageRow } from "./PeerMessageRow.tsx"
 import { ProviderIcon, providerLabel, SubagentProviderIcon } from "./ProviderIcon.tsx"
 import { useThreadRowState } from "./SidebarThreadList.tsx"
 import { ThreadGlyph, ThreadPeekLink, ThreadProgress } from "./ThreadPeek.tsx"
@@ -209,6 +212,7 @@ function ToolCallPart({ part }: { part: Extract<MessagePart, { type: "tool_call"
   if (linksSubagents && spawnsSubagent(part)) return <SubagentCallPart part={part} />
   if (publishesArtifact(part)) return <ArtifactCallPart part={part} />
   if (createsThread(part)) return <ThreadCallPart part={part} />
+  if (sendsToProject(part)) return <PeerCallPart part={part} />
   if (rewritesInstructions(part)) return <InstructionsCallPart />
   if (handsOverVm(part)) return <VmHandOverCallPart part={part} />
   if (savesRoutine(part)) return <RoutineCard call={part} />
@@ -241,6 +245,7 @@ function ToolCallDetails({ call: shipped, summary }: { call: ToolCall; summary: 
   }
   return (
     <div className="flex flex-col gap-2">
+      {/* oxlint-disable-next-line hinacode/no-json-stringify-in-render -- expanded tool input view */}
       <ToolSection label={m.tool_input()} text={JSON.stringify(call.input, null, 2)} />
       <ToolSection
         label={m.tool_output()}
@@ -271,7 +276,7 @@ function useFullOutput(shipped: ToolCall) {
 }
 
 function SubagentCallPart({ part }: { part: Extract<MessagePart, { type: "tool_call" }> }) {
-  const { threadId } = useParams({ from: "/thread/$threadId" })
+  const threadId = useShownThreadId() ?? ""
   const provider = useThreads((state) => state.byId[threadId]?.provider)
   const model = useThreads((state) => state.byId[threadId]?.model ?? "")
   const subagent = useSubagentByCallId(threadId, part.callId)
@@ -357,6 +362,32 @@ function ThreadBranch({ thread }: { thread: Thread }) {
   )
 }
 
+const textArgument = (input: unknown, name: string) => {
+  const value = toolArgument(input, name)
+  return typeof value === "string" ? value : ""
+}
+
+function PeerCallPart({ part }: { part: ToolCall }) {
+  const projectId = textArgument(part.input, "projectId")
+  const message = textArgument(part.input, "message")
+  const project = useAtomValue(botProjectsAtom).find(({ id }) => id === projectId)
+  const name = project?.name ?? m.bot_event_peer_unknown()
+  const refused = part.status === "error"
+  return (
+    <div data-coordinator-event="peer-sent" className="my-2">
+      <PeerMessageRow
+        projectId={projectId}
+        label={refused ? m.bot_event_peer_refused({ project: name }) : m.bot_event_peer_sent({ project: name })}
+        body={message}
+        note={refused && part.output !== undefined ? formatOutput(part.output) : null}
+        noteWraps
+      >
+        <Highlighted text={message} />
+      </PeerMessageRow>
+    </div>
+  )
+}
+
 function InstructionsCallPart() {
   const { threadId } = use(PartMessage)
   return (
@@ -380,7 +411,9 @@ export function useFindDisclosure(request: FindRevealRequest | null) {
   const [open, setOpen] = useState(id !== null)
   const [revealedId, setRevealedId] = useState(id)
   if (id !== revealedId) {
+    // oxlint-disable-next-line hinacode/no-render-set-state -- expands disclosure when a new find match targets it
     setRevealedId(id)
+    // oxlint-disable-next-line hinacode/no-render-set-state -- expands disclosure when a new find match targets it
     if (id !== null) setOpen(true)
   }
   return [open, setOpen] as const
@@ -391,7 +424,7 @@ const MAX_GROUP_THUMBNAILS = 3
 export function WorkingDots({ className }: { className?: string }) {
   return (
     <svg
-      ref={onSharedClock}
+      ref={observeSharedVisibleAnimation}
       aria-hidden
       viewBox="0 0 14 14"
       fill="currentColor"
@@ -958,6 +991,20 @@ function SessionImportPart({
       </span>
       <span aria-hidden className="h-px flex-1 bg-border" />
     </div>
+  )
+}
+
+export function LowMemoryNotice({ availableBytes }: { availableBytes: number }) {
+  const free = new Intl.NumberFormat(getLocale(), {
+    style: "unit",
+    unit: "gigabyte",
+    maximumFractionDigits: 1,
+  }).format(availableBytes / 1024 ** 3)
+  return (
+    <p className="flex items-center gap-2 rounded-lg border border-attention/30 bg-attention/10 px-3 py-2 text-sm text-attention">
+      <WarningIcon aria-hidden className="size-4 shrink-0" />
+      {m.thread_low_memory({ free })}
+    </p>
   )
 }
 

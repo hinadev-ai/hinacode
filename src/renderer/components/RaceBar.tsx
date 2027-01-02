@@ -106,7 +106,7 @@ function RaceContenderPill({
       title={candidate.model}
       onClick={onSelect}
       className={cn(
-        "inline-flex h-7 min-w-0 max-w-48 items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "inline-flex h-7 max-w-48 min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
         active
           ? "bg-background font-medium text-foreground shadow-xs ring-1 ring-border"
           : "text-muted-foreground hover:bg-muted hover:text-foreground",

@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react"
 import { AsyncResult } from "effect/reactivity"
 import { projectIconAtom, projectsAtom } from "../lib/rpc.ts"
+import { ProjectMark } from "./ProjectMark.tsx"
 import { cn } from "../lib/utils.ts"
 import { ChatIcon, FolderIcon } from "@hinacode/icons"
 
@@ -15,7 +16,11 @@ export function ProjectIcon({
 }) {
   const icon = AsyncResult.getOrElse(useAtomValue(projectIconAtom(projectId)), () => null)
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
-  if (projects.some((project) => project.id === projectId && project.kind === "chats")) {
+  const project = projects.find(({ id }) => id === projectId)
+  if (project?.kind === "bot") {
+    return <ProjectMark project={project} className={cn("text-muted-foreground", className)} />
+  }
+  if (project?.kind === "chats") {
     return <ChatIcon aria-hidden className={cn("shrink-0 text-muted-foreground", className)} />
   }
   if (icon === null && letterOf !== undefined) {

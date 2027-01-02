@@ -13,7 +13,6 @@ import {
 } from "@hinacode/icons"
 import { Link } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
-import { RiPauseLine } from "react-icons/ri"
 import { toast } from "sonner"
 import type { Project, ProjectPlacement, Routine, Thread, ThreadVm } from "../../../shared/domain.ts"
 import { environmentOf, useThreadEnvironment } from "../../lib/environments.ts"
@@ -33,7 +32,6 @@ import { useUi } from "../../stores/ui.ts"
 import { routineTiming } from "../settings/routines/shared.tsx"
 import { Button, buttonVariants } from "../ui/button.tsx"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu.tsx"
-import { BotConnections } from "./BotConnections.tsx"
 import { BotFiles } from "./BotFileSection.tsx"
 import { Section, ViewBody } from "./Section.tsx"
 
@@ -56,7 +54,6 @@ export function BotContextView({ thread }: { thread: Thread }) {
       />
       <BotFiles root={bot.rootPath} status={thread.status} />
       <BotRoutines projectId={bot.id} />
-      <BotConnections projectId={bot.id} botName={bot.name} environment={environment} />
       <BotVmSection threadId={thread.id} environment={environment} />
     </ViewBody>
   )
@@ -75,7 +72,6 @@ const placementChoices: ReadonlyArray<{
 function BotExecution({ bot }: { bot: Project }) {
   const updateProject = useAtomSet(updateProjectAtom, { mode: "promise" })
   const current = bot.placement ?? null
-  const paused = bot.paused === true
 
   const setPlacement = async (placement: ProjectPlacement | null) => {
     try {
@@ -85,24 +81,8 @@ function BotExecution({ bot }: { bot: Project }) {
     }
   }
 
-  const togglePaused = async () => {
-    try {
-      await updateProject({ id: bot.id, paused: !paused })
-    } catch (cause) {
-      toast.error(m.bot_pause_failed({ message: errorMessage(cause) }))
-    }
-  }
-
   return (
-    <Section
-      title={m.bot_execution_title()}
-      action={
-        <Button variant={paused ? "default" : "ghost"} size="xs" action={togglePaused}>
-          {paused ? <PlayIcon aria-hidden /> : <RiPauseLine aria-hidden className="size-3.5" />}
-          {paused ? m.bot_resume() : m.bot_pause()}
-        </Button>
-      }
-    >
+    <Section title={m.bot_execution_title()}>
       <div className="flex flex-col gap-2">
         <fieldset aria-label={m.bot_placement_label()} className="grid grid-cols-4 gap-1 rounded-lg bg-muted p-1">
           {placementChoices.map((choice) => {
@@ -129,11 +109,6 @@ function BotExecution({ bot }: { bot: Project }) {
           })}
         </fieldset>
         <p className="text-[11px] text-muted-foreground">{m.bot_placement_hint()}</p>
-        {paused && (
-          <p className="rounded-lg border border-attention/30 bg-attention/5 px-2.5 py-1.5 text-xs text-attention">
-            {m.bot_paused_hint()}
-          </p>
-        )}
       </div>
     </Section>
   )
@@ -146,7 +121,7 @@ function BotFolders({ bot, folders }: { bot: Project; folders: ReadonlyArray<Pro
 
   const link = async (folderIds: ReadonlyArray<string>) => {
     try {
-      await updateProject({ id: bot.id, folderIds })
+      await updateProject({ id: bot.id, folderIds, seenFolderIds: bot.folderIds })
     } catch (cause) {
       toast.error(m.bot_folders_failed({ message: errorMessage(cause) }))
     }

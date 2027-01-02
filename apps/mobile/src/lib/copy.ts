@@ -8,8 +8,14 @@ import { type CatalogLocale, resolveCatalogLocale } from "./locale"
 type Key = Extract<
   keyof typeof en,
   | `mobile_${string}`
+  | `outbox_${string}`
   | `message_rewind_chat_${string}`
   | `message_rewind_description_${string}`
+  | `pull_request_alert_${string}`
+  | "error_branch_taken"
+  | "error_worktree_unreachable"
+  | "thread_works_in_existing_worktree"
+  | "thread_worktree_ref_taken"
   | "message_rewind_failed"
   | "message_rewind_title"
   | `rewind_${string}`
@@ -25,7 +31,7 @@ type Key = Extract<
   | `vm_${string}`
   | `routines_${string}`
   | `usage_${string}`
-  | `bot_connection_${string}`
+  | `bot_event_${string}`
   | `secret_request_${string}`
   | "secret_paste_name"
   | "secret_paste_keep"
@@ -38,9 +44,11 @@ type Key = Extract<
   | "tool_kind_tool_search"
   | "tool_kind_mcp"
   | "composer_todos_progress"
-  | `bots_reset${string}`
-  | "common_undo"
+  | `reset_${string}`
+  | "sidebar_detail_failed"
+  | "thread_status_awaiting_approval"
   | "new_chat"
+  | "thread_draft_title"
 >
 
 type PluralKey =

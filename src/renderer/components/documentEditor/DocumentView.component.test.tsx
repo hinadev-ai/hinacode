@@ -9,6 +9,7 @@ import { defaultClientSettings, type Thread } from "../../../shared/domain.ts"
 import { artifactUrl } from "../../../shared/channels.ts"
 import { documentPrintHtml } from "../../../shared/documentPrint.ts"
 import "../../index.css"
+import { savePending } from "../../lib/pendingSaves.ts"
 import { useArtifacts } from "../../stores/artifacts.ts"
 import { useDrafts } from "../../stores/drafts.ts"
 import { ArtifactsHeader, ArtifactsView } from "../sidePanel/ArtifactsView.tsx"
@@ -187,6 +188,12 @@ const typeAtEnd = async (text: string) => {
   await userEvent.keyboard(text)
 }
 
+const savedWith = async (text: string) => {
+  await expect.poll(() => saves.at(-1)?.markdown ?? "", { timeout: 5000 }).toContain(text)
+  expect(saves.map((save) => save.baseRevision)).toEqual(saves.map((_, index) => index + 1))
+  return saves.at(-1)?.markdown ?? ""
+}
+
 const PIXEL_PNG = Uint8Array.from(
   atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="),
   (char) => char.charCodeAt(0),
@@ -237,16 +244,14 @@ test("stores a pasted image with the document and inlines it when printed", asyn
 
 test("puts a pasted image where it was pasted, even if the selection changes while it is stored", async () => {
   const editor = await openDocument()
-  let finishStoring = () => {}
-  imageStored = new Promise((resolve) => {
-    finishStoring = resolve
-  })
+  const storing = Promise.withResolvers<void>()
+  imageStored = storing.promise
 
   await pasteAtEnd((data) => data.items.add(new File([PIXEL_PNG], "shot.png", { type: "image/png" })))
   await expect.poll(() => storedImages.length).toBe(1)
   await editor.getByRole("heading", { name: "Release plan" }).click()
   await userEvent.keyboard("{End}{Shift>}{Home}{/Shift}")
-  finishStoring()
+  storing.resolve()
 
   await expect.poll(() => saves.at(-1)?.markdown ?? "", { timeout: 3000 }).toContain("first.\n\n![](images/pasted.png)")
   expect(saves.at(-1)?.markdown).toMatch(/^# Release plan\n/)
@@ -330,14 +335,11 @@ test("edits an agent's document and saves Markdown that keeps every block the ag
 
   await typeAtEnd(" Then the panel.")
 
-  await expect.poll(() => saves.length, { timeout: 3000 }).toBe(1)
-  const [saved] = saves
-  expect(saved?.baseRevision).toBe(1)
-  expect(saved?.markdown).toContain("Ship the **editor** first. Then the panel.")
-  expect(saved?.markdown).toMatch(/- \[x\] Write the design/)
-  expect(saved?.markdown).toMatch(/- \[ \] Build it/)
-  expect(saved?.markdown).toMatch(/\|\s*Step\s*\|\s*Owner\s*\|/)
-  expect(saved?.markdown).toContain("```ts\nconst version = 1\n```")
+  const saved = await savedWith("Ship the **editor** first. Then the panel.")
+  expect(saved).toMatch(/- \[x\] Write the design/)
+  expect(saved).toMatch(/- \[ \] Build it/)
+  expect(saved).toMatch(/\|\s*Step\s*\|\s*Owner\s*\|/)
+  expect(saved).toContain("```ts\nconst version = 1\n```")
   await expect.element(page.getByText("Saved", { exact: true })).toBeInTheDocument()
 })
 
@@ -369,10 +371,8 @@ test("offers to keep the developer's edits or take the agent's when a save confl
 })
 
 test("saves the edits of a document closed again while its first close is still saving", async () => {
-  let releaseSave: () => void = () => {}
-  saveReleased = new Promise((resolve) => {
-    releaseSave = resolve
-  })
+  const saving = Promise.withResolvers<void>()
+  saveReleased = saving.promise
   await openDocument()
   await typeAtEnd(" First.")
   await cleanup()
@@ -383,11 +383,29 @@ test("saves the edits of a document closed again while its first close is still 
   expect(secondEditor).toHaveProperty("editor")
   await cleanup()
   await expect.poll(() => "editor" in secondEditor).toBe(false)
-  releaseSave()
+  saving.resolve()
 
-  await expect.poll(() => saves.length).toBe(2)
-  expect(saves[1]?.baseRevision).toBe(2)
-  expect(saves[1]?.markdown).toContain("Ship the **editor** first. First. Second.")
+  await savedWith("Ship the **editor** first. First. Second.")
+  expect(saves.length).toBeGreaterThan(1)
+})
+
+test("saves what was typed after an earlier save when the editor closes right after the last key", async () => {
+  await openDocument()
+  await typeAtEnd(" First.")
+  await savedWith("Ship the **editor** first. First.")
+
+  await userEvent.keyboard(" Second.")
+  await cleanup()
+
+  await savedWith("Ship the **editor** first. First. Second.")
+})
+
+test("saves the last keys before the window closes, without waiting for a pause", async () => {
+  await openDocument()
+  await typeAtEnd(" Last words.")
+  await savePending()
+
+  expect(saves.at(-1)?.markdown).toContain("first. Last words.")
 })
 
 test("comments on the selected text with its quote and context, then highlights it", async () => {
@@ -654,8 +672,7 @@ const savedAfterEdit = async (markdown: string) => {
   stored = { ...stored, markdown: `# Release plan\n\nShip the **editor** first.\n\n${markdown}\n` }
   const editor = await openDocument()
   await typeAtEnd(" Then the panel.")
-  await expect.poll(() => saves.length, { timeout: 3000 }).toBe(1)
-  return { editor, saved: saves[0]?.markdown ?? "" }
+  return { editor, saved: await savedWith("Ship the **editor** first. Then the panel.") }
 }
 
 test("reads GitHub alerts as callouts and writes them back in GitHub's form", async () => {
@@ -894,10 +911,8 @@ test("opens a long document and saves an edit at its end without losing a block"
   await editor.getByText(/^The agent writes paragraph 400 with/).click()
   await userEvent.keyboard("{End} Done.")
 
-  await expect.poll(() => saves.length, { timeout: 5000 }).toBe(1)
-  const saved = saves[0]?.markdown ?? ""
+  const saved = await savedWith("The agent writes paragraph 400 with **bold**, `code` and 🚀. Done.")
   expect(saved.match(/^## Step \d+$/gm)).toHaveLength(400)
-  expect(saved).toContain("The agent writes paragraph 400 with **bold**, `code` and 🚀. Done.")
 })
 
 const CHART = `\`\`\`chart

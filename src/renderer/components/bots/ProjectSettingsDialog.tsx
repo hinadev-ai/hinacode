@@ -1,27 +1,33 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react"
 import { ArchiveIcon, TrashIcon, UnarchiveIcon } from "@hinacode/icons"
 import { AsyncResult } from "effect/reactivity"
-import { useRef, useState } from "react"
+import { useId, useRef, useState } from "react"
 import { toast } from "sonner"
 import {
+  holdsPatch,
   isProjectArchived,
   isThreadBusy,
   type Project,
+  type ProjectAccountsPatch,
   type ProjectThreadModel,
   type Thread,
 } from "../../../shared/domain.ts"
-import { environmentOf } from "../../lib/environments.ts"
+import type { ProjectIconId } from "../../../shared/projectIcons.ts"
+import { environmentOf, useCloud } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { callPromise, projectsAtom, updateProjectAtom } from "../../lib/rpc.ts"
 import { useArchiveProject } from "../../lib/useArchiveProject.ts"
 import { useProjectBusy } from "../../lib/useProjectBusy.ts"
 import { m } from "../../paraglide/messages.js"
-import { selectBotChat, useThreads } from "../../stores/threads.ts"
+import { selectProjectChat, useThreads } from "../../stores/threads.ts"
 import { returnFocus, useUi } from "../../stores/ui.ts"
 import { DeleteProjectDialog } from "../DeleteProjectDialog.tsx"
+import { ProjectAccountsField } from "../ProjectAccountsField.tsx"
 import { Button } from "../ui/button.tsx"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog.tsx"
-import { Field, FieldContent, FieldDescription, FieldTitle } from "../ui/field.tsx"
+import { Field, FieldContent, FieldDescription, FieldLabel, FieldTitle } from "../ui/field.tsx"
+import { Switch } from "../ui/switch.tsx"
+import { ProjectIconPicker } from "./ProjectIconPicker.tsx"
 import { ProjectModelField } from "./ProjectModelField.tsx"
 
 export async function openProjectSettings(project: Project) {
@@ -48,12 +54,15 @@ export function ProjectSettingsDialog() {
         <DialogContent className="max-w-lg" finalFocus={returnFocus}>
           {project && (
             <>
-              <DialogHeader>
-                <DialogTitle>{m.bot_settings_title()}</DialogTitle>
-                <DialogDescription dir="auto" className="truncate">
-                  {project.name}
-                </DialogDescription>
-              </DialogHeader>
+              <div className="flex items-center gap-3 pe-8">
+                <SettingsIconPicker key={project.id} project={project} />
+                <DialogHeader className="min-w-0 flex-1">
+                  <DialogTitle>{m.bot_settings_title()}</DialogTitle>
+                  <DialogDescription dir="auto" className="truncate">
+                    {project.name}
+                  </DialogDescription>
+                </DialogHeader>
+              </div>
               <ProjectSettings
                 key={project.id}
                 project={project}
@@ -80,16 +89,29 @@ export function ProjectSettingsDialog() {
   )
 }
 
+function SettingsIconPicker({ project }: { project: Project }) {
+  const cloud = useCloud(environmentOf(project))
+  const updateProject = useAtomSet(updateProjectAtom, { mode: "promise" })
+  const save = async (icon: ProjectIconId | null) => {
+    try {
+      const saved = await updateProject({ id: project.id, icon })
+      if (cloud && (saved.icon ?? null) !== icon) toast.error(m.environment_update_cloud({ name: cloud.name }))
+    } catch (cause) {
+      toast.error(m.bot_settings_failed({ message: errorMessage(cause) }))
+    }
+  }
+  return <ProjectIconPicker icon={project.icon} onChange={(icon) => void save(icon)} className="size-10 shrink-0" />
+}
+
 function ProjectSettings({ project, onDelete }: { project: Project; onDelete: () => void }) {
   const environment = environmentOf(project)
-  const chat = useThreads(
-    (state) =>
-      selectBotChat(project.id)(state) ?? Object.values(state.drafts).find((draft) => draft.projectId === project.id),
-  )
+  const chat = useThreads(selectProjectChat(project.id))
   const updateProject = useAtomSet(updateProjectAtom, { mode: "promise" })
   const { archive, restore } = useArchiveProject()
   const busy = useProjectBusy(project.id)
   const archived = isProjectArchived(project)
+  const cloud = useCloud(environment)
+  const peerMessagesId = useId()
 
   const saveCoordinator = async (thread: Thread, next: ProjectThreadModel) => {
     const { provider, model, effort } = next
@@ -110,6 +132,26 @@ function ProjectSettings({ project, onDelete }: { project: Project; onDelete: ()
   const saveThreads = async (threadModel: ProjectThreadModel | null) => {
     try {
       await updateProject({ id: project.id, threadModel })
+    } catch (cause) {
+      toast.error(m.bot_settings_failed({ message: errorMessage(cause) }))
+    }
+  }
+
+  const saveAccounts = async (defaultAccount: ProjectAccountsPatch) => {
+    try {
+      const saved = await updateProject({ id: project.id, defaultAccount })
+      if (cloud && !holdsPatch(saved.defaultAccount ?? {}, defaultAccount))
+        toast.error(m.environment_update_cloud({ name: cloud.name }))
+    } catch (cause) {
+      toast.error(m.bot_settings_failed({ message: errorMessage(cause) }))
+    }
+  }
+
+  const savePeerMessages = async (peerMessages: boolean) => {
+    try {
+      const saved = await updateProject({ id: project.id, peerMessages })
+      if (cloud && (saved.peerMessages ?? false) !== peerMessages)
+        toast.error(m.environment_update_cloud({ name: cloud.name }))
     } catch (cause) {
       toast.error(m.bot_settings_failed({ message: errorMessage(cause) }))
     }
@@ -136,6 +178,22 @@ function ProjectSettings({ project, onDelete }: { project: Project; onDelete: ()
           onChange={(next) => void saveThreads(next)}
         />
       </section>
+      <ProjectAccountsField
+        environment={environment}
+        value={project.defaultAccount ?? {}}
+        onChange={(patch) => void saveAccounts(patch)}
+      />
+      <Field orientation="horizontal" className="border-t border-border pt-5">
+        <FieldContent>
+          <FieldLabel htmlFor={peerMessagesId}>{m.bot_settings_peer_messages()}</FieldLabel>
+          <FieldDescription>{m.bot_settings_peer_messages_hint()}</FieldDescription>
+        </FieldContent>
+        <Switch
+          id={peerMessagesId}
+          checked={project.peerMessages ?? false}
+          onCheckedChange={(checked) => void savePeerMessages(checked)}
+        />
+      </Field>
       <Field orientation="horizontal" className="border-t border-border pt-5">
         <FieldContent>
           <FieldTitle>{archived ? m.bot_restore() : m.bot_archive()}</FieldTitle>

@@ -65,6 +65,9 @@ export const learnFromAnswer = (
     case "threads.regenerateTitle":
     case "threads.sidechat":
       return each(result, learnId(teach, "thread"))
+    case "threads.reset":
+      learnId(teach, "thread")(field(result, "thread"))
+      return learnId(teach, "thread")(field(result, "archived"))
     case "worktrees.list":
     case "worktrees.create":
       return each(result, learnWorktree(teach))
@@ -75,6 +78,22 @@ export const learnFromAnswer = (
     case "routines.create":
     case "routines.update":
       return each(result, learnId(teach, "routine"))
+    case "pipelines.list":
+    case "pipelines.create":
+    case "pipelines.update":
+      return each(result, learnId(teach, "pipeline"))
+    case "pipelines.run":
+    case "pipelines.runs":
+    case "pipelines.attention":
+    case "pipelines.getRun":
+    case "pipelines.decide":
+    case "pipelines.cancelRun":
+    case "pipelines.resumeRun":
+      return each(result, (item) => {
+        teach("pipelineRun", field(item, "id"))
+        teach("pipeline", field(item, "pipelineId"))
+        teach("thread", field(item, "threadId"))
+      })
     case "artifacts.list":
     case "artifacts.createDocument":
     case "artifacts.createWhiteboard":
@@ -107,6 +126,10 @@ export const learnFromPush = (owners: Owners, environmentId: string, event: Push
       return teach("terminal", event.session.id)
     case "routine.run":
       teach("routine", event.run.routineId)
+      return teach("thread", event.run.threadId)
+    case "pipeline.run":
+      teach("pipelineRun", event.run.id)
+      teach("pipeline", event.run.pipelineId)
       return teach("thread", event.run.threadId)
     case "artifact.updated":
       return teach("artifact", event.artifact.id)

@@ -2,8 +2,8 @@ import { RegistryProvider } from "@effect/atom-react"
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router"
 import { Schema } from "effect"
 import { type ReactNode, Suspense } from "react"
-import { beforeEach, expect, test } from "vitest"
-import { page } from "vitest/browser"
+import { beforeEach, expect, onTestFinished, test } from "vitest"
+import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import { type HinacodeBridge, RpcMethods } from "../../../shared/contract.ts"
 import {
@@ -23,6 +23,7 @@ import { BotContextView } from "./BotContextView.tsx"
 import { BotView } from "./BotView.tsx"
 import { ThreadSidePanel } from "../ThreadSidePanel.tsx"
 import { useUi } from "../../stores/ui.ts"
+import { useProjectPanels } from "../../stores/projectPanels.ts"
 
 const at = "2026-12-01T00:00:00.000Z"
 
@@ -122,7 +123,6 @@ const bridge: HinacodeBridge = {
         ],
       }
     if (method === "threads.continue") return { result: undefined }
-    if (method === "bots.connectors") return { result: [] }
     if (method === "routines.list") return { result: routines }
     if (method === "routines.run")
       return {
@@ -140,19 +140,19 @@ const bridge: HinacodeBridge = {
       const patch = payload as {
         id: string
         folderIds?: ReadonlyArray<string>
-        paused?: boolean
         placement?: Project["placement"]
         threadModel?: Project["threadModel"]
         archived?: boolean
+        icon?: string | null
       }
       projects = projects.map((each) =>
         each.id === patch.id
           ? {
               ...each,
               ...(patch.folderIds !== undefined ? { folderIds: patch.folderIds } : {}),
-              ...(patch.paused !== undefined ? { paused: patch.paused } : {}),
               ...(patch.placement !== undefined ? { placement: patch.placement } : {}),
               ...(patch.threadModel !== undefined ? { threadModel: patch.threadModel } : {}),
+              ...(patch.icon !== undefined ? { icon: patch.icon } : {}),
               ...(patch.archived !== undefined ? { archivedAt: patch.archived ? at : null } : {}),
             }
           : each,
@@ -196,6 +196,7 @@ Object.defineProperty(window, "hinacode", { value: bridge })
 beforeEach(() => {
   calls = []
   useUi.setState({ projectSettingsId: null })
+  useProjectPanels.setState({ panels: {}, hostId: null, focusedThreadId: null, visibleThreadId: null })
   useUnseen.setState({ byThreadId: {} })
   usePullRequests.setState({ byThreadId: {} })
   projects = [project("web", "folder"), project("Conductor", "bot")]
@@ -308,11 +309,11 @@ test("context links folders, runs routines and starts the VM", async () => {
   await page.getByRole("menuitem", { name: "web" }).click()
   await expect
     .poll(() => calls.find((call) => call.method === "projects.update")?.payload)
-    .toStrictEqual({ id: "Conductor", folderIds: ["web"] })
+    .toStrictEqual({ id: "Conductor", folderIds: ["web"], seenFolderIds: [] })
   await page.getByRole("button", { name: "Remove web" }).click()
   await expect
     .poll(() => calls.findLast((call) => call.method === "projects.update")?.payload)
-    .toStrictEqual({ id: "Conductor", folderIds: [] })
+    .toStrictEqual({ id: "Conductor", folderIds: [], seenFolderIds: ["web"] })
 
   await page.getByRole("button", { name: "Run Morning triage" }).click()
   await expect
@@ -328,14 +329,9 @@ test("context links folders, runs routines and starts the VM", async () => {
   await expect
     .poll(() => calls.findLast((call) => call.method === "projects.update")?.payload)
     .toStrictEqual({ id: "Conductor", placement: "cloud" })
-
-  await page.getByRole("button", { name: "Pause project" }).click()
-  await expect
-    .poll(() => calls.findLast((call) => call.method === "projects.update")?.payload)
-    .toStrictEqual({ id: "Conductor", paused: true })
 })
 
-test("project bar shows live counts and aggregates pull requests across project threads", async () => {
+test("the project bar counts running threads and leaves pull requests to the Threads panel", async () => {
   usePullRequests.getState().replace("worker-running", [
     {
       id: "pr-1",
@@ -353,7 +349,6 @@ test("project bar shows live counts and aggregates pull requests across project 
   )
 
   await expect.element(page.getByText("1 running")).toBeVisible()
-  await expect.element(page.getByText("1 PR")).toBeVisible()
   await expect.element(page.getByText("#42")).toBeVisible()
 })
 
@@ -365,6 +360,32 @@ test("a project has no Files, Source control or Side chat tab, and falls back to
   await expect.element(page.getByRole("tab", { name: "Context" })).toBeVisible()
   for (const name of ["Files", "Source control", "Side chat"])
     await expect.element(page.getByRole("tab", { name })).not.toBeInTheDocument()
+})
+
+test("the Threads tab counts the threads that need the user", async () => {
+  useUi.setState({ sidePanelOpen: true, sidePanelViews: {} })
+  await open(<ThreadSidePanel thread={botChat} />)
+  await expect.element(page.getByRole("tab", { name: "Threads" })).toHaveAccessibleDescription("1 needs you")
+})
+
+test("+ opens a closed view as a tab, and closing it returns to Threads", async () => {
+  useUi.setState({ sidePanelOpen: true, sidePanelViews: {} })
+  await open(<ThreadSidePanel thread={botChat} />)
+  onTestFinished(useProjectPanels.getState().visit(botChat.id))
+
+  await expect.element(page.getByRole("tab", { name: "Artifacts" })).not.toBeInTheDocument()
+  await page.getByRole("button", { name: "Open a tab" }).click()
+  await page.getByRole("menuitem", { name: "Artifacts" }).click()
+  await expect.element(page.getByRole("tab", { name: "Artifacts" })).toHaveAttribute("aria-selected", "true")
+
+  await page.getByRole("tab", { name: "Context" }).click()
+  await expect.element(page.getByRole("tab", { name: "Artifacts" })).toHaveAttribute("aria-selected", "false")
+
+  await page.getByRole("tab", { name: "Artifacts" }).click()
+  page.getByRole("tab", { name: "Artifacts" }).element().focus()
+  await userEvent.keyboard("{Delete}")
+  await expect.element(page.getByRole("tab", { name: "Artifacts" })).not.toBeInTheDocument()
+  await expect.element(page.getByRole("tab", { name: "Threads" })).toHaveAttribute("aria-selected", "true")
 })
 
 const openSettings = async () => {
@@ -408,6 +429,20 @@ test("project settings pick a model for the coordinator and one for its threads"
   await threadsModel.click()
   await threadsMenu.getByRole("menuitemradio", { name: "Same as coordinator" }).click()
   await expect.poll(() => lastPayload("projects.update")).toStrictEqual({ id: "Conductor", threadModel: null })
+})
+
+test("project settings change the project's icon at once", async () => {
+  await open(
+    <>
+      <ProjectBar thread={botChat} />
+      <ProjectSettingsDialog />
+    </>,
+  )
+  await page.getByRole("button", { name: "Project settings" }).click()
+  await page.getByRole("button", { name: "Change icon: Default" }).click()
+  await page.getByRole("button", { name: "Money", exact: true }).click()
+  await expect.element(page.getByRole("button", { name: "Change icon: Money" })).toBeVisible()
+  expect(calls).toContainEqual({ method: "projects.update", payload: { id: "Conductor", icon: "coin" } })
 })
 
 test("archiving a project closes its settings, and the bar offers to restore it", async () => {

@@ -39,12 +39,17 @@ export const integratedLaunch = (dir: string, shell: Shell, env: NodeJS.ProcessE
 
 export const makeShellIntegration = () => {
   const dir = mkdtempSync(join(tmpdir(), "hinacode-shell-"))
+  // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- one-time shell hook materialization at service init
   writeFileSync(join(dir, ".zshenv"), zshEnv)
+  // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- one-time shell hook materialization at service init
   writeFileSync(join(dir, "hinacode.zsh"), zshHooks)
+  // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- one-time shell hook materialization at service init
   writeFileSync(join(dir, "hinacode.bash"), bashInit)
+  // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- one-time shell hook materialization at service init
   writeFileSync(join(dir, "hinacode.fish"), fishHooks)
   return {
     launch: (shell: Shell, env: NodeJS.ProcessEnv) => integratedLaunch(dir, shell, env),
+    // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- one-time cleanup of temporary shell hook folder on shutdown
     dispose: () => rmSync(dir, { recursive: true, force: true }),
   }
 }
