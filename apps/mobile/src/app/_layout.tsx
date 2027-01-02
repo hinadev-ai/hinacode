@@ -90,6 +90,7 @@ function Routes() {
               <Stack.Screen name="thread/[id]/document" options={page} />
               <Stack.Screen name="thread/[id]/artifact" options={page} />
               <Stack.Screen name="thread/[id]/note" options={page} />
+              <Stack.Screen name="thread/[id]/panel" options={page} />
               <Stack.Screen
                 name="thread/[id]/chat"
                 options={{

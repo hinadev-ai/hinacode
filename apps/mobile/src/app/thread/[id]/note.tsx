@@ -195,6 +195,7 @@ function NoteEditor({
           { root, path: note.file },
           { base, text },
         )
+        setBase(text)
         await onSaved()
       } catch (cause) {
         setProblem(

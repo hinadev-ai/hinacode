@@ -1,7 +1,7 @@
 import type { Project } from "@shared/domain.ts"
 import { router } from "expo-router"
 import { useHeaderHeight } from "expo-router/react-navigation"
-import { useRef, useState } from "react"
+import { useState } from "react"
 import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from "react-native"
 import { ServerSelect } from "@/components/server-select"
 import { SettingsGroup, SwitchRow } from "@/components/settings-rows"
@@ -33,7 +33,8 @@ export default function CreateProjectScreen() {
   const [folderIds, setFolderIds] = useState<readonly string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const created = useRef<Project | null>(null)
+  const [created, setCreated] = useState<Project | null>(null)
+  const locked = busy || created !== null
   const ready = name.trim() !== "" && server?.status === "connected"
 
   const submit = async () => {
@@ -41,7 +42,7 @@ export default function CreateProjectScreen() {
     setBusy(true)
     setError(null)
     const pending =
-      created.current ??
+      created ??
       call(
         "projects.createBot",
         { name: name.trim(), purpose: purpose.trim(), folderIds },
@@ -49,7 +50,7 @@ export default function CreateProjectScreen() {
       )
     try {
       const project = await pending
-      created.current = project
+      setCreated(project)
       useThreads.getState().addProject(project)
       const conversation = await createThread(project)
       router.replace({ pathname: "/thread/[id]", params: { id: conversation.id } })
@@ -80,7 +81,7 @@ export default function CreateProjectScreen() {
                 setChosen(id)
                 setFolderIds([])
                 setError(null)
-                created.current = null
+                setCreated(null)
               }}
             />
           </View>
@@ -93,7 +94,7 @@ export default function CreateProjectScreen() {
           placeholder={copy("bot_name_placeholder")}
           maxLength={NAME_LIMIT}
           autoFocus
-          editable={!busy}
+          editable={!locked}
           returnKeyType="next"
         />
         <TextField
@@ -104,7 +105,7 @@ export default function CreateProjectScreen() {
           onChangeText={setPurpose}
           placeholder={copy("bot_purpose_placeholder")}
           multiline
-          editable={!busy}
+          editable={!locked}
         />
         {folders.length > 0 && (
           <SettingsGroup title={copy("bot_folders_label")}>
@@ -114,7 +115,7 @@ export default function CreateProjectScreen() {
                 icon="Folder"
                 label={folder.name}
                 value={folderIds.includes(folder.id)}
-                disabled={busy}
+                disabled={locked}
                 onChange={(on) =>
                   setFolderIds(on ? [...folderIds, folder.id] : folderIds.filter((id) => id !== folder.id))
                 }
