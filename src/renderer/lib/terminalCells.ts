@@ -10,6 +10,8 @@ const LABEL_CONTRAST = 7
 const FLAG_DIM = 0x02
 const FLAG_REVERSE = 0x20
 
+const REPAINT_KEYS = ["foreground", "background", "muted", "plainBlack"] as const
+
 const toHex = (color: number) => `#${color.toString(16).padStart(6, "0")}`
 
 const readablePairs = new Map<string, number>()
@@ -71,7 +73,7 @@ export const withReadableCells = (core: GhosttyCore, theme: () => TerminalColors
   core.getColorOverrides = () => {
     const overrides = getColorOverrides()
     const next = effectiveColors(theme(), overrides)
-    repaint ||= next.foreground !== colors.foreground || next.background !== colors.background
+    repaint ||= REPAINT_KEYS.some((key) => next[key] !== colors[key])
     colors = next
     return overrides
   }
