@@ -174,7 +174,7 @@ function RowArtifact({ hostId, artifact }: { hostId: string; artifact: Artifact 
   )
 }
 
-const curve = "absolute inset-y-0 start-1/2 w-3.5 rounded-es-lg border-s border-b border-foreground/20"
+const curve = "absolute inset-y-0 start-1/2 w-3.5 rounded-es-lg border-s border-b border-border"
 
 export function ProjectThreadRow({
   hostId,
