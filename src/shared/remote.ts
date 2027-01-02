@@ -1,4 +1,4 @@
-import { Array as Arr, Schema } from "effect"
+import { Array as Arr, Predicate, Schema } from "effect"
 import { isArrayNonEmpty, type NonEmptyReadonlyArray } from "effect/Array"
 import { PushEvent, type RpcMethod } from "./contract.ts"
 import { RELAY_AUTHORITY } from "./domain.ts"
@@ -33,8 +33,18 @@ export const RemoteFeature = [
   "watch",
   "vm-screen",
   "reveal",
+  "routine-webhook-filter",
 ] as const
 export type RemoteFeature = (typeof RemoteFeature)[number]
+
+export const hostWouldDropFilter = (
+  features: ReadonlySet<string>,
+  { method, payload }: { readonly method: string; readonly payload: unknown },
+) =>
+  (method === "routines.create" || method === "routines.update") &&
+  Predicate.hasProperty(payload, "webhookFilter") &&
+  payload.webhookFilter != null &&
+  !features.has("routine-webhook-filter" satisfies RemoteFeature)
 
 export const AskableMethod = Schema.Literals([
   "threads.list",

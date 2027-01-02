@@ -83,6 +83,7 @@ function SignInToShare() {
   return (
     <div className="flex flex-col gap-2">
       <p className="text-muted-foreground">{m.artifacts_public_link_sign_in()}</p>
+      <p className="text-xs text-muted-foreground">{m.relay_exposes_routines()}</p>
       <Button variant="outline" size="sm" className="self-start" action={login}>
         {m.environment_relay_sign_in()}
       </Button>

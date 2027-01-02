@@ -37,6 +37,7 @@ import { pickChats } from "../lib/chats.ts"
 import { environmentOf } from "../lib/environments.ts"
 import { linkedFolders } from "../lib/linkedFolders.ts"
 import { projectName } from "../lib/projectName.ts"
+import { revealFloatingThread } from "../lib/shownThreads.ts"
 
 const isNotBot = (project: Project) => project.kind !== "bot"
 
@@ -250,7 +251,10 @@ export const threadActionsSource: PaletteSource = {
       group: "thread",
       title,
       icon: <Icon aria-hidden className={iconClass} />,
-      run: () => useUi.getState().requestThreadAction(thread.id, id),
+      run: () => {
+        revealFloatingThread(thread.id)
+        useUi.getState().requestThreadAction(thread.id, id)
+      },
     })
     return [
       action("rename", m.sidebar_thread_rename(), PencilIcon),

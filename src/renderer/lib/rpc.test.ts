@@ -2,6 +2,7 @@ import { AtomRegistry } from "effect/reactivity"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import {
   branchPullRequestAtom,
+  closingLineAtom,
   onPushEvent,
   pullRequestDetailAtom,
   pullRequestStatusAtom,
@@ -346,4 +347,21 @@ test("unsubscribing one registration of a shared callback leaves the other regis
 
   stopSecond()
   expect(bridgeListeners).toHaveLength(0)
+})
+
+test("the closing line of a thread on another machine loads once that machine is back", async () => {
+  let online = false
+  const rpc = vi.fn(async () =>
+    online ? { result: "Shall I merge it?" } : { error: { _tag: "EnvironmentError", message: "offline" } },
+  )
+  vi.stubGlobal("window", { hinacode: { onEvent, rpc } })
+  const registry = AtomRegistry.make()
+  const atom = closingLineAtom("machine-1", "thread-1", "2027-01-02T00:00:00.000Z")
+  const unmount = registry.mount(atom)
+  await vi.waitFor(() => expect(registry.get(atom)._tag).toBe("Failure"))
+
+  online = true
+  push({ type: "environments.changed" })
+  await vi.waitFor(() => expect(registry.get(atom)).toMatchObject({ _tag: "Success", value: "Shall I merge it?" }))
+  unmount()
 })

@@ -140,7 +140,7 @@ Then("the sidebar does not list the coordinator {string}", async ({ app, names }
 
 Then("the conversation of {string} is open", async ({ app, names }, name: string) => {
   await expect(heading(app.page)).toHaveCount(0)
-  await expect(app.page.getByRole("region", { name: "Project overview" })).toBeVisible()
+  await expect(app.page.getByRole("button", { name: "Project settings", exact: true })).toBeVisible()
   await expect(app.page.getByRole("main").getByText(names.of(name), { exact: true }).first()).toBeVisible()
 })
 

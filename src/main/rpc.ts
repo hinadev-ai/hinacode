@@ -55,7 +55,7 @@ import {
   ThreadStoppedError,
   UnknownRootError,
 } from "./services/errors.ts"
-import { Messages, userMessageId } from "./services/Messages.ts"
+import { messageIdFromProject, Messages, userMessageId } from "./services/Messages.ts"
 import { ClientSettings } from "./services/ClientSettings.ts"
 import { lowMemoryAtFirstTurn, Placement } from "./services/sandboxes/Placement.ts"
 import { Sandboxes } from "./services/sandboxes/Sandboxes.ts"
@@ -67,6 +67,7 @@ import { Git } from "./services/Git.ts"
 import { Favicons } from "./services/Favicons.ts"
 import { GitHub, pullRequestFiles } from "./services/GitHub.ts"
 import { type RepositoryRoot, SourceControl } from "./services/SourceControl.ts"
+import { closingLine } from "../shared/closingLine.ts"
 import { codeHostOfUrl } from "../shared/codeHost.ts"
 import { Routines } from "./services/routines/Routines.ts"
 import { Linear } from "./services/Linear.ts"
@@ -262,8 +263,8 @@ const allowTriesAgain = (threadId: string, by: string | undefined) =>
     yield* Threads.use((threads) => threads.forgetFailures(threadId))
   })
 
-const messageIdFrom = (by: string | undefined, byUser: boolean) =>
-  by === undefined && byUser ? userMessageId : Effect.succeed(undefined)
+const messageIdFrom = (by: string | undefined, byUser: boolean, fromProject = false) =>
+  by === undefined ? (byUser ? userMessageId : Effect.succeed(undefined)) : messageIdFromProject(fromProject)
 
 const knownRoot = (root: string) =>
   Effect.gen(function* () {
@@ -783,6 +784,10 @@ const handlers: Handlers = {
       }),
     ),
   "threads.todos": ({ threadId }) => AgentRunner.use((runner) => runner.todos(threadId)),
+  "threads.closingLine": ({ threadId }) =>
+    Messages.use((messages) => messages.lastReply(threadId)).pipe(
+      Effect.map(Option.match({ onNone: () => null, onSome: ({ parts }) => closingLine(parts) })),
+    ),
   "threads.toolOutput": (input) =>
     Effect.map(
       AgentRunner.use((runner) => runner.toolCall(input)),
@@ -790,20 +795,20 @@ const handlers: Handlers = {
     ),
   "threads.send": (input, _, byUser) => sendMessage(input, byUser),
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
-  "threads.steer": ({ threadId, text, attachments = [], by, queuedId }, _, byUser) =>
+  "threads.steer": ({ threadId, text, attachments = [], by, queuedId, fromProject }, _, byUser) =>
     Effect.gen(function* () {
       yield* admit(threadId, by)
       yield* userWrote(threadId, by)
       const keepsId = queuedId !== undefined && by === undefined && byUser
-      const messageId = keepsId ? queuedId : yield* messageIdFrom(by, byUser)
+      const messageId = keepsId ? queuedId : yield* messageIdFrom(by, byUser, fromProject)
       const lowMemory = yield* lowMemoryAtFirstTurn(threadId)
       yield* AgentRunner.use((runner) => runner.steer(threadId, text, attachments, { messageId, lowMemory }))
     }),
-  "threads.queue": ({ threadId, text, attachments = [], by }, _, byUser) =>
+  "threads.queue": ({ threadId, text, attachments = [], by, fromProject }, _, byUser) =>
     Effect.gen(function* () {
       yield* admit(threadId, by)
       yield* userWrote(threadId, by)
-      const messageId = yield* messageIdFrom(by, byUser)
+      const messageId = yield* messageIdFrom(by, byUser, fromProject)
       const lowMemory = yield* lowMemoryAtFirstTurn(threadId)
       yield* AgentRunner.use((runner) =>
         runner.queue(threadId, text, attachments, { messageId, fromUser: true, lowMemory }),
@@ -1040,7 +1045,7 @@ const handlers: Handlers = {
   "routines.run": ({ id }) => Routines.use((routines) => routines.run(id, "manual", null)),
   "routines.runs": ({ id, limit }) => Routines.use((routines) => routines.runs(id, limit)),
   "routines.webhook": ({ id }) => Routines.use((routines) => routines.webhook(id)),
-  "routines.rotateWebhookSecret": () => Routines.use((routines) => routines.rotateWebhookSecret),
+  "routines.rotateWebhookSecret": ({ id }) => Routines.use((routines) => routines.rotateWebhookSecret(id)),
   "commands.forProject": ({ projectId, provider }) =>
     AgentRunner.use((runner) => runner.listProjectCommands(projectId, provider)),
 
