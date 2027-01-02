@@ -2,6 +2,10 @@
 
 Use this to install, pause, update or remove the self-hosted runner for the Linux test jobs in `ci.yml`, or to send those jobs back to GitHub.
 
+## Leave it off for now
+
+GitHub is the default, and was faster and more reliable when measured in January 2027. With three pushes at once, results took 25 to 37 minutes here and 7 to 15 on GitHub. `test (2/3)` also failed in 3 of 7 runs here, each time in different browser tests for sheets, documents or charts. The cause is not known. Find it before you turn the runner on.
+
 ## Switch
 
 The repository variable `CI_RUNNER` decides where the jobs run. It applies to runs that start after the change.
