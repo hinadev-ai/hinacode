@@ -29,6 +29,7 @@ const shownPlaceholder = () => {
 
 let value = ""
 let mentionStarts = 0
+let enters = 0
 
 const terminal = (id: string, title: string | null, status: TerminalSession["status"]): TerminalSession => ({
   id,
@@ -75,7 +76,9 @@ function Harness({
       projectId="project"
       placeholder={shown}
       aria-label="Message"
-      onEnter={() => {}}
+      onEnter={() => {
+        enters += 1
+      }}
     />
   )
 }
@@ -467,4 +470,20 @@ test("dictation lands after what was typed while it ran", async () => {
   await type("Please ")
   insert("the login bug")
   await expect.poll(() => value).toBe("Please fix it, the login bug now")
+})
+
+test("holding Enter counts once until it is released", async () => {
+  await renderComposer()
+  await page.getByRole("combobox", { name: "Message" }).click()
+  enters = 0
+  const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }
+  await cdp().send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...enter })
+  await cdp().send("Input.dispatchKeyEvent", { type: "rawKeyDown", autoRepeat: true, ...enter })
+  await cdp().send("Input.dispatchKeyEvent", { type: "rawKeyDown", autoRepeat: true, ...enter })
+  await cdp().send("Input.dispatchKeyEvent", { type: "keyUp", ...enter })
+  expect(enters).toBe(1)
+
+  await press("Enter")
+  expect(enters).toBe(2)
+  expect(value).not.toContain("\n")
 })

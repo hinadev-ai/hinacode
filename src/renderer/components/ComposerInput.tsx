@@ -225,7 +225,7 @@ export function ComposerInput({
     }
     if (event.key !== "Enter") return false
     if (event.shiftKey || onEnter === undefined) insertNewline(view)
-    else onEnter(event)
+    else if (!event.repeat) onEnter(event)
     return true
   })
 
