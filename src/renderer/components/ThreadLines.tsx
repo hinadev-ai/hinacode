@@ -140,7 +140,7 @@ export function ThreadReports({ workers, reportedAt }: { workers: ReadonlyArray<
           <span className="truncate">{m.thread_line_reports({ count: latest.length })}</span>
           <ChevronRightIcon
             aria-hidden
-            className="size-3.5 shrink-0 opacity-60 transition-[rotate] duration-150 ease-out group-data-popup-open/trigger:rotate-90 motion-reduce:transition-none"
+            className="size-3.5 shrink-0 transition-[rotate] duration-150 ease-out group-data-popup-open/trigger:rotate-90 motion-reduce:transition-none"
           />
         </PopoverTrigger>
         <PopoverContent
