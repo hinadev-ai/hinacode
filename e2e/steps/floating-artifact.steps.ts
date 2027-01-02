@@ -11,6 +11,7 @@ const PROJECT = "Studio"
 const conversation = (page: Page) => page.locator(`[role=region][aria-label="${PROJECT}"]`)
 const sidePanel = (page: Page) => page.locator("[data-side-panel]")
 const floating = (page: Page) => page.locator("[data-floating-artifact]")
+const beside = (page: Page) => sidePanel(page).locator("[data-thread-pane]")
 const thread = (page: Page) => floating(page).locator("[data-floating-thread]")
 const message = (page: Page) => thread(page).getByRole("combobox", { name: "Message", exact: true })
 const projectMessage = (page: Page) => conversation(page).locator("[data-composer-form] [contenteditable=true]")
@@ -71,6 +72,20 @@ Given(
         ],
       })
     }
+    await store.publish({ kind: "document", title: "Plan", markdown: "# Plan\n", threadId: chatId })
+    const orphan = await store.publish({
+      kind: "document",
+      title: "Early notes",
+      markdown: "# Early notes\n",
+      threadId: "deleted-thread",
+    })
+    seed.message({
+      ...said,
+      id: "mention",
+      threadId: chatId,
+      role: "assistant",
+      parts: [{ type: "text", text: `The first ideas are in @artifact:${orphan.id}.` }],
+    })
     await app.reload()
     await app.page.setViewportSize({ width: 1440, height: 900 })
     await app.page
@@ -212,4 +227,80 @@ Then("only the floating thread shows", async ({ activityApp: app }) => {
 Then("the side panel's composer of {string} has the focus", async ({ activityApp: app }, title: string) => {
   const pane = sidePanel(app.page).getByRole("region", { name: title, exact: true })
   await expect(pane.getByRole("combobox", { name: "Message", exact: true })).toBeFocused()
+})
+
+Given("{string} is open beside the project", async ({ activityApp: app }, title: string) => {
+  await sidePanel(app.page).getByRole("link", { name: title, exact: true }).click()
+  await expect(beside(app.page).getByRole("heading", { name: title, exact: true })).toBeVisible()
+})
+
+When("I open the card {string} beside the project", async ({ activityApp: app }, title: string) => {
+  await beside(app.page)
+    .getByRole("button", { name: `Open ${title}`, exact: true })
+    .click()
+  await expect(floating(app.page)).toBeVisible()
+})
+
+When("I press {string} in the project window", async ({ activityApp: app }, chord: string) => {
+  await app.page.keyboard.press(chord)
+})
+
+When("I rename the thread from the command palette", async ({ activityApp: app }) => {
+  await app.page.keyboard.press("ControlOrMeta+Shift+p")
+  await app.page.keyboard.type("Rename")
+  await app.page
+    .getByRole("option", { name: /^Rename/ })
+    .first()
+    .click()
+})
+
+When("I delete the open artifact", async ({ activityApp: app }) => {
+  await floating(app.page)
+    .getByRole("button", { name: /^Actions for/ })
+    .first()
+    .click()
+  await app.page.getByRole("menuitem", { name: "Delete", exact: true }).click()
+})
+
+When("I open the mention of {string} in the project", async ({ activityApp: app }, title: string) => {
+  await conversation(app.page)
+    .getByRole("button", { name: `@${title}`, exact: true })
+    .click()
+})
+
+When("I ask the agent about the open document", async ({ activityApp: app }) => {
+  await floating(app.page).getByRole("button", { name: "Ask agent", exact: true }).click()
+})
+
+Then("the find bar in the floating panel has the focus", async ({ activityApp: app }) => {
+  await expect(thread(app.page).getByRole("search").locator("input")).toBeFocused()
+})
+
+Then("one title field is open, in the floating panel", async ({ activityApp: app }) => {
+  const fields = app.page.locator("header input")
+  await expect(fields).toHaveCount(1)
+  await expect(thread(app.page).locator("header input")).toBeFocused()
+})
+
+Then("a terminal is open beside the project", async ({ activityApp: app }) => {
+  await expect(beside(app.page).locator(".wterm")).toBeVisible()
+})
+
+Then("the floating panel shows {string}", async ({ activityApp: app }, title: string) => {
+  await expect(floating(app.page).getByRole("textbox", { name: title, exact: true })).toBeVisible()
+})
+
+Then(
+  "the floating panel shows {string} and says that its thread is gone",
+  async ({ activityApp: app }, title: string) => {
+    await expect(floating(app.page).getByRole("textbox", { name: title, exact: true })).toBeVisible()
+    await expect(floating(app.page).getByRole("note")).toHaveText(
+      "The thread this artifact came from no longer exists.",
+    )
+    await expect(thread(app.page)).toHaveCount(0)
+  },
+)
+
+Then("the project has a draft about {string}", async ({ activityApp: app }, title: string) => {
+  await expect(projectMessage(app.page)).toContainText(title)
 })

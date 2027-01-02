@@ -2754,6 +2754,7 @@
   "floating_artifact_actions": "{title} の操作",
   "floating_thread_open_elsewhere": "{title} を別の場所で開く",
   "floating_thread_beside": "プロジェクトの横に開く",
+  "floating_artifact_gone": "このアーティファクトは存在しません。",
   "floating_thread_gone": "このアーティファクトの元のスレッドは存在しません。",
   "floating_thread_offline": "{name} に接続していないため、このアーティファクトのスレッドを表示できません。",
   "documents_outline": "アウトライン",

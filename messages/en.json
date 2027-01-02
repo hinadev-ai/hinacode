@@ -2862,6 +2862,7 @@
   "floating_artifact_actions": "Actions for {title}",
   "floating_thread_open_elsewhere": "Open {title} elsewhere",
   "floating_thread_beside": "Open beside the project",
+  "floating_artifact_gone": "This artifact no longer exists.",
   "floating_thread_gone": "The thread this artifact came from no longer exists.",
   "floating_thread_offline": "{name} is not connected, so this artifact's thread cannot be shown.",
   "documents_outline": "Outline",

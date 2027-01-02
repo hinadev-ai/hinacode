@@ -8,6 +8,7 @@ import { m } from "../paraglide/messages.js"
 import { openArtifact } from "../stores/artifacts.ts"
 import { useTerminals } from "../stores/terminals.ts"
 import { useThreads } from "../stores/threads.ts"
+import { leaveFloating } from "../stores/ui.ts"
 import { Highlighted } from "./FindHighlight.tsx"
 import { MentionThread } from "./MentionThread.ts"
 import { ThreadPeekLink } from "./ThreadPeek.tsx"
@@ -33,8 +34,12 @@ function TerminalMention({ id }: { id: string }) {
   const session = sessions?.[index]
   if (threadId === null || session === undefined)
     return <span className="text-muted-foreground">{m.terminal_mention_closed()}</span>
+  const show = () => {
+    leaveFloating(threadId)
+    useTerminals.getState().show(threadId, id)
+  }
   return (
-    <button type="button" onClick={() => useTerminals.getState().show(threadId, id)} className={mentionClass}>
+    <button type="button" onClick={show} className={mentionClass}>
       <Highlighted text={`@${terminalLabel(session, index)}`} />
     </button>
   )

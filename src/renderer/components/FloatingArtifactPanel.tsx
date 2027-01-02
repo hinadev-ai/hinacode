@@ -17,6 +17,7 @@ import { AsyncResult } from "effect/reactivity"
 import { type ReactNode, Suspense, useEffect, useRef, useState } from "react"
 import type { Artifact } from "../../shared/artifact.ts"
 import type { Thread } from "../../shared/domain.ts"
+import { toast } from "sonner"
 import { environmentName, useClouds } from "../lib/environments.ts"
 import { openBeside } from "../lib/openBeside.ts"
 import { usePanelLayout, useThreadFitsBeside } from "../lib/panelLayout.ts"
@@ -59,35 +60,43 @@ const EDITORS = "input, textarea, select, [contenteditable=true], .excalidraw"
 
 const isEditing = (target: EventTarget | null) => target instanceof Element && target.closest(EDITORS) !== null
 
+const clearSelection = (panel: HTMLElement | null) => {
+  const selection = window.getSelection()
+  const node = selection?.anchorNode ?? null
+  const transcript = panel?.querySelector("[data-floating-thread]")
+  if (selection === null || selection.isCollapsed || node === null || !transcript?.contains(node)) return false
+  selection.removeAllRanges()
+  return true
+}
+
+const close = () => useProjectPanels.getState().closeFloating()
+
+const forgetWhenClosed = (open: boolean) => {
+  if (!open) useProjectPanels.getState().forgetFloating()
+}
+
 export function FloatingArtifactPanel({ hostId }: { hostId: string }) {
   const floating = useProjectPanels((state) => state.floating)
   const shown = useProjectPanels((state) => state.floating ?? state.lastFloating)
   const wide = usePanelLayout() === "wide"
   const popupRef = useRef<HTMLDivElement>(null)
-  const returnsFocus = useRef(false)
-  useEffect(() => {
-    if (floating !== null) returnsFocus.current = false
-  }, [floating])
-  const close = () => {
-    returnsFocus.current = true
-    useProjectPanels.getState().closeFloating()
-  }
   const onOpenChange: DialogPrimitive.Root.Props["onOpenChange"] = (_open, { reason, event, cancel }) => {
     if (reason !== "escape-key") return close()
-    if (isInTerminal(event.target)) return cancel()
+    if (event.defaultPrevented || isInTerminal(event.target)) return cancel()
+    if (clearSelection(popupRef.current)) return cancel()
     if (!isEditing(event.target)) return close()
     cancel()
     popupRef.current?.focus()
   }
 
   return (
-    <Dialog open={floating !== null} onOpenChange={onOpenChange}>
+    <Dialog open={floating !== null} onOpenChange={onOpenChange} onOpenChangeComplete={forgetWhenClosed}>
       <DialogPortal>
         <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/35 transition-opacity duration-200 ease-out [-webkit-app-region:no-drag] data-ending-style:opacity-0 data-ending-style:duration-150 data-starting-style:opacity-0 motion-reduce:transition-none" />
         <DialogPrimitive.Popup
           ref={popupRef}
           initialFocus={popupRef}
-          finalFocus={() => returnsFocus.current}
+          finalFocus={() => useProjectPanels.getState().floatingReturnsFocus}
           data-floating-artifact
           className={cn(
             "fixed z-50 flex overflow-hidden rounded-xl bg-background text-foreground shadow-xl ring-1 ring-border transition-[opacity,scale] duration-200 ease-out outline-none [-webkit-app-region:no-drag] data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-ending-style:duration-150 data-starting-style:scale-[0.98] data-starting-style:opacity-0 motion-reduce:transition-none",
@@ -96,7 +105,7 @@ export function FloatingArtifactPanel({ hostId }: { hostId: string }) {
         >
           {shown !== null && (
             <InFloatingPanel value>
-              <PanelContent key={shown.threadId} hostId={hostId} floating={shown} onClose={close} />
+              <PanelContent key={shown.threadId} hostId={hostId} floating={shown} />
             </InFloatingPanel>
           )}
         </DialogPrimitive.Popup>
@@ -107,32 +116,31 @@ export function FloatingArtifactPanel({ hostId }: { hostId: string }) {
 
 const inOrder = (a: Artifact, b: Artifact) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)
 
-function PanelContent({
-  hostId,
-  floating: { artifactId, threadId },
-  onClose,
-}: {
-  hostId: string
-  floating: FloatingArtifact
-  onClose: () => void
-}) {
+function PanelContent({ hostId, floating }: { hostId: string; floating: FloatingArtifact }) {
+  const { artifactId, threadId } = floating
   const loaded = useAtomValue(artifactsAtom)
   const artifacts = AsyncResult.getOrElse(loaded, () => noArtifacts)
   const artifact = artifacts.find(({ id }) => id === artifactId)
   const thread = useThreads((state) => (threadId === null ? undefined : selectOpenableThread(threadId)(state)))
   const wide = usePanelLayout() === "wide"
-  const [threadWanted, setThreadWanted] = useState<boolean | null>(null)
-  const threadShown = wide
-    ? (threadWanted ?? true) && thread !== undefined
-    : threadWanted === true && thread !== undefined
+  const [wanted, setWanted] = useState<{ readonly shown: boolean; readonly over: FloatingArtifact } | null>(null)
+  const showThread = (shown: boolean) => setWanted({ shown, over: floating })
+  const threadWanted = wide ? (wanted?.shown ?? true) : wanted?.over === floating && wanted.shown
+  const threadShown = threadWanted && thread !== undefined
   const siblings =
     threadId === null ? noArtifacts : artifacts.filter((each) => each.threadId === threadId).toSorted(inOrder)
   const gone = artifact === undefined && AsyncResult.isSuccess(loaded) && !loaded.waiting
+  const wasShown = useRef(false)
   useEffect(() => {
-    if (gone) useProjectPanels.getState().closeFloating()
+    if (artifact !== undefined) wasShown.current = true
+  }, [artifact])
+  useEffect(() => {
+    if (!gone) return
+    if (!wasShown.current) toast(m.floating_artifact_gone())
+    close()
   }, [gone])
   const closeButton = (
-    <Button variant="ghost" size="icon-sm" aria-label={m.common_close()} title={m.common_close()} onClick={onClose}>
+    <Button variant="ghost" size="icon-sm" aria-label={m.common_close()} title={m.common_close()} onClick={close}>
       <CloseIcon aria-hidden />
     </Button>
   )
@@ -156,7 +164,7 @@ function PanelContent({
                   aria-expanded={threadShown}
                   aria-label={threadShown ? m.floating_artifact_hide_thread() : m.floating_artifact_show_thread()}
                   title={threadShown ? m.floating_artifact_hide_thread() : m.floating_artifact_show_thread()}
-                  onClick={() => setThreadWanted(!threadShown)}
+                  onClick={() => showThread(!threadShown)}
                 >
                   <SidebarFillIcon aria-hidden className="-scale-x-100" />
                 </Button>
@@ -165,7 +173,7 @@ function PanelContent({
             />
             {thread === undefined && <ThreadGone artifact={artifact} />}
             <Suspense>
-              <ArtifactDetail key={artifactKey(artifact)} threadId={threadId ?? hostId} artifact={artifact} />
+              <ArtifactDetail key={artifactKey(artifact)} threadId={thread?.id ?? hostId} artifact={artifact} />
             </Suspense>
           </>
         )}
@@ -183,7 +191,7 @@ function PanelContent({
                   className="-ms-1 shrink-0"
                   aria-label={m.floating_artifact_show()}
                   title={m.floating_artifact_show()}
-                  onClick={() => setThreadWanted(false)}
+                  onClick={() => showThread(false)}
                 >
                   <ArrowLeftIcon aria-hidden className="rtl:-scale-x-100" />
                 </Button>
@@ -388,7 +396,7 @@ function OpenElsewhere({ thread }: { thread: Thread }) {
   const label = m.floating_thread_open_elsewhere({ title: thread.title })
   const openPage = () => {
     const { openPage: open, closeFloating } = useProjectPanels.getState()
-    closeFloating()
+    closeFloating({ returnFocus: false })
     open?.(thread.id)
   }
   return (

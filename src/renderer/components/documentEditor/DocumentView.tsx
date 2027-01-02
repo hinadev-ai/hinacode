@@ -4,7 +4,7 @@ import { Placeholder } from "@tiptap/extensions"
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react"
 import { AsyncResult } from "effect/reactivity"
 import { toast } from "sonner"
-import { type ReactNode, useEffect, useRef, useState, useTransition } from "react"
+import { type ReactNode, use, useEffect, useRef, useState, useTransition } from "react"
 import type { Artifact, ArtifactComment, DocumentContent } from "../../../shared/artifact.ts"
 import { useTheme } from "../../lib/appearance.ts"
 import { CodeHighlight, codeHighlightKey, type CodeTheme } from "./codeHighlight.ts"
@@ -15,6 +15,7 @@ import { errorMessage } from "../../lib/errorMessage.ts"
 import { cn } from "../../lib/utils.ts"
 import { readAsDataUrl } from "../../lib/dataUrl.ts"
 import { callPromise, documentAtom, type EnvironmentId, onPushEvent } from "../../lib/rpc.ts"
+import { InFloatingPanel } from "../../lib/paneThread.ts"
 import { saveBeforeLeaving } from "../../lib/pendingSaves.ts"
 import { useClientSettings } from "../../lib/settings.ts"
 import { m } from "../../paraglide/messages.js"
@@ -115,6 +116,7 @@ function DocumentEditor({
   })
   const [draft, setDraft] = useState<CommentDraft | null>(null)
   const [, startTransition] = useTransition()
+  const inFloatingPanel = use(InFloatingPanel)
   const editorColumn = useRef<HTMLDivElement>(null)
   const feedback = useFeedback(artifact)
   const actions = useFeedbackActions(artifact)
@@ -206,7 +208,7 @@ function DocumentEditor({
   return (
     <div className="@container flex min-h-0 flex-1 flex-col transition-[opacity,translate] duration-200 ease-out starting:opacity-0 motion-safe:starting:translate-x-2">
       <div className="flex min-h-0 flex-1">
-        <DocumentOutline editor={editor} />
+        {inFloatingPanel && <DocumentOutline editor={editor} />}
         <div ref={editorColumn} className={cn("flex min-w-0 flex-1 flex-col", comments.open && "@max-2xl:hidden")}>
           <DocumentToolbar editor={editor} />
           {draft === null && <SelectionMenu editor={editor} onComment={startComment} />}

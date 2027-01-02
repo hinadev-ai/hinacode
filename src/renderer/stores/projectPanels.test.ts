@@ -15,9 +15,11 @@ const {
   closeThreadView,
   EMPTY_PROJECT_PANEL,
   hostOf,
+  isCovered,
   normalizePanels,
   openThread,
   selectProjectPanel,
+  showsTranscript,
   showThreadView,
   takesPaneRequests,
   useProjectPanels,
@@ -127,6 +129,16 @@ describe("the floating artifact", () => {
       true,
       false,
     ])
+  })
+
+  test("hides every other thread from notifications, and shows them again", () => {
+    const leave = store().showTranscript("beside")
+    float()
+    expect([isCovered("project", store()), isCovered("film", store())]).toStrictEqual([true, false])
+    expect(showsTranscript("beside", store())).toBe(false)
+    store().closeFloating()
+    expect(showsTranscript("beside", store())).toBe(true)
+    leave()
   })
 
   test("keeps its thread when the artifact changes, and follows a draft that gets a new id", () => {

@@ -40,7 +40,7 @@ import { useNow } from "../../lib/useNow.ts"
 import { cn } from "../../lib/utils.ts"
 import { m } from "../../paraglide/messages.js"
 import { getLocale } from "../../paraglide/runtime.js"
-import { useArtifacts } from "../../stores/artifacts.ts"
+import { openArtifact, useArtifacts } from "../../stores/artifacts.ts"
 import { useProjectPanels } from "../../stores/projectPanels.ts"
 import { useSeenArtifacts } from "../../stores/seenArtifacts.ts"
 import {
@@ -325,7 +325,9 @@ function ExportMenu({ artifact }: { artifact: Artifact }) {
 
 export function ArtifactsView({ thread }: { thread: Thread }) {
   const selected = useSelectedArtifact(thread.id)
-  const floats = useProjectPanels((state) => selected !== undefined && state.floating?.artifactId === selected.id)
+  const floats = useProjectPanels(
+    (state) => selected !== undefined && (state.floating ?? state.lastFloating)?.artifactId === selected.id,
+  )
   const open = selected !== undefined && !floats
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
@@ -507,12 +509,11 @@ function ArtifactList({ threadId }: { threadId: string }) {
 
 function NewArtifactMenu({ threadId }: { threadId: string }) {
   const registry = useContext(RegistryContext)
-  const select = useArtifacts((state) => state.select)
   const create = async (created: Promise<Artifact>, failed: (input: { message: string }) => string) => {
     try {
       const artifact = await created
       await refreshedArtifacts(registry)
-      select(threadId, artifact.id)
+      openArtifact(threadId, artifact.id)
     } catch (cause) {
       toast.error(failed({ message: errorMessage(cause) }))
     }
@@ -683,7 +684,6 @@ function ArtifactRow({
   count: number
   sharesRow: boolean
 }) {
-  const select = useArtifacts((state) => state.select)
   const navigate = useNavigate()
   const origin = useThreads((state) =>
     artifact.threadId === undefined || artifact.threadId === threadId ? undefined : state.byId[artifact.threadId],
@@ -713,7 +713,7 @@ function ArtifactRow({
       >
         <button
           type="button"
-          onClick={() => select(threadId, artifact.id)}
+          onClick={() => openArtifact(threadId, artifact.id, artifact.threadId ?? null)}
           className="group/card flex size-full min-w-0 flex-col gap-2 rounded-xl border border-border bg-muted/30 p-2 text-start pressable outline-none hover:border-foreground/20 hover:bg-muted/60 hover:shadow-xs focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ArtifactPreviewThumb kind={kind} variant="card" preview={preview} loading={previewLoading} />

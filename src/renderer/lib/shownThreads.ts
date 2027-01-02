@@ -48,12 +48,12 @@ const dialogHasFocus = () =>
   document.activeElement?.closest('[data-base-ui-portal]:has([role="dialog"], [role="alertdialog"])') != null
 
 export const focusShownThread = (threadId: string): boolean => {
+  const { hostId, focusPane, floating, closeFloating } = useProjectPanels.getState()
+  if (floating?.threadId === threadId) return true
+  if (floating !== null) closeFloating({ returnFocus: false })
   const onPage = threadId === shown.page && shown.pageHasComposer
   if ((!onPage && threadId !== shown.beside) || isCovered()) return false
-  const { hostId, focusPane, floating, closeFloating } = useProjectPanels.getState()
-  const leavesFloating = floating !== null && floating.threadId !== threadId
-  if (leavesFloating) closeFloating()
-  else if (dialogHasFocus()) return true
+  if (floating === null && dialogHasFocus()) return true
   if (hostId !== null && threadId !== hostId) return openBeside(threadId)
   focusPane(null)
   useUi.getState().focusThread(threadId)

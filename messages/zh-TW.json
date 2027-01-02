@@ -2817,6 +2817,7 @@
   "floating_artifact_actions": "{title} 的操作",
   "floating_thread_open_elsewhere": "在其他位置開啟 {title}",
   "floating_thread_beside": "在專案旁開啟",
+  "floating_artifact_gone": "這個成品已不存在。",
   "floating_thread_gone": "這個成品所屬的對話串已不存在。",
   "floating_thread_offline": "{name} 未連線，無法顯示這個成品的對話串。",
   "documents_outline": "大綱",

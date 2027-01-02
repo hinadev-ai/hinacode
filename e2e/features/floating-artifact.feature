@@ -52,3 +52,43 @@ Feature: An artifact floats over the project with its thread
     And I move the floating thread beside the project
     Then the floating panel is closed
     And the side panel's composer of "Write the film" has the focus
+
+  Scenario: In a narrow window another card brings back the artifact
+    Given the window is narrow
+    When I open the artifact "Storyboard" from the project's panel
+    And I show the thread
+    And I open the card "Script" in the floating thread
+    Then only the artifact "Script" shows
+
+  Scenario: Find searches the thread in the panel, also for the project's own artifact
+    When I open the artifact "Plan" from the project's panel
+    And I press "ControlOrMeta+f" in the project window
+    Then the find bar in the floating panel has the focus
+    When I press Escape
+    Then the floating panel is still open
+
+  Scenario: Renaming a thread that is open on both sides renames it in the panel
+    Given "Write the film" is open beside the project
+    When I open the card "Script" beside the project
+    And I rename the thread from the command palette
+    Then one title field is open, in the floating panel
+
+  Scenario: The terminal shortcut moves the thread beside the project
+    When I open the artifact "Storyboard" from the project's panel
+    And I press "ControlOrMeta+j" in the project window
+    Then the floating panel is closed
+    And a terminal is open beside the project
+
+  Scenario: Deleting the open artifact shows the next one, and the last one closes the panel
+    When I open the artifact "Storyboard" from the project's panel
+    And I delete the open artifact
+    Then the floating panel shows "Script"
+    When I delete the open artifact
+    Then the floating panel is closed
+
+  Scenario: An artifact whose thread is gone still opens, and asks the project
+    When I open the mention of "Early notes" in the project
+    Then the floating panel shows "Early notes" and says that its thread is gone
+    When I ask the agent about the open document
+    And I press Escape
+    Then the project has a draft about "Early notes"

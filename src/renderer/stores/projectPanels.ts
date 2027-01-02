@@ -70,11 +70,13 @@ interface ProjectPanelsState {
   readonly agent: string | null
   readonly floating: FloatingArtifact | null
   readonly lastFloating: FloatingArtifact | null
+  readonly floatingReturnsFocus: boolean
   readonly openPage: OpenPage | null
   readonly visit: (hostId: string, openPage?: OpenPage) => () => void
   readonly float: (artifact: FloatingArtifact) => void
   readonly switchFloating: (artifactId: string) => void
-  readonly closeFloating: () => void
+  readonly closeFloating: (options?: { readonly returnFocus: boolean }) => void
+  readonly forgetFloating: () => void
   readonly change: (hostId: string, next: (panel: ProjectPanel) => ProjectPanel) => void
   readonly openThread: (hostId: string, threadId: string) => void
   readonly closeThread: (hostId: string) => void
@@ -99,6 +101,12 @@ export const activeThreadId = ({
   floating,
   focusedThreadId,
 }: Pick<ProjectPanelsState, "floating" | "focusedThreadId">) => floating?.threadId ?? focusedThreadId
+
+export const isCovered = (threadId: string, { floating }: Pick<ProjectPanelsState, "floating">) =>
+  floating !== null && floating.threadId !== threadId
+
+export const showsTranscript = (threadId: string, state: Pick<ProjectPanelsState, "floating" | "visibleThreadIds">) =>
+  !isCovered(threadId, state) && state.visibleThreadIds.includes(threadId)
 
 export const takesPaneRequests = (
   threadId: string,
@@ -142,6 +150,7 @@ export const useProjectPanels = create<ProjectPanelsState>()(
       agent: null,
       floating: null,
       lastFloating: null,
+      floatingReturnsFocus: true,
       openPage: null,
       visit: (hostId, openPage) => {
         set({ hostId, openPage: openPage ?? null })
@@ -150,19 +159,20 @@ export const useProjectPanels = create<ProjectPanelsState>()(
             set({ hostId: null, focusedThreadId: null, agent: null, floating: null, openPage: null })
         }
       },
-      float: (floating) => set({ floating, lastFloating: floating }),
+      float: (floating) => set({ floating, lastFloating: floating, floatingReturnsFocus: true }),
       switchFloating: (artifactId) =>
         set(({ floating }) => {
           if (floating === null) return {}
           const next = { ...floating, artifactId }
           return { floating: next, lastFloating: next }
         }),
-      closeFloating: () => set({ floating: null }),
+      closeFloating: (options) => set({ floating: null, floatingReturnsFocus: options?.returnFocus ?? true }),
+      forgetFloating: () => set({ lastFloating: null }),
       change: (hostId, next) =>
         set((state) => ({ panels: { ...state.panels, [hostId]: next(selectProjectPanel(hostId)(state)) } })),
       openThread: (hostId, threadId) => {
         get().change(hostId, (panel) => openThread(panel, threadId))
-        set({ focusedThreadId: threadId, agent: null, floating: null })
+        set({ focusedThreadId: threadId, agent: null, floating: null, floatingReturnsFocus: false })
       },
       closeThread: (hostId) => {
         get().change(hostId, closeThread)

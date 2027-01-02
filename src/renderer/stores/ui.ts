@@ -356,7 +356,7 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     set({ collapsedPullRequestSections })
   },
   showView: (threadId, view, options) => {
-    if (useProjectPanels.getState().floating !== null) leaveFloating(threadId)
+    leaveFloating(threadId)
     const panels = useProjectPanels.getState()
     const hostId = hostOf(threadId, panels)
     if (hostId !== null) panels.change(hostId, (panel) => showThreadView(panel, view))
@@ -460,11 +460,12 @@ export const useUi = create<UiState>()(
   }),
 )
 
-const leaveFloating = (threadId: string) => {
+export const leaveFloating = (threadId: string) => {
   const { hostId, floating, openThread, closeFloating, openPage } = useProjectPanels.getState()
-  const floats = floating?.threadId === threadId && hostId !== null && hostId !== threadId
+  if (floating === null) return
+  const floats = floating.threadId === threadId && hostId !== null && hostId !== threadId
   if (floats && windowRole.kind === "main" && threadFitsBeside()) return openThread(hostId, threadId)
-  closeFloating()
+  closeFloating({ returnFocus: false })
   if (floats) openPage?.(threadId)
 }
 

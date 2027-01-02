@@ -41,7 +41,7 @@ import { projectOnlyViews, showsComposer, showThreadView, useProjectPanels } fro
 import { useTerminals } from "../stores/terminals.ts"
 import { isStartedByBot, selectProjectThreads, useThreads } from "../stores/threads.ts"
 import { openAppUpdate } from "../lib/openAppUpdate.ts"
-import { selectSidePanelShown, shownPanelView, type SidePanelViewId, useUi } from "../stores/ui.ts"
+import { leaveFloating, selectSidePanelShown, shownPanelView, type SidePanelViewId, useUi } from "../stores/ui.ts"
 import { activeTabOf, navigateToTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 
 export interface CommandContext {
@@ -182,7 +182,8 @@ const jumpToWorkspaceTab = (ctx: CommandContext, index: number) => {
 
 const toggleWorkspaceSplit = (ctx: CommandContext) => {
   const workspace = useWorkspaceTabs.getState()
-  const { hostId } = useProjectPanels.getState()
+  const { hostId, floating } = useProjectPanels.getState()
+  if (floating !== null) return leaveFloating(floating.threadId ?? "")
   if (hostId !== null && toggleBeside(hostId)) return
   if (hostId === null && workspace.splitThreadId !== null) {
     workspace.closeSplit()
@@ -215,6 +216,8 @@ const ONE_HOUR_MS = 60 * 60 * 1000
 
 const closePanelTabOrWindow = (ctx: CommandContext) => {
   if (usePanelTabs.getState().closeRequest !== null) return
+  const { floating, closeFloating } = useProjectPanels.getState()
+  if (floating !== null) return closeFloating()
   const panel = document.activeElement?.closest<HTMLElement>("[data-side-panel]")
   if (ctx.threadId !== null && (panel || ctx.fromPalette)) {
     const view = shownPanelView(ctx.threadId)
@@ -799,6 +802,7 @@ export const commands = [
     title: m.command_terminal_toggle,
     run: (ctx) => {
       if (!ctx.threadId) return
+      leaveFloating(ctx.threadId)
       const open = useTerminals.getState().byThreadId[ctx.threadId]?.open ?? false
       void useTerminals.getState().toggle(ctx.threadId)
       if (open) useUi.getState().requestComposerFocus()
@@ -810,7 +814,9 @@ export const commands = [
     defaultKeys: "mod+shift+`",
     title: m.command_terminal_new,
     run: (ctx) => {
-      if (ctx.threadId) void useTerminals.getState().openSession(ctx.threadId)
+      if (!ctx.threadId) return
+      leaveFloating(ctx.threadId)
+      void useTerminals.getState().openSession(ctx.threadId)
     },
   },
 

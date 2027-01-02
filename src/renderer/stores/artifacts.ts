@@ -53,7 +53,8 @@ export const reloadThreadArtifact = (threadId: string) => {
 
 export const openArtifact = (threadId: string, id: string | null, owner: string | null = threadId) => {
   const { hostId, floating, float, switchFloating } = useProjectPanels.getState()
-  if (hostId === null || id === null) return showArtifact(threadId, id)
+  if (floating !== null && id === null) return
+  if (hostId === null || id === null || windowRole.kind !== "main") return showArtifact(threadId, id)
   if (floating === null) float({ artifactId: id, threadId: owner })
   else switchFloating(id)
 }

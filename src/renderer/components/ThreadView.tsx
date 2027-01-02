@@ -21,6 +21,7 @@ import { findPattern } from "../lib/find.ts"
 import { useSettings } from "../lib/settings.ts"
 import { useDebouncedValue } from "../lib/useDebouncedValue.ts"
 import { useBotName, useIsChat } from "../lib/useIsChat.ts"
+import { useIsReachable } from "../lib/paneThread.ts"
 import { artifactSkillCommands } from "../lib/artifactSkills.ts"
 import { commandsAtom, completionKey, projectsAtom, repositoryAtom } from "../lib/rpc.ts"
 import { ThreadRepository } from "../lib/threadRepository.ts"
@@ -124,7 +125,7 @@ export function ThreadView({
   useEffect(() => {
     void load(thread.id)
   }, [load, thread.id])
-  const findOpen = useUi((state) => state.findThreadId === thread.id)
+  const findOpen = useFindOpen(thread.id)
   const deviceFloating = useUi((state) => state.devicePlacements[thread.id] === "floating")
   const loadError = useMessages((state) => {
     const history = state.byThread[thread.id]
@@ -223,6 +224,11 @@ function ThreadStateNotice({ thread }: { thread: Thread }) {
   return <AccountLimitNotice thread={thread} />
 }
 
+function useFindOpen(threadId: string) {
+  const reachable = useIsReachable()
+  return useUi((state) => state.findThreadId === threadId) && reachable
+}
+
 const useProjectOf = (thread: Thread) =>
   AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []).find(({ id }) => id === thread.projectId)
 
@@ -271,6 +277,7 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
 
 function ThreadTitle({ thread }: { thread: Thread }) {
   const menu = useThreadMenu(thread, { settled: thread.settledAt !== null })
+  const reachable = useIsReachable()
   const runAction = useEffectEvent((action: ThreadAction) => {
     const actions: Record<ThreadAction, () => unknown> = {
       rename: () => menu.setMode("renaming"),
@@ -287,9 +294,10 @@ function ThreadTitle({ thread }: { thread: Thread }) {
     () =>
       useUi.subscribe((state, previous) => {
         const request = state.threadActionRequest
-        if (request !== previous.threadActionRequest && request?.threadId === thread.id) runAction(request.action)
+        if (request !== previous.threadActionRequest && request?.threadId === thread.id && reachable)
+          runAction(request.action)
       }),
-    [thread.id],
+    [thread.id, reachable],
   )
   if (menu.mode === "renaming") {
     return (
@@ -371,7 +379,7 @@ function Transcript({ thread, agent }: { thread: Thread; agent: string | undefin
   ]
   const isChat = useIsChat(thread.projectId)
   const botName = useBotName(thread.projectId)
-  const findOpen = useUi((state) => state.findThreadId === thread.id)
+  const findOpen = useFindOpen(thread.id)
   const findQuery = useDebouncedValue(
     useUi((state) => state.findQuery),
     FIND_DEBOUNCE_MS,

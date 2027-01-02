@@ -37,7 +37,7 @@ export function DocumentOutline({ editor }: { editor: Editor }) {
   return (
     <nav
       aria-label={m.documents_outline()}
-      className="hidden w-48 shrink-0 overflow-y-auto border-e border-border px-2 py-3 @3xl:block"
+      className="hidden w-44 shrink-0 overflow-y-auto border-e border-border px-2 py-3 @2xl:block"
     >
       <ul className="flex flex-col">
         {headings.map(({ text, level }, index) => (

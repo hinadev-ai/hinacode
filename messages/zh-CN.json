@@ -2844,6 +2844,7 @@
   "floating_artifact_actions": "{title} 的操作",
   "floating_thread_open_elsewhere": "在其他位置打开 {title}",
   "floating_thread_beside": "在项目旁打开",
+  "floating_artifact_gone": "此成品已不存在。",
   "floating_thread_gone": "此成品所属的对话已不存在。",
   "floating_thread_offline": "{name} 未连接，无法显示此成品的对话。",
   "documents_outline": "大纲",
