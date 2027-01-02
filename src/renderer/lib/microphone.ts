@@ -11,6 +11,15 @@ const rootMeanSquare = (samples: Float32Array) =>
 
 export const openMicrophone = async (onDisconnect: () => void): Promise<Microphone> => {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } })
+  try {
+    return record(stream, onDisconnect)
+  } catch (cause) {
+    for (const track of stream.getTracks()) track.stop()
+    throw cause
+  }
+}
+
+const record = (stream: MediaStream, onDisconnect: () => void): Microphone => {
   const recorder = new MediaRecorder(stream)
   const chunks: Array<Blob> = []
   recorder.addEventListener("dataavailable", ({ data }) => chunks.push(data))
@@ -22,7 +31,10 @@ export const openMicrophone = async (onDisconnect: () => void): Promise<Micropho
   context.createMediaStreamSource(stream).connect(analyser)
   const window = new Float32Array(analyser.fftSize)
 
+  let closed = false
   const close = () => {
+    if (closed) return
+    closed = true
     if (recorder.state !== "inactive") recorder.stop()
     for (const track of stream.getTracks()) track.stop()
     void context.close()
@@ -38,8 +50,14 @@ export const openMicrophone = async (onDisconnect: () => void): Promise<Micropho
       close()
       await stopped
       const recording = await new Blob(chunks).arrayBuffer()
-      const audio = await new OfflineAudioContext(1, 1, DICTATION_SAMPLE_RATE).decodeAudioData(recording)
-      return audio.getChannelData(0)
+      try {
+        const audio = await new OfflineAudioContext(1, 1, DICTATION_SAMPLE_RATE).decodeAudioData(recording)
+        return audio.getChannelData(0)
+      } catch (cause) {
+        // FIXME: Chromium cannot decode a recording that stopped before its first audio packet, about 60 ms in
+        if (cause instanceof DOMException && cause.name === "EncodingError") return new Float32Array()
+        throw cause
+      }
     },
     discard: close,
   }
