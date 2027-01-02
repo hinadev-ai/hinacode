@@ -7,6 +7,7 @@ import { Schema } from "effect"
 import { type HinacodeBridge, RpcMethods } from "../../../../shared/contract.ts"
 import { defaultClientSettings, defaultSettings, type Project, type Routine } from "../../../../shared/domain.ts"
 import "../../../index.css"
+import { RoutineDetails } from "./RoutineDetails.tsx"
 import { RoutineDialog } from "./RoutineForm.tsx"
 
 const project: Project = {
@@ -180,4 +181,13 @@ test("keeps saved filter values that contain commas when another field is edited
     name: "Renamed",
     webhookFilter: { ...saved.webhookFilter, conclusions: ["failure", "timed_out"] },
   })
+})
+
+test("names a filtered event in the curl example", async () => {
+  render(
+    <RegistryProvider>
+      <RoutineDetails routine={saved} environment={null} machine="this machine" />
+    </RegistryProvider>,
+  )
+  await expect.element(page.getByText("X-GitHub-Event: workflow_run", { exact: false })).toBeVisible()
 })

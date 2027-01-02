@@ -57,11 +57,17 @@ const formatFilterSummary = (filter: RoutineWebhookFilter) =>
     .filter((part): part is string => part !== undefined && part !== "")
     .join(" · ")
 
-const curlExample = (url: string) =>
+const curlExample = (url: string, filter: RoutineWebhookFilter | null) =>
   [
     `curl -X POST '${url}' \\`,
     `  -H "Authorization: Bearer $HINACODE_WEBHOOK_SECRET" \\`,
-    `  --data 'Extra context'`,
+    ...(filter === null
+      ? [`  --data 'Extra context'`]
+      : [
+          `  -H 'X-GitHub-Event: ${filter.events[0]}' \\`,
+          `  -H 'Content-Type: application/json' \\`,
+          `  --data @payload.json`,
+        ]),
   ].join("\n")
 
 function Webhook({
@@ -102,6 +108,7 @@ function Webhook({
         .onInitial(() => <SkeletonList label={m.routines_loading()} rowClassName="h-8" />)
         .onSuccess(({ url, relayUrl, hasSecret, listenError }) => {
           const primaryUrl = relayUrl ?? url
+          const curl = curlExample(primaryUrl, webhookFilter)
           return (
             <>
               <CopyField id={id} value={primaryUrl} copyLabel={m.routines_copy_url()} />
@@ -121,9 +128,9 @@ function Webhook({
               {listenError && <FieldError>{m.routines_listen_failed({ message: listenError })}</FieldError>}
               <div className="flex items-start gap-1.5">
                 <pre className="min-w-0 flex-1 overflow-x-auto rounded-lg border border-input bg-muted/40 px-2.5 py-2 font-mono text-xs">
-                  {curlExample(primaryUrl)}
+                  {curl}
                 </pre>
-                <CopyButton value={curlExample(primaryUrl)} label={m.routines_copy_curl()} />
+                <CopyButton value={curl} label={m.routines_copy_curl()} />
               </div>
               <div className="flex items-center gap-2">
                 {hasSecret ? (
