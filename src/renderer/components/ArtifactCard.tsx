@@ -30,7 +30,7 @@ const inlineWhiteboardElements = (input: unknown): ReadonlyArray<WhiteboardEleme
   )
 }
 
-const kindLabels = {
+export const kindLabels = {
   page: m.artifact_card_page,
   document: m.artifact_card_document,
   whiteboard: m.artifact_card_whiteboard,

@@ -19,10 +19,14 @@ import { useThreads } from "../../stores/threads.ts"
 import { usePullRequests } from "../../stores/pullRequests.ts"
 import { useUnseen } from "../../stores/unseen.ts"
 import { useArtifacts } from "../../stores/artifacts.ts"
+import { usePanelTabs } from "../../stores/panelTabs.ts"
+import type { Environments } from "../../../shared/domain.ts"
+import { useProjectPins } from "../../stores/projectPins.ts"
 import { useSeenArtifacts } from "../../stores/seenArtifacts.ts"
 import { ProjectBar } from "../bots/ProjectBar.tsx"
 import { ProjectMenu, ProjectSettingsButton } from "../bots/ProjectHeader.tsx"
 import { ProjectSettingsDialog } from "../bots/ProjectSettingsDialog.tsx"
+import { Toaster } from "../ui/sonner.tsx"
 import { BotContextView } from "./BotContextView.tsx"
 import { BotView } from "./BotView.tsx"
 import { ThreadSidePanel } from "../ThreadSidePanel.tsx"
@@ -74,6 +78,7 @@ const makeThread = (id: string, fields: Partial<Thread>): Thread => ({
   ...fields,
 })
 
+let clouds: Environments["clouds"] = []
 let projects: ReadonlyArray<Project> = []
 let routines: ReadonlyArray<Routine> = []
 let artifacts: ReadonlyArray<Artifact> = []
@@ -186,7 +191,7 @@ const bridge: HinacodeBridge = {
       }
     if (method === "clientSettings.get")
       return { result: Schema.encodeSync(RpcMethods["clientSettings.get"].response)(defaultClientSettings) }
-    if (method === "environments.list") return { result: { clouds: [] } }
+    if (method === "environments.list") return { result: { clouds } }
     if (method === "fs.read") return { result: { content: "# Conductor\n", truncated: false, binary: false } }
     if (method === "fs.watch") return { result: undefined }
     if (method === "pullRequests.all") return { result: [] }
@@ -203,6 +208,7 @@ Object.defineProperty(window, "hinacode", { value: bridge })
 beforeEach(async () => {
   await page.viewport(1280, 900)
   calls = []
+  clouds = []
   artifacts = []
   useSeenArtifacts.setState({ since: at, versions: {} })
   useUi.setState({ projectSettingsId: null })
@@ -325,7 +331,8 @@ test("context links folders, runs routines and starts the VM", async () => {
   await expect
     .poll(() => calls.find((call) => call.method === "projects.update")?.payload)
     .toStrictEqual({ id: "Conductor", folderIds: ["web"], seenFolderIds: [] })
-  await page.getByRole("button", { name: "Remove web" }).click()
+  await page.getByRole("button", { name: "Actions for web" }).click()
+  await page.getByRole("menuitem", { name: "Remove web" }).click()
   await expect
     .poll(() => calls.findLast((call) => call.method === "projects.update")?.payload)
     .toStrictEqual({ id: "Conductor", folderIds: [], seenFolderIds: ["web"] })
@@ -344,6 +351,179 @@ test("context links folders, runs routines and starts the VM", async () => {
   await expect
     .poll(() => calls.findLast((call) => call.method === "projects.update")?.payload)
     .toStrictEqual({ id: "Conductor", placement: "cloud" })
+})
+
+test("the files of a project sort by name and by when they were last edited", async () => {
+  projects = [{ ...project("web", "folder"), updatedAt: "2026-11-01T00:00:00.000Z" }, project("Conductor", "bot")].map(
+    (each) => (each.kind === "bot" ? { ...each, folderIds: ["web"] } : each),
+  )
+  useThreads.getState().replaceAll([botChat, makeThread("film", { ...started, projectId: "elsewhere", title: "Film" })])
+  artifacts = [
+    artifact("script", {
+      title: "A script",
+      kind: "document",
+      threadId: "film",
+      updatedAt: "2026-12-03T00:00:00.000Z",
+    }),
+    artifact("budget", { title: "Budget", threadId: botChat.id, updatedAt: "2026-12-05T00:00:00.000Z" }),
+    artifact("stranger", { title: "Not ours", threadId: "someone-else" }),
+  ]
+  await open(<BotContextView thread={botChat} />)
+
+  const names = () =>
+    [...document.querySelectorAll("tbody tr")].map((row) => row.querySelector("button, [title]")?.textContent)
+  const edited = page.getByRole("columnheader", { name: "Last edited" })
+  await expect.element(edited).toHaveAttribute("aria-sort", "descending")
+  await expect.poll(names).toStrictEqual(["Budget", "A script", "web"])
+  await expect.element(page.getByText("Linked folder · This machine")).toBeVisible()
+  await expect.element(page.getByText("Document · Film")).toBeVisible()
+
+  await page.getByRole("button", { name: "Name", exact: true }).click()
+  await expect.element(page.getByRole("columnheader", { name: "Name" })).toHaveAttribute("aria-sort", "ascending")
+  await expect.element(edited).toHaveAttribute("aria-sort", "none")
+  expect(names()).toStrictEqual(["A script", "Budget", "web"])
+  await page.getByRole("button", { name: "Name", exact: true }).click()
+  expect(names()).toStrictEqual(["web", "Budget", "A script"])
+})
+
+test("a dropped file and an artifact can be pinned, and a folder is refused with a reason", async () => {
+  useProjectPins.setState({ byProject: {} })
+  const realPath = bridge.pathForFile
+  Object.assign(bridge, { pathForFile: (file: File) => (file.name === "web" ? "" : `/work/${file.name}`) })
+  onTestFinished(() => void Object.assign(bridge, { pathForFile: realPath }))
+  artifacts = [artifact("budget", { title: "Budget", threadId: botChat.id })]
+  await open(
+    <>
+      <BotContextView thread={botChat} />
+      <Toaster />
+    </>,
+  )
+
+  const transfer = new DataTransfer()
+  transfer.items.add(new File(["brief"], "brief.pdf"))
+  transfer.items.add(new File([""], "web"))
+  const area = page.getByText("Drag a file here to pin it, or").element()
+  area.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: transfer }))
+  area.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }))
+
+  const pinned = stop("Pinned")
+  await expect.element(pinned.getByRole("button", { name: "brief.pdf", exact: true })).toBeVisible()
+  await expect.element(page.getByText("Only files on this computer can be pinned.")).toBeVisible()
+
+  await page.getByRole("button", { name: "Actions for Budget" }).click()
+  await page.getByRole("menuitem", { name: "Pin" }).click()
+  await expect.element(pinned.getByRole("button", { name: "Budget", exact: true })).toBeVisible()
+  await pinned.getByRole("button", { name: "Unpin brief.pdf" }).click()
+  await expect.element(pinned.getByRole("button", { name: "brief.pdf", exact: true })).not.toBeInTheDocument()
+  await expect.element(pinned.getByRole("button", { name: "choose a file" })).toHaveFocus()
+  expect(useProjectPins.getState().byProject).toStrictEqual({ Conductor: [{ kind: "artifact", key: ":budget" }] })
+})
+
+test("a pin stays when its thread is archived, and a deleted artifact's pin can be removed", async () => {
+  artifacts = [artifact("script", { title: "Script", threadId: "archived-thread" })]
+  useProjectPins.setState({
+    byProject: {
+      Conductor: [
+        { kind: "artifact", key: ":script" },
+        { kind: "artifact", key: ":deleted" },
+      ],
+    },
+  })
+  await open(<BotContextView thread={botChat} />)
+  const pinned = stop("Pinned")
+  await expect.element(pinned.getByRole("button", { name: "Script", exact: true })).toBeVisible()
+  await pinned.getByRole("button", { name: "Unpin Artifact not available" }).click()
+  await expect.element(pinned.getByText("Artifact not available")).not.toBeInTheDocument()
+})
+
+test("a pin on a machine that is not connected names the machine", async () => {
+  clouds = [
+    {
+      id: "studio-id",
+      name: "Studio",
+      host: "203.0.113.7",
+      port: 48081,
+      relay: null,
+      source: "pairing",
+      createdAt: at,
+      status: "offline",
+      lastSeenAt: null,
+    },
+  ]
+  useProjectPins.setState({ byProject: { Conductor: [{ kind: "artifact", key: "studio-id:script" }] } })
+  await open(<BotContextView thread={botChat} />)
+  await expect.element(stop("Pinned").getByText("Studio · Offline")).toBeVisible()
+})
+
+test("a folder was last edited when its latest thread was, also while one is snoozed", async () => {
+  projects = [project("web", "folder"), { ...project("Conductor", "bot"), folderIds: ["web"] }]
+  useThreads
+    .getState()
+    .replaceAll([
+      botChat,
+      makeThread("recent", { updatedAt: "2026-12-10T00:00:00.000Z" }),
+      makeThread("asleep", { updatedAt: "2026-12-03T00:00:00.000Z", snoozedUntil: "2099-01-01T00:00:00.000Z" }),
+    ])
+  await open(<BotContextView thread={botChat} />)
+  await expect
+    .poll(() => document.querySelector("tbody time")?.getAttribute("datetime"))
+    .toBe("2026-12-10T00:00:00.000Z")
+})
+
+test("a pinned file opens in HinaCode when it is in a linked folder, and in its folder otherwise", async () => {
+  projects = projects.map((each) => (each.kind === "bot" ? { ...each, folderIds: ["web"] } : each))
+  useProjectPins.setState({
+    byProject: {
+      Conductor: [
+        { kind: "file", path: "/code/web/docs/plan.md" },
+        { kind: "file", path: "/work/brief.pdf" },
+      ],
+    },
+  })
+  await open(<BotContextView thread={botChat} />)
+  await stop("Pinned").getByRole("button", { name: "brief.pdf", exact: true }).click()
+  await expect
+    .poll(() => calls.find((call) => call.method === "shell.reveal")?.payload)
+    .toStrictEqual({ path: "/work/brief.pdf" })
+  await stop("Pinned").getByRole("button", { name: "plan.md", exact: true }).click()
+  expect(usePanelTabs.getState().threads[botChat.id]?.tabs).toMatchObject([
+    { kind: "file", root: "/code/web", path: "docs/plan.md" },
+  ])
+})
+
+test("the instructions open in a dialog, and Escape leaves the editor first", async () => {
+  await open(<BotContextView thread={botChat} />)
+  const card = page.getByRole("button", { name: /^Instructions/ })
+  await card.click()
+  const dialog = page.getByRole("dialog", { name: "Instructions" })
+  await dialog.getByRole("button", { name: "Edit INSTRUCTIONS.md" }).click()
+  const text = dialog.getByRole("textbox")
+  await expect.element(text).toHaveFocus()
+  await userEvent.keyboard("{Escape}")
+  await expect.element(dialog.getByRole("button", { name: "Edit INSTRUCTIONS.md" })).toHaveFocus()
+  await userEvent.keyboard("{Escape}")
+  await expect.element(dialog).not.toBeInTheDocument()
+  await expect.element(card).toHaveFocus()
+})
+
+test("a note's title, Edit and close share one row, and close stays while editing", async () => {
+  await open(<BotContextView thread={botChat} />)
+  await page.getByRole("button", { name: /^Instructions/ }).click()
+  const dialog = page.getByRole("dialog")
+  const heading = dialog.getByRole("heading", { name: "Instructions", level: 3 })
+  const edit = dialog.getByRole("button", { name: "Edit INSTRUCTIONS.md" })
+  const close = dialog.getByRole("button", { name: "Close" })
+  await expect.element(edit).toBeVisible()
+
+  const box = (locator: typeof close) => locator.element().getBoundingClientRect()
+  const middle = (locator: typeof close) => box(locator).top + box(locator).height / 2
+  expect(Math.abs(middle(close) - middle(heading))).toBeLessThan(2)
+  expect(box(close).left).toBeGreaterThanOrEqual(box(edit).right)
+
+  await edit.click()
+  await expect.element(dialog.getByRole("textbox")).toHaveFocus()
+  await close.click()
+  await expect.element(dialog).not.toBeInTheDocument()
 })
 
 test("the project bar stays away until the project is archived or holds reports", async () => {

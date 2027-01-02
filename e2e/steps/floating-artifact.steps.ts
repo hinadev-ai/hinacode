@@ -416,3 +416,59 @@ Then("the project has no find bar", async ({ activityApp: app }) => {
   await expect(projectMessage(app.page)).toBeVisible()
   await expect(conversation(app.page).getByRole("search")).toHaveCount(0)
 })
+
+const showContext = (app: HinacodeApp) => sidePanel(app.page).getByRole("tab", { name: "Context", exact: true }).click()
+const instructions = (page: Page) => page.getByRole("dialog", { name: "Instructions", exact: true })
+
+Given("the project's panel shows its context", async ({ activityApp: app }) => {
+  await showContext(app)
+})
+
+When("I edit the project's instructions and type {string}", async ({ activityApp: app }, text: string) => {
+  await sidePanel(app.page)
+    .getByRole("button", { name: /^Instructions/ })
+    .click()
+  await instructions(app.page).getByRole("button", { name: "Edit INSTRUCTIONS.md", exact: true }).click()
+  await expect(instructions(app.page).getByRole("textbox")).toBeFocused()
+  await app.page.keyboard.type(text)
+})
+
+When("I click outside the dialog and press Escape", async ({ activityApp: app }) => {
+  await app.page.mouse.click(300, 850)
+  await app.page.keyboard.press("Escape")
+})
+
+Then("the instructions still say {string} and have the focus", async ({ activityApp: app }, text: string) => {
+  const editor = instructions(app.page).getByRole("textbox")
+  await expect(editor).toHaveValue(text)
+  await expect(editor).toBeFocused()
+})
+
+When("I save the instructions", async ({ activityApp: app }) => {
+  await instructions(app.page).getByRole("button", { name: "Save", exact: true }).click()
+})
+
+Then("the instructions read {string}", async ({ activityApp: app }, text: string) => {
+  await expect(instructions(app.page).getByRole("textbox")).toHaveCount(0)
+  await expect(instructions(app.page).getByText(text, { exact: true })).toBeVisible()
+})
+
+When("I pin {string} from the list of files", async ({ activityApp: app }, title: string) => {
+  await sidePanel(app.page)
+    .getByRole("button", { name: `Actions for ${title}`, exact: true })
+    .click()
+  await app.page.getByRole("menuitem", { name: "Pin", exact: true }).click()
+  await expect(sidePanel(app.page).getByRole("button", { name: `Unpin ${title}`, exact: true })).toBeVisible()
+})
+
+When("the window reloads on the project's context", async ({ activityApp: app }) => {
+  await openProject(app)
+  await showContext(app)
+})
+
+When("I open the pinned {string}", async ({ activityApp: app }, title: string) => {
+  await sidePanel(app.page)
+    .getByRole("region", { name: "Pinned", exact: true })
+    .getByRole("button", { name: title, exact: true })
+    .click()
+})
