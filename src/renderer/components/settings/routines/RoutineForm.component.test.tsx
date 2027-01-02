@@ -218,6 +218,23 @@ test("sends null when the user removes the webhook filter", async () => {
   expect(updated[0]).toHaveProperty("webhookFilter", null)
 })
 
+test("refuses a workflow name on a check_suite filter", async () => {
+  render(
+    <RegistryProvider>
+      <RoutineDialog state={{ mode: "edit", routine: saved }} projects={[project]} onClose={() => {}} />
+    </RegistryProvider>,
+  )
+  const message = page.getByText("GitHub sends no workflow name with check_suite.", { exact: false })
+  const save = page.getByRole("button", { name: "Save" })
+  await page.getByRole("textbox", { name: "Events" }).fill("check_suite")
+  await expect.element(message).toBeVisible()
+  await expect.element(save).toBeDisabled()
+
+  await page.getByRole("textbox", { name: "Workflows" }).fill("")
+  await expect.element(message).not.toBeInTheDocument()
+  await expect.element(save).toBeEnabled()
+})
+
 test("names a filtered event in the curl example", async () => {
   render(
     <RegistryProvider>

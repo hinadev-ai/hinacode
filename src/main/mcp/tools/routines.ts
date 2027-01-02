@@ -66,7 +66,7 @@ const SaveRoutineParameters = Schema.Struct({
   webhookFilter: Schema.optionalKey(
     Schema.NullOr(RoutineWebhookFilter).annotate({
       description:
-        "Optional inbound webhook filter. Pass `{ kind: 'github', events: ['workflow_run'], actions: ['completed'], conclusions: ['failure'], branches: ['main'] }` to trigger only on matching GitHub events. Use workflow_run with `branches`: check_run and check_suite rarely prove which repository a branch belongs to, and are then ignored. Pass null to accept every authenticated webhook.",
+        "Optional inbound webhook filter. Pass `{ kind: 'github', events: ['workflow_run'], actions: ['completed'], conclusions: ['failure'], branches: ['main'] }` to trigger only on matching GitHub events. Use workflow_run with `branches`: check_run and check_suite rarely prove which repository a branch belongs to, and are then ignored. `workflows` cannot be combined with check_suite, which carries no workflow name. Pass null to accept every authenticated webhook.",
     }),
   ),
 })

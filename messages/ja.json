@@ -971,6 +971,7 @@
   "routines_webhook_filter_summary": "GitHub フィルター: {summary}",
   "routines_webhook_events_required": "GitHub イベントを 1 つ以上入力してください。",
   "routines_webhook_filter_invalid": "各項目はカンマ区切りで 32 件以内で入力してください。",
+  "routines_webhook_check_suite_workflow": "GitHub は check_suite でワークフロー名を送信しません。ワークフローを空にするか、代わりに workflow_run を使ってください。",
   "routines_listen_failed": "リスナーが動作していません: {message}",
   "routines_copy_url": "Webhook URL をコピー",
   "routines_copy_curl": "curl コマンドをコピー",

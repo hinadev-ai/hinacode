@@ -971,6 +971,7 @@
   "routines_webhook_filter_summary": "GitHub 篩選：{summary}",
   "routines_webhook_events_required": "請至少輸入一個 GitHub 事件。",
   "routines_webhook_filter_invalid": "每個欄位最多使用 32 個以逗號分隔的值。",
+  "routines_webhook_check_suite_workflow": "GitHub 不會在 check_suite 中傳送工作流程名稱。請清空工作流程，或改用 workflow_run。",
   "routines_listen_failed": "監聽器未在執行：{message}",
   "routines_copy_url": "複製 webhook URL",
   "routines_copy_curl": "複製 curl 指令",

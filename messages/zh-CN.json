@@ -962,6 +962,7 @@
   "routines_webhook_filter_summary": "GitHub 过滤：{summary}",
   "routines_webhook_events_required": "请至少输入一个 GitHub 事件。",
   "routines_webhook_filter_invalid": "每个字段最多使用 32 个逗号分隔的值。",
+  "routines_webhook_check_suite_workflow": "GitHub 不会在 check_suite 中发送工作流名称。请清空工作流，或改用 workflow_run。",
   "routines_listen_failed": "监听器未运行：{message}",
   "routines_copy_url": "复制 webhook URL",
   "routines_copy_curl": "复制 curl 命令",

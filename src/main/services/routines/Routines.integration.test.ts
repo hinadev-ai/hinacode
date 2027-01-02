@@ -329,6 +329,24 @@ describe("routine scheduling", () => {
     ),
   )
 
+  it.effect("refuses a webhook filter that wants a workflow name from check_suite", () =>
+    withApp(({ projectId }) =>
+      Effect.gen(function* () {
+        const suites = { kind: "github", events: ["check_suite"] } as const
+        const never = { ...suites, workflows: ["CI"] } as const
+        const refused = yield* Effect.flip(createRoutine(projectId, { webhookFilter: never }))
+        expect(refused._tag).toBe("RoutineError")
+        expect(refused.message).toContain("check_suite")
+        expect(yield* Routines.use((routines) => routines.list)).toEqual([])
+
+        const routine = yield* createRoutine(projectId, { webhookFilter: suites })
+        const update = Routines.use((routines) => routines.update({ id: routine.id, webhookFilter: never }))
+        expect((yield* Effect.flip(update))._tag).toBe("RoutineError")
+        expect((yield* Routines.use((routines) => routines.get(routine.id))).webhookFilter).toEqual(suites)
+      }),
+    ),
+  )
+
   it.effect("runs a routine without a model on the agent's default model at run time", () =>
     withApp(({ projectId }) =>
       Effect.gen(function* () {

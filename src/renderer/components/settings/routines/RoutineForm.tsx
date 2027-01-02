@@ -6,6 +6,7 @@ import { Equal, Option, Schema } from "effect"
 import { type FormEvent, lazy, startTransition, Suspense, useActionState, useState } from "react"
 import { type AgentCommand, ProviderId } from "../../../../shared/agent.ts"
 import {
+  asksCheckSuiteForWorkflow,
   enabledProviders,
   isCronExpression,
   type Project,
@@ -123,7 +124,8 @@ const webhookFilterError = (draft: WebhookFilterDraft): string | null => {
   if (draft.mode === "any") return null
   if (parseFilterValues(draft.events) === undefined) return m.routines_webhook_events_required()
   const filter = toWebhookFilter(draft)
-  return filter !== null && Option.isSome(decodeWebhookFilter(filter)) ? null : m.routines_webhook_filter_invalid()
+  if (filter === null || Option.isNone(decodeWebhookFilter(filter))) return m.routines_webhook_filter_invalid()
+  return asksCheckSuiteForWorkflow(filter) ? m.routines_webhook_check_suite_workflow() : null
 }
 
 interface Draft {

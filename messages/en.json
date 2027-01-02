@@ -971,6 +971,7 @@
   "routines_webhook_filter_summary": "GitHub filter: {summary}",
   "routines_webhook_events_required": "Enter at least one GitHub event.",
   "routines_webhook_filter_invalid": "Use up to 32 comma-separated values per field.",
+  "routines_webhook_check_suite_workflow": "GitHub sends no workflow name with check_suite. Clear Workflows, or use workflow_run instead.",
   "routines_listen_failed": "The listener is not running: {message}",
   "routines_copy_url": "Copy webhook URL",
   "routines_copy_curl": "Copy curl command",

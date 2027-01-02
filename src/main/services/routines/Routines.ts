@@ -4,6 +4,7 @@ import { SqlClient, SqlError, SqlSchema } from "effect/sql"
 import { ProviderId } from "../../../shared/agent.ts"
 import type { RoutineInput } from "../../../shared/contract.ts"
 import {
+  asksCheckSuiteForWorkflow,
   isProjectArchived,
   isThreadBusy,
   type Routine,
@@ -152,9 +153,17 @@ const nextRunAfter = (row: Pick<RoutineRow, "enabled" | "schedule">, now: number
 const sameSchedule = (a: RoutineSchedule | null, b: RoutineSchedule | null) =>
   a === b || (a !== null && b !== null && a.cron === b.cron && a.timezone === b.timezone)
 
-const validate = (input: Pick<RoutineInput, "name" | "prompt">) => {
+const validate = (input: Pick<RoutineInput, "name" | "prompt" | "webhookFilter">) => {
   if (input.name.trim() === "") return Effect.fail(new RoutineError({ reason: "Name is required" }))
   if (input.prompt.trim() === "") return Effect.fail(new RoutineError({ reason: "Prompt is required" }))
+  if (input.webhookFilter != null && asksCheckSuiteForWorkflow(input.webhookFilter)) {
+    return Effect.fail(
+      new RoutineError({
+        reason:
+          "GitHub sends no workflow name with check_suite, so this filter would ignore every check_suite. Leave out `workflows`, or use workflow_run instead of check_suite.",
+      }),
+    )
+  }
   return Effect.void
 }
 

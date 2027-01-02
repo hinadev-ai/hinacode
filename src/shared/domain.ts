@@ -1642,6 +1642,9 @@ export type GitHubWebhookFilter = typeof GitHubWebhookFilter.Type
 export const RoutineWebhookFilter = Schema.Union([GitHubWebhookFilter])
 export type RoutineWebhookFilter = typeof RoutineWebhookFilter.Type
 
+export const asksCheckSuiteForWorkflow = ({ events, workflows }: RoutineWebhookFilter) =>
+  workflows !== undefined && events.includes("check_suite")
+
 export const RoutineRunSource = Schema.Literals(["schedule", "webhook", "manual"])
 export type RoutineRunSource = typeof RoutineRunSource.Type
 
