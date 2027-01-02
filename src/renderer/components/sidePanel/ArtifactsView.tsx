@@ -1,4 +1,6 @@
+// oxlint-disable jsx-a11y/prefer-tag-over-role -- the virtual list puts its own divs between the list and its items, where ul and li would not be valid.
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react"
+import { LegendList } from "@legendapp/list/react"
 import { useNavigate } from "@tanstack/react-router"
 import { Effect } from "effect"
 import { AsyncResult, AtomRegistry } from "effect/reactivity"
@@ -8,7 +10,9 @@ import {
   startTransition,
   useContext,
   useDeferredValue,
+  useEffect,
   useId,
+  useLayoutEffect,
   useOptimistic,
   useRef,
   useState,
@@ -22,6 +26,7 @@ import { artifactMention } from "../../../shared/mentions.ts"
 import { useTheme } from "../../lib/appearance.ts"
 import { environmentName, useClouds, useThreadEnvironment } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
+import { rootFontSize } from "../../lib/panelLayout.ts"
 import { formatRelativeTime } from "../../lib/relativeTime.ts"
 import { useArtifactTheme } from "../../lib/artifactTheme.ts"
 import { artifactPreviewAtom, artifactsAtom, callPromise, relayAccountAtom } from "../../lib/rpc.ts"
@@ -307,35 +312,29 @@ function ExportMenu({ artifact }: { artifact: Artifact }) {
 
 export function ArtifactsView({ thread }: { thread: Thread }) {
   const selected = useSelectedArtifact(thread.id)
-  const theme = useArtifactTheme()
-  if (selected?.kind === "whiteboard") {
-    return (
-      <WhiteboardView key={`${selected.environmentId ?? ""}:${selected.id}`} threadId={thread.id} artifact={selected} />
-    )
-  }
-  if (selected?.kind === "sheet") {
-    return <SheetView key={`${selected.environmentId ?? ""}:${selected.id}`} threadId={thread.id} artifact={selected} />
-  }
-  if (selected !== undefined && isDocument(selected)) {
-    return (
-      <DocumentView key={`${selected.environmentId ?? ""}:${selected.id}`} threadId={thread.id} artifact={selected} />
-    )
-  }
-  if (selected !== undefined) {
-    return (
-      <ArtifactPageView
-        key={`${selected.environmentId ?? ""}:${selected.id}`}
-        threadId={thread.id}
-        artifact={selected}
-        theme={theme}
-      />
-    )
-  }
+  const open = selected !== undefined
   return (
-    <ViewBody>
-      <ArtifactList threadId={thread.id} />
-    </ViewBody>
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div inert={open} className={cn("flex min-h-0 flex-1 flex-col", open && "invisible absolute inset-0")}>
+        <ArtifactList threadId={thread.id} />
+      </div>
+      {open && (
+        <ArtifactDetail
+          key={`${selected.environmentId ?? ""}:${selected.id}`}
+          threadId={thread.id}
+          artifact={selected}
+        />
+      )}
+    </div>
   )
+}
+
+function ArtifactDetail({ threadId, artifact }: { threadId: string; artifact: Artifact }) {
+  const theme = useArtifactTheme()
+  if (artifact.kind === "whiteboard") return <WhiteboardView threadId={threadId} artifact={artifact} />
+  if (artifact.kind === "sheet") return <SheetView threadId={threadId} artifact={artifact} />
+  if (isDocument(artifact)) return <DocumentView threadId={threadId} artifact={artifact} />
+  return <ArtifactPageView threadId={threadId} artifact={artifact} theme={theme} />
 }
 
 const FILTER_OPTIONS: ReadonlyArray<readonly [ArtifactKindFilter, () => string]> = [
@@ -351,6 +350,7 @@ function ArtifactList({ threadId }: { threadId: string }) {
   const refresh = useAtomRefresh(artifactsAtom)
   const [filter, setFilter] = useState<ArtifactKindFilter>("all")
   const [query, setQuery] = useState("")
+  const [viewport, setViewport] = useState<HTMLDivElement | null>(null)
   const searchInput = useRef<HTMLInputElement>(null)
   const deferredQuery = useDeferredValue(query.trim().toLowerCase())
   const threadsById = useThreads((state) => state.byId)
@@ -364,7 +364,7 @@ function ArtifactList({ threadId }: { threadId: string }) {
     </div>
   )
 
-  return AsyncResult.builder(artifacts)
+  const content = AsyncResult.builder(artifacts)
     .onInitial(() => <SkeletonList label={m.artifacts_loading()} rows={3} rowClassName="h-32" />)
     .onSuccess((list) => {
       const presentKinds = new Set(list.map(artifactKindOf))
@@ -460,12 +460,22 @@ function ArtifactList({ threadId }: { threadId: string }) {
                 {mine.length === 0 ? (
                   <p className="text-xs text-muted-foreground">{m.artifacts_this_thread_empty()}</p>
                 ) : (
-                  <ArtifactRows threadId={threadId} artifacts={mine} />
+                  <ArtifactRows
+                    label={m.artifacts_this_thread()}
+                    threadId={threadId}
+                    artifacts={mine}
+                    viewport={viewport}
+                  />
                 )}
               </Section>
               {others.length > 0 && (
                 <Section title={m.artifacts_other_threads()}>
-                  <ArtifactRows threadId={threadId} artifacts={others} />
+                  <ArtifactRows
+                    label={m.artifacts_other_threads()}
+                    threadId={threadId}
+                    artifacts={others}
+                    viewport={viewport}
+                  />
                 </Section>
               )}
             </>
@@ -475,6 +485,8 @@ function ArtifactList({ threadId }: { threadId: string }) {
     })
     .onError((error) => failed(errorMessage(error)))
     .orElse(() => failed(""))
+
+  return <ViewBody viewportRef={setViewport}>{content}</ViewBody>
 }
 
 function NewArtifactMenu({ threadId }: { threadId: string }) {
@@ -541,17 +553,125 @@ function NewArtifactMenu({ threadId }: { threadId: string }) {
   )
 }
 
-function ArtifactRows({ threadId, artifacts }: { threadId: string; artifacts: ReadonlyArray<Artifact> }) {
+const artifactKey = (artifact: Artifact) => `${artifact.environmentId ?? ""}:${artifact.id}`
+
+const ESTIMATED_CARD_HEIGHT = 300
+const CARD_GAP = 12
+const TWO_COLUMNS_MIN_WIDTH_REM = 28
+
+function useColumns(list: HTMLElement | null) {
+  const [columns, setColumns] = useState(1)
+  useLayoutEffect(() => {
+    if (list === null) return
+    const measure = () => setColumns(list.offsetWidth >= TWO_COLUMNS_MIN_WIDTH_REM * rootFontSize() ? 2 : 1)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [list])
+  return columns
+}
+
+// FIXME: LegendList puts its DOM in order only 500 ms after a scroll, so until then Tab would skip cards
+const tabToNextCard = (event: KeyboardEvent<HTMLElement>) => {
+  if (event.key !== "Tab" || event.ctrlKey || event.altKey || event.metaKey) return
+  const card = event.target instanceof Element ? event.target.closest("[role=listitem]") : null
+  if (card === null) return
+  const next = Number(card.getAttribute("aria-posinset")) + (event.shiftKey ? -1 : 1)
+  if (next < 1 || next > Number(card.getAttribute("aria-setsize"))) return
+  event.preventDefault()
+  const list = event.currentTarget
+  const focusNext = () => {
+    const button = list.querySelector<HTMLElement>(`[aria-posinset="${next}"] > button`)
+    button?.focus()
+    return button !== null
+  }
+  if (focusNext()) return
+  card.scrollIntoView({ block: "nearest" })
+  requestAnimationFrame(() => requestAnimationFrame(focusNext))
+}
+
+function ArtifactRows({
+  label,
+  threadId,
+  artifacts,
+  viewport,
+}: {
+  label: string
+  threadId: string
+  artifacts: ReadonlyArray<Artifact>
+  viewport: HTMLElement | null
+}) {
+  const [list, setList] = useState<HTMLDivElement | null>(null)
+  const columns = useColumns(list)
+  const updatedAt = useRef<ReadonlyMap<string, string>>(new Map())
+  useEffect(() => {
+    updatedAt.current = new Map(artifacts.map((artifact) => [artifactKey(artifact), artifact.updatedAt]))
+  }, [artifacts])
+  const keptItsPlace = (artifact: Artifact) => updatedAt.current.get(artifactKey(artifact)) === artifact.updatedAt
   return (
-    <ul className="grid grid-cols-1 gap-3 @md:grid-cols-2">
-      {artifacts.map((artifact) => (
-        <ArtifactRow key={`${artifact.environmentId ?? ""}:${artifact.id}`} threadId={threadId} artifact={artifact} />
-      ))}
-    </ul>
+    <div ref={setList}>
+      <LegendList
+        role="list"
+        aria-label={label}
+        onKeyDown={tabToNextCard}
+        data={artifacts}
+        keyExtractor={artifactKey}
+        renderItem={({ item, index }) => (
+          <div role="none" className="pb-3">
+            <ArtifactRow
+              threadId={threadId}
+              artifact={item}
+              position={index + 1}
+              count={artifacts.length}
+              sharesRow={columns > 1}
+            />
+          </div>
+        )}
+        extraData={columns}
+        numColumns={columns}
+        columnWrapperStyle={{ columnGap: CARD_GAP }}
+        estimatedItemSize={ESTIMATED_CARD_HEIGHT}
+        drawDistance={ESTIMATED_CARD_HEIGHT * 2}
+        maintainVisibleContentPosition={{ data: true, shouldRestorePosition: keptItsPlace }}
+        scrollElement={viewport}
+        className={cn("-mb-3 scrollbar-gutter-auto", columns > 1 && "-mx-1.5")}
+      />
+    </div>
   )
 }
 
-function ArtifactRow({ threadId, artifact }: { threadId: string; artifact: Artifact }) {
+const previewedRevisions = new WeakMap<ReturnType<typeof artifactPreviewAtom>, number>()
+
+function useArtifactPreview(threadId: string, artifact: Artifact) {
+  const { scheme } = useTheme(useClientSettings().appearance.theme)
+  const previewAtom = artifactPreviewAtom(artifact.environmentId ?? null, artifact.id, artifact.version, scheme)
+  const preview = useAtomValue(previewAtom)
+  const refreshPreview = useAtomRefresh(previewAtom)
+  const open = useArtifacts((state) => state.selected[threadId] === artifact.id)
+  const revision = artifact.revision ?? 0
+  useEffect(() => {
+    const previewed = previewedRevisions.get(previewAtom)
+    if (previewed === revision || (open && previewed !== undefined)) return
+    previewedRevisions.set(previewAtom, revision)
+    if (previewed !== undefined) refreshPreview()
+  }, [open, revision, previewAtom, refreshPreview])
+  return preview
+}
+
+function ArtifactRow({
+  threadId,
+  artifact,
+  position,
+  count,
+  sharesRow,
+}: {
+  threadId: string
+  artifact: Artifact
+  position: number
+  count: number
+  sharesRow: boolean
+}) {
   const select = useArtifacts((state) => state.select)
   const navigate = useNavigate()
   const origin = useThreads((state) =>
@@ -562,10 +682,7 @@ function ArtifactRow({ threadId, artifact }: { threadId: string; artifact: Artif
   const now = useNow()
   const updated = formatRelativeTime(artifact.updatedAt, now, getLocale())
   const signedIn = AsyncResult.getOrElse(useAtomValue(relayAccountAtom), () => null)?.state === "signedIn"
-  const { scheme } = useTheme(useClientSettings().appearance.theme)
-  const previewResult = useAtomValue(
-    artifactPreviewAtom(artifact.environmentId ?? null, artifact.id, artifact.version, scheme),
-  )
+  const previewResult = useArtifactPreview(threadId, artifact)
   const preview = AsyncResult.getOrElse(previewResult, () => null)
   const previewLoading = AsyncResult.isInitial(previewResult)
   const kind = artifactKindOf(artifact)
@@ -589,7 +706,9 @@ function ArtifactRow({ threadId, artifact }: { threadId: string; artifact: Artif
   }
   return (
     <ContextMenu>
-      <ContextMenuTrigger render={<li className="min-w-0" />}>
+      <ContextMenuTrigger
+        render={<div role="listitem" aria-posinset={position} aria-setsize={count} className="min-w-0" />}
+      >
         <button
           type="button"
           onClick={() => select(threadId, artifact.id)}
@@ -610,9 +729,9 @@ function ArtifactRow({ threadId, artifact }: { threadId: string; artifact: Artif
                 {m.artifacts_version({ version: artifact.version })}
               </span>
             </span>
-            {summary !== null && (
+            {(summary !== null || sharesRow) && (
               <span dir="auto" className="line-clamp-1 text-xs text-muted-foreground">
-                {summary}
+                {summary ?? "\u00a0"}
               </span>
             )}
             <span className="mt-auto truncate pt-0.5 text-xs text-muted-foreground">

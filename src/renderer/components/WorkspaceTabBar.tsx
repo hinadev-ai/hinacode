@@ -909,12 +909,12 @@ function TabShell({
       data-split={isSplit || undefined}
       data-dragging={isDragSource || undefined}
       className={cn(
-        "group relative flex h-full min-w-0 shrink-0 items-center border-r border-border transition-[color,background-color] duration-150 ease-out motion-reduce:transition-none",
+        "group relative flex h-full min-w-0 shrink-0 items-center border-r border-border transition-[color,background-color] duration-0 ease-out",
         tab.pinned ? "max-w-36" : "max-w-52 min-w-24",
         selected
           ? "z-20 bg-background text-foreground before:absolute before:inset-x-0 before:top-0 before:h-0.5 before:bg-primary"
           : cn(
-              "bg-sidebar text-sidebar-title-read hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+              "bg-sidebar text-sidebar-title-read hover:bg-sidebar-row-hover hover:text-sidebar-foreground motion-safe:hover:duration-150",
               isSplit && "text-sidebar-foreground",
             ),
         isDragSource && "opacity-75",

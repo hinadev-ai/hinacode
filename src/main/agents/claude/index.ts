@@ -202,7 +202,9 @@ interface Session extends MapState, ApprovalSession {
   wakeupCall: WakeupCall | null
   wakeup: BackgroundTask | null
   reportsState: boolean
+  stampsPrompts: boolean
   heldEnd: AgentEvent | null
+  abandonedWakes: number
   claims: number
   expiry: Fiber.Fiber<void> | null
   closed: boolean
@@ -682,12 +684,39 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
       trackTask(session, message)
       if (message.type === "system" && message.subtype === "session_state_changed") {
         session.reportsState = true
-        if (message.state === "idle" && session.turn !== null && !awaitsAnswer(session))
-          emit(session, session.heldEnd ?? { type: "turn_completed" })
+        if (message.state === "idle") {
+          session.abandonedWakes = 0
+          if (session.turn !== null && !awaitsAnswer(session))
+            emit(session, session.heldEnd ?? (session.interrupted ? interruptedTurn : { type: "turn_completed" }))
+        }
         return
       }
       const answered = answeredPrompts(message)
-      if (answered !== undefined) session.answering = answered
+      if (answered !== undefined) {
+        if (answered.length > 0) session.stampsPrompts = true
+        session.answering = answered
+      }
+      const unstampedAbandoned = session.abandonedWakes > 0 && answered === undefined && session.answering.length === 0
+      if (unstampedAbandoned) {
+        if (message.type === "result") {
+          if (!session.stampsPrompts) session.abandonedWakes -= 1
+          session.working = false
+          resetTurnLimits(session)
+          return
+        }
+        if (message.type === "system" && message.subtype === "compact_boundary") {
+          session.instructions.told = session.instructions.known
+          session.instructions.compactions++
+          return
+        }
+        if (
+          message.type === "stream_event" ||
+          message.type === "assistant" ||
+          message.type === "user" ||
+          (message.type === "system" && message.subtype === "status")
+        )
+          return
+      }
       if (
         message.type === "stream_event" ||
         message.type === "assistant" ||
@@ -705,6 +734,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           resetTurnLimits(session)
           return
         }
+        if (answered !== undefined && answered.length > 0) session.abandonedWakes = 0
       } else if (stale) return
       if (message.type === "assistant" && message.parent_tool_use_id === null) session.lastAssistantUuid = message.uuid
       if (message.type === "system" && message.subtype === "init") {
@@ -838,6 +868,12 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
                 thinking: { type: "adaptive", display: "summarized" },
                 agentProgressSummaries: true,
                 canUseTool: (toolName, toolInput, options) => {
+                  if (session.abandonedWakes > 0 && session.answering.length === 0) {
+                    return Promise.resolve({
+                      behavior: "deny" as const,
+                      message: "Turn interrupted",
+                    })
+                  }
                   if (coordinator && COORDINATOR_DISALLOWED_SET.has(toolName)) {
                     return Promise.resolve({
                       behavior: "deny" as const,
@@ -926,7 +962,9 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           wakeupCall: null,
           wakeup: null,
           reportsState: false,
+          stampsPrompts: false,
           heldEnd: null,
+          abandonedWakes: 0,
           claims: 1,
           expiry: null,
           closed: false,
@@ -1051,8 +1089,10 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
     const abandon = (session: Session, turn: TurnQueue) =>
       session.turn === turn
         ? Effect.sync(() => {
+            const unstampedWake = session.turnPrompts.size === 0 && (session.heldEnd === null || session.stampsPrompts)
             session.turn = null
             session.turnPrompts.clear()
+            if (unstampedWake) session.abandonedWakes += 1
           }).pipe(Effect.andThen(interruptQuery(session)))
         : Effect.void
 

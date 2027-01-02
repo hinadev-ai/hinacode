@@ -129,7 +129,7 @@ describe("useDrafts", () => {
 
   test("bumps revisionByThreadId only for external text mutations, not editor echoes", () => {
     useDrafts.setState({ byThreadId: {}, revisionByThreadId: {} })
-    const { setText, appendText, take } = useDrafts.getState()
+    const { setText, appendText, take, restore } = useDrafts.getState()
 
     setText("a", "h", { fromEditor: true })
     setText("a", "he", { fromEditor: true })
@@ -140,5 +140,8 @@ describe("useDrafts", () => {
 
     take("a")
     expect(useDrafts.getState().revisionByThreadId["a"]).toBe(2)
+
+    restore("a", { ...emptyDraft, text: "sent" })
+    expect(useDrafts.getState().revisionByThreadId["a"]).toBe(3)
   })
 })

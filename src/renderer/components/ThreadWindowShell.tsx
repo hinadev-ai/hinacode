@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react"
 import { threadIdOfWindowEntry } from "../../shared/threadWindows.ts"
 import { useKeybindings } from "../keybindings/useKeybindings.ts"
 import { closeWindow } from "../lib/pendingSaves.ts"
-import { callPromise } from "../lib/rpc.ts"
+import { leaveThreadWindow } from "../lib/shownThreads.ts"
 import { dismissThreadNotification } from "../lib/threadNotifications.ts"
 import { useThreads } from "../stores/threads.ts"
 import { CloseTabsDialog } from "./sidePanel/CloseTabsDialog.tsx"
@@ -19,7 +19,7 @@ function useStayOnThread(threadId: string) {
         blockerFn: ({ nextLocation }) => {
           const target = threadIdOfWindowEntry(nextLocation.pathname)
           if (target === threadId) return false
-          if (target !== null) void callPromise("threads.reveal", { threadId: target })
+          if (target !== null) void leaveThreadWindow(target)
           return true
         },
         enableBeforeUnload: false,

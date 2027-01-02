@@ -139,6 +139,26 @@ test("debouncedThreadPersistStorage defers JSON.stringify until flush and merges
   }
 })
 
+test("a save that does not fit is tried again with the next one", () => {
+  const { values, storage } = memoryStorage()
+  const persisted = debouncedThreadPersistStorage<{ readonly byThreadId: Readonly<Record<string, string>> }>(
+    storage,
+    "byThreadId",
+    () => true,
+    250,
+  )
+  vi.spyOn(storage, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("Storage is full", "QuotaExceededError")
+  })
+  persisted.setItem(KEY, { state: { byThreadId: { large: "sent", other: "edited" } }, version: 0 })
+  persisted.flush()
+  expect(values.size).toBe(0)
+
+  persisted.setItem(KEY, { state: { byThreadId: { other: "edited" } }, version: 0 })
+  persisted.flush()
+  expect(JSON.parse(values.get(KEY) ?? "")).toStrictEqual({ state: { byThreadId: { other: "edited" } }, version: 0 })
+})
+
 test("debouncedStateStorage serves pending reads, coalesces writes, handles removeItem, and flushes", () => {
   vi.useFakeTimers()
   try {

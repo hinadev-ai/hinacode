@@ -7,8 +7,11 @@ import { SqlClient, SqlError, SqlSchema } from "effect/sql"
 import {
   BotName,
   Project,
+  ProjectAccounts,
+  type ProjectAccountsPatch,
   ProjectAction,
   type ProjectKind,
+  patchProjectAccounts,
   ProjectPlacement,
   ProjectThreadModel,
   type RepoConfig,
@@ -61,6 +64,7 @@ interface UpdateProject {
   readonly peerMessages?: boolean | undefined
   readonly placement?: ProjectPlacement | null | undefined
   readonly threadModel?: ProjectThreadModel | null | undefined
+  readonly defaultAccount?: ProjectAccountsPatch | undefined
   readonly archived?: boolean | undefined
   readonly icon?: string | null | undefined
 }
@@ -145,6 +149,7 @@ const ProjectRow = Schema.Struct({
   peerMessages: Schema.BooleanFromBit,
   placement: Schema.NullOr(ProjectPlacement),
   threadModel: Schema.NullOr(Schema.fromJsonString(ProjectThreadModel)),
+  defaultAccount: Schema.fromJsonString(ProjectAccounts),
   archivedAt: Schema.NullOr(Schema.String),
   icon: Schema.NullOr(Schema.String),
   actions: Schema.fromJsonString(Schema.Array(ProjectAction)),
@@ -388,6 +393,7 @@ const make = Effect.gen(function* () {
               : input.placement
             : null,
         threadModel: isBot && input.threadModel !== undefined ? input.threadModel : (current.threadModel ?? null),
+        defaultAccount: patchProjectAccounts(current.defaultAccount ?? {}, input.defaultAccount ?? {}),
         archivedAt:
           isBot && input.archived !== undefined
             ? input.archived
@@ -403,6 +409,7 @@ const make = Effect.gen(function* () {
             linear_review = ${next.linearReview ? 1 : 0}, actions = ${JSON.stringify(next.actions)},
             peer_messages = ${next.peerMessages ? 1 : 0}, placement = ${next.placement ?? null},
             thread_model = ${next.threadModel === null ? null : JSON.stringify(next.threadModel)},
+            default_account = ${JSON.stringify(next.defaultAccount)},
             archived_at = ${next.archivedAt ?? null}, icon = ${next.icon ?? null}, updated_at = ${next.updatedAt}
         WHERE id = ${next.id}
       `

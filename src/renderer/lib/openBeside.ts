@@ -1,11 +1,13 @@
 import { AsyncResult } from "effect/reactivity"
+import { flushSync } from "react-dom"
 import { openThread, selectProjectPanel, useProjectPanels } from "../stores/projectPanels.ts"
 import { useThreads } from "../stores/threads.ts"
+import { useThreadWindows } from "../stores/threadWindows.ts"
 import { selectSidePanelShown, useUi } from "../stores/ui.ts"
 import { useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { threadFitsBeside, useThreadFitsBeside } from "./panelLayout.ts"
 import { registry } from "./registry.ts"
-import { projectsAtom } from "./rpc.ts"
+import { callPromise, projectsAtom } from "./rpc.ts"
 import { windowRole } from "./windowEntry.ts"
 
 export const openBeside = (threadId: string): boolean => {
@@ -28,6 +30,12 @@ export const shownBeside = (hostId: string): string | null =>
   windowRole.kind === "main" && threadFitsBeside() && selectSidePanelShown(useUi.getState())
     ? selectProjectPanel(hostId)(useProjectPanels.getState()).threadId
     : null
+
+export const openInSplit = (threadId: string) => {
+  if (useThreadWindows.getState().threadIds.has(threadId)) return void callPromise("windows.openThread", { threadId })
+  flushSync(() => useWorkspaceTabs.getState().openSplit(threadId))
+  useUi.getState().focusThread(threadId)
+}
 
 export const toggleBeside = (hostId: string): boolean => {
   const panels = useProjectPanels.getState()

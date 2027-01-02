@@ -64,6 +64,7 @@ describe("runMigrations", () => {
       yield* sql`ALTER TABLE thread DROP COLUMN turn_ended_at`
       yield* sql`DROP TABLE app_connection`
       yield* sql`DROP TABLE remote_device`
+      yield* sql`ALTER TABLE project DROP COLUMN default_account`
       yield* sql`DROP TABLE remote_service`
       yield* sql`DROP TABLE delivered_message`
       yield* sql`DROP TABLE project_folder`
@@ -144,6 +145,8 @@ describe("runMigrations", () => {
         [83, "remote_service_account"],
         [84, "perf_indexes"],
         [85, "drop_bot_connectors"],
+        [86, "project_default_account"],
+        [87, "pipelines"],
       ])
       expect(
         yield* sql<{ readonly name: string }>`
@@ -181,7 +184,7 @@ describe("runMigrations", () => {
 
       expect(upgraded.thread).toStrictEqual({ title: "t", provider: "claude" })
       expect(upgraded.ids.slice(0, 4)).toStrictEqual([1, 2, 3, 4])
-      expect(upgraded.ids.at(-1)).toBe(85)
+      expect(upgraded.ids.at(-1)).toBe(87)
       expect(upgraded.projectColumns).toContain("trusted")
     }),
   )
@@ -211,6 +214,7 @@ describe("runMigrations", () => {
   it.effect("migration 69 keeps each sandbox with its machine, as one that is ready", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
+      yield* sql`ALTER TABLE project DROP COLUMN default_account`
       yield* sql`DROP TABLE remote_service`
       yield* sql`DROP TABLE delivered_message`
       yield* sql`DROP TABLE project_folder`
@@ -258,6 +262,7 @@ describe("runMigrations", () => {
       const sql = yield* SqlClient.SqlClient
       yield* sql`ALTER TABLE remote_service DROP COLUMN account`
       yield* botConnector
+      yield* sql`ALTER TABLE project DROP COLUMN default_account`
       yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 83`
       yield* sql`INSERT INTO remote_service ${sql.insert({
         id: "s",
@@ -314,11 +319,16 @@ describe("runMigrations", () => {
         yield* sql`INSERT INTO setting ${sql.insert({ key: "secret.bot.conn-1.token", value: "xoxb-secret" })}`
         yield* sql`INSERT INTO setting ${sql.insert({ key: "secret.bot.conn-1.appToken", value: "xapp-secret" })}`
         yield* sql`INSERT INTO setting ${sql.insert({ key: "secret.linear.apiKey", value: "lin-keep" })}`
+        yield* sql`ALTER TABLE project DROP COLUMN default_account`
         yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 85`
 
         const ran = yield* runMigrations
 
-        expect(ran).toStrictEqual([[85, "drop_bot_connectors"]])
+        expect(ran).toStrictEqual([
+          [85, "drop_bot_connectors"],
+          [86, "project_default_account"],
+          [87, "pipelines"],
+        ])
         expect(
           yield* sql<{ readonly name: string }>`
           SELECT name FROM sqlite_master
@@ -376,7 +386,7 @@ describe("runMigrations", () => {
           const sql = yield* SqlClient.SqlClient
           const seeded = yield* seedThread({ rootPath: "/repo" })
           yield* sql`ALTER TABLE thread ADD COLUMN from_the_future TEXT NOT NULL DEFAULT 'kept'`
-          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (86, 'from_the_future')`
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (88, 'from_the_future')`
           return seeded
         }),
       )
@@ -396,7 +406,7 @@ describe("runMigrations", () => {
         ran: [],
         thread: { title: "t", provider: "claude" },
         future: { fromTheFuture: "kept" },
-        ids: expect.arrayContaining([85, 86]),
+        ids: expect.arrayContaining([87, 88]),
       })
     }),
   )

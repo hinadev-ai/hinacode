@@ -455,10 +455,11 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
 
   const whenPrepared = (id: string) =>
     Effect.gen(function* () {
-      const running = setups.get(id)
-      if (running !== undefined) {
+      while (true) {
+        const running = setups.get(id)
+        if (running === undefined) break
         yield* Fiber.await(running)
-        setups.delete(id)
+        if (setups.get(id) === running) setups.delete(id)
       }
       return yield* get(id)
     })
@@ -471,8 +472,7 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
   const retrySetup = (id: string) =>
     Effect.gen(function* () {
       const worktree = yield* get(id)
-      if (worktree.status === "preparing") return worktree
-      if (worktree.status === "removed") return worktree
+      if (worktree.status !== "failed") return worktree
       if (!(yield* fs.exists(worktree.path).pipe(Effect.orElseSucceed(() => false)))) return worktree
       const project = yield* projects.get(worktree.projectId)
       yield* sql`UPDATE worktree SET status = 'preparing', setup_log = '' WHERE id = ${id}`.pipe(

@@ -61,6 +61,7 @@ const mentionChips = (
 export interface ComposerInputHandle {
   focus(): void
   insertToken(token: string): void
+  insertAfterSelection(token: string): void
 }
 
 interface ComposerInputProps {
@@ -285,22 +286,30 @@ export function ComposerInput({
       viewRef.current = null
     }
   }, [attributes, historyCompartment])
-  useImperativeHandle(
-    ref,
-    () => ({
+  useImperativeHandle(ref, () => {
+    const insertAt = (view: EditorView, token: string, from: number, to: number) => {
+      const before = from === 0 ? "" : view.state.sliceDoc(from - 1, from)
+      const insert = `${before === "" || /\s/.test(before) ? "" : " "}${token} `
+      view.dispatch({
+        changes: { from, to, insert },
+        selection: { anchor: from + insert.length },
+        scrollIntoView: true,
+        userEvent: "input",
+      })
+      view.focus()
+    }
+    return {
       focus: () => viewRef.current?.focus(),
       insertToken: (token) => {
         const view = viewRef.current
-        if (view === null) return
-        const { from } = view.state.selection.main
-        const before = from === 0 ? "" : view.state.sliceDoc(from - 1, from)
-        const insert = `${before === "" || /\s/.test(before) ? "" : " "}${token} `
-        view.dispatch({ ...view.state.replaceSelection(insert), scrollIntoView: true, userEvent: "input" })
-        view.focus()
+        if (view !== null) insertAt(view, token, view.state.selection.main.from, view.state.selection.main.to)
       },
-    }),
-    [],
-  )
+      insertAfterSelection: (token) => {
+        const view = viewRef.current
+        if (view !== null) insertAt(view, token, view.state.selection.main.to, view.state.selection.main.to)
+      },
+    }
+  }, [])
 
   useEffect(() => {
     const view = viewRef.current
@@ -313,11 +322,20 @@ export function ComposerInput({
     if (!switched && !propChanged) return
     const needsDocUpdate = view.state.doc.toString() !== value
     if (!switched && !needsDocUpdate) return
+    const shown = lastDocTextRef.current
+    const restoresBefore = !switched && shown !== "" && value.endsWith(shown)
+    const restored = value.length - shown.length
+    const { anchor, head } = view.state.selection.main
     lastDocTextRef.current = value
     view.dispatch({
-      ...(needsDocUpdate
-        ? { changes: { from: 0, to: view.state.doc.length, insert: value }, selection: { anchor: value.length } }
-        : {}),
+      ...(restoresBefore
+        ? {
+            changes: { from: 0, insert: value.slice(0, -shown.length) },
+            selection: { anchor: anchor + restored, head: head + restored },
+          }
+        : needsDocUpdate
+          ? { changes: { from: 0, to: view.state.doc.length, insert: value }, selection: { anchor: value.length } }
+          : {}),
       ...(switched ? { effects: historyCompartment.reconfigure(history()) } : {}),
     })
   }, [threadId, value, valueVersion, historyCompartment])

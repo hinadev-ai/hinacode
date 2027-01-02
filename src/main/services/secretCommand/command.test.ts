@@ -103,7 +103,7 @@ describe.skipIf(process.platform === "win32")("the launcher", () => {
   test("hides its own connection from the command it runs", async () => {
     const { stdout } = await run("env")
     expect(stdout).toContain("TOKEN=[redacted]")
-    expect(stdout).not.toMatch(/HINACODE_SECRET|ELECTRON_RUN_AS_NODE/)
+    expect(stdout).not.toMatch(/HINACODE_SECRET|^ELECTRON_RUN_AS_NODE=/m)
   })
 
   test("refuses a binary value without printing it", async () => {

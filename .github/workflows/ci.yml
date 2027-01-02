@@ -153,13 +153,14 @@ jobs:
       - run: pnpm --dir apps/web deploy:dry-run
 
   test:
-    name: test (${{ matrix.shard }}/3)
+    name: ${{ matrix.suite }} (${{ matrix.shard }}/3)
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        suite: [test, "test:electron"]
         shard: [1, 2, 3]
     steps:
       # FIXME: packages.microsoft.com answers 403 on some runners and apt then refuses every update, so drop that source; nothing here comes from it
@@ -195,7 +196,7 @@ jobs:
           go-version-file: relayd/go.mod
           cache-dependency-path: relayd/go.sum
       - run: git fetch --depth=1 origin main
-      - run: pnpm test --shard ${{ matrix.shard }}/3
+      - run: pnpm ${{ matrix.suite }} --shard ${{ matrix.shard }}/3
 
   relayd:
     needs: changes

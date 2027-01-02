@@ -11,8 +11,17 @@ import {
   useState,
 } from "react"
 import { RiGithubFill } from "react-icons/ri"
+import { toast } from "sonner"
 import { separatorOf } from "../../shared/directoryPath.ts"
-import type { CloneProgress, Project } from "../../shared/domain.ts"
+import { AccountProviderId } from "../../shared/agent.ts"
+import {
+  type CloneProgress,
+  holdsPatch,
+  type Project,
+  type ProjectAccounts,
+  type ProjectAccountsPatch,
+  patchProjectAccounts,
+} from "../../shared/domain.ts"
 import { type GitHubRepository, parseGitHubRepository, type RepositoryVisibility } from "../../shared/github.ts"
 import {
   callPromise,
@@ -23,7 +32,7 @@ import {
   projectsAtom,
   updateProjectAtom,
 } from "../lib/rpc.ts"
-import { environmentOf } from "../lib/environments.ts"
+import { environmentOf, useCloud } from "../lib/environments.ts"
 import { m } from "../paraglide/messages.js"
 import { inBrowser } from "../lib/runtime.ts"
 import { Button } from "./ui/button.tsx"
@@ -47,6 +56,7 @@ import { suggestProjectName } from "../lib/projectName.ts"
 import { startThread } from "../lib/startThread.ts"
 import { FolderOpenIcon } from "@hinacode/icons"
 import { PathInput } from "./PathInput.tsx"
+import { ProjectAccountsField } from "./ProjectAccountsField.tsx"
 
 interface ProjectDialogProps {
   readonly open: boolean
@@ -114,6 +124,13 @@ interface ProjectFormProps {
 
 const scriptOf = (text: string | null) => text?.trim() || null
 
+const changedAccounts = (before: ProjectAccounts, after: ProjectAccounts): ProjectAccountsPatch | null => {
+  const changed = AccountProviderId.literals.filter((provider) => before[provider] !== after[provider])
+  return changed.length === 0
+    ? null
+    : Object.fromEntries(changed.map((provider) => [provider, after[provider] ?? null]))
+}
+
 function ProjectForm({ project, initialEnvironment, source: initial, onSaved }: ProjectFormProps) {
   const createProject = useAtomSet(createProjectAtom, { mode: "promise" })
   const cloneProject = useAtomSet(cloneProjectAtom, { mode: "promise" })
@@ -123,6 +140,7 @@ function ProjectForm({ project, initialEnvironment, source: initial, onSaved }: 
   const [typedName, setTypedName] = useState<string | null>(project?.name ?? initial?.name ?? null)
   const name = typedName ?? suggestProjectName(rootPath)
   const [linearReview, setLinearReview] = useState(project?.linearReview ?? false)
+  const [accounts, setAccounts] = useState<ProjectAccounts>(project?.defaultAccount ?? {})
   const repository = project ? null : parseGitHubRepository(rootPath)
   const [cloneTo, setCloneTo] = useState<string | null>(null)
   const [newRepository, setNewRepository] = useState<RepositoryVisibility | null>(null)
@@ -130,6 +148,7 @@ function ProjectForm({ project, initialEnvironment, source: initial, onSaved }: 
   const [environment, setEnvironment] = useState<EnvironmentId>(() =>
     project ? environmentOf(project) : (initialEnvironment ?? defaultEnvironment),
   )
+  const cloud = useCloud(environment)
   const cloneParent = useDefaultCloneParent(environment)
   const defaultCloneTo = `${cloneParent}${separatorOf(cloneParent)}${repository?.name ?? ""}`
   const canBrowse = environment === null && !inBrowser()
@@ -175,6 +194,7 @@ function ProjectForm({ project, initialEnvironment, source: initial, onSaved }: 
 
   const [error, submit, isPending] = useActionState(async (_: string | null, form: FormData) => {
     const setupScript = scriptOf(String(form.get("setupScript") ?? ""))
+    const accountsPatch = opened ? changedAccounts(opened.defaultAccount ?? {}, accounts) : null
     const save = () => {
       if (opened)
         return updateProject({
@@ -183,6 +203,11 @@ function ProjectForm({ project, initialEnvironment, source: initial, onSaved }: 
           ...(rootPath.trim() !== opened.rootPath && { rootPath: rootPath.trim() }),
           ...(setupScript !== scriptOf(opened.setupScript) && { setupScript }),
           ...(linearReview !== opened.linearReview && { linearReview }),
+          ...(accountsPatch !== null && { defaultAccount: accountsPatch }),
+        }).then((saved) => {
+          if (cloud && accountsPatch !== null && !holdsPatch(saved.defaultAccount ?? {}, accountsPatch))
+            toast.error(m.environment_update_cloud({ name: cloud.name }))
+          return saved
         })
       if (repository) return clone(repository, setupScript)
       return createProject({
@@ -299,6 +324,13 @@ function ProjectForm({ project, initialEnvironment, source: initial, onSaved }: 
             </FieldContent>
             <Switch id="project-linear-review" checked={linearReview} onCheckedChange={setLinearReview} />
           </Field>
+        )}
+        {project && (
+          <ProjectAccountsField
+            environment={environment}
+            value={accounts}
+            onChange={(patch) => setAccounts((current) => patchProjectAccounts(current, patch))}
+          />
         )}
       </FieldGroup>
       {repository && isPending && <CloneProgressBar progress={cloneProgress} />}
