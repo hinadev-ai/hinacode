@@ -84,7 +84,7 @@ interface GitHubExtracted {
   readonly conclusion: string | null | undefined
   readonly branch: string | null | undefined
   readonly workflow: string | null | undefined
-  readonly summary: Record<string, unknown> | null
+  readonly summary: Record<string, unknown>
 }
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -94,6 +94,21 @@ const stringField = (record: Record<string, unknown> | null, key: string) => {
   const value = record?.[key]
   return typeof value === "string" ? value : undefined
 }
+
+const numberField = (record: Record<string, unknown> | null, key: string) => {
+  const value = record?.[key]
+  return typeof value === "number" ? value : undefined
+}
+
+const booleanField = (record: Record<string, unknown> | null, key: string) => {
+  const value = record?.[key]
+  return typeof value === "boolean" ? value : undefined
+}
+
+const loginOf = (value: unknown) => stringField(asRecord(value), "login")
+
+const linkOf = (...subjects: ReadonlyArray<Record<string, unknown> | null>) =>
+  subjects.map((subject) => stringField(subject, "html_url")).find((url) => url !== undefined)
 
 const stripBranchPrefix = (ref: string | undefined) =>
   ref !== undefined && ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref
@@ -233,26 +248,6 @@ const pullRequestSummaries = (
   }))
 }
 
-const withoutOutsideText = (repositoryId: unknown, value: unknown, inRun = false): unknown => {
-  if (Array.isArray(value)) return value.map((item) => withoutOutsideText(repositoryId, item))
-  const record = asRecord(value)
-  if (record === null) return value
-  return Object.fromEntries(
-    Object.entries(record)
-      .filter(([key]) => key !== "display_title" && !(inRun && key === "name"))
-      .map(([key, field]) => [
-        key,
-        withoutOutsideText(
-          repositoryId,
-          key === "pull_requests" && Array.isArray(field)
-            ? field.filter((pullRequest) => isOwnPullRequest(repositoryId, pullRequest))
-            : field,
-          key === "workflow_run",
-        ),
-      ]),
-  )
-}
-
 const compact = (fields: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined && value !== null))
 
@@ -262,39 +257,168 @@ const workflowNameFrom = (payload: Record<string, unknown>) => {
   return stringField(asRecord(workflow), "name")
 }
 
+const runFields = (payload: Record<string, unknown>, run: typeof GitHubWorkflowRun.Type) => ({
+  workflow: workflowNameFrom(payload),
+  runId: run.id,
+  runNumber: run.run_number,
+  runAttempt: run.run_attempt,
+  triggerEvent: run.event,
+  conclusion: run.conclusion,
+  branch: run.head_branch,
+  sha: run.head_sha,
+  commitMessage: run.head_commit?.message,
+  url: run.html_url,
+  pullRequests: pullRequestSummaries(asRecord(payload["repository"])?.["id"], run.pull_requests),
+})
+
+const pushedCommits = (commits: unknown) =>
+  Array.isArray(commits)
+    ? commits.map((value) => {
+        const commit = asRecord(value)
+        return compact({ sha: stringField(commit, "id"), message: stringField(commit, "message") })
+      })
+    : undefined
+
+const fieldsWithoutOutsideText = (event: string, payload: Record<string, unknown>): Record<string, unknown> => {
+  const part = (key: string) => asRecord(payload[key])
+
+  switch (event) {
+    case "push":
+      return {
+        ref: stringField(payload, "ref"),
+        before: stringField(payload, "before"),
+        sha: stringField(payload, "after"),
+        created: booleanField(payload, "created"),
+        deleted: booleanField(payload, "deleted"),
+        forced: booleanField(payload, "forced"),
+        commits: pushedCommits(payload["commits"]),
+        url: stringField(payload, "compare"),
+      }
+    case "create":
+    case "delete":
+      return { ref: stringField(payload, "ref"), refType: stringField(payload, "ref_type") }
+    case "workflow_dispatch":
+      return { ref: stringField(payload, "ref"), workflow: workflowNameFrom(payload) }
+    case "repository_dispatch":
+      return { action: undefined, branch: stringField(payload, "branch") }
+    case "release": {
+      const release = part("release")
+      return {
+        tag: stringField(release, "tag_name"),
+        draft: booleanField(release, "draft"),
+        prerelease: booleanField(release, "prerelease"),
+        author: loginOf(release?.["author"]),
+        url: linkOf(release),
+      }
+    }
+    case "issues":
+    case "issue_comment":
+    case "discussion":
+    case "discussion_comment": {
+      const subject = part("issue") ?? part("discussion")
+      return {
+        number: numberField(subject, "number"),
+        state: stringField(subject, "state"),
+        author: loginOf(subject?.["user"]),
+        label: stringField(part("label"), "name"),
+        url: linkOf(part("comment"), subject),
+      }
+    }
+    case "commit_comment":
+      return { sha: stringField(part("comment"), "commit_id"), url: linkOf(part("comment")) }
+    case "label":
+      return { label: stringField(part("label"), "name") }
+    case "milestone": {
+      const milestone = part("milestone")
+      return {
+        number: numberField(milestone, "number"),
+        state: stringField(milestone, "state"),
+        url: linkOf(milestone),
+      }
+    }
+    case "dependabot_alert":
+    case "secret_scanning_alert":
+    case "code_scanning_alert": {
+      const alert = part("alert")
+      const advisory = asRecord(alert?.["security_advisory"])
+      return {
+        number: numberField(alert, "number"),
+        state: stringField(alert, "state"),
+        severity: stringField(advisory, "severity") ?? stringField(asRecord(alert?.["rule"]), "severity"),
+        advisory: stringField(advisory, "ghsa_id"),
+        branch: stripBranchPrefix(stringField(payload, "ref") || undefined),
+        sha: stringField(payload, "commit_oid") || undefined,
+        url: linkOf(alert),
+      }
+    }
+    case "page_build":
+      return { status: stringField(part("build"), "status"), sha: stringField(part("build"), "commit") }
+    case "status": {
+      const branches = Array.isArray(payload["branches"]) ? payload["branches"] : []
+      return {
+        state: stringField(payload, "state"),
+        sha: stringField(payload, "sha"),
+        branches: branches.flatMap((branch) => {
+          const name = stringField(asRecord(branch), "name")
+          return name === undefined || isPullRequestRef(name) ? [] : [name]
+        }),
+        commitMessage: stringField(asRecord(part("commit")?.["commit"]), "message"),
+        url: linkOf(part("commit")),
+      }
+    }
+    case "deployment":
+    case "deployment_status":
+    case "deployment_review":
+      return {
+        deploymentId: numberField(part("deployment"), "id"),
+        state: stringField(part("deployment_status"), "state"),
+        ...Option.match(decodeWorkflowRun(payload["workflow_run"]), {
+          onNone: () => ({}),
+          onSome: (run) => runFields(payload, run),
+        }),
+      }
+  }
+
+  const pullRequest = part("pull_request")
+  if (pullRequest === null) return {}
+  const head = asRecord(pullRequest["head"])
+  return {
+    number: numberField(pullRequest, "number"),
+    head: stringField(head, "ref"),
+    base: stringField(asRecord(pullRequest["base"]), "ref"),
+    sha: stringField(head, "sha"),
+    state: stringField(pullRequest, "state"),
+    draft: booleanField(pullRequest, "draft"),
+    merged: booleanField(pullRequest, "merged"),
+    author: loginOf(pullRequest["user"]),
+    label: stringField(part("label"), "name"),
+    reviewState: stringField(part("review"), "state"),
+    url: linkOf(part("comment"), part("review"), pullRequest),
+  }
+}
+
 const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubExtracted | null => {
   const action = stringField(payload, "action")
-  const repositoryRecord = asRecord(payload["repository"])
-  const repository = stringField(repositoryRecord, "full_name")
-  const repositoryId = repositoryRecord?.["id"]
+  const repository = asRecord(payload["repository"])
+  const summarize = (fields: Record<string, unknown>) =>
+    compact({
+      event,
+      action,
+      repository: stringField(repository, "full_name"),
+      actor: loginOf(payload["sender"]),
+      ...fields,
+    })
 
   if (event === "workflow_run") {
     const decoded = decodeWorkflowRun(payload["workflow_run"])
     if (Option.isNone(decoded)) return null
     const run = decoded.value
-    const workflow = workflowNameFrom(payload)
     return {
       action,
       conclusion: run.conclusion,
       branch: run.head_branch,
-      workflow,
-      summary: compact({
-        event,
-        action,
-        repository,
-        workflow,
-        runId: run.id,
-        runNumber: run.run_number,
-        runAttempt: run.run_attempt,
-        triggerEvent: run.event,
-        conclusion: run.conclusion,
-        branch: run.head_branch,
-        sha: run.head_sha,
-        commitMessage: run.head_commit?.message,
-        actor: run.triggering_actor?.login ?? run.actor?.login,
-        url: run.html_url,
-        pullRequests: pullRequestSummaries(repositoryId, run.pull_requests),
-      }),
+      workflow: workflowNameFrom(payload),
+      summary: summarize({ ...runFields(payload, run), actor: run.triggering_actor?.login ?? run.actor?.login }),
     }
   }
 
@@ -307,15 +431,12 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
       conclusion: suite.conclusion,
       branch: suite.head_branch,
       workflow: undefined,
-      summary: compact({
-        event,
-        action,
-        repository,
+      summary: summarize({
         suiteId: suite.id,
         conclusion: suite.conclusion,
         branch: suite.head_branch,
         sha: suite.head_sha,
-        pullRequests: pullRequestSummaries(repositoryId, suite.pull_requests),
+        pullRequests: pullRequestSummaries(repository?.["id"], suite.pull_requests),
       }),
     }
   }
@@ -329,12 +450,8 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
       conclusion: check.conclusion,
       branch: check.check_suite?.head_branch,
       workflow: check.name,
-      summary: compact({
-        event,
-        action,
-        repository,
+      summary: summarize({
         checkRunId: check.id,
-        name: check.name,
         conclusion: check.conclusion,
         branch: check.check_suite?.head_branch,
         sha: check.head_sha,
@@ -343,44 +460,15 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
     }
   }
 
-  if (event === "push" || event === "workflow_dispatch") {
-    return {
-      action,
-      conclusion: undefined,
-      branch: stripBranchPrefix(stringField(payload, "ref")),
-      workflow: workflowNameFrom(payload),
-      summary: null,
-    }
-  }
-
-  const pullRequest = asRecord(payload["pull_request"])
-  const head = asRecord(pullRequest?.["head"])
-  const base = stringField(asRecord(pullRequest?.["base"]), "ref")
+  const ofRef = event === "push" || event === "workflow_dispatch"
   return {
     action,
     conclusion: undefined,
-    branch: base,
+    branch: ofRef
+      ? stripBranchPrefix(stringField(payload, "ref"))
+      : stringField(asRecord(asRecord(payload["pull_request"])?.["base"]), "ref"),
     workflow: workflowNameFrom(payload),
-    summary:
-      pullRequest === null
-        ? null
-        : compact({
-            event,
-            action,
-            repository,
-            number: pullRequest["number"],
-            head: stringField(head, "ref"),
-            base,
-            sha: stringField(head, "sha"),
-            state: stringField(pullRequest, "state"),
-            draft: pullRequest["draft"],
-            merged: pullRequest["merged"],
-            author: stringField(asRecord(pullRequest["user"]), "login"),
-            actor: stringField(asRecord(payload["sender"]), "login"),
-            label: stringField(asRecord(payload["label"]), "name"),
-            reviewState: stringField(asRecord(payload["review"]), "state"),
-            url: stringField(pullRequest, "html_url"),
-          }),
+    summary: summarize(fieldsWithoutOutsideText(event, payload)),
   }
 }
 
@@ -398,14 +486,18 @@ const mismatchOf = (filter: GitHubWebhookFilter, event: string, extracted: GitHu
   return null
 }
 
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
 const evaluateGitHub = (filter: GitHubWebhookFilter | null, event: string, rawBody: string): WebhookEvaluation => {
   if (filter !== null && !filter.events.includes(event)) return { kind: "ignore", reason: "event_mismatch" }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(rawBody)
-  } catch {
-    return { kind: "invalid", error: "invalid_json" }
-  }
+  const parsed = parseJson(rawBody)
+  if (parsed === undefined) return { kind: "invalid", error: "invalid_json" }
   const record = asRecord(parsed)
   if (record === null) return { kind: "invalid", error: "invalid_payload" }
 
@@ -417,11 +509,7 @@ const evaluateGitHub = (filter: GitHubWebhookFilter | null, event: string, rawBo
   if (origin !== "repository") {
     return { kind: "ignore", reason: origin === "fork" ? "fork_repository" : "unproven_origin" }
   }
-
-  const payload =
-    extracted.summary ??
-    (record["workflow_run"] === undefined ? null : withoutOutsideText(asRecord(record["repository"])?.["id"], record))
-  return { kind: "deliver", payload: payload === null ? rawBody : JSON.stringify(payload) }
+  return { kind: "deliver", payload: JSON.stringify(extracted.summary) }
 }
 
 export const githubEvent = (headers: Readonly<Record<string, string | undefined>>) =>
@@ -429,9 +517,19 @@ export const githubEvent = (headers: Readonly<Record<string, string | undefined>
 
 export const isGitHubPing = (headers: Readonly<Record<string, string | undefined>>) => githubEvent(headers) === "ping"
 
+const formPayload = (body: string) =>
+  body.startsWith("payload=") ? (new URLSearchParams(body).get("payload") ?? body) : body
+
 const jsonBody = (headers: Readonly<Record<string, string | undefined>>, body: string) => {
   const isForm = headers["content-type"]?.toLowerCase().startsWith("application/x-www-form-urlencoded") ?? false
-  return isForm && body.startsWith("payload=") ? (new URLSearchParams(body).get("payload") ?? body) : body
+  return isForm ? formPayload(body) : body
+}
+
+const isGitHubBody = (body: string) => {
+  const record = asRecord(parseJson(formPayload(body)))
+  return (
+    loginOf(record?.["sender"]) !== undefined || stringField(asRecord(record?.["repository"]), "node_id") !== undefined
+  )
 }
 
 export const evaluateWebhook = (
@@ -441,8 +539,8 @@ export const evaluateWebhook = (
 ): WebhookEvaluation => {
   if (isGitHubPing(headers)) return { kind: "ignore", reason: "github_ping", pong: true }
   const event = githubEvent(headers)
-  const rawBody = event === undefined ? body : jsonBody(headers, body)
-  if (event !== undefined) return evaluateGitHub(filter, event, rawBody)
+  if (event !== undefined) return evaluateGitHub(filter, event, jsonBody(headers, body))
   if (filter !== null) return { kind: "ignore", reason: "event_mismatch" }
-  return { kind: "deliver", payload: rawBody.trim() === "" ? null : rawBody }
+  if (isGitHubBody(body)) return { kind: "ignore", reason: "event_missing" }
+  return { kind: "deliver", payload: body.trim() === "" ? null : body }
 }
