@@ -1,8 +1,5 @@
-import type { Pipeline, PipelineRunDetail } from "../../src/shared/pipeline.ts"
 import { pullRequestOverrides, pullRequests } from "./fixtures.ts"
 import type { Overrides, Scenario } from "./scenarios.ts"
-
-const AT = "2026-12-29T09:00:00.000Z"
 
 const PATCH = `diff --git a/src/shared/handshake.ts b/src/shared/handshake.ts
 index 3b18e51..a9d2f04 100644
@@ -57,97 +54,6 @@ const terminalOutput = [
   "\x1b[35m Duration \x1b[0m 1.2s",
   "\x1b[36m~/work/hinacode\x1b[0m \x1b[90mfeat/relay-e2e\x1b[0m $ ",
 ].join("\r\n")
-
-const stages: Pipeline["stages"] = [
-  {
-    id: "s1",
-    kind: "agent",
-    name: "Fix",
-    objective: "Reproduce the bug, then fix it.",
-    doNot: "",
-    verifyHint: "",
-    provider: null,
-    model: null,
-    effort: null,
-  },
-  { id: "s2", kind: "gate", name: "Tests", command: "pnpm test", timeoutSeconds: 600, onFail: "checkpoint" },
-  { id: "s3", kind: "checkpoint", name: "Review", prompt: "Is the fix ready to merge?", policy: "always" },
-]
-
-const run = (id: string, status: PipelineRunDetail["status"], fields: Partial<PipelineRunDetail>) =>
-  ({
-    id,
-    pipelineId: "pipeline-1",
-    projectId: "$PROJECT",
-    threadId: "$MAIN",
-    status,
-    input: "Relay drops the first frame after a reconnect",
-    currentStageIndex: 2,
-    revisionCount: 0,
-    flagged: false,
-    flagReasons: [],
-    error: null,
-    startedAt: AT,
-    updatedAt: AT,
-    finishedAt: status === "completed" || status === "failed" ? "2026-12-29T09:14:00.000Z" : null,
-    pipelineName: "Fix a bug with proof",
-    stageCount: stages.length,
-    proof: null,
-    stages: stages.map((stage, index) => ({
-      id: `${id}-${stage.id}`,
-      runId: id,
-      stageId: stage.id,
-      stageIndex: index,
-      stageKind: stage.kind,
-      stageName: stage.name,
-      attempt: 1,
-      status: index < 2 ? "passed" : status === "awaiting_decision" ? "awaiting_decision" : "approved",
-      summary:
-        stage.kind === "checkpoint"
-          ? { code: "checkpoint_prompt", text: stage.prompt }
-          : stage.kind === "gate"
-            ? { code: "gate_passed", durationMs: 41_000 }
-            : null,
-      output: null,
-      exitCode: null,
-      durationMs: 41_000,
-      decisionNote: null,
-      startedAt: AT,
-      finishedAt: index < 2 ? AT : null,
-    })),
-    ...fields,
-  }) satisfies PipelineRunDetail
-
-const waitingRun = run("run-1", "awaiting_decision", {})
-
-const pipelines: Overrides = {
-  "pipelines.list": {
-    result: [
-      {
-        id: "pipeline-1",
-        projectId: "$PROJECT",
-        name: "Fix a bug with proof",
-        description: "Reproduce, fix, run the tests, then ask before merging.",
-        workspace: "worktree",
-        provider: "claude",
-        model: "claude-sonnet-5-5",
-        effort: "high",
-        stages,
-        createdAt: AT,
-        updatedAt: AT,
-        lastRun: null,
-      },
-    ],
-  },
-  "pipelines.attention": { result: [waitingRun] },
-  "pipelines.runs": {
-    result: [
-      run("run-2", "running", { input: "Pin the relay certificate per machine" }),
-      run("run-3", "completed", { input: "Show relay latency in the machines popover" }),
-      run("run-4", "failed", { input: "Retry the handshake", error: { code: "worktree_setup_failed" } }),
-    ],
-  },
-}
 
 const changes: Overrides = {
   "threads.changes": {
@@ -267,7 +173,6 @@ export const mainScreens: ReadonlyArray<Scenario> = [
   { name: "main-menu", setup: (app) => app.contextMenu("a[href='/thread/decoy-6']") },
   { name: "main-dialog", setup: (app) => app.openAddProject() },
   { name: "main-shortcuts", setup: (app) => app.openShortcuts() },
-  { name: "main-pipelines", path: "/pipelines", overrides: pipelines },
   { name: "main-narrow", width: 760 },
   ...(["general", "appearance", "keybindings", "providers", "routines", "experimental"] as const).map(
     (page): Scenario => ({ name: `settings-${page}`, path: `/settings?page=${page}` }),

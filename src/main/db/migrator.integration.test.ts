@@ -147,6 +147,7 @@ describe("runMigrations", () => {
         [85, "drop_bot_connectors"],
         [86, "project_default_account"],
         [87, "pipelines"],
+        [88, "drop_pipelines"],
       ])
       expect(
         yield* sql<{ readonly name: string }>`
@@ -184,7 +185,7 @@ describe("runMigrations", () => {
 
       expect(upgraded.thread).toStrictEqual({ title: "t", provider: "claude" })
       expect(upgraded.ids.slice(0, 4)).toStrictEqual([1, 2, 3, 4])
-      expect(upgraded.ids.at(-1)).toBe(87)
+      expect(upgraded.ids.at(-1)).toBe(88)
       expect(upgraded.projectColumns).toContain("trusted")
     }),
   )
@@ -328,6 +329,7 @@ describe("runMigrations", () => {
           [85, "drop_bot_connectors"],
           [86, "project_default_account"],
           [87, "pipelines"],
+          [88, "drop_pipelines"],
         ])
         expect(
           yield* sql<{ readonly name: string }>`
@@ -386,7 +388,7 @@ describe("runMigrations", () => {
           const sql = yield* SqlClient.SqlClient
           const seeded = yield* seedThread({ rootPath: "/repo" })
           yield* sql`ALTER TABLE thread ADD COLUMN from_the_future TEXT NOT NULL DEFAULT 'kept'`
-          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (88, 'from_the_future')`
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (89, 'from_the_future')`
           return seeded
         }),
       )
@@ -406,7 +408,7 @@ describe("runMigrations", () => {
         ran: [],
         thread: { title: "t", provider: "claude" },
         future: { fromTheFuture: "kept" },
-        ids: expect.arrayContaining([87, 88]),
+        ids: expect.arrayContaining([88, 89]),
       })
     }),
   )

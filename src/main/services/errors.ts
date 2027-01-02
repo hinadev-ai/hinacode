@@ -15,8 +15,6 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("NotFound
     "thread",
     "worktree",
     "routine",
-    "pipeline",
-    "pipelineRun",
     "terminal",
     "account",
     "fork point",

@@ -1653,6 +1653,7 @@ describe("thread changes", () => {
         const ready = yield* worktrees.whenPrepared(created.id)
         expect(ready.status).toBe("ready")
         expect(readFileSync(join(ready.path, "setup-ran.txt"), "utf8").trim()).toBe("ok")
+        expect(yield* worktrees.retrySetup(created.id)).toStrictEqual(ready)
 
         yield* worktrees.runSettleScript(created.id)
         expect(existsSync(join(ready.path, "setup-ran.txt"))).toBe(false)
