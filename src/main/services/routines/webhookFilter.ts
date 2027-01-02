@@ -127,12 +127,40 @@ const RUN_TRIGGERS_WITH_PROVEN_HEAD: ReadonlyArray<string | undefined> = [
   "pull_request_target",
 ]
 
+const EVENTS_OF_THE_REPOSITORY: ReadonlyArray<string> = [
+  "push",
+  "create",
+  "delete",
+  "release",
+  "workflow_dispatch",
+  "repository_dispatch",
+  "issues",
+  "issue_comment",
+  "discussion",
+  "discussion_comment",
+  "commit_comment",
+  "label",
+  "milestone",
+  "dependabot_alert",
+  "secret_scanning_alert",
+  "package",
+  "registry_package",
+  "page_build",
+  "star",
+  "watch",
+]
+
+const isPullRequestRef = (ref: string | undefined) => {
+  const name = stripBranchPrefix(ref)
+  return name !== undefined && (name.startsWith("refs/pull/") || name.startsWith("gh-readonly-queue/"))
+}
+
 const originOfRun = (repository: string | undefined, run: Record<string, unknown> | null): Origin => {
   const origin = originOfHead(repository, stringField(asRecord(run?.["head_repository"]), "full_name"))
   if (origin !== "repository") return origin
   const proven =
     RUN_TRIGGERS_WITH_PROVEN_HEAD.includes(stringField(run, "event")) &&
-    !stringField(run, "head_branch")?.startsWith("refs/pull/")
+    !isPullRequestRef(stringField(run, "head_branch"))
   return proven ? "repository" : "unproven"
 }
 
@@ -159,26 +187,31 @@ const originOf = (event: string, payload: Record<string, unknown>): Origin => {
           originOfCheck(repository?.["id"], check.check_suite?.head_branch, check.head_sha, check.pull_requests),
       })
     case "status":
-      return Array.isArray(payload["branches"]) && payload["branches"].length > 0 ? "repository" : "unproven"
-    case "workflow_job":
-    case "deployment_protection_rule":
-    case "merge_group":
-      return "unproven"
+      return Array.isArray(payload["branches"]) &&
+        payload["branches"].some((branch) => {
+          const name = stringField(asRecord(branch), "name")
+          return name !== undefined && !isPullRequestRef(name)
+        })
+        ? "repository"
+        : "unproven"
     case "fork":
       return "fork"
     case "code_scanning_alert": {
       const instance = asRecord(asRecord(payload["alert"])?.["most_recent_instance"])
       const refs = [stringField(payload, "ref"), stringField(instance, "ref")].filter((ref) => ref)
-      return refs.length > 0 && refs.every((ref) => ref?.startsWith("refs/heads/")) ? "repository" : "unproven"
+      return refs.length > 0 && refs.every((ref) => ref?.startsWith("refs/heads/") && !isPullRequestRef(ref))
+        ? "repository"
+        : "unproven"
     }
   }
   if (asRecord(payload["issue"])?.["pull_request"] != null) return "unproven"
-  if (payload["workflow_run"] !== undefined) return originOfRun(fullName, run)
   if (payload["pull_request"] !== undefined || event.startsWith("pull_request")) {
     const head = asRecord(asRecord(payload["pull_request"])?.["head"])
     return originOfHead(fullName, stringField(asRecord(head?.["repo"]), "full_name"))
   }
-  return stringField(payload, "ref")?.startsWith("refs/pull/") ? "unproven" : "repository"
+  return EVENTS_OF_THE_REPOSITORY.includes(event) && !isPullRequestRef(stringField(payload, "ref"))
+    ? "repository"
+    : "unproven"
 }
 
 const isOwnPullRequest = (repositoryId: unknown, pullRequest: unknown) => {
