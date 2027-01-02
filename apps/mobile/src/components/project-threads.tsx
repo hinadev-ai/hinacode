@@ -25,6 +25,7 @@ import { threadsOnServers } from "@/lib/thread-filter"
 import { usePreferences } from "@/stores/preferences"
 import { listedThreads } from "@/stores/threads"
 
+const ROWS_ON_SCREEN = 10
 const noArtifacts: readonly Artifact[] = []
 
 const groupTitles: Record<ProjectThreadGroup, string> = {
@@ -85,6 +86,9 @@ export function ProjectThreads({ project, conversation }: { project: Project; co
       testID="project-threads"
       data={items}
       keyExtractor={(item) => item.key}
+      initialNumToRender={ROWS_ON_SCREEN}
+      maxToRenderPerBatch={ROWS_ON_SCREEN}
+      windowSize={5}
       contentContainerStyle={styles.list}
       ListHeaderComponent={hidden === 0 ? undefined : <HiddenThreads count={hidden} />}
       ListEmptyComponent={hidden === 0 ? <EmptyState icon="Flow" title={copy("project_threads_empty")} /> : undefined}

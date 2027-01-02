@@ -21,6 +21,7 @@ export function ArtifactBar({ thread, artifactId }: { thread: Thread; artifactId
   const artifacts = AsyncResult.getOrElse(useAtomValue(artifactsAtom(undefined)), () => noArtifacts)
   const { previous, next, position, count } = artifactNeighbours(artifacts, thread.id, artifactId)
   const steps = position > 0 && count > 1
+  const place = copy("mobile_artifact_position", { position: String(position), count: String(count) })
 
   return (
     <View style={[styles.bar, { borderTopColor: theme.border }]}>
@@ -29,6 +30,7 @@ export function ArtifactBar({ thread, artifactId }: { thread: Thread; artifactId
         testID="artifact-thread"
         accessibilityRole="button"
         accessibilityLabel={copy("mobile_home_open_ticket", { title })}
+        accessibilityValue={steps ? { text: place } : undefined}
         onPress={() => router.push({ pathname: "/thread/[id]/chat", params: { id: thread.id } })}
         style={({ pressed }) => [styles.thread, pressed && { backgroundColor: theme.surface }]}
       >
@@ -45,7 +47,7 @@ export function ArtifactBar({ thread, artifactId }: { thread: Thread; artifactId
         </View>
         {steps && (
           <Text maxFontSizeMultiplier={BAR_TEXT_MAX_SCALE} style={[styles.position, { color: theme.textMuted }]}>
-            {copy("mobile_artifact_position", { position: String(position), count: String(count) })}
+            {place}
           </Text>
         )}
       </Pressable>
