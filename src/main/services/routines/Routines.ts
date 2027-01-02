@@ -1,9 +1,10 @@
-import { randomBytes, randomUUID } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import { Cause, Clock, Context, Cron, Effect, FiberHandle, Layer, Option, Schema, Stream } from "effect"
-import { SqlClient, SqlError, SqlSchema } from "effect/sql"
+import { SqlClient, SqlSchema } from "effect/sql"
 import { ProviderId } from "../../../shared/agent.ts"
 import type { RoutineInput } from "../../../shared/contract.ts"
 import {
+  asksCheckSuiteForWorkflow,
   isProjectArchived,
   isThreadBusy,
   type Routine,
@@ -12,12 +13,15 @@ import {
   type RoutineRunSource,
   type RoutineRunStatus,
   RoutineSchedule,
+  RoutineWebhookFilter,
   RoutineWorkspace,
   type Settings as SettingsValue,
   type Thread,
   Timestamp,
   type WorkspaceChoice,
 } from "../../../shared/domain.ts"
+import { appsRelayHostname, RemoteAccess } from "../../remote/access.ts"
+import { Relay } from "../../remote/relay.ts"
 import { AgentRunner } from "../AgentRunner.ts"
 import { botChat } from "../botChat.ts"
 import { nowIso } from "../clock.ts"
@@ -31,9 +35,12 @@ import { Secrets } from "../Secrets.ts"
 import { Settings } from "../Settings.ts"
 import { Threads } from "../Threads.ts"
 import { Worktrees } from "../Worktrees.ts"
-import { hookPath, webhookServer } from "./webhook.ts"
+import { hookPath, type WebhookOutcome, webhookServer } from "./webhook.ts"
+import { newWebhookSecret } from "./webhookAuth.ts"
 
-export const WEBHOOK_SECRET = "routines.webhookSecret"
+export const webhookSecretName = (routineId: string) => `routines.webhookSecret.${routineId}`
+export const MAX_WEBHOOK_RUNS_PER_HOUR = 30
+const HOUR_MS = 60 * 60_000
 export const AUTO_PAUSE_FAILURES = 3
 export const MAX_ROUTINES = 100
 
@@ -66,15 +73,21 @@ export class Routines extends Context.Service<
     readonly remove: (id: string) => Effect.Effect<void, PersistenceError>
     readonly run: (
       id: string,
-      source: RoutineRunSource,
+      source: Exclude<RoutineRunSource, "webhook">,
       payload: string | null,
-      eventKey?: string | null,
     ) => Effect.Effect<RoutineRun, PersistenceError | NotFoundError>
     readonly runs: (id: string, limit: number) => Effect.Effect<ReadonlyArray<RoutineRun>, PersistenceError>
-    readonly webhook: (
-      id: string,
-    ) => Effect.Effect<{ url: string; hasSecret: boolean; listenError: string | null }, Failure>
-    readonly rotateWebhookSecret: Effect.Effect<{ secret: string }, PersistenceError>
+    readonly webhook: (id: string) => Effect.Effect<
+      {
+        readonly url: string
+        readonly relayUrl: string | null
+        readonly hasSecret: boolean
+        readonly listenError: string | null
+      },
+      Failure
+    >
+    readonly rotateWebhookSecret: (id: string) => Effect.Effect<{ secret: string }, PersistenceError | NotFoundError>
+    readonly webhookTarget: () => { readonly host: string; readonly port: number } | null
   }
 >()("hinacode/Routines") {}
 
@@ -90,6 +103,7 @@ const RoutineRow = Schema.Struct({
   effort: Schema.NullOr(Schema.String),
   workspace: RoutineWorkspace,
   schedule: Schema.NullOr(Schema.fromJsonString(RoutineSchedule)),
+  webhookFilter: Schema.NullOr(Schema.fromJsonString(RoutineWebhookFilter)),
   nextRunAt: Schema.NullOr(Timestamp),
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -97,8 +111,6 @@ const RoutineRow = Schema.Struct({
 type RoutineRow = typeof RoutineRow.Type
 
 const RUN_COLUMNS = "id, routine_id, thread_id, source, status, error, created_at"
-
-const isUniqueViolation = (cause: unknown) => SqlError.isSqlError(cause) && cause.reason._tag === "UniqueViolation"
 
 // FIXME: Effect's ServeError has an empty message and keeps the real error in `cause`
 const describeError = (error: unknown): string => {
@@ -131,6 +143,8 @@ export const promptWithPayload = (prompt: string, payload: string | null) =>
 const isUnrepliedRun = (thread: Thread) =>
   thread.status === "idle" && thread.settledAt === null && thread.pinnedAt === null
 
+const forwardHost = (bindHost: string) => (bindHost === "0.0.0.0" ? "127.0.0.1" : bindHost === "::" ? "::1" : bindHost)
+
 const cronOf = (schedule: RoutineSchedule) => Cron.parseUnsafe(schedule.cron, schedule.timezone)
 
 const nextRunAfter = (row: Pick<RoutineRow, "enabled" | "schedule">, now: number) =>
@@ -139,9 +153,17 @@ const nextRunAfter = (row: Pick<RoutineRow, "enabled" | "schedule">, now: number
 const sameSchedule = (a: RoutineSchedule | null, b: RoutineSchedule | null) =>
   a === b || (a !== null && b !== null && a.cron === b.cron && a.timezone === b.timezone)
 
-const validate = (input: Pick<RoutineInput, "name" | "prompt">) => {
+const validate = (input: Pick<RoutineInput, "name" | "prompt" | "webhookFilter">) => {
   if (input.name.trim() === "") return Effect.fail(new RoutineError({ reason: "Name is required" }))
   if (input.prompt.trim() === "") return Effect.fail(new RoutineError({ reason: "Prompt is required" }))
+  if (input.webhookFilter != null && asksCheckSuiteForWorkflow(input.webhookFilter)) {
+    return Effect.fail(
+      new RoutineError({
+        reason:
+          "GitHub sends no workflow name with check_suite, so this filter would ignore every check_suite. Leave out `workflows`, or use workflow_run instead of check_suite.",
+      }),
+    )
+  }
   return Effect.void
 }
 
@@ -155,6 +177,7 @@ const make = Effect.gen(function* () {
   const secrets = yield* Secrets
   const runner = yield* AgentRunner
   const events = yield* Events
+  const remoteAccess = yield* RemoteAccess
   const chatContext = yield* Effect.context<AgentRunner | Events | Settings | Threads>()
   const scheduler = yield* Scheduler
   const scope = yield* Effect.scope
@@ -211,8 +234,29 @@ const make = Effect.gen(function* () {
     `,
   })
 
-  const withLastRun = (row: RoutineRow, latest: ReadonlyArray<RoutineRun>): Routine => ({
+  const findWebhookCalled = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: Schema.Struct({ routineId: Schema.String }),
+    execute: () => sql`SELECT DISTINCT routine_id FROM routine_run WHERE source = 'webhook'`,
+  })
+
+  const routinesNeedingSecret = (rows: ReadonlyArray<RoutineRow>) =>
+    Effect.gen(function* () {
+      const called = new Set((yield* findWebhookCalled(undefined)).map(({ routineId }) => routineId))
+      const expectCalls = rows.filter((row) => row.webhookFilter !== null || called.has(row.id))
+      const needing = yield* Effect.filter(expectCalls, (row) =>
+        Effect.map(secrets.has(webhookSecretName(row.id)), (has) => !has),
+      )
+      return new Set(needing.map(({ id }) => id))
+    })
+
+  const toRoutine = (
+    row: RoutineRow,
+    latest: ReadonlyArray<RoutineRun>,
+    needingSecret: ReadonlySet<string>,
+  ): Routine => ({
     ...row,
+    webhookNeedsSecret: needingSecret.has(row.id),
     lastRun: latest.find((run) => run.routineId === row.id) ?? null,
   })
 
@@ -231,13 +275,15 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const row = yield* getRow(id)
       const runs = yield* findRuns({ id, limit: 1 }).pipe(Effect.mapError(persistence("routines.get")))
-      return withLastRun(row, runs)
+      const needingSecret = yield* routinesNeedingSecret([row]).pipe(Effect.mapError(persistence("routines.get")))
+      return toRoutine(row, runs, needingSecret)
     })
 
   const list = Effect.gen(function* () {
     const rows = yield* findRows(undefined)
     const latest = yield* findLatestRuns(undefined)
-    return rows.map((row) => withLastRun(row, latest))
+    const needingSecret = yield* routinesNeedingSecret(rows)
+    return rows.map((row) => toRoutine(row, latest, needingSecret))
   }).pipe(Effect.mapError(persistence("routines.list")))
 
   const publishRun = (runId: string) =>
@@ -246,7 +292,6 @@ const make = Effect.gen(function* () {
   const insertRun = (run: {
     readonly routineId: string
     readonly source: RoutineRunSource
-    readonly eventKey: string | null
     readonly payload: string | null
     readonly status: RoutineRunStatus
     readonly error?: string | undefined
@@ -258,7 +303,6 @@ const make = Effect.gen(function* () {
         routineId: run.routineId,
         threadId: null,
         source: run.source,
-        eventKey: run.eventKey,
         payload: run.payload,
         status: run.status,
         error: run.error ?? null,
@@ -342,8 +386,8 @@ const make = Effect.gen(function* () {
       return { thread, start: (prompt: string) => runner.send(thread.id, prompt, [], { workspace, lowMemory }) }
     })
 
-  const recordSkip = (routine: RoutineRow, source: RoutineRunSource, eventKey: string | null, error: string) =>
-    insertRun({ routineId: routine.id, source, eventKey, payload: null, status: "skipped", error }).pipe(
+  const recordSkip = (routine: RoutineRow, source: RoutineRunSource, error: string) =>
+    insertRun({ routineId: routine.id, source, payload: null, status: "skipped", error }).pipe(
       Effect.flatMap(publishRun),
     )
 
@@ -366,31 +410,26 @@ const make = Effect.gen(function* () {
       if (source === "schedule") yield* pauseAfterRepeatedFailures(routine)
     })
 
-  const startRun = (routine: RoutineRow, source: RoutineRunSource, payload: string | null, eventKey: string | null) =>
+  const archivedProject = (routine: RoutineRow) =>
     Effect.gen(function* () {
-      const project = yield* projects
-        .get(routine.projectId)
-        .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
-      if (source !== "manual" && project !== null && isProjectArchived(project)) {
-        return yield* recordSkip(routine, source, eventKey, `Project "${project.name}" is archived.`)
+      for (const id of [routine.projectId, routine.ownerProjectId]) {
+        if (id === null) continue
+        const project = yield* projects.get(id).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+        if (project !== null && isProjectArchived(project)) return `Project "${project.name}" is archived.`
       }
-      if (source !== "manual" && routine.ownerProjectId !== null) {
-        const owner = yield* projects
-          .get(routine.ownerProjectId)
-          .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
-        if (owner !== null && isProjectArchived(owner)) {
-          return yield* recordSkip(routine, source, eventKey, `Project "${owner.name}" is archived.`)
-        }
-      }
-      const claimed = yield* insertRun({ routineId: routine.id, source, eventKey, payload, status: "started" }).pipe(
-        Effect.map(Option.some),
-        Effect.catchIf(isUniqueViolation, () => Effect.succeedNone),
-      )
-      if (Option.isNone(claimed)) return yield* recordSkip(routine, source, null, `Already ran for ${eventKey}`)
-      const runId = claimed.value
+      return null
+    })
+
+  const launch = (routine: RoutineRow, source: RoutineRunSource, runId: string, payload: string | null) =>
+    Effect.gen(function* () {
       const created = yield* createThread(routine, runId).pipe(
         Effect.map(Option.some),
-        Effect.catchCause((cause) => Effect.as(markFailed(routine, source, runId, cause), Option.none())),
+        Effect.catchCause((cause) =>
+          markFailed(routine, source, runId, cause).pipe(
+            Effect.andThen(sql`UPDATE routine_delivery SET run_id = NULL WHERE run_id = ${runId}`),
+            Effect.as(Option.none()),
+          ),
+        ),
       )
       if (Option.isNone(created)) return yield* findRun(runId)
       yield* created.value.start(promptWithPayload(routine.prompt, payload)).pipe(
@@ -399,7 +438,69 @@ const make = Effect.gen(function* () {
         Effect.forkIn(scope),
       )
       return yield* publishRun(runId)
+    })
+
+  const startRun = (routine: RoutineRow, source: Exclude<RoutineRunSource, "webhook">, payload: string | null) =>
+    Effect.gen(function* () {
+      const archived = source === "manual" ? null : yield* archivedProject(routine)
+      if (archived !== null) return yield* recordSkip(routine, source, archived)
+      const runId = yield* insertRun({ routineId: routine.id, source, payload, status: "started" })
+      return yield* launch(routine, source, runId, payload)
     }).pipe(Effect.uninterruptible, Effect.mapError(persistence("routines.run")))
+
+  const webhookRunsInLastHour = (routineId: string) =>
+    Effect.gen(function* () {
+      const since = new Date((yield* Clock.currentTimeMillis) - HOUR_MS).toISOString()
+      const [row] = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM routine_run
+        WHERE routine_id = ${routineId} AND created_at > ${since} AND source = 'webhook'
+      `
+      return row?.count ?? 0
+    })
+
+  const startWebhookRun = (routine: RoutineRow, payload: string | null, deliveryKey: string | null) =>
+    Effect.gen(function* () {
+      const archived = yield* archivedProject(routine)
+      const delivery = sql`routine_id = ${routine.id} AND key = ${deliveryKey}`
+      const claimed = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const [earlier] = yield* sql<{ readonly runId: string | null }>`
+            SELECT run_id FROM routine_delivery WHERE ${delivery}
+          `
+          if (earlier?.runId != null) return { kind: "duplicate", runId: earlier.runId } as const
+          if ((yield* webhookRunsInLastHour(routine.id)) >= MAX_WEBHOOK_RUNS_PER_HOUR) {
+            return { kind: "rate_limited" } as const
+          }
+          if (archived !== null) return { kind: "archived", reason: archived } as const
+          const runId = yield* insertRun({ routineId: routine.id, source: "webhook", payload, status: "started" })
+          yield* sql`UPDATE routine_delivery SET run_id = ${runId} WHERE ${delivery}`
+          return { kind: "claimed", runId } as const
+        }),
+      )
+      switch (claimed.kind) {
+        case "duplicate":
+          return claimed
+        case "rate_limited":
+          yield* Effect.logWarning("routine webhook refused: too many runs in the last hour", routine.id)
+          return claimed
+        case "archived":
+          return { kind: "run", run: yield* recordSkip(routine, "webhook", claimed.reason) } as const
+        case "claimed":
+          return { kind: "run", run: yield* launch(routine, "webhook", claimed.runId, payload) } as const
+      }
+    }).pipe(Effect.uninterruptible, Effect.mapError(persistence("routines.run"))) satisfies Effect.Effect<
+      WebhookOutcome,
+      PersistenceError
+    >
+
+  const firstEvent = (routineId: string, key: string, event: string) =>
+    Effect.gen(function* () {
+      yield* sql`INSERT INTO routine_delivery ${sql.insert({ routineId, key, event })} ON CONFLICT DO NOTHING`
+      const [row] = yield* sql<{ readonly event: string }>`
+        SELECT event FROM routine_delivery WHERE routine_id = ${routineId} AND key = ${key}
+      `
+      return row?.event ?? event
+    })
 
   const previousRunUnfinished = (routine: RoutineRow) =>
     Effect.gen(function* () {
@@ -423,10 +524,10 @@ const make = Effect.gen(function* () {
       if (claimed.length === 0) return
       const routine = yield* getRow(id)
       if (yield* previousRunUnfinished(routine)) {
-        yield* recordSkip(routine, "schedule", null, "The previous run is still working or waiting for you")
+        yield* recordSkip(routine, "schedule", "The previous run is still working or waiting for you")
         return
       }
-      yield* startRun(routine, "schedule", null, null)
+      yield* startRun(routine, "schedule", null)
     }).pipe(
       Effect.uninterruptible,
       Effect.catchCause((cause) => Effect.logError("scheduled routine failed", id, cause)),
@@ -444,29 +545,46 @@ const make = Effect.gen(function* () {
 
   const listener = yield* FiberHandle.make()
   let listenError: string | null = null
+  let webhookPort: number | null = null
+  let currentListener: symbol | null = null
 
-  const webhookSecret = secrets.get(WEBHOOK_SECRET).pipe(
-    Effect.map(Option.getOrUndefined),
-    Effect.catch((error) => Effect.as(Effect.logError("could not read the routine webhook secret", error), undefined)),
-  )
+  const webhookSecret = (id: string) =>
+    secrets.get(webhookSecretName(id)).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.catch((error) =>
+        Effect.as(Effect.logError("could not read the routine webhook secret", error), undefined),
+      ),
+    )
 
   const listen = (address: SettingsValue["routines"]) =>
     Effect.gen(function* () {
+      const instance = Symbol("webhook-listener")
+      currentListener = instance
       listenError = null
+      webhookPort = null
       const server = webhookServer(
         { host: address.bindHost, port: address.port },
         {
           secret: webhookSecret,
-          enabled: (id) =>
+          lookup: (id) =>
             findRow(id).pipe(
-              Effect.map(Option.match({ onNone: () => undefined, onSome: (routine) => routine.enabled })),
+              Effect.map(
+                Option.match({
+                  onNone: () => undefined,
+                  onSome: (routine) => ({ enabled: routine.enabled, webhookFilter: routine.webhookFilter }),
+                }),
+              ),
               Effect.orDie,
             ),
-          deliver: (id, body, eventKey) =>
+          firstEvent: (id, key, event) => firstEvent(id, key, event).pipe(Effect.orDie),
+          deliver: (id, body, deliveryKey) =>
             getRow(id).pipe(
-              Effect.flatMap((routine) => startRun(routine, "webhook", body, eventKey)),
+              Effect.flatMap((routine) => startWebhookRun(routine, body, deliveryKey)),
               Effect.orDie,
             ),
+          onListening: (port) => {
+            if (currentListener === instance) webhookPort = port
+          },
         },
       )
       yield* Effect.logInfo("routine webhooks listening", `${address.bindHost}:${address.port}`)
@@ -475,7 +593,9 @@ const make = Effect.gen(function* () {
         listener,
         Layer.launch(server).pipe(
           Effect.catchCause((cause) => {
+            if (currentListener !== instance) return Effect.void
             listenError = describeCause(cause)
+            webhookPort = null
             return Effect.logWarning("routine webhook listener failed", listenError).pipe(
               Effect.andThen(events.publish({ type: "routines.changed" })),
             )
@@ -532,6 +652,7 @@ const make = Effect.gen(function* () {
         ...input,
         id: randomUUID(),
         ownerProjectId: input.ownerProjectId ?? null,
+        webhookFilter: input.webhookFilter ?? null,
         name: input.name.trim(),
         model: input.model.trim(),
         nextRunAt: nextRunAfter(input, now),
@@ -542,7 +663,7 @@ const make = Effect.gen(function* () {
       yield* sql`INSERT INTO routine ${sql.insert(encoded)}`.pipe(Effect.mapError(persistence("routines.create")))
       yield* sync(row)
       yield* events.publish({ type: "routines.changed" })
-      return withLastRun(row, [])
+      return yield* get(row.id)
     })
 
   const update = ({ id, ...patch }: UpdateRoutine) =>
@@ -562,7 +683,7 @@ const make = Effect.gen(function* () {
         UPDATE routine
         SET name = ${encoded.name}, prompt = ${encoded.prompt}, provider = ${encoded.provider}, model = ${encoded.model},
             effort = ${encoded.effort}, workspace = ${encoded.workspace}, owner_project_id = ${encoded.ownerProjectId},
-            updated_at = ${encoded.updatedAt} ${timing}
+            webhook_filter = ${encoded.webhookFilter}, updated_at = ${encoded.updatedAt} ${timing}
         WHERE id = ${id}
       `.pipe(Effect.mapError(persistence("routines.update")))
       if (timingChanged) yield* sync(next)
@@ -574,27 +695,32 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       yield* scheduler.remove(id)
       yield* sql`DELETE FROM routine WHERE id = ${id}`.pipe(Effect.mapError(persistence("routines.delete")))
+      yield* secrets.clear(webhookSecretName(id))
       yield* events.publish({ type: "routines.changed" })
     })
 
-  const run = (id: string, source: RoutineRunSource, payload: string | null, eventKey: string | null = null) =>
-    Effect.flatMap(getRow(id), (routine) => startRun(routine, source, payload, eventKey))
+  const run = (id: string, source: Exclude<RoutineRunSource, "webhook">, payload: string | null) =>
+    Effect.flatMap(getRow(id), (routine) => startRun(routine, source, payload))
 
   const webhook = (id: string) =>
     Effect.gen(function* () {
       yield* getRow(id)
-      const secret = yield* secrets.get(WEBHOOK_SECRET)
+      const secret = yield* secrets.get(webhookSecretName(id))
       const host = address.bindHost
       const url = new URL(hookPath(id), `http://${host.includes(":") ? `[${host}]` : host}:${address.port}`)
-      return { url: url.toString(), hasSecret: Option.isSome(secret), listenError }
+      const relayHost = appsRelayHostname((yield* remoteAccess.status).relay)
+      const relayUrl = relayHost === null ? null : new URL(hookPath(id), `https://${relayHost}`).toString()
+      return { url: url.toString(), relayUrl, hasSecret: Option.isSome(secret), listenError }
     })
 
-  const rotateWebhookSecret = Effect.gen(function* () {
-    const secret = randomBytes(32).toString("hex")
-    yield* secrets.set(WEBHOOK_SECRET, secret)
-    yield* events.publish({ type: "routines.changed" })
-    return { secret }
-  })
+  const rotateWebhookSecret = (id: string) =>
+    Effect.gen(function* () {
+      yield* getRow(id)
+      const secret = newWebhookSecret()
+      yield* secrets.set(webhookSecretName(id), secret)
+      yield* events.publish({ type: "routines.changed" })
+      return { secret }
+    })
 
   return Routines.of({
     list,
@@ -606,7 +732,22 @@ const make = Effect.gen(function* () {
     runs: (id, limit) => findRuns({ id, limit }).pipe(Effect.mapError(persistence("routines.runs"))),
     webhook,
     rotateWebhookSecret,
+    webhookTarget: () => (webhookPort === null ? null : { host: forwardHost(address.bindHost), port: webhookPort }),
   })
 })
 
 export const layer = Layer.effect(Routines, make)
+
+export const followRelayLayer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const relay = yield* Relay
+    const events = yield* Events
+    yield* relay.changes.pipe(
+      Stream.map(appsRelayHostname),
+      Stream.changes,
+      Stream.drop(1),
+      Stream.runForEach(() => events.publish({ type: "routines.changed" })),
+      Effect.forkScoped,
+    )
+  }),
+)

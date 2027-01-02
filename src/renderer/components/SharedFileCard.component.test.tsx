@@ -80,10 +80,8 @@ test("cards follow the text of the reply, one per file", async () => {
     { type: "text", text: "Both files are ready." },
   ])
   const first = page.getByRole("button", { name: "Download Quarterly report" })
-  await expect.element(first).toHaveTextContent("Quarterly reportZIP · 4.2 MB")
-  await expect
-    .element(page.getByRole("button", { name: "Download notes.pdf" }))
-    .toHaveTextContent("notes.pdfPDF · 4.2 MB")
+  await expect.element(first).toHaveTextContent("ZIPQuarterly report4.2 MB")
+  await expect.element(page.getByRole("button", { name: "Download notes.pdf" })).toHaveTextContent("PDFnotes.pdf4.2 MB")
   const text = page.getByText("Both files are ready.")
   expect(text.element().compareDocumentPosition(first.element())).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   const copy = page.getByRole("button", { name: "Copy message" })
@@ -98,7 +96,7 @@ test("the keyboard downloads once and says where the file went", async () => {
   await expect.element(card).toBeVisible()
   ;(card.element() as HTMLElement).focus()
   await userEvent.keyboard("{Enter}")
-  await expect.element(card).toHaveTextContent("report.zipDownloading…")
+  await expect.element(card).toHaveTextContent("ZIPreport.zipDownloading…")
   await userEvent.keyboard("{Enter}")
   saved.resolve({ result: { path: "/home/dev/Downloads/report (1).zip" } })
   await expect.element(page.getByText("Downloaded report (1).zip")).toBeVisible()

@@ -61,8 +61,11 @@ test("signs in from the menu, then shows who is signed in and asks before loggin
   await expect.element(page.getByRole("menuitem", { name: "Settings" })).toBeVisible()
   await expect.element(page.getByRole("menuitem", { name: "Sign out" })).not.toBeInTheDocument()
 
+  const signIn = page.getByRole("menuitem", { name: "Sign in", exact: true })
+  await expect.element(signIn).toHaveAccessibleDescription(/reached from the internet by signed requests/)
+
   status = signedIn
-  await page.getByRole("menuitem", { name: "Sign in" }).click()
+  await signIn.click()
   await expect.poll(() => called).toContain("relayAccount.signIn")
   await page.getByRole("button", { name: "Account Kalan" }).click()
   await expect.element(page.getByRole("menu").getByText("Kalan")).toBeVisible()

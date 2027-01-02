@@ -1,12 +1,13 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react"
 import { Link } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
-import { useState, useTransition } from "react"
+import { useId, useState, useTransition } from "react"
 import { RiUser3Line } from "react-icons/ri"
 import { toast } from "sonner"
 import type { RelayAccountStatus } from "../../shared/domain.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { relayAccountAtom, signInRelayAtom } from "../lib/rpc.ts"
+import { inBrowser } from "../lib/runtime.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
 import { RelaySignOutDialog } from "./settings/RelaySignOutDialog.tsx"
@@ -31,6 +32,8 @@ export function AccountMenu() {
   const signIn = useAtomSet(signInRelayAtom, { mode: "promise" })
   const [signingIn, startSignIn] = useTransition()
   const [signingOut, setSigningOut] = useState(false)
+  const signInId = useId()
+  const exposureId = useId()
   const account = status?.state === "signedIn" ? status : null
   const identity = identityOf(account)
 
@@ -65,8 +68,19 @@ export function AccountMenu() {
             </DropdownMenuGroup>
           )}
           {account === null && (
-            <DropdownMenuItem onClick={login}>
-              {signingIn ? m.account_menu_waiting() : m.account_menu_login()}
+            <DropdownMenuItem
+              onClick={login}
+              aria-labelledby={signInId}
+              aria-describedby={inBrowser() ? undefined : exposureId}
+            >
+              <span className="flex max-w-64 flex-col gap-0.5">
+                <span id={signInId}>{signingIn ? m.account_menu_waiting() : m.account_menu_login()}</span>
+                {!inBrowser() && (
+                  <span id={exposureId} className="text-xs text-muted-foreground">
+                    {m.relay_exposes_routines()}
+                  </span>
+                )}
+              </span>
             </DropdownMenuItem>
           )}
           <DropdownMenuLinkItem closeOnClick render={<Link to="/settings" search={{ page: "connections" }} />}>

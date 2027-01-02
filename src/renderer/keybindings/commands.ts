@@ -8,7 +8,8 @@ import { type ClientSettings, type ExperimentalSettings, Locale, type Project } 
 import type { Cloud } from "../lib/environments.ts"
 import { closeWindow } from "../lib/pendingSaves.ts"
 import { registry } from "../lib/registry.ts"
-import { openToSide, shownBeside, splitWith, toggleBeside } from "../lib/openBeside.ts"
+import { openBeside, openToSide, shownBeside, splitWith, toggleBeside } from "../lib/openBeside.ts"
+import { revealFloatingThread } from "../lib/shownThreads.ts"
 import { openThreadWindow } from "../lib/threadWindow.ts"
 import { inBrowser } from "../lib/runtime.ts"
 import {
@@ -41,7 +42,7 @@ import { projectOnlyViews, showsComposer, showThreadView, useProjectPanels } fro
 import { useTerminals } from "../stores/terminals.ts"
 import { isStartedByBot, selectProjectThreads, useThreads } from "../stores/threads.ts"
 import { openAppUpdate } from "../lib/openAppUpdate.ts"
-import { selectSidePanelShown, shownPanelView, type SidePanelViewId, useUi } from "../stores/ui.ts"
+import { leaveFloating, selectSidePanelShown, shownPanelView, type SidePanelViewId, useUi } from "../stores/ui.ts"
 import { activeTabOf, navigateToTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 
 export interface CommandContext {
@@ -182,7 +183,12 @@ const jumpToWorkspaceTab = (ctx: CommandContext, index: number) => {
 
 const toggleWorkspaceSplit = (ctx: CommandContext) => {
   const workspace = useWorkspaceTabs.getState()
-  const { hostId } = useProjectPanels.getState()
+  const { hostId, floating, closeFloating } = useProjectPanels.getState()
+  if (floating !== null) {
+    if (ctx.threadId === null || ctx.threadId === hostId) return closeFloating()
+    if (!openBeside(ctx.threadId)) leaveFloating(ctx.threadId)
+    return
+  }
   if (hostId !== null && toggleBeside(hostId)) return
   if (hostId === null && workspace.splitThreadId !== null) {
     workspace.closeSplit()
@@ -205,8 +211,14 @@ const toggleWorkspaceSplit = (ctx: CommandContext) => {
   }
 }
 
+const showFloatingConversation = () => {
+  const threadId = useProjectPanels.getState().floating?.threadId
+  if (threadId) revealFloatingThread(threadId)
+}
+
 const showFocusedConversation = () => {
   const panels = useProjectPanels.getState()
+  if (panels.floating !== null) return showFloatingConversation()
   if (panels.hostId !== null && panels.focusedThreadId !== null)
     panels.change(panels.hostId, (panel) => showThreadView(panel, null))
 }
@@ -215,6 +227,8 @@ const ONE_HOUR_MS = 60 * 60 * 1000
 
 const closePanelTabOrWindow = (ctx: CommandContext) => {
   if (usePanelTabs.getState().closeRequest !== null) return
+  const { floating, closeFloating } = useProjectPanels.getState()
+  if (floating !== null) return closeFloating()
   const panel = document.activeElement?.closest<HTMLElement>("[data-side-panel]")
   if (ctx.threadId !== null && (panel || ctx.fromPalette)) {
     const view = shownPanelView(ctx.threadId)
@@ -392,7 +406,9 @@ export const commands = [
     defaultKeys: "mod+l",
     title: m.command_composer_focus,
     run: (ctx) => {
-      if (ctx.threadId !== null && !showsComposer(shownPanelView(ctx.threadId))) showFocusedConversation()
+      const { floating } = useProjectPanels.getState()
+      if (floating !== null || (ctx.threadId !== null && !showsComposer(shownPanelView(ctx.threadId))))
+        showFocusedConversation()
       useUi.getState().requestComposerFocus()
     },
     when: "!terminalFocus",
@@ -402,14 +418,20 @@ export const commands = [
     section: "thread",
     defaultKeys: detectPlatform() === "mac" ? "mod+ctrl+m" : "mod+alt+m",
     title: m.command_composer_model,
-    run: () => useUi.getState().requestPicker("model"),
+    run: () => {
+      showFloatingConversation()
+      useUi.getState().requestPicker("model")
+    },
   },
   {
     id: "composer.effort",
     section: "thread",
     defaultKeys: "mod+alt+,",
     title: m.command_composer_effort,
-    run: () => useUi.getState().requestPicker("effort"),
+    run: () => {
+      showFloatingConversation()
+      useUi.getState().requestPicker("effort")
+    },
   },
   // FIXME: Electron's default menu takes mod+shift+r and mod+shift+i before the page sees them
   {
@@ -779,6 +801,8 @@ export const commands = [
     defaultKeys: "mod+f",
     title: m.command_search_find,
     run: (ctx) => {
+      const { floating } = useProjectPanels.getState()
+      if (floating !== null && floating.threadId !== ctx.threadId) return
       showFocusedConversation()
       if (ctx.threadId) useUi.getState().openFind(ctx.threadId)
     },
@@ -799,7 +823,10 @@ export const commands = [
     title: m.command_terminal_toggle,
     run: (ctx) => {
       if (!ctx.threadId) return
-      const open = useTerminals.getState().byThreadId[ctx.threadId]?.open ?? false
+      const wasCovered = useProjectPanels.getState().floating !== null
+      leaveFloating(ctx.threadId)
+      const { open = false, activeId = null } = useTerminals.getState().byThreadId[ctx.threadId] ?? {}
+      if (wasCovered && open && activeId !== null) return useTerminals.getState().show(ctx.threadId, activeId)
       void useTerminals.getState().toggle(ctx.threadId)
       if (open) useUi.getState().requestComposerFocus()
     },
@@ -810,7 +837,9 @@ export const commands = [
     defaultKeys: "mod+shift+`",
     title: m.command_terminal_new,
     run: (ctx) => {
-      if (ctx.threadId) void useTerminals.getState().openSession(ctx.threadId)
+      if (!ctx.threadId) return
+      leaveFloating(ctx.threadId)
+      void useTerminals.getState().openSession(ctx.threadId)
     },
   },
 

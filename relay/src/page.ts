@@ -9,6 +9,7 @@ const GRANTS = {
     "Get its own private tunnel through the relay",
     "Show up on the phones and browsers signed in to this account",
     "Let those devices open its threads and run its agents",
+    "Let signed requests from the internet reach its routines that have a webhook secret",
   ],
   device: [
     "See the machines linked to this account",

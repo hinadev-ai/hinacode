@@ -533,15 +533,12 @@ describe("an idle cloud thread", () => {
       }),
     ))
 
-  it("leaves the composer the commands of its thread", () =>
+  it("leaves the composer the commands of its thread, and the project its closing line", () =>
     run(({ keeper, world }) =>
       Effect.gen(function* () {
         yield* keeper.sweep
-        expect(world.kept).toContainEqual({
-          method: "commands.list",
-          payload: { threadId: "thread-1" },
-          optional: true,
-        })
+        for (const method of ["commands.list", "threads.closingLine"])
+          expect(world.kept).toContainEqual({ method, payload: { threadId: "thread-1" }, optional: true })
       }),
     ))
 

@@ -915,11 +915,16 @@ describe("desktop environments over a flaky link", () => {
     )
   const remove = (id: string) => clocked.runPromise(Environments.use((environments) => environments.remove(id)))
 
-  const reconnectUntil = (done: () => void) =>
-    vi.waitFor(async () => {
-      await adjust("1 second")
+  const advanceUntil = async (stepMs: number, done: () => void) => {
+    const startedAt = await testTime()
+    await vi.waitFor(async () => {
+      await adjust(stepMs)
       done()
     })
+    expect((await testTime()) - startedAt).toBeLessThanOrEqual(20 * stepMs)
+  }
+
+  const reconnectUntil = (done: () => void) => advanceUntil(1_000, done)
 
   beforeAll(() => {
     tls = trustedLoopbackCertificate()
@@ -957,6 +962,31 @@ describe("desktop environments over a flaky link", () => {
     expect(scripted.calls.filter((call) => call.key === first!.key)).toHaveLength(2)
     await remove("flaky")
     scripted.stop()
+  })
+
+  test("a filtered routine is saved only on a host that keeps the filter", async () => {
+    const webhookFilter = { kind: "github", events: ["workflow_run"] }
+    const older = await pair("filter-older")
+    const refused = { error: { tag: "EnvironmentVersionMismatch", message: "filter-older" } }
+    for (const method of ["routines.create", "routines.update"] as const) {
+      expect(await forward("filter-older", { method, payload: { id: "r", webhookFilter } })).toStrictEqual(refused)
+    }
+    older.socket().terminate()
+    await pushedEventually(statusOf("filter-older", "offline"))
+    const queued = forward("filter-older", { method: "routines.update", payload: { id: "r", webhookFilter } })
+    await reconnectUntil(() => expect(older.connections()).toBeGreaterThan(1))
+    expect(await queued).toStrictEqual(refused)
+    expect(older.calls).toStrictEqual([])
+    void forward("filter-older", { method: "routines.update", payload: { id: "r", webhookFilter: null } })
+    await vi.waitFor(() => expect(older.calls).toHaveLength(1))
+    await remove("filter-older")
+    older.stop()
+
+    const current = await pair("filter-current", { features: ["call-keys", "routine-webhook-filter"] })
+    void forward("filter-current", { method: "routines.update", payload: { id: "r", webhookFilter } })
+    await vi.waitFor(() => expect(current.calls).toHaveLength(1))
+    await remove("filter-current")
+    current.stop()
   })
 
   test("an ask that arrives before ready is never answered", async () => {
@@ -1273,10 +1303,7 @@ describe("desktop environments over a flaky link", () => {
   }
 
   const connectedTimes = (id: string, times: number) =>
-    vi.waitFor(async () => {
-      await adjust("500 millis")
-      expect(electron.pushes.filter(statusOf(id, "connected"))).toHaveLength(times)
-    })
+    advanceUntil(500, () => expect(electron.pushes.filter(statusOf(id, "connected"))).toHaveLength(times))
 
   const passHeard = async (id: string, ms: number) => {
     for (let passed = 0; passed < ms; passed += 10_000) {
@@ -1522,10 +1549,7 @@ describe("desktop environments over a flaky link", () => {
     const stuck = await scriptedCloud("stuck-direct", { port, hostKey: relay.hostKey() })
     stuck.holdReady()
     try {
-      await vi.waitFor(async () => {
-        await adjust("500 millis")
-        expect(stuck.hasHeldReady()).toBe(true)
-      })
+      await advanceUntil(500, () => expect(stuck.hasHeldReady()).toBe(true))
       await adjust("10 seconds")
       await connectedTimes("stuck-direct", 2)
       expect(relay.hellos).toHaveLength(1)
@@ -1582,10 +1606,7 @@ describe("desktop environments over a flaky link", () => {
     await pairThenLoseDirect("relay-rekeyed", relay)
     relay.rekey()
     try {
-      await vi.waitFor(async () => {
-        await adjust("500 millis")
-        expect(electron.pushes.some(statusOf("relay-rekeyed", "unauthorized"))).toBe(true)
-      })
+      await advanceUntil(500, () => expect(electron.pushes.some(statusOf("relay-rekeyed", "unauthorized"))).toBe(true))
       await adjust("2 minutes")
       expect(relay.handshakes()).toBe(1)
       expect(await listed("relay-rekeyed")).toMatchObject({ refusal: "refused" })
@@ -1599,10 +1620,7 @@ describe("desktop environments over a flaky link", () => {
     const relay = await scriptedCloud("relay-refuses", { tls, refuse: true })
     await pairThenLoseDirect("relay-refuses", relay)
     try {
-      await vi.waitFor(async () => {
-        await adjust("500 millis")
-        expect(electron.pushes.some(statusOf("relay-refuses", "unauthorized"))).toBe(true)
-      })
+      await advanceUntil(500, () => expect(electron.pushes.some(statusOf("relay-refuses", "unauthorized"))).toBe(true))
       await adjust("2 minutes")
       expect(relay.hellos).toHaveLength(1)
     } finally {

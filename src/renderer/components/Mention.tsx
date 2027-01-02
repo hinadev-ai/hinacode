@@ -8,10 +8,11 @@ import { m } from "../paraglide/messages.js"
 import { openArtifact } from "../stores/artifacts.ts"
 import { useTerminals } from "../stores/terminals.ts"
 import { useThreads } from "../stores/threads.ts"
+import { leaveFloating } from "../stores/ui.ts"
 import { Highlighted } from "./FindHighlight.tsx"
 import { MentionThread } from "./MentionThread.ts"
 import { ThreadPeekLink } from "./ThreadPeek.tsx"
-import { KeyIcon } from "@hinacode/icons"
+import { ChatIcon, KeyIcon } from "@hinacode/icons"
 
 const mentionClass = "text-syntax-token underline-offset-2 hover:underline"
 
@@ -20,7 +21,8 @@ function ThreadMention({ id, token }: { id: string; token: string }) {
   if (thread === undefined) return <Highlighted text={token} />
   return (
     <ThreadPeekLink thread={thread} className={mentionClass}>
-      <Highlighted text={`@${thread.title}`} />
+      <ChatIcon aria-hidden className="me-1 inline size-3.5 align-[-0.15em]" />
+      <Highlighted text={thread.title} />
     </ThreadPeekLink>
   )
 }
@@ -32,8 +34,12 @@ function TerminalMention({ id }: { id: string }) {
   const session = sessions?.[index]
   if (threadId === null || session === undefined)
     return <span className="text-muted-foreground">{m.terminal_mention_closed()}</span>
+  const show = () => {
+    leaveFloating(threadId)
+    useTerminals.getState().show(threadId, id)
+  }
   return (
-    <button type="button" onClick={() => useTerminals.getState().show(threadId, id)} className={mentionClass}>
+    <button type="button" onClick={show} className={mentionClass}>
       <Highlighted text={`@${terminalLabel(session, index)}`} />
     </button>
   )
@@ -45,7 +51,11 @@ function ArtifactMention({ id, token }: { id: string; token: string }) {
   const artifact = AsyncResult.getOrElse(artifacts, () => []).find((each) => each.id === id)
   if (threadId === null || artifact === undefined) return <Highlighted text={token} />
   return (
-    <button type="button" onClick={() => openArtifact(threadId, id)} className={mentionClass}>
+    <button
+      type="button"
+      onClick={() => openArtifact(threadId, id, artifact.threadId ?? null)}
+      className={mentionClass}
+    >
       <Highlighted text={`@${artifact.title}`} />
     </button>
   )

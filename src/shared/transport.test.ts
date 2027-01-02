@@ -395,6 +395,21 @@ describe("Transport", () => {
     })
   })
 
+  it("saves a filtered routine only on a host that keeps the filter", async () => {
+    const transport = setup()
+    const payload = { id: "r", webhookFilter: { kind: "github", events: ["workflow_run"] } }
+    const queued = track(transport.call("routines.update", payload))
+    handshake(["call-keys"])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(queued.value).toMatchObject({ error: { tag: "EnvironmentVersionMismatch" } })
+    expect(latest().calls()).toEqual([])
+    latest().drop()
+    await vi.advanceTimersByTimeAsync(1_000)
+    handshake(["call-keys", "routine-webhook-filter"])
+    void transport.call("routines.update", payload)
+    expect(latest().calls()).toHaveLength(1)
+  })
+
   describe("connect timeout", () => {
     it("closes a socket that has not said ready within 10 s and retries", async () => {
       setup()

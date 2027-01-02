@@ -133,7 +133,7 @@ When("I drag the scrollbar beside up from its bottom end", async ({ approvalApp:
 
 When(/^I click the link to "([^"]*)" (beside|on the page)$/, async ({ approvalApp: app }, name: string, at: string) => {
   await side(app.page, at as Side)
-    .getByRole("link", { name: `@${name}` })
+    .getByRole("link", { name, exact: true })
     .click()
 })
 
@@ -195,10 +195,7 @@ Then("the thread {string} is in view on the page", async ({ approvalApp: app }, 
 
 When("I click the link to {string} in that window", async ({ approvalApp: app }, name: string) => {
   await app.page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur())
-  await windows
-    .get(app)!
-    .getByRole("link", { name: `@${name}` })
-    .click()
+  await windows.get(app)!.getByRole("link", { name, exact: true }).click()
 })
 
 Then("the transcript beside has scrolled up and stays there", async ({ approvalApp: app }) => {

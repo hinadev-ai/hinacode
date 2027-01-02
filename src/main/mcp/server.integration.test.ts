@@ -25,6 +25,7 @@ import {
 } from "../../shared/agent.ts"
 import type { PushEvent } from "../../shared/contract.ts"
 import { type AccessMode, defaultSettings, MEMORY_LINE_CAP } from "../../shared/domain.ts"
+import { isProjectMessageId } from "../../shared/projectMessage.ts"
 import { lowMemoryOf } from "../../shared/turns.ts"
 import { AgentBinaries } from "../agents/binary.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
@@ -1766,6 +1767,9 @@ layer(testLayer)("thread controls", (it) => {
       expect((yield* threads.get(child)).status).toBe("running")
 
       const steered = yield* callFrom(a, "send_to_thread", { threadId: child, prompt: "Also this" })
+      expect(
+        (yield* Messages.Messages.use((store) => store.list(child))).some(({ id }) => isProjectMessageId(id)),
+      ).toBe(false)
       expect(steered.text).toBe(`Steered the running turn of thread ${child}.`)
 
       const stopped = yield* callFrom(a, "stop_thread", { threadId: child })
@@ -2070,6 +2074,11 @@ layer(testLayer)("bot workers", (it) => {
       })
       expect(created.isError).toBe(false)
       const worker = createdThreadId(created.text)!
+      yield* callFrom(bot, "send_to_thread", { threadId: worker, prompt: "Keep the fix small" })
+      const ids = (yield* Messages.Messages.use((store) => store.list(worker)))
+        .filter(({ role }) => role === "user")
+        .map(({ id }) => id)
+      expect(ids.map(isProjectMessageId)).toEqual([true, true])
       expect(yield* threads.get(worker)).toMatchObject({
         projectId: target,
         createdBy: `thread:${bot}`,

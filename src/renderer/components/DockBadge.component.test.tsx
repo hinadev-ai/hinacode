@@ -191,7 +191,7 @@ const clickToast = async () => {
 }
 
 test("Open on a toast focuses a thread that is on screen", async () => {
-  setShownThreads({ page: "other", beside: inboxThread.id, pageHasComposer: true })
+  setShownThreads({ page: "other", beside: inboxThread.id, floating: null, pageHasComposer: true })
   await clickToast()
   expect(useUi.getState().threadFocusRequest).toEqual({ threadId: inboxThread.id })
   clearShownThreads()

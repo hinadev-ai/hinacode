@@ -55,6 +55,7 @@ function OpenPanel({ thread: host, project, compact }: Required<ProjectSidePanel
   const setWidth = useUi((state) => state.setSidePanelWidth)
   const contentRef = useRef<HTMLElement>(null)
   const fills = compact || expanded
+  const sharesPage = !fills && width === null
   const paneShown = openThreadId !== null && view.id === "bot"
   const threadView = threadViews.find((each) => each.id === panel.threadView) ?? null
   const shownView = paneShown && threadView !== null ? threadView : view
@@ -73,12 +74,14 @@ function OpenPanel({ thread: host, project, compact }: Required<ProjectSidePanel
         "relative z-10 flex min-h-0 min-w-0 bg-background",
         compact ? "w-full flex-1" : "border-s border-border",
         expanded && "flex-1",
+        sharesPage && "w-[38%]",
       )}
+      style={sharesPage ? { minWidth: SIDE_PANEL_BOUNDS.min } : undefined}
     >
       <div
         data-workspace-pane={fills ? undefined : "side-panel"}
         style={fills ? undefined : { width: width ?? undefined, minWidth: SIDE_PANEL_BOUNDS.min }}
-        className={cn("relative flex min-h-0 min-w-0 flex-col", fills ? "flex-1" : "w-96")}
+        className={cn("relative flex min-h-0 min-w-0 flex-col", (fills || sharesPage) && "flex-1")}
       >
         {!fills && (
           <WorkspaceSash label={m.panel_resize()} pane="side-panel" edge="left" onReset={() => setWidth(null)} />

@@ -9,7 +9,6 @@ import { toast } from "sonner"
 import {
   type AccountProviderId,
   type Compaction,
-  createdThreadId,
   outputBlocks,
   type ProviderId,
   toolArgument,
@@ -18,13 +17,10 @@ import {
   type Attachment,
   type Message,
   type MessagePart,
-  createsThread,
   handsOverVm,
-  publishesArtifact,
   rewritesInstructions,
   savesRoutine,
   spawnsSubagent,
-  type Thread,
 } from "../../shared/domain.ts"
 import { ansiSegments } from "../lib/ansi.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
@@ -59,13 +55,10 @@ import { decodeUnicodeEscapes } from "../lib/unicodeEscapes.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
 import { getLocale } from "../paraglide/runtime.js"
-import { openArtifact } from "../stores/artifacts.ts"
 import { useSubagentByCallId } from "../stores/subagents.ts"
 import { providerInfo } from "../../shared/providers.ts"
 import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
-import { useThreadEnvironment } from "../lib/environments.ts"
-import { ArtifactCard } from "./ArtifactCard.tsx"
 import { VmHandOverCard } from "./VmHandOverCard.tsx"
 import { RoutineCard } from "./RoutineCard.tsx"
 import { ActivityImageThumbnail, AttachmentView, formatBytes } from "./AttachmentView.tsx"
@@ -75,8 +68,6 @@ import { HighlightedCode } from "./HighlightedCode.tsx"
 import { Markdown } from "./Markdown.tsx"
 import { PeerMessageRow } from "./PeerMessageRow.tsx"
 import { ProviderIcon, providerLabel, SubagentProviderIcon } from "./ProviderIcon.tsx"
-import { useThreadRowState } from "./SidebarThreadList.tsx"
-import { ThreadGlyph, ThreadPeekLink, ThreadProgress } from "./ThreadPeek.tsx"
 import { ShimmerText } from "./ShimmerText.tsx"
 import { SubagentStatusIcon } from "./ThreadAgents.tsx"
 import { useTranscriptFiles } from "./transcriptFiles.ts"
@@ -84,7 +75,6 @@ import { Button } from "./ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible.tsx"
 import {
   BrainIcon,
-  CircleIcon,
   CheckCircleIcon,
   ChevronRightIcon,
   CollapseIcon,
@@ -210,8 +200,6 @@ export const SkillLabels = createContext<SkillLabelMap>(new Map())
 function ToolCallPart({ part }: { part: Extract<MessagePart, { type: "tool_call" }> }) {
   const linksSubagents = use(SubagentLinks)
   if (linksSubagents && spawnsSubagent(part)) return <SubagentCallPart part={part} />
-  if (publishesArtifact(part)) return <ArtifactCallPart part={part} />
-  if (createsThread(part)) return <ThreadCallPart part={part} />
   if (sendsToProject(part)) return <PeerCallPart part={part} />
   if (rewritesInstructions(part)) return <InstructionsCallPart />
   if (handsOverVm(part)) return <VmHandOverCallPart part={part} />
@@ -304,62 +292,9 @@ function SubagentCallPart({ part }: { part: Extract<MessagePart, { type: "tool_c
 
 type ToolCall = Extract<MessagePart, { type: "tool_call" }>
 
-function ArtifactCallPart({ part }: { part: ToolCall }) {
-  const { threadId } = use(PartMessage)
-  const environment = useThreadEnvironment(threadId)
-  return (
-    <ArtifactCard
-      call={part}
-      result={part.output === undefined ? null : formatOutput(part.output)}
-      environment={environment}
-      onOpen={(id) => openArtifact(threadId, id)}
-    />
-  )
-}
-
 function VmHandOverCallPart({ part }: { part: ToolCall }) {
   const { threadId } = use(PartMessage)
   return <VmHandOverCard threadId={threadId} call={part} />
-}
-
-const branchRow =
-  "relative flex min-h-8 w-full min-w-0 items-center gap-2.5 text-sm before:absolute before:top-0 before:left-[6.5px] before:h-1/2 before:w-px before:bg-foreground/20 has-[+[data-thread-branch]]:before:h-full not-[[data-thread-branch]+*]:mt-1 not-has-[+[data-thread-branch]]:mb-3"
-const branchNode = "relative flex size-3.5 shrink-0 items-center justify-center bg-background ring-2 ring-background"
-
-function ThreadCallPart({ part }: { part: ToolCall }) {
-  const threadId = part.output === undefined ? null : createdThreadId(formatOutput(part.output))
-  const thread = useThreads((state) => (threadId === null ? undefined : state.byId[threadId]))
-  if (thread !== undefined) return <ThreadBranch thread={thread} />
-  const title = toolArgument(part.input, "title")
-  return (
-    <div data-thread-branch className={cn(branchRow, "text-muted-foreground")}>
-      <span className={branchNode}>
-        {part.status === "running" ? runningIcon : <CircleIcon aria-hidden className="size-3.5" />}
-      </span>
-      <span className="min-w-0 flex-1 truncate">
-        <Highlighted text={typeof title === "string" ? title : ""} />
-      </span>
-    </div>
-  )
-}
-
-function ThreadBranch({ thread }: { thread: Thread }) {
-  const state = useThreadRowState(thread)
-  return (
-    <div data-thread-branch className={branchRow}>
-      <span className={branchNode}>
-        <ThreadGlyph state={state} settled={thread.settledAt !== null} />
-      </span>
-      <ThreadPeekLink
-        thread={thread}
-        label={m.thread_card_open({ title: thread.title })}
-        className="max-w-[60%] min-w-0 shrink-0 truncate rounded-sm underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <Highlighted text={thread.title} />
-      </ThreadPeekLink>
-      <ThreadProgress thread={thread} />
-    </div>
-  )
 }
 
 const textArgument = (input: unknown, name: string) => {

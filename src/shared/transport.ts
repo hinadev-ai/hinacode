@@ -11,6 +11,7 @@ import {
   type Dial,
   DIRECT_CHECK_INTERVAL_MS,
   DIRECT_CHECK_TIMEOUT_MS,
+  hostWouldDropFilter,
   REMOTE_PROTOCOL_VERSION,
   type ServerFrame,
 } from "./remote.ts"
@@ -468,6 +469,11 @@ export class Transport {
   }
 
   private sendCall(call: PendingCall) {
+    if (hostWouldDropFilter(this.features, call)) {
+      this.pending.delete(call.id)
+      const message = this.serverReady?.environment?.name ?? new URL(this.options.dials[0].url).host
+      return call.resolve({ error: { tag: "EnvironmentVersionMismatch", message } })
+    }
     const keyed = call.key !== undefined && this.features.has("call-keys")
     call.sent = true
     if (call.key !== undefined && !keyed) call.unsafeToResend = true
