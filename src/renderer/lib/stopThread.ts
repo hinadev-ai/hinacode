@@ -4,7 +4,7 @@ import { useDrafts } from "../stores/drafts.ts"
 import { outbox, useOutbox } from "../stores/outbox.ts"
 import { activeThreadId, useProjectPanels } from "../stores/projectPanels.ts"
 import { useSending } from "../stores/sending.ts"
-import { useThreads } from "../stores/threads.ts"
+import { selectThread, useThreads } from "../stores/threads.ts"
 import { useThreadWindows } from "../stores/threadWindows.ts"
 import { useUi } from "../stores/ui.ts"
 import { useWorkspaceTabs } from "../stores/workspaceTabs.ts"
@@ -28,7 +28,8 @@ export const threadsToStop = (routeThreadId: string | null): ReadonlyArray<strin
   const panels = useProjectPanels.getState()
   const { hostId } = panels
   const active = activeThreadId(panels)
-  if (active !== null) return [active].filter(canStop)
+  const activeExists = active !== null && selectThread(active)(useThreads.getState()) !== undefined
+  if (activeExists) return [active].filter(canStop)
   if (routeThreadId === null) return []
   const { splitThreadId } = useWorkspaceTabs.getState()
   const split = hostId === null && !useUi.getState().sidePanelExpanded ? splitThreadId : null

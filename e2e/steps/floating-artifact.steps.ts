@@ -367,7 +367,7 @@ Then("that terminal has the focus", async ({ activityApp: app }) => {
 })
 
 Then("the list of models is open", async ({ activityApp: app }) => {
-  await expect(app.page.getByRole("dialog").getByRole("combobox").or(app.page.getByRole("menu")).first()).toBeVisible()
+  await expect(app.page.getByRole("combobox", { name: "Search models" })).toBeVisible()
 })
 
 Then("the thread's page shows its changes", async ({ activityApp: app }) => {
@@ -379,4 +379,9 @@ Then("the thread's page shows its changes", async ({ activityApp: app }) => {
 Then("the project's own terminal is open", async ({ activityApp: app }) => {
   await expect(conversation(app.page).locator(".wterm")).toBeVisible()
   await expect(beside(app.page)).toHaveCount(0)
+})
+
+Then("the project has no find bar", async ({ activityApp: app }) => {
+  await expect(projectMessage(app.page)).toBeVisible()
+  await expect(conversation(app.page).getByRole("search")).toHaveCount(0)
 })

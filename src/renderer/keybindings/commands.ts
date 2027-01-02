@@ -183,9 +183,10 @@ const jumpToWorkspaceTab = (ctx: CommandContext, index: number) => {
 
 const toggleWorkspaceSplit = (ctx: CommandContext) => {
   const workspace = useWorkspaceTabs.getState()
-  const { hostId, floating } = useProjectPanels.getState()
+  const { hostId, floating, closeFloating } = useProjectPanels.getState()
   if (floating !== null) {
-    if (ctx.threadId === null || !openBeside(ctx.threadId)) leaveFloating(ctx.threadId ?? "")
+    if (ctx.threadId === null || ctx.threadId === hostId) return closeFloating()
+    if (!openBeside(ctx.threadId)) leaveFloating(ctx.threadId)
     return
   }
   if (hostId !== null && toggleBeside(hostId)) return
@@ -800,6 +801,8 @@ export const commands = [
     defaultKeys: "mod+f",
     title: m.command_search_find,
     run: (ctx) => {
+      const { floating } = useProjectPanels.getState()
+      if (floating !== null && floating.threadId !== ctx.threadId) return
       showFocusedConversation()
       if (ctx.threadId) useUi.getState().openFind(ctx.threadId)
     },

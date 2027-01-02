@@ -146,6 +146,13 @@ Feature: An artifact floats over the project with its thread
     And I press Escape
     Then the project has a draft about "Early notes"
 
+  Scenario: Find does not open under the panel when the artifact's thread is gone
+    When I open the mention of "Early notes" in the project
+    And I press "ControlOrMeta+f" in the project window
+    And I press Escape
+    Then the floating panel is closed
+    And the project has no find bar
+
   Scenario: The terminal shortcut opens the project's terminal when the artifact's thread is gone
     When I open the mention of "Early notes" in the project
     And I press "ControlOrMeta+j" in the project window
