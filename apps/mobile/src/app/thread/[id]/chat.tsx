@@ -1,19 +1,20 @@
 import { router, useLocalSearchParams, useNavigation, useRoute } from "expo-router"
-import { CommonActions } from "expo-router/react-navigation"
+import { StackActions } from "expo-router/react-navigation"
 import { useEffect } from "react"
 import { StyleSheet, Text, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { Chat } from "@/components/chat"
+import { Loading } from "@/components/files"
 import { isIOS } from "@/components/glass"
 import { EmptyState, IconButton } from "@/components/ui"
 import { useKeyboard } from "@/hooks/use-keyboard"
 import { useReturnToThread } from "@/hooks/use-return-to-thread"
+import { useSeenThread } from "@/hooks/use-seen-thread"
 import { useTheme } from "@/hooks/use-theme"
 import { useThreadTitle } from "@/hooks/use-thread-title"
 import { copy } from "@/lib/copy"
 import { openThread } from "@/lib/navigation"
 import { useThreads } from "@/stores/threads"
-import { useUnseen } from "@/stores/unseen"
 
 const GRABBER_ROOM = 12
 
@@ -23,15 +24,14 @@ export default function ThreadSheet() {
   const keyboard = useKeyboard()
   const { id } = useLocalSearchParams<{ id: string }>()
   const thread = useThreads((state) => state.byId[id])
+  const loaded = useThreads((state) => state.status === "ready")
   const title = useThreadTitle(thread, copy("mobile_home_untitled"))
   const returnToThread = useReturnToThread()
   useRemovedWhenCovered()
-  useEffect(() => useUnseen.getState().clear(id), [id])
+  useSeenThread(id)
 
   const openFullScreen = () => {
-    if (returnToThread(id, "chat")) return
-    router.back()
-    openThread(id)
+    if (!returnToThread(id, "chat")) openThread(id)
   }
 
   return (
@@ -49,12 +49,14 @@ export default function ThreadSheet() {
         <Text accessibilityRole="header" numberOfLines={1} style={[styles.title, { color: theme.text }]}>
           {title}
         </Text>
-        <IconButton
-          testID="thread-sheet-full"
-          icon="External"
-          accessibilityLabel={copy("mobile_thread_full_screen")}
-          onPress={openFullScreen}
-        />
+        {thread !== undefined && (
+          <IconButton
+            testID="thread-sheet-full"
+            icon="External"
+            accessibilityLabel={copy("mobile_thread_full_screen")}
+            onPress={openFullScreen}
+          />
+        )}
         <IconButton
           testID="thread-sheet-close"
           icon="Close"
@@ -62,18 +64,20 @@ export default function ThreadSheet() {
           onPress={() => router.back()}
         />
       </View>
-      {thread === undefined ? (
-        <EmptyState icon="Question" title={copy("mobile_thread_missing")} />
-      ) : (
+      {thread !== undefined ? (
         <View style={styles.chat}>
           <Chat thread={thread} active />
         </View>
+      ) : loaded ? (
+        <EmptyState icon="Question" title={copy("mobile_thread_missing")} />
+      ) : (
+        <Loading label={copy("mobile_thread_loading")} />
       )}
     </View>
   )
 }
 
-// FIXME: iOS shows every screen pushed above a sheet as another sheet without a back button, so the sheet leaves the stack first.
+// FIXME: iOS keeps a sheet in front of every page opened above it, so the sheet leaves the stack.
 function useRemovedWhenCovered() {
   const navigation = useNavigation()
   const { key } = useRoute()
@@ -81,10 +85,8 @@ function useRemovedWhenCovered() {
     () =>
       navigation.addListener("blur", () => {
         const state = navigation.getState()
-        if (state === undefined || state.routes.at(-1)?.key === key) return
-        const routes = state.routes.filter((route) => route.key !== key)
-        if (routes.length < state.routes.length)
-          navigation.dispatch(CommonActions.reset({ ...state, routes, index: routes.length - 1 }))
+        const covered = state?.routes.slice(0, state.index).some((route) => route.key === key)
+        if (covered) navigation.dispatch({ ...StackActions.pop(1), source: key, target: state?.key })
       }),
     [navigation, key],
   )

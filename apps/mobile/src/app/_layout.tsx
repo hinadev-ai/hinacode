@@ -59,6 +59,9 @@ export default function RootLayout() {
   )
 }
 
+// FIXME: Without a presentation, iOS opens a screen above the thread sheet as a modal and drops its title when the sheet leaves.
+const page = { title: "", presentation: "card" } as const
+
 function Routes() {
   const paired = useConnection((state) => state.paired)
   const split = useSplitLayout() && paired
@@ -79,13 +82,13 @@ function Routes() {
           >
             <Stack.Protected guard={paired}>
               <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-              <Stack.Screen name="thread/[id]/index" options={{ title: "", animation: split ? "none" : undefined }} />
-              <Stack.Screen name="thread/[id]/file" options={{ title: "" }} />
-              <Stack.Screen name="thread/[id]/attachment" options={{ title: "" }} />
-              <Stack.Screen name="thread/[id]/pull-request" options={{ title: "" }} />
-              <Stack.Screen name="thread/[id]/subagent" options={{ title: "" }} />
-              <Stack.Screen name="thread/[id]/document" options={{ title: "" }} />
-              <Stack.Screen name="thread/[id]/artifact" options={{ title: "" }} />
+              <Stack.Screen name="thread/[id]/index" options={{ ...page, animation: split ? "none" : undefined }} />
+              <Stack.Screen name="thread/[id]/file" options={page} />
+              <Stack.Screen name="thread/[id]/attachment" options={page} />
+              <Stack.Screen name="thread/[id]/pull-request" options={page} />
+              <Stack.Screen name="thread/[id]/subagent" options={page} />
+              <Stack.Screen name="thread/[id]/document" options={page} />
+              <Stack.Screen name="thread/[id]/artifact" options={page} />
               <Stack.Screen
                 name="thread/[id]/chat"
                 options={{
@@ -95,7 +98,7 @@ function Routes() {
                   sheetGrabberVisible: true,
                 }}
               />
-              <Stack.Screen name="thread/[id]/vm" options={{ title: "" }} />
+              <Stack.Screen name="thread/[id]/vm" options={page} />
               <Stack.Screen name="find" options={{ title: copy("mobile_search_title") }} />
               <Stack.Screen
                 name="project/new"
