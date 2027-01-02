@@ -1,17 +1,21 @@
 import type { Project, Thread } from "@shared/domain.ts"
+import { allEnvironments } from "@shared/environmentFilter.ts"
 import { useState } from "react"
-import { FlatList, Pressable, StyleSheet, Text } from "react-native"
+import { FlatList, Pressable, StyleSheet, Text, View } from "react-native"
 import { Icon } from "@/components/icon"
 import { Rotate } from "@/components/motion"
 import { ThreadRow } from "@/components/thread-row"
-import { EmptyState } from "@/components/ui"
+import { Button, EmptyState } from "@/components/ui"
 import { HIT, radius, subheading } from "@/constants/theme"
 import { useActiveSignal, usePullRequestsActive, useThreadsActive } from "@/hooks/use-active"
 import { useRowSignals } from "@/hooks/use-row-signals"
+import { useShownServers } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
-import { projectPlaces, type ProjectThreadGroup, projectThreadGroups } from "@/lib/project-threads"
+import { projectMembers, projectPlaces, type ProjectThreadGroup, projectThreadGroups } from "@/lib/project-threads"
 import { rowStatus } from "@/lib/row-reason"
+import { threadsOnServers } from "@/lib/thread-filter"
+import { usePreferences } from "@/stores/preferences"
 import { listedThreads } from "@/stores/threads"
 
 const groupTitles: Record<ProjectThreadGroup, string> = {
@@ -35,12 +39,18 @@ export function ProjectThreads({ project, conversation }: { project: Project; co
   const summaries = usePullRequestsActive((state) => state.summaries, signal)
   const signals = useRowSignals()
   const [folded, setFolded] = useState<ReadonlySet<ProjectThreadGroup>>(() => new Set(["settled"]))
+  const servers = useShownServers()
   const threads = listedThreads(byId)
+  const places = projectPlaces(projects, threads)
+  const shown = threadsOnServers(servers, projects, threads)
+  const hidden = projectMembers(project.id, threads, places).filter(
+    (thread) => thread.id !== conversation.id && !shown.includes(thread),
+  ).length
   const groups = projectThreadGroups(
     project.id,
     conversation.id,
-    threads,
-    projectPlaces(projects, threads),
+    shown,
+    places,
     signals,
     ({ id }) =>
       (links[id] ?? []).map(({ url }) => {
@@ -67,7 +77,8 @@ export function ProjectThreads({ project, conversation }: { project: Project; co
       data={items}
       keyExtractor={(item) => item.key}
       contentContainerStyle={styles.list}
-      ListEmptyComponent={<EmptyState icon="Flow" title={copy("project_threads_empty")} />}
+      ListHeaderComponent={hidden === 0 ? undefined : <HiddenThreads count={hidden} />}
+      ListEmptyComponent={hidden === 0 ? <EmptyState icon="Flow" title={copy("project_threads_empty")} /> : undefined}
       renderItem={({ item }) =>
         "thread" in item ? (
           <ThreadRow thread={item.thread} status={rowStatus(item.thread, signals)} showProject withinProject />
@@ -76,6 +87,22 @@ export function ProjectThreads({ project, conversation }: { project: Project; co
         )
       }
     />
+  )
+}
+
+function HiddenThreads({ count }: { count: number }) {
+  const theme = useTheme()
+  return (
+    <View style={styles.hidden}>
+      <Text style={[styles.hiddenLabel, { color: theme.textMuted }]}>
+        {copy("mobile_project_hidden", { count: String(count) })}
+      </Text>
+      <Button
+        testID="project-show-hidden"
+        label={copy("mobile_home_filter_reset")}
+        onPress={() => usePreferences.getState().set({ environmentFilter: allEnvironments })}
+      />
+    </View>
   )
 }
 
@@ -123,5 +150,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   title: { flexShrink: 1, fontSize: 15, fontWeight: "600" },
+  hidden: { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 10 },
+  hiddenLabel: { flex: 1, fontSize: 13, lineHeight: 18, fontVariant: ["tabular-nums"] },
   count: { fontWeight: "400", fontVariant: ["tabular-nums"] },
 })

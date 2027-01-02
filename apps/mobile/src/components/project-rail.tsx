@@ -7,7 +7,7 @@ import { ProjectIcon } from "@/components/project-icon"
 import { ServerMark, serverLabel } from "@/components/server-mark"
 import { ThreadActionsTarget } from "@/components/thread-actions"
 import { Notice } from "@/components/ui"
-import { HIT, radius, subheading } from "@/constants/theme"
+import { radius, subheading } from "@/constants/theme"
 import { useActiveSignal, usePullRequestsActive } from "@/hooks/use-active"
 import { useProjectServer, useSeveralServers } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
@@ -20,10 +20,16 @@ import { createThread } from "@/lib/start-thread"
 const TILE_WIDTH = 176
 const noLinks: readonly PullRequestLink[] = []
 const LARGEST_TILE = 1.7
+const TILE_TEXT_HEIGHT = 64
+const TILE_PADDING = 12
 const ICON = 18
 
-const restingState = ({ waiting, working }: ProjectSummary) => {
-  if (working > 0) return copy("bot_bar_running", { count: String(working) })
+const restingState = ({ waiting, working, finished }: ProjectSummary) => {
+  const counts = [
+    working > 0 && copy("bot_bar_running", { count: String(working) }),
+    finished > 0 && copy("mobile_project_finished", { count: String(finished) }),
+  ].filter((part) => part !== false)
+  if (counts.length > 0) return counts.join(" · ")
   return waiting > 0 ? null : copy("mobile_status_idle")
 }
 
@@ -89,7 +95,7 @@ function ProjectTile({ summary }: { summary: ProjectSummary }) {
     <View
       style={[
         styles.tile,
-        { width },
+        { width, minHeight: TILE_TEXT_HEIGHT * fontScale + 2 * (TILE_PADDING + 1) },
         { backgroundColor: pressed ? theme.surface : theme.card, borderColor: theme.border },
       ]}
     >
@@ -103,11 +109,16 @@ function ProjectTile({ summary }: { summary: ProjectSummary }) {
           {project.name}
         </Text>
       </View>
-      <Text numberOfLines={2} style={[styles.state, { color: theme.textMuted }]}>
-        {needs !== null && <Text style={[styles.needs, { color: theme.attention }]}>{needs}</Text>}
-        {needs !== null && resting !== null && " · "}
-        {resting}
-      </Text>
+      {needs !== null && (
+        <Text numberOfLines={1} style={[styles.state, styles.needs, { color: theme.attention }]}>
+          {needs}
+        </Text>
+      )}
+      {resting !== null && (
+        <Text numberOfLines={2} style={[styles.state, { color: theme.textMuted }]}>
+          {resting}
+        </Text>
+      )}
       <ServerMark server={server} />
     </View>
   )
@@ -139,7 +150,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 17, fontWeight: "600", paddingHorizontal: 8 },
   bleed: { marginHorizontal: -8 },
   rail: { gap: 10, paddingHorizontal: 16 },
-  tile: { flexGrow: 1, minHeight: HIT, gap: 4, padding: 12, borderWidth: 1, borderRadius: radius.lg },
+  tile: { gap: 4, padding: TILE_PADDING, borderWidth: 1, borderRadius: radius.lg },
   heading: { flexDirection: "row", alignItems: "center", gap: 8 },
   name: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: "600" },
   state: { fontSize: 13, lineHeight: 18, fontVariant: ["tabular-nums"] },

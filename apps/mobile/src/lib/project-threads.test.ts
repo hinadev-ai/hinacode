@@ -6,7 +6,7 @@ import type { RequestKind } from "./home-summary"
 vi.mock("@/lib/connection", async () => ({ call: (await import("@/stores/testing")).fakeCall([]) }))
 
 const { homeGroups } = await import("./home-groups")
-const { placesWithTile, projectPlaces, projectSummaries, projectThreadGroups } = await import("./project-threads")
+const { nextWaiting, placesWithTile, projectPlaces, projectSummaries, projectThreadGroups } = await import("./project-threads")
 const { hitsWithinFilter, withinFilter } = await import("./thread-filter")
 
 const project = (id: string, kind: Project["kind"], fields: Partial<Project> = {}) =>
@@ -79,11 +79,17 @@ describe("Home with projects", () => {
     const places = projectPlaces(projects, threads)
     expect(
       projectSummaries([projects[2]!, projects[1]!], threads, places, quiet).map(
-        ({ project: { id }, conversation, waiting, working }) => [id, conversation?.id, waiting, working],
+        ({ project: { id }, conversation, waiting, working, finished }) => [
+          id,
+          conversation?.id,
+          waiting,
+          working,
+          finished,
+        ],
       ),
     ).toEqual([
-      ["billing", "chat", 1, 1],
-      ["release", undefined, 0, 0],
+      ["billing", "chat", 1, 1, 1],
+      ["release", undefined, 0, 0, 0],
     ])
   })
 })
@@ -120,6 +126,34 @@ describe("projectThreadGroups", () => {
       ["conversations", ["slack"]],
       ["settled", ["settled"]],
     ])
+  })
+})
+
+describe("nextWaiting", () => {
+  const waiting = (id: string, updatedAt: string) =>
+    thread(id, "folder", { ...byBilling, status: "awaiting_approval", updatedAt })
+  const all = [
+    thread("chat", "billing"),
+    waiting("first", "2026-01-09"),
+    waiting("second", "2026-01-08"),
+    waiting("third", "2026-01-07"),
+    thread("answered", "folder", { ...byBilling, status: "running", updatedAt: "2026-01-10" }),
+    thread("elsewhere", "folder", { status: "awaiting_approval" }),
+  ]
+  const after = (openId: string, listed: readonly Thread[] = all) =>
+    nextWaiting("billing", openId, listed, projectPlaces(projects, listed), quiet)
+
+  it("walks through every waiting thread in list order and starts over", () => {
+    expect(["first", "second", "third"].map((id) => after(id).next?.id)).toEqual(["second", "third", "first"])
+  })
+
+  it("starts at the top after an answer, and counts only the others", () => {
+    expect(after("answered")).toMatchObject({ next: { id: "first" }, count: 3 })
+    expect(after("first").count).toBe(2)
+  })
+
+  it("has nothing next when only the open thread waits", () => {
+    expect(after("first", all.slice(0, 2))).toEqual({ next: undefined, count: 0 })
   })
 })
 

@@ -10,7 +10,7 @@ import { PullRequestMark, usePullRequestSummary, useReadPullRequests } from "@/c
 import { ThreadActionsTarget } from "@/components/thread-actions"
 import { ProviderMark } from "@/components/ui"
 import { BAR_TEXT_MAX_SCALE, indicatorGlyph, mono, radius, subheading, type Palette } from "@/constants/theme"
-import { useActiveSignal, usePullRequestsActive, useThreadsActive } from "@/hooks/use-active"
+import { useActiveSignal, useMessagesActive, usePullRequestsActive, useThreadsActive } from "@/hooks/use-active"
 import { useNow } from "@/hooks/use-now"
 import { useProjectOfThread } from "@/hooks/use-project-of-thread"
 import { useProjectServer, useSeveralServers } from "@/hooks/use-server"
@@ -22,6 +22,7 @@ import { checksLabel, statusLabel as pullRequestStatusLabel } from "@/lib/pull-r
 import { relativeTime } from "@/lib/relative-time"
 import type { RowStatus } from "@/lib/row-reason"
 import { type IndicatedState, isIndicated, statusLabel } from "@/lib/row-status"
+import { requestLine } from "@/lib/waiting-card"
 import { threadBranch } from "@/stores/threads"
 
 const MARK_SIZE = 16
@@ -82,6 +83,11 @@ export function ThreadRow({
   const away = server !== undefined && server.status !== "connected"
   const several = useSeveralServers()
 
+  const asks = useMessagesActive(
+    ({ byThread }) => (withinProject && state === "awaiting_approval" ? requestLine(byThread[thread.id]) : null),
+    signal,
+  )
+
   const title = thread.title || copy("mobile_home_untitled")
   const time = relativeTime(thread.updatedAt, now)
   const pullRequest =
@@ -93,6 +99,7 @@ export function ThreadRow({
   const label = [
     title,
     reason === null ? isIndicated(state) && statusLabel[state] : reason.label,
+    asks,
     several && server !== undefined && serverLabel(server),
     place,
     branch && copy("mobile_row_branch", { branch: branch.name }),
@@ -129,6 +136,11 @@ export function ThreadRow({
             />
             {reason === null && isIndicated(state) && <StatusIndicator state={state} />}
           </View>
+          {asks !== null && (
+            <Text numberOfLines={1} style={[styles.asks, { color: theme.textMuted }]}>
+              {asks}
+            </Text>
+          )}
           <View style={[styles.metaLine, wraps && styles.wraps]}>
             {reason !== null && (
               <View style={styles.reason}>
@@ -205,6 +217,7 @@ const styles = StyleSheet.create({
   row: { borderRadius: radius.md, paddingHorizontal: 10, paddingVertical: 8, gap: 2 },
   titleLine: { flexDirection: "row", alignItems: "center", gap: MARK_GAP, minHeight: 22 },
   title: { flex: 1, fontSize: 16, lineHeight: 22 },
+  asks: { fontSize: 14, lineHeight: 19 },
   metaLine: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 18 },
   wraps: { flexWrap: "wrap" },
   reason: { flexDirection: "row", alignItems: "center", gap: 4, maxWidth: "100%" },

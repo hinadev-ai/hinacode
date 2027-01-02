@@ -1,6 +1,7 @@
 import type { Question } from "@shared/agent.ts"
 import { approvalCommand } from "@/lib/approval-command"
-import type { OpenRequest } from "@/lib/home-summary"
+import { type OpenRequest, openRequests } from "@/lib/home-summary"
+import type { ThreadHistory } from "@/stores/messages"
 
 export interface CardText {
   readonly body: string
@@ -24,6 +25,11 @@ export function cardText({ kind, request }: OpenRequest, step: number): CardText
     case "secret":
       return { body: request.description, note: request.name, code: false }
   }
+}
+
+export function requestLine(history: ThreadHistory | undefined) {
+  const first = openRequests(history)[0]
+  return first === undefined ? null : cardText(first, 0).body.replaceAll(/\s+/g, " ")
 }
 
 export const questionText = (questions: readonly Question[]) =>

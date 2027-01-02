@@ -8,6 +8,7 @@ import { Chat, type ChatHandle } from "@/components/chat"
 import { ConversationOutline } from "@/components/conversation-outline"
 import { FilesPanel } from "@/components/files"
 import { isIOS } from "@/components/glass"
+import { ProjectBar } from "@/components/project-bar"
 import { ProjectThreads } from "@/components/project-threads"
 import { KeyboardPadding } from "@/components/keyboard-padding"
 import { PullRequests } from "@/components/pull-requests"
@@ -90,7 +91,9 @@ export default function ThreadScreen() {
     state.projects.find(({ id: projectId, kind }) => projectId === thread?.projectId && kind === "bot"),
   )
 
-  const threadsActive = useActiveSource(useIsFocused() && tab === "threads")
+  const focused = useIsFocused()
+  const screenActive = useActiveSource(focused)
+  const threadsActive = useActiveSource(focused && tab === "threads")
 
   const title = useThreadTitle(thread, copy("mobile_notify_untitled"))
 
@@ -157,6 +160,11 @@ export default function ThreadScreen() {
       )}
       {thread !== undefined && (
         <View style={styles.readable}>
+          {tab !== "threads" && (
+            <ActiveContext value={screenActive}>
+              <ProjectBar thread={thread} />
+            </ActiveContext>
+          )}
           <RaceBar thread={thread} />
         </View>
       )}

@@ -2600,6 +2600,8 @@
   "mobile_home_summary_waiting": "対応待ち",
   "mobile_project": "プロジェクト",
   "mobile_project_waiting": "{count} 件が対応待ち",
+  "mobile_project_finished": "{count} 件終了",
+  "mobile_project_hidden": "サーバーの絞り込みで {count} 件を非表示",
   "mobile_project_conversations": "ほかの会話",
   "mobile_home_summary_done": "今日の完了",
   "mobile_home_show_all": "すべて表示",

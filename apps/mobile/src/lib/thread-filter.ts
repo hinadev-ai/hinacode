@@ -57,6 +57,16 @@ export function withinFilter(
   return { projects: shown, threads: threads.filter(({ id, projectId }) => shows(id, projectId)) }
 }
 
+export function threadsOnServers(
+  servers: ReadonlySet<string> | null,
+  projects: readonly Project[],
+  threads: readonly Thread[],
+): readonly Thread[] {
+  if (servers === null) return threads
+  const reachable = new Set(projects.filter((project) => onShown(servers, project)).map(({ id }) => id))
+  return threads.filter(({ projectId }) => reachable.has(projectId))
+}
+
 export function hitsWithinFilter(
   filter: ThreadFilter,
   projects: readonly Project[],
