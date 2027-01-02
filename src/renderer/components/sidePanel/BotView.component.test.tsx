@@ -20,6 +20,7 @@ import { usePullRequests } from "../../stores/pullRequests.ts"
 import { useUnseen } from "../../stores/unseen.ts"
 import { useArtifacts } from "../../stores/artifacts.ts"
 import { usePanelTabs } from "../../stores/panelTabs.ts"
+import type { Environments } from "../../../shared/domain.ts"
 import { useProjectPins } from "../../stores/projectPins.ts"
 import { useSeenArtifacts } from "../../stores/seenArtifacts.ts"
 import { ProjectBar } from "../bots/ProjectBar.tsx"
@@ -77,6 +78,7 @@ const makeThread = (id: string, fields: Partial<Thread>): Thread => ({
   ...fields,
 })
 
+let clouds: Environments["clouds"] = []
 let projects: ReadonlyArray<Project> = []
 let routines: ReadonlyArray<Routine> = []
 let artifacts: ReadonlyArray<Artifact> = []
@@ -189,7 +191,7 @@ const bridge: HinacodeBridge = {
       }
     if (method === "clientSettings.get")
       return { result: Schema.encodeSync(RpcMethods["clientSettings.get"].response)(defaultClientSettings) }
-    if (method === "environments.list") return { result: { clouds: [] } }
+    if (method === "environments.list") return { result: { clouds } }
     if (method === "fs.read") return { result: { content: "# Conductor\n", truncated: false, binary: false } }
     if (method === "fs.watch") return { result: undefined }
     if (method === "pullRequests.all") return { result: [] }
@@ -206,6 +208,7 @@ Object.defineProperty(window, "hinacode", { value: bridge })
 beforeEach(async () => {
   await page.viewport(1280, 900)
   calls = []
+  clouds = []
   artifacts = []
   useSeenArtifacts.setState({ since: at, versions: {} })
   useUi.setState({ projectSettingsId: null })
@@ -429,6 +432,25 @@ test("a pin stays when its thread is archived, and a deleted artifact's pin can 
   await expect.element(pinned.getByRole("button", { name: "Script", exact: true })).toBeVisible()
   await pinned.getByRole("button", { name: "Unpin Artifact not available" }).click()
   await expect.element(pinned.getByText("Artifact not available")).not.toBeInTheDocument()
+})
+
+test("a pin on a machine that is not connected names the machine", async () => {
+  clouds = [
+    {
+      id: "studio-id",
+      name: "Studio",
+      host: "203.0.113.7",
+      port: 48081,
+      relay: null,
+      source: "pairing",
+      createdAt: at,
+      status: "offline",
+      lastSeenAt: null,
+    },
+  ]
+  useProjectPins.setState({ byProject: { Conductor: [{ kind: "artifact", key: "studio-id:script" }] } })
+  await open(<BotContextView thread={botChat} />)
+  await expect.element(stop("Pinned").getByText("Studio · Offline")).toBeVisible()
 })
 
 test("a folder was last edited when its latest thread was, also while one is snoozed", async () => {

@@ -20,7 +20,7 @@ import { type Artifact, artifactKindOf } from "../../../shared/artifact.ts"
 import type { Project, Thread } from "../../../shared/domain.ts"
 import { useArtifactPreview } from "../../lib/artifactPreview.ts"
 import { splitDropped } from "../../lib/droppedFiles.ts"
-import { environmentName, environmentOf, useClouds } from "../../lib/environments.ts"
+import { environmentName, environmentOf, statusLabel, useClouds } from "../../lib/environments.ts"
 import { errorMessage, toastError } from "../../lib/errorMessage.ts"
 import { useProjectArtifacts } from "../../lib/projectThreads.ts"
 import { artifactsAtom, callPromise, updateProjectAtom } from "../../lib/rpc.ts"
@@ -75,6 +75,7 @@ function PinnedItems({ bot, host, folders }: ProjectFilesProps) {
   const [dragging, setDragging] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const chooseRef = useRef<HTMLButtonElement>(null)
+  const clouds = useClouds()
   const loaded = useAtomValue(artifactsAtom)
   const artifacts = AsyncResult.getOrElse(loaded, () => noArtifacts)
   const byKey = new Map(artifacts.map((artifact) => [artifactKey(artifact), artifact]))
@@ -129,7 +130,17 @@ function PinnedItems({ bot, host, folders }: ProjectFilesProps) {
     if (artifact === undefined) {
       if (!AsyncResult.isSuccess(loaded)) return null
       const name = m.project_pinned_gone()
-      return <PinnedRow key={pinId(pin)} icon={null} name={name} title={name} remove={remove(name)} />
+      const cloud = clouds.find(({ id, status }) => status !== "connected" && pin.key.startsWith(`${id}:`))
+      return (
+        <PinnedRow
+          key={pinId(pin)}
+          icon={null}
+          name={name}
+          title={name}
+          {...(cloud && { detail: `${cloud.name} · ${statusLabel[cloud.status]()}` })}
+          remove={remove(name)}
+        />
+      )
     }
     return (
       <PinnedRow
