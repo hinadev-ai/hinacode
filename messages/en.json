@@ -393,7 +393,7 @@
   "approval_scope_domain": "Allow for session also approves {tool} on any URL at this domain until the session ends:",
   "approval_scope_tool": "Allow for session approves every {tool} call, whatever its input, until the session ends.",
   "approval_service_host": "Service address: {host}",
-  "approval_service_now_read_only": "{service} says this tool only reads. It is new, changed, or set to ask again, so HinaCode keeps asking until you accept it in Settings.",
+  "approval_service_now_read_only": "{service} says this tool only reads. It is new, changed, or set to ask again, so HinaCode keeps asking until you accept that in Settings.",
   "approval_detail_cut": "Showing {shown} of {total} characters.",
   "approval_detail_more_below": "More below. Scroll to see all of it.",
   "approval_detail_show_all": "Show all",
