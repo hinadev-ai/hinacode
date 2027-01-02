@@ -16,6 +16,8 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      # Setting the repository variable CI_RUNNER to anything but "self-hosted" sends these jobs back to GitHub. Forks always stay there. See docs/operations/ci-runner.md.
+      test-runner: ${{ vars.CI_RUNNER == 'self-hosted' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && 'hinacode-ci' || 'ubuntu-latest' }}
       app: ${{ steps.app.outputs.app }}
       desktop: ${{ steps.app.outputs.desktop }}
       perf: ${{ steps.perf.outputs.perf }}
@@ -102,7 +104,8 @@ jobs:
 
   static:
     needs: changes
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.test-runner }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -156,7 +159,8 @@ jobs:
     name: ${{ matrix.suite }} (${{ matrix.shard }}/3)
     needs: changes
     if: needs.changes.outputs.app == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.test-runner }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -176,13 +180,13 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/.cache/electron
-          key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       # FIXME: GitHub's release downloads time out with a 504 now and then, and the Electron binary comes from there
       - run: for attempt in 1 2 3 4 5; do pnpm exec install-electron && exit 0; sleep $((attempt * 15)); done; exit 1
       - uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Install and select the pinned Chromium
         run: |
           pnpm exec playwright install chromium
@@ -201,7 +205,8 @@ jobs:
   relayd:
     needs: changes
     if: needs.changes.outputs.relayd == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.test-runner }}
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: relayd
@@ -254,7 +259,7 @@ jobs:
     name: e2e (linux ${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.test-runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -279,7 +284,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/.cache/electron
-          key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       # FIXME: GitHub's release downloads time out with a 504 now and then, and the Electron binary comes from there
       - run: for attempt in 1 2 3 4 5; do pnpm exec install-electron && exit 0; sleep $((attempt * 15)); done; exit 1
       - run: pnpm exec bddgen -c e2e/playwright.config.ts
@@ -329,7 +334,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/.cache/electron
-          key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       # FIXME: GitHub's release downloads time out with a 504 now and then, and the Electron binary comes from there
       - run: for attempt in 1 2 3 4 5; do pnpm exec install-electron && exit 0; sleep $((attempt * 15)); done; exit 1
       - name: Build once with component names preserved
@@ -384,7 +389,7 @@ jobs:
     name: e2e (web)
     needs: changes
     if: needs.changes.outputs.app == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.test-runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -402,7 +407,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       - run: pnpm exec playwright install chromium
       - run: pnpm test:e2e:web --workers 4
       - if: failure()
@@ -417,7 +422,8 @@ jobs:
     name: resource monitor (linux)
     needs: changes
     if: needs.changes.outputs.resource-monitor == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.changes.outputs.test-runner }}
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: tools/resource-monitor
