@@ -90,12 +90,14 @@ export const alignLines = (base: Lines, remote: Lines): ((index: number) => numb
     const start = pairs[position]!
     const end = pairs[position + 1] ?? afterData
     const kept = start.to + index - start.from
-    if (index === start.from || index >= end.from || end.from - start.from === end.to - start.to) return kept
+    if (index === start.from || end.from - start.from === end.to - start.to) return kept
 
     const gap = gaps.get(position) ?? matchGap(start, end)
     gaps.set(position, gap)
-    if (index <= gap.from) return kept
+    const isPastData = index >= end.from
+    if (index <= gap.from || (isPastData && gap.lastFrom === end.from)) return kept
     if (index >= gap.lastFrom) return end.to - (end.from - index)
-    return kept < gap.lastTo ? kept : null
+    const staysBlank = end === afterData && !base.has(index) && !remote.has(kept)
+    return kept < gap.lastTo || staysBlank ? kept : null
   }
 }

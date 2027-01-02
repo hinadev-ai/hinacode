@@ -409,6 +409,7 @@ test.each([
   ["a blank row filled in", ["Team", "Ann", "Bob", "Cat", "Total"], 3, 3],
   ["a row renamed", ["Team", "Ann", "Rob", "", "Total"], 2, 2],
   ["a row appended", [...BASE_ROWS, "Note"], 9, 9],
+  ["the last row deleted, for a blank row", ["Team", "Ann", "Bob"], 3, 3],
   ["a row moved to the end", ["Ann", "Bob", "", "Total", "Team"], 2, 1],
 ])("a pending height and hidden flag follow their row past %s", (_, rows, before, after) => {
   const base = sheetOf({ cells: listOf(...BASE_ROWS) })
@@ -476,8 +477,8 @@ test("a pending hide follows its row when every row after the insert has a twin"
   const rows = ["Ann", "Ann", "Bob", "Bob"]
   const base = sheetOf({ cells: listOf("Team", ...rows) })
   const remote = sheetOf({ cells: listOf("Team", "New", ...rows) })
-  const local = sheetOf({ cells: base.tabs[0]!.cells, hiddenRows: [3] })
-  expect(mergeWorkbooks(base, remote, local).tabs[0]?.hiddenRows).toEqual([4])
+  const local = sheetOf({ cells: base.tabs[0]!.cells, hiddenRows: [3, 5] })
+  expect(mergeWorkbooks(base, remote, local).tabs[0]?.hiddenRows).toEqual([4, 6])
 })
 
 test("aligns a long run of equal rows quickly", () => {
