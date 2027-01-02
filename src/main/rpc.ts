@@ -67,6 +67,7 @@ import { Git } from "./services/Git.ts"
 import { Favicons } from "./services/Favicons.ts"
 import { GitHub, pullRequestFiles } from "./services/GitHub.ts"
 import { type RepositoryRoot, SourceControl } from "./services/SourceControl.ts"
+import { closingLine } from "../shared/closingLine.ts"
 import { codeHostOfUrl } from "../shared/codeHost.ts"
 import { Routines } from "./services/routines/Routines.ts"
 import { Linear } from "./services/Linear.ts"
@@ -783,6 +784,10 @@ const handlers: Handlers = {
       }),
     ),
   "threads.todos": ({ threadId }) => AgentRunner.use((runner) => runner.todos(threadId)),
+  "threads.closingLine": ({ threadId }) =>
+    Messages.use((messages) => messages.lastReply(threadId)).pipe(
+      Effect.map(Option.match({ onNone: () => null, onSome: ({ parts }) => closingLine(parts) })),
+    ),
   "threads.toolOutput": (input) =>
     Effect.map(
       AgentRunner.use((runner) => runner.toolCall(input)),

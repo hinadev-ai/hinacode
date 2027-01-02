@@ -212,6 +212,10 @@ export const threadTodosAtom = familyOf((environment: EnvironmentId, threadId: s
   }),
 )
 
+export const closingLineAtom = familyOf((environment: EnvironmentId, threadId: string, _turnEndedAt: string) =>
+  Atom.make(call("threads.closingLine", { threadId }, { environment })),
+)
+
 export const createProjectAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"projects.create">>) =>
   call("projects.create", input, { environment }).pipe(Effect.tap(() => Atom.refresh(projectsAtom))),
 )

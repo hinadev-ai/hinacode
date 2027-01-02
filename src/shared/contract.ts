@@ -866,6 +866,7 @@ export const RpcMethods = {
     }),
   ),
   "threads.todos": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Array(ThreadTodo)),
+  "threads.closingLine": rpc(Schema.Struct({ threadId: Schema.String }), Schema.NullOr(Schema.String)),
   "threads.toolOutput": rpc(
     Schema.Struct({ threadId: Schema.String, messageId: Schema.optional(Schema.String), callId: Schema.String }),
     Schema.Unknown,
@@ -1413,6 +1414,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "updates.install": "mutation",
   "threads.transcript": "read",
   "threads.todos": "read",
+  "threads.closingLine": "read",
   "threads.toolOutput": "read",
   "threads.send": "mutation",
   "threads.deliver": "mutation",
