@@ -8,6 +8,7 @@ import { m } from "../paraglide/messages.js"
 const LONGEST_RECORDING_MS = 5 * 60_000
 const HOLD_MS = 300
 const REMOUNT_GRACE_MS = 1000
+const REFOCUS_GRACE_MS = 2000
 
 export type Dictation = { readonly threadId: string } & (
   | { readonly phase: "preparing"; readonly downloadPercent: number | null }
@@ -119,6 +120,18 @@ const transcribe = async (finished: Session, microphone: Microphone) => {
   }
 }
 
+const finishUnlessFocusReturns = () => {
+  const stop = useDictation.subscribe(({ current }) => {
+    if (current?.phase === "preparing") return
+    stop()
+    const recorded = session
+    if (current === null) return
+    setTimeout(() => {
+      if (session === recorded && !document.hasFocus()) void finishDictation()
+    }, REFOCUS_GRACE_MS)
+  })
+}
+
 export const finishDictationOnRelease = () => {
   const pressedAt = performance.now()
   const listening = new AbortController()
@@ -129,5 +142,11 @@ export const finishDictationOnRelease = () => {
     if (performance.now() - pressedAt >= HOLD_MS && !downloading) void finishDictation()
   }
   window.addEventListener("keyup", release, { capture: true, signal: listening.signal })
-  window.addEventListener("blur", () => listening.abort(), { signal: listening.signal })
+  const loseFocus = () => {
+    listening.abort()
+    const phase = useDictation.getState().current?.phase
+    if (phase === "recording") void finishDictation()
+    if (phase === "preparing") finishUnlessFocusReturns()
+  }
+  window.addEventListener("blur", loseFocus, { signal: listening.signal })
 }

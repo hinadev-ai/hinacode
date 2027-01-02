@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { callPromise } from "../lib/rpc.ts"
 import { openMicrophone } from "../lib/microphone.ts"
 import { openThreadWindow } from "../lib/threadWindow.ts"
@@ -63,13 +63,46 @@ describe("opening a thread in its own window", () => {
 })
 
 describe("holding the shortcut", () => {
-  test("ignores keys typed after the window lost the release", async () => {
-    vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(5000)
+  test("finishes and keeps the text when the window loses focus", async () => {
     finishDictationOnRelease()
     await record("a")
     windowEvents.dispatchEvent(new Event("blur"))
-    windowEvents.dispatchEvent(new Event("keyup"))
-    expect(useDictation.getState().current?.phase).toBe("recording")
+    expect(useDictation.getState().current?.phase).toBe("transcribing")
+    transcript.current.resolve({ text: "hello" })
+    await finishDictation()
+    expect(log).toStrictEqual(["insert hello"])
+  })
+
+  describe("when the microphone prompt takes the focus", () => {
+    const answerPrompt = async () => {
+      const prompt = Promise.withResolvers<{ downloaded: boolean }>()
+      vi.mocked(callPromise).mockImplementationOnce((() => prompt.promise) as never)
+      const recording = record("a")
+      finishDictationOnRelease()
+      windowEvents.dispatchEvent(new Event("blur"))
+      windowEvents.dispatchEvent(new Event("keyup"))
+      expect(useDictation.getState().current?.phase).toBe("preparing")
+      prompt.resolve({ downloaded: false })
+      await recording
+    }
+
+    beforeEach(() => void vi.useFakeTimers())
+    afterEach(() => void vi.useRealTimers())
+
+    test("keeps recording once the window has the focus back", async () => {
+      vi.stubGlobal("document", { hasFocus: () => true })
+      await answerPrompt()
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(useDictation.getState().current?.phase).toBe("recording")
+    })
+
+    test("finishes when the focus does not come back", async () => {
+      vi.stubGlobal("document", { hasFocus: () => false })
+      await answerPrompt()
+      expect(useDictation.getState().current?.phase).toBe("recording")
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(useDictation.getState().current?.phase).toBe("transcribing")
+    })
   })
 
   test("finishes when the shortcut is released", async () => {
