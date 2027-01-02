@@ -2823,6 +2823,7 @@
   "project_threads_review": "Ready for review",
   "project_threads_continue_all": "Continue all",
   "project_threads_working": "Working",
+  "project_threads_finished": "Finished",
   "project_threads_empty": "Threads this project starts show up here. Give it something to do.",
   "project_threads_progress": "{done} of {total} done",
   "project_threads_earlier_steps": [
@@ -4283,6 +4284,7 @@
   "bot_placement_local": "Local",
   "bot_placement_failed": "Could not change placement: {message}",
   "bot_bar_label": "Project overview",
+  "bot_bar_running": "{count} running",
   "bot_bar_needs_you": "{count} needs you",
   "bot_folder_cloud_ready": "GitHub repository, ready for cloud sandboxes",
   "bot_event_worker_update": "Worker update",

@@ -467,6 +467,7 @@ test("the search and the filters can be cleared, and the focus stays in the sear
 })
 
 test("the circle of an idle thread says so on hover, and still opens the thread", async () => {
+  useUi.setState({ sidePanelOverlayOpen: true })
   const router = await open(<BotView thread={botChat} />)
   const circle = page.getByTitle("Idle")
   await expect.element(circle).toBeVisible()
@@ -474,6 +475,7 @@ test("the circle of an idle thread says so on hover, and still opens the thread"
   expect(document.elementFromPoint(x + width / 2, y + height / 2)?.closest("[title]")).toBe(circle.element())
   await circle.click()
   await expect.poll(() => router.state.location.pathname).toBe("/thread/worker-finished")
+  expect(useUi.getState().sidePanelOverlayOpen).toBe(false)
 })
 
 test("a project has no Files, Source control or Side chat tab, and falls back to Threads", async () => {

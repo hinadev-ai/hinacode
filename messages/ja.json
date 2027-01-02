@@ -2715,6 +2715,7 @@
   "project_threads_review": "レビュー待ち",
   "project_threads_continue_all": "すべて続行",
   "project_threads_working": "作業中",
+  "project_threads_finished": "作業終了",
   "project_threads_empty": "このプロジェクトが始めたスレッドがここに並びます。まず仕事を任せてみましょう。",
   "project_threads_progress": "{done}/{total} 完了",
   "project_threads_earlier_steps": [
@@ -4084,6 +4085,7 @@
   "bot_placement_local": "ローカル",
   "bot_placement_failed": "実行先を変更できませんでした: {message}",
   "bot_bar_label": "プロジェクト概要",
+  "bot_bar_running": "{count} 実行中",
   "bot_bar_needs_you": "{count} 要確認",
   "bot_folder_cloud_ready": "GitHub リポジトリ（クラウドサンドボックス対応）",
   "bot_event_worker_update": "ワーカー更新",

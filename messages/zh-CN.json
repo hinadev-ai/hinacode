@@ -2805,6 +2805,7 @@
   "project_threads_review": "等待审查",
   "project_threads_continue_all": "全部继续",
   "project_threads_working": "进行中",
+  "project_threads_finished": "已完成",
   "project_threads_empty": "这个项目开启的对话会列在这里，先交给它一件事吧。",
   "project_threads_progress": "已完成 {done}/{total}",
   "project_threads_earlier_steps": [
@@ -4211,6 +4212,7 @@
   "bot_placement_local": "本地",
   "bot_placement_failed": "无法更改运行位置：{message}",
   "bot_bar_label": "项目概览",
+  "bot_bar_running": "{count} 运行中",
   "bot_bar_needs_you": "{count} 待确认",
   "bot_folder_cloud_ready": "GitHub 仓库，可使用云端沙盒",
   "bot_event_worker_update": "子任务更新",

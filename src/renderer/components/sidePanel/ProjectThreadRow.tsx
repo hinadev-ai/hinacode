@@ -191,6 +191,7 @@ export function ProjectThreadRow({
   const links = usePullRequests((store) => store.byThreadId[thread.id]) ?? noLinks
   const settled = group === "settled"
   const mark = <ThreadMark row={row} />
+  const closeOverlay = () => useUi.getState().setSidePanelOverlayOpen(false)
 
   return (
     <li className="group/row relative flex min-w-0 gap-2.5">
@@ -201,6 +202,7 @@ export function ProjectThreadRow({
             aria-hidden
             tabIndex={-1}
             title={m.project_threads_idle()}
+            onClick={closeOverlay}
             className="relative z-1 flex h-8 shrink-0 items-center"
           >
             {mark}
@@ -226,7 +228,7 @@ export function ProjectThreadRow({
             thread={thread}
             id={threadRowId(thread.id)}
             title={thread.title}
-            onClick={() => useUi.getState().setSidePanelOverlayOpen(false)}
+            onClick={closeOverlay}
             className="min-w-0 flex-1 text-sm outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring"
           >
             <span dir="auto" className={cn("block truncate", settled && "text-muted-foreground")}>
