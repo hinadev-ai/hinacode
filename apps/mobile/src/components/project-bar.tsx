@@ -42,14 +42,17 @@ function Bar({ thread, project }: { thread: Thread; project: Project }) {
   )
   if (conversation === undefined && next === undefined) return null
 
-  const openConversation = (id: string) => {
+  const returnTo = (id: string) => {
     const above = screensAbove(navigation.getState()?.routes ?? [], id)
-    if (above === null) openThread(id)
-    else router.dismiss(above)
+    if (above !== null) router.dismiss(above)
+    return above !== null
+  }
+  const openConversation = (id: string) => {
+    if (!returnTo(id)) openThread(id)
   }
   const openNext = (id: string) => {
     if (inConversation) openThread(id)
-    else router.replace({ pathname: "/thread/[id]", params: { id } })
+    else if (!returnTo(id)) router.replace({ pathname: "/thread/[id]", params: { id } })
   }
 
   return (

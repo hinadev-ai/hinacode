@@ -49,9 +49,18 @@ const latestConversation = (projectId: string, members: readonly Thread[]) =>
 
 export function conversationOf(thread: Thread, projectId: string, threads: readonly Thread[], places: ProjectPlaces) {
   const members = projectMembers(projectId, threads, places)
-  const authorId = authorThreadIdOf(thread)
-  const author = members.find(({ id }) => id === authorId)
-  return author?.projectId === projectId ? author : latestConversation(projectId, members)
+  const byId = new Map(members.map((member) => [member.id, member]))
+  const passed = new Set<string>()
+  let starter: Thread | undefined = thread
+  while (starter !== undefined && starter.projectId !== projectId && !passed.has(starter.id)) {
+    passed.add(starter.id)
+    starter = byId.get(authorThreadIdOf(starter) ?? "")
+  }
+  return starter?.projectId === projectId ? starter : latestConversation(projectId, members)
+}
+
+export interface ProjectSignals extends RowSignals {
+  readonly inReview: ReadonlySet<string>
 }
 
 export interface ProjectSummary {
@@ -60,6 +69,7 @@ export interface ProjectSummary {
   readonly unsettled: readonly Thread[]
   readonly waiting: number
   readonly working: number
+  readonly review: number
   readonly finished: number
 }
 
@@ -67,21 +77,23 @@ export function projectSummaries(
   projects: readonly Project[],
   threads: readonly Thread[],
   places: ProjectPlaces,
-  signals: RowSignals,
+  signals: ProjectSignals,
 ): readonly ProjectSummary[] {
   const shown = projects.filter((project) => project.kind === "bot" && !isProjectArchived(project))
   const summaries = projectsByActivity(shown, threads).map((project): ProjectSummary => {
     const members = projectMembers(project.id, threads, places)
     const unsettled = members.filter(({ settledAt }) => settledAt === null)
+    const done = unsettled.filter(
+      (thread) => thread.projectId !== project.id && !needsYou(thread, signals) && !isWorking(thread, signals),
+    )
     return {
       project,
       conversation: latestConversation(project.id, members),
       unsettled,
       waiting: members.filter((thread) => needsYou(thread, signals)).length,
       working: members.filter((thread) => isWorking(thread, signals)).length,
-      finished: unsettled.filter(
-        (thread) => thread.projectId !== project.id && !needsYou(thread, signals) && !isWorking(thread, signals),
-      ).length,
+      review: done.filter(({ id }) => signals.inReview.has(id)).length,
+      finished: done.filter(({ id }) => !signals.inReview.has(id)).length,
     }
   })
   return [...summaries.filter(({ waiting }) => waiting > 0), ...summaries.filter(({ waiting }) => waiting === 0)]

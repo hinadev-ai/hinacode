@@ -24,9 +24,10 @@ const TILE_TEXT_HEIGHT = 64
 const TILE_PADDING = 12
 const ICON = 18
 
-const restingState = ({ waiting, working, finished }: ProjectSummary) => {
+const restingState = ({ waiting, working, review, finished }: ProjectSummary) => {
   const counts = [
     working > 0 && copy("bot_bar_running", { count: String(working) }),
+    review > 0 && copy("mobile_project_review", { count: String(review) }),
     finished > 0 && copy("mobile_project_finished", { count: String(finished) }),
   ].filter((part) => part !== false)
   if (counts.length > 0) return counts.join(" · ")

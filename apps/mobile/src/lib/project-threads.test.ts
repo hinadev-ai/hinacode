@@ -6,7 +6,7 @@ import type { RequestKind } from "./home-summary"
 vi.mock("@/lib/connection", async () => ({ call: (await import("@/stores/testing")).fakeCall([]) }))
 
 const { homeGroups } = await import("./home-groups")
-const { nextWaiting, placesWithTile, projectPlaces, projectSummaries, projectThreadGroups } = await import("./project-threads")
+const { conversationOf, nextWaiting, placesWithTile, projectPlaces, projectSummaries, projectThreadGroups } = await import("./project-threads")
 const { hitsWithinFilter, withinFilter } = await import("./thread-filter")
 
 const project = (id: string, kind: Project["kind"], fields: Partial<Project> = {}) =>
@@ -32,6 +32,7 @@ const quiet = {
   requests: new Map<string, RequestKind>(),
   unseen: {},
   attentions: new Map<string, PullRequestAttention>(),
+  inReview: new Set<string>(),
 }
 const projects = [project("folder", "folder"), project("billing", "bot"), project("release", "bot")]
 const byBilling = { createdBy: "thread:chat", ownerProjectId: "billing" }
@@ -91,6 +92,37 @@ describe("Home with projects", () => {
       ["billing", "chat", 1, 1, 1],
       ["release", undefined, 0, 0, 0],
     ])
+  })
+})
+
+it("counts a thread with an open pull request as ready for review, not as finished", () => {
+  const reviewed = [...threads, thread("reviewed", "folder", byBilling)]
+  const [billing] = projectSummaries(projects, reviewed, projectPlaces(projects, reviewed), {
+    ...quiet,
+    inReview: new Set(["reviewed", "works", "settled"]),
+  })
+  expect(billing).toMatchObject({ waiting: 1, working: 1, review: 1, finished: 1 })
+})
+
+describe("conversationOf", () => {
+  const worker = (id: string, createdBy: string) => thread(id, "folder", { createdBy, ownerProjectId: "billing" })
+  const first = thread("first", "billing", { createdAt: "2026-01-01" })
+  const second = thread("second", "billing", { createdAt: "2026-01-05" })
+  const all = [first, second, worker("w1", "thread:first"), worker("w2", "thread:w1"), worker("routine", "routine:r1")]
+  const of = (id: string, listed: readonly Thread[] = all) =>
+    conversationOf(listed.find((each) => each.id === id)!, "billing", listed, projectPlaces(projects, listed))?.id
+
+  it("finds the conversation that started a thread, also through another thread", () => {
+    expect([of("w1"), of("w2")]).toEqual(["first", "first"])
+  })
+
+  it("falls back to the newest conversation", () => {
+    expect(of("routine")).toBe("second")
+    expect(of("w2", all.filter(({ id }) => id !== "w1"))).toBe("second")
+  })
+
+  it("ends when two threads name each other as their author", () => {
+    expect(of("a", [second, worker("a", "thread:b"), worker("b", "thread:a")])).toBe("second")
   })
 })
 
