@@ -36,11 +36,12 @@ incus network set jobs0 \
 
 incus profile show job >/dev/null 2>&1 || incus profile create job </dev/null
 # Chromium's sandbox needs user namespaces, and a container cannot change this setting itself.
-echo kernel.apparmor_restrict_unprivileged_userns=0 > /etc/sysctl.d/60-ci-runner.conf
+printf 'kernel.apparmor_restrict_unprivileged_userns=0\nkernel.panic=10\n' > /etc/sysctl.d/60-ci-runner.conf
 sysctl --quiet --load /etc/sysctl.d/60-ci-runner.conf
 
 incus profile edit job <<YAML
 config:
+  boot.autostart: "false"
   limits.cpu: "${JOB_CPUS:?}"
   limits.memory: ${JOB_MEMORY:?}
   limits.memory.swap: "false"

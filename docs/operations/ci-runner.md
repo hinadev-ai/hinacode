@@ -11,16 +11,16 @@ gh variable set CI_RUNNER --repo hinadev-ai/hinacode --body self-hosted     # th
 gh variable set CI_RUNNER --repo hinadev-ai/hinacode --body github-hosted   # GitHub
 ```
 
-Jobs wait for the Mac when it is offline, and GitHub drops them after 24 hours. Switch to `github-hosted`, then cancel the waiting runs and re-run them.
+Jobs wait for the Mac when it is offline, and GitHub drops them after 24 hours. Switch to `github-hosted`, then cancel the waiting runs and choose **Re-run all jobs**. "Re-run failed jobs" keeps the old choice.
 
 ## How it works
 
 `launchd` runs `supervise.sh` on the Mac. It keeps one Linux VM (Lima) with a fixed share of CPU and memory. In that VM, each slot starts a new container (Incus), registers it with GitHub for one job, and deletes it after the job.
 
 - The VM mounts no folder from the Mac and forwards no port to it.
-- The `gh` login stays on the Mac. A container only gets a registration that works for one job.
+- The `gh` login stays on the Mac. A container only gets a registration that works for one job, and that job can read it.
 - The VM's firewall lets containers reach the public internet only. It blocks private addresses, which covers the home network, the tailnet and the Mac.
-- `job-started.sh` refuses a job before its first step unless it is a push, a manual run or a pull request from a branch in this repository.
+- `job-started.sh` destroys the container before the first step unless the job is a push, a manual run or a pull request from a branch in this repository.
 - The job image is rebuilt every 7 days with the latest runner and packages. The VM restarts between jobs when a kernel update needs it.
 
 ## Keep this setting on
@@ -70,7 +70,7 @@ gh api repos/hinadev-ai/hinacode/actions/permissions/fork-pr-contributor-approva
 
 ## Remove the older macOS runners
 
-Two runners from before this one are still registered with the labels `self-hosted, macOS, ARM64`. They run jobs directly in the Mac's user account, no workflow uses them, and both last ran a job on 2026-12-22. Each is a `launchd` agent that starts at login. In each folder under `~/actions-runner`:
+Do this before you rely on the isolation above, because a fork run that somebody approves can ask for these runners instead. Two runners from before this one are still registered with the labels `self-hosted, macOS, ARM64`. They run jobs directly in the Mac's user account, no workflow uses them, and both last ran a job on 2026-12-22. Each is a `launchd` agent that starts at login. In each folder under `~/actions-runner`:
 
 ```sh
 cd ~/actions-runner/runner-1    # then runner-2
@@ -85,4 +85,4 @@ Then delete `~/actions-runner`.
 - **Jobs stay queued.** Switch to `github-hosted`. Then read `~/.hinacode-ci/supervise.log`.
 - **"no container, or it cannot upload to GitHub".** A slot checks that an upload to GitHub works before it takes a job, and tries again every 30 seconds. If it goes on, check the Mac's network, then restart the Mac. In December 2026 the older runners stayed online while every upload timed out, and each job blocked its runner for 56 minutes until a restart.
 - **"image build failed".** Jobs keep using the previous image. Read `~/.hinacode-ci/image.log`.
-- **"This runner refuses the job".** The job came from a fork or an event that is not allowed. Do not re-run it here.
+- **"This runner refuses the job", or the runner lost communication right after "Set up runner".** The job came from a fork or an event that is not allowed. Do not re-run it here.

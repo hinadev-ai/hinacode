@@ -1,7 +1,10 @@
 #!/bin/bash
-# GitHub's runner calls this before the first step of a job. A non-zero exit fails the job, and no step runs.
+# GitHub's runner calls this before the first step of a job. A non-zero exit only fails the job: steps with
+# "if: always()" would still run. So a refusal powers the container off and never returns.
 # A pull request cannot change it: it is in the image, and each container runs one job.
 set -euo pipefail
+# The pause lets the runner upload the message.
+trap '[ $? = 0 ] || { sleep 5; sudo systemctl poweroff --force --force; sleep infinity; }' EXIT
 
 reject() {
   echo "::error::This runner refuses the job: $1"
@@ -19,6 +22,3 @@ case "${GITHUB_EVENT_NAME:-}" in
     ;;
   *) reject "event '${GITHUB_EVENT_NAME:-}' is not allowed" ;;
 esac
-
-# Ends a job that GitHub's own timeout failed to end.
-sudo systemd-run --quiet --on-active=45min systemctl poweroff
