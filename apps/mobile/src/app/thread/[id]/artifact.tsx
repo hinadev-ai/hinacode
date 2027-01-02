@@ -10,6 +10,7 @@ import { type ComponentProps, startTransition, useState } from "react"
 import { ActivityIndicator, Platform, StyleSheet, Text, useWindowDimensions, View } from "react-native"
 import { SafeAreaView } from "react-native-safe-area-context"
 import { WebView } from "react-native-webview"
+import { ArtifactBar } from "@/components/artifact-bar"
 import { Failure } from "@/components/files"
 import { EmptyState, Notice } from "@/components/ui"
 import { ChartColors, Colors, type Palette } from "@/constants/theme"
@@ -124,7 +125,10 @@ export default function ArtifactScreen() {
   return (
     <SafeAreaView edges={["bottom"]} style={[styles.flex, { backgroundColor: theme.background }]}>
       {thread !== undefined ? (
-        <ArtifactBody key={artifactId} threadId={id} artifactId={artifactId} initialTitle={title ?? ""} />
+        <>
+          <ArtifactBody key={artifactId} threadId={id} artifactId={artifactId} initialTitle={title ?? ""} />
+          <ArtifactBar thread={thread} artifactId={artifactId} />
+        </>
       ) : loaded ? (
         <EmptyState icon="Question" title={copy("mobile_thread_missing")} />
       ) : (

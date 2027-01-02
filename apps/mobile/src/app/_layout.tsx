@@ -14,6 +14,7 @@ import { measureSideRail, SideRailContext } from "@/hooks/use-side-rail"
 import { useSplitLayout } from "@/hooks/use-split-layout"
 import { useScheme, useTheme } from "@/hooks/use-theme"
 import { useConnection } from "@/lib/connection"
+import { isIOS } from "@/components/glass"
 import { copy } from "@/lib/copy"
 import { usePreferences } from "@/stores/preferences"
 
@@ -85,6 +86,15 @@ function Routes() {
               <Stack.Screen name="thread/[id]/subagent" options={{ title: "" }} />
               <Stack.Screen name="thread/[id]/document" options={{ title: "" }} />
               <Stack.Screen name="thread/[id]/artifact" options={{ title: "" }} />
+              <Stack.Screen
+                name="thread/[id]/chat"
+                options={{
+                  presentation: isIOS ? "formSheet" : "modal",
+                  headerShown: false,
+                  sheetAllowedDetents: [0.5, 1],
+                  sheetGrabberVisible: true,
+                }}
+              />
               <Stack.Screen name="thread/[id]/vm" options={{ title: "" }} />
               <Stack.Screen name="find" options={{ title: copy("mobile_search_title") }} />
               <Stack.Screen
