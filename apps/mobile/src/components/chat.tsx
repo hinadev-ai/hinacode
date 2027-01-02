@@ -192,6 +192,7 @@ export function Chat({
   const jumpedCell = jumped === undefined ? undefined : cellOf(jumped.messageId)
   const jump = useRef<{ id: string; attempt: number; flash: boolean } | null>(null)
   const jumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const jumpFrame = useRef<number | null>(null)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [sent] = useState(sentMessages)
   const busy = isThreadBusy(thread.status)
@@ -219,6 +220,10 @@ export function Chat({
 
   const stopJump = () => {
     jump.current = null
+    if (jumpFrame.current !== null) {
+      cancelAnimationFrame(jumpFrame.current)
+      jumpFrame.current = null
+    }
     if (jumpTimer.current !== null) {
       clearTimeout(jumpTimer.current)
       jumpTimer.current = null
@@ -286,13 +291,13 @@ export function Chat({
     if (focusCell !== undefined) startJump(focusCell, true)
   })
 
-  const holdLatest = () => {
+  const holdLatest = (attempt: number) => {
     const list = transcript.current
-    if (list === null) return
+    if (list === null || attempt >= JUMP_ATTEMPTS) return
     list.scrollToOffset({ offset: 0, animated: false })
     jumpTimer.current = setTimeout(() => {
       jumpTimer.current = null
-      if (scrollOffset.current > SCROLL_TO_LATEST_THRESHOLD) holdLatest()
+      if (scrollOffset.current > SCROLL_TO_LATEST_THRESHOLD) holdLatest(attempt + 1)
     }, JUMP_RETRY_MS)
   }
 
@@ -300,7 +305,10 @@ export function Chat({
     if (!sent.appearedIn(ids)) return
     stopJump()
     // FIXME: Android scrolls before it mounts what arrives in the same batch, then moves the list by the height of what it mounted. Scrolling a frame later, and again if a reply still pushed the list away, ends at the latest.
-    requestAnimationFrame(holdLatest)
+    jumpFrame.current = requestAnimationFrame(() => {
+      jumpFrame.current = null
+      holdLatest(0)
+    })
   })
 
   useEffect(() => {
@@ -310,6 +318,7 @@ export function Chat({
   useEffect(
     () => () => {
       jump.current = null
+      if (jumpFrame.current !== null) cancelAnimationFrame(jumpFrame.current)
       if (jumpTimer.current !== null) {
         clearTimeout(jumpTimer.current)
         jumpTimer.current = null
