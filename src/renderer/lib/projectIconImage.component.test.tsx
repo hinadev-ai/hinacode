@@ -1,4 +1,6 @@
 import { useEffect } from "react"
+// FIXME: projectIconImage loads this on demand, which can use up the whole wait on a busy machine
+import "react-dom/server"
 import { expect, test, vi } from "vitest"
 import { render } from "vitest-browser-react"
 import { projectIconImage } from "./projectIconImage.ts"
@@ -23,7 +25,7 @@ function DrawsInEffect({ onDrawn }: { onDrawn: (image: string) => void }) {
 test("draws an icon as a PNG for the macOS menu, from an effect as the tray sync does", async () => {
   const onDrawn = vi.fn<(image: string) => void>()
   await render(<DrawsInEffect onDrawn={onDrawn} />)
-  await vi.waitFor(() => expect(onDrawn).toHaveBeenCalledOnce(), { timeout: 10_000 })
+  await vi.waitFor(() => expect(onDrawn).toHaveBeenCalledOnce())
   const image = onDrawn.mock.calls[0]![0]
   expect(image).toMatch(/^data:image\/png;base64,/)
   expect(await paintedPixels(image)).toBeGreaterThan(100)
