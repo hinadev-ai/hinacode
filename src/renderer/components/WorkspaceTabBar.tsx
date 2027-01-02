@@ -557,7 +557,7 @@ function TabMenuRow({
           : threadTitle(thread, project)
 
   return (
-    <DropdownMenuItem onClick={onClick} className="gap-2">
+    <DropdownMenuItem label={label} onClick={onClick} className="gap-2">
       <span className="flex size-4 shrink-0 items-center justify-center">
         {tab.kind === "home" ? (
           <HomeIcon aria-hidden className="size-3.5" />
