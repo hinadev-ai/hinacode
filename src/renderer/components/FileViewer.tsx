@@ -24,7 +24,7 @@ import { useTheme } from "../lib/appearance.ts"
 import { projectFileUrl } from "../../shared/channels.ts"
 import { errorMessage, toastError } from "../lib/errorMessage.ts"
 import { type FilePreview, hasSource, previewOf } from "../lib/filePreview.ts"
-import { callPromise, fileContentAtom, onPushEvent, RpcError } from "../lib/rpc.ts"
+import { callPromise, fileContentAtom, fileContentKey, onPushEvent, RpcError } from "../lib/rpc.ts"
 import { useClientSettings } from "../lib/settings.ts"
 import { m } from "../paraglide/messages.js"
 import { linesAround } from "../lib/patchLines.ts"
@@ -238,8 +238,8 @@ function FilePreviewPane({ preview, root, path }: { preview: FilePreview; root: 
 
   useEffect(
     () =>
-      onPushEvent((event) => {
-        if (event.type !== "fs.changed" || event.root !== root || event.path !== parentOf(path)) return
+      onPushEvent("fs.changed", (event) => {
+        if (event.root !== root || event.path !== parentOf(path)) return
         setVersion((current) => current + 1)
         setFailed(false)
       }),
@@ -290,7 +290,7 @@ function FilePreviewPane({ preview, root, path }: { preview: FilePreview; root: 
 
 function MarkdownPreview({ threadId, surface }: { threadId: string; surface: FileSurface }) {
   const { root, path } = surface
-  const contentAtom = fileContentAtom(JSON.stringify([root, path]))
+  const contentAtom = fileContentAtom(fileContentKey(root, path))
   const content = useAtomSuspense(contentAtom, { includeFailure: true })
   const reload = useAtomRefresh(contentAtom)
   const scrollerRef = useRef<HTMLDivElement>(null)
@@ -298,8 +298,8 @@ function MarkdownPreview({ threadId, surface }: { threadId: string; surface: Fil
 
   useEffect(
     () =>
-      onPushEvent((event) => {
-        if (event.type === "fs.changed" && event.root === root && event.path === parentOf(path)) reload()
+      onPushEvent("fs.changed", (event) => {
+        if (event.root === root && event.path === parentOf(path)) reload()
       }),
     [reload, root, path],
   )
@@ -399,7 +399,7 @@ function FileContent({
   const { root, path } = surface
   const download = onDownload && (() => onDownload(root, path))
   const send = onSend && (() => onSend(path))
-  const contentAtom = fileContentAtom(JSON.stringify([root, path]))
+  const contentAtom = fileContentAtom(fileContentKey(root, path))
   const content = useAtomSuspense(contentAtom, { includeFailure: true })
   const reload = useAtomRefresh(contentAtom)
   const theme = useTheme(useClientSettings().appearance.theme)
@@ -418,8 +418,8 @@ function FileContent({
 
   useEffect(
     () =>
-      onPushEvent((event) => {
-        if (event.type === "fs.changed" && event.root === root && event.path === parentOf(path)) reload()
+      onPushEvent("fs.changed", (event) => {
+        if (event.root === root && event.path === parentOf(path)) reload()
       }),
     [reload, root, path],
   )
@@ -586,7 +586,7 @@ function FileContent({
           <File
             file={{ name: path, contents: shown, lang: ansi ? "ansi" : plain ? "text" : undefined }}
             edit={editing}
-            editStateKey={JSON.stringify([root, path])}
+            editStateKey={fileContentKey(root, path)}
             editorOptions={{
               onAttach: (editor) => {
                 editorRef.current = editor

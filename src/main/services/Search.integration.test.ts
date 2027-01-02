@@ -286,6 +286,25 @@ describe("Search.threads", () => {
       expect(yield* search.threads("rewritten")).toStrictEqual([])
     }).pipe(withSearch(Search.layer)),
   )
+
+  it.effect("batches and yields while indexing many stale CJK rows", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { threadId } = yield* seedThread({ rootPath: repo })
+      for (let index = 0; index < 125; index++) {
+        yield* insertMessage(threadId, [text(`第 ${index} 筆資料庫遷移記錄`)])
+      }
+      const search = yield* Search.Search
+      let turns = 0
+      const otherWork = Effect.forever(Effect.sync(() => turns++))
+
+      const hits = yield* Effect.raceFirst(search.threads("遷移", 200), otherWork)
+
+      expect(hits).toHaveLength(125)
+      expect(turns).toBeGreaterThanOrEqual(2)
+      expect(yield* sql`SELECT rowid FROM message_cjk_stale`).toStrictEqual([])
+    }).pipe(withSearch(Search.layer)),
+  )
 })
 
 describe("Search.files", () => {

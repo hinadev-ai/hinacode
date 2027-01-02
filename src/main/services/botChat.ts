@@ -6,7 +6,7 @@ import { newThreadOptions, newThreadProvider } from "./newThread.ts"
 import { Settings } from "./Settings.ts"
 import { Threads } from "./Threads.ts"
 
-export const coordinatorOptions = (projectId: string) =>
+const coordinatorOptions = (projectId: string) =>
   Effect.gen(function* () {
     const settings = yield* Settings.use((service) => service.get)
     const usable = enabledProviders(settings, yield* installedProviders)

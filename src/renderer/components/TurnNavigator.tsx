@@ -63,6 +63,7 @@ function useVisibleTurns(
   listRef: RefObject<LegendListRef | null>,
   messages: ReadonlyArray<Message>,
   turns: ReadonlyArray<Turn>,
+  refreshRef?: RefObject<(() => void) | null>,
 ) {
   const [visible, setVisible] = useState<VisibleTurns>({ first: turns.length - 1, last: turns.length - 1 })
   const latest = useEffectEvent(() => ({ messages, turns }))
@@ -70,40 +71,81 @@ function useVisibleTurns(
   useEffect(() => {
     const node: HTMLElement | null | undefined = listRef.current?.getScrollableNode()
     if (!node || turnCount === 0) return
+    const readDockHeight = () => Number.parseFloat(getComputedStyle(node).getPropertyValue("--dock-height")) || 0
+    let dockHeight = readDockHeight()
+    let dockHeightDirty = false
+    let lastMessages: ReadonlyArray<Message> | null = null
+    let indexById = new Map<string, number>()
+
     const update = () => {
       const { messages: currentMessages, turns: currentTurns } = latest()
       if (currentTurns.length === 0) return
-      const indexById = new Map(currentMessages.map((message, index) => [message.id, index]))
+      if (dockHeightDirty) {
+        dockHeight = readDockHeight()
+        dockHeightDirty = false
+      }
+      if (currentMessages !== lastMessages) {
+        lastMessages = currentMessages
+        indexById = new Map(currentMessages.map((message, index) => [message.id, index]))
+      }
       const view = node.getBoundingClientRect()
-      const dockHeight = parseFloat(getComputedStyle(node).getPropertyValue("--dock-height")) || 0
       const bottom = view.bottom - dockHeight
-      const onScreen = [...node.querySelectorAll<HTMLElement>("[data-message-id]")].flatMap((row) => {
-        const box = row.getBoundingClientRect()
+      let firstIndex = Number.POSITIVE_INFINITY
+      let lastIndex = -1
+      for (const row of node.querySelectorAll<HTMLElement>("[data-message-id]")) {
         const index = indexById.get(row.dataset["messageId"] ?? "")
-        return index !== undefined && box.bottom > view.top && box.top < bottom ? [index] : []
-      })
-      if (onScreen.length === 0) return
+        if (index === undefined) continue
+        const box = row.getBoundingClientRect()
+        if (box.bottom > view.top && box.top < bottom) {
+          if (index < firstIndex) firstIndex = index
+          if (index > lastIndex) lastIndex = index
+        }
+      }
+      if (lastIndex === -1) return
       const turnOwning = (index: number) =>
         Math.max(
           0,
           currentTurns.findLastIndex((turn) => turn.index <= index),
         )
-      const first = turnOwning(Math.min(...onScreen))
-      const last = turnOwning(Math.max(...onScreen))
+      const first = turnOwning(firstIndex)
+      const last = turnOwning(lastIndex)
       setVisible((current) => (current.first === first && current.last === last ? current : { first, last }))
     }
     let frame = requestAnimationFrame(update)
+    let contentResizeTimer: ReturnType<typeof setTimeout> | null = null
     const schedule = () => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(update)
     }
-    const resize = new ResizeObserver(schedule)
+    const scheduleContentResize = () => {
+      if (contentResizeTimer !== null) return
+      contentResizeTimer = setTimeout(() => {
+        contentResizeTimer = null
+        schedule()
+      }, 250)
+    }
+    if (refreshRef) refreshRef.current = scheduleContentResize
+    const workspacePane = node.closest("[data-workspace-pane]")
+    const dock =
+      workspacePane?.querySelector("[data-composer-dock]") ?? workspacePane?.querySelector("[data-composer-form]")
+    const content = node.firstElementChild
+    const resize = new ResizeObserver((entries) => {
+      let needsImmediate = false
+      for (const entry of entries) {
+        if (entry.target === dock || entry.target === node) {
+          dockHeightDirty = true
+          needsImmediate = true
+        }
+      }
+      if (needsImmediate) schedule()
+      else scheduleContentResize()
+    })
     resize.observe(node)
-    if (node.firstElementChild) resize.observe(node.firstElementChild)
-    const dock = node.closest("[data-workspace-pane]")?.querySelector("[data-composer-form]")
+    if (content) resize.observe(content)
     if (dock) resize.observe(dock)
     const rows = new MutationObserver((records) => {
       for (const record of records) {
+        if (record.target instanceof Element && record.target.closest("[data-message-id]") !== null) continue
         if (hasMessageRow(record.addedNodes) || hasMessageRow(record.removedNodes)) {
           schedule()
           return
@@ -113,12 +155,14 @@ function useVisibleTurns(
     rows.observe(node, { childList: true, subtree: true })
     node.addEventListener("scroll", schedule, { passive: true })
     return () => {
+      if (refreshRef && refreshRef.current === scheduleContentResize) refreshRef.current = null
       cancelAnimationFrame(frame)
+      if (contentResizeTimer !== null) clearTimeout(contentResizeTimer)
       resize.disconnect()
       rows.disconnect()
       node.removeEventListener("scroll", schedule)
     }
-  }, [listRef, turnCount])
+  }, [listRef, turnCount, refreshRef])
   return visible
 }
 
@@ -127,13 +171,15 @@ export function TurnNavigator({
   messages,
   turns,
   onNavigate,
+  refreshRef,
 }: {
   listRef: RefObject<LegendListRef | null>
   messages: ReadonlyArray<Message>
   turns: ReadonlyArray<Turn>
   onNavigate: () => void
+  refreshRef?: RefObject<(() => void) | null>
 }) {
-  const visible = useVisibleTurns(listRef, messages, turns)
+  const visible = useVisibleTurns(listRef, messages, turns, refreshRef)
   const [pointed, setPointed] = useState<number | null>(null)
   const last = turns.length - 1
   if (last < 1) return null

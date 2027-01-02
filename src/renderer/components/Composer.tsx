@@ -1,4 +1,3 @@
-import { useNavigate } from "@tanstack/react-router"
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { formatForDisplay } from "@tanstack/react-hotkeys"
 import { Cause } from "effect"
@@ -40,6 +39,8 @@ import { isResetCommand, withResetCommand } from "../../shared/resetCommand.ts"
 import { mentionableArtifacts, mentionableThreads, secretMention } from "../../shared/mentions.ts"
 import { type DetectedSecret, detectSecrets } from "../../shared/secretDetection.ts"
 import { errorMessage, isFolderMissing } from "../lib/errorMessage.ts"
+import { useDraftPlace } from "../lib/draftPlace.ts"
+import { pathToken, splitDropped } from "../lib/droppedFiles.ts"
 import { dropLocalFiles, holdLocalFile, splitLocalFiles, stageLocalFiles } from "../lib/localFiles.ts"
 import { promptWithComments } from "../lib/lineComments.ts"
 import { promptWithQuotes } from "../lib/replyQuote.ts"
@@ -61,11 +62,14 @@ import { askSidechat, sidechatCommand, sidechatQuestion } from "../lib/sidechat.
 import { useIsChat } from "../lib/useIsChat.ts"
 import { m } from "../paraglide/messages.js"
 import { saveOpenEdits } from "../stores/changes.ts"
-import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
+import { type Draft, emptyDraft, flushDrafts, useDrafts } from "../stores/drafts.ts"
 import { placeDraft } from "../lib/startThread.ts"
+import { stopThread } from "../lib/stopThread.ts"
+import { useFollowDraft } from "../lib/useFollowDraft.ts"
 import { isMachineReachable, outbox, useOutbox } from "../stores/outbox.ts"
 import { trackSend } from "../stores/sending.ts"
 import { useMessages } from "../stores/messages.ts"
+import { takesPaneRequests, useProjectPanels } from "../stores/projectPanels.ts"
 import { useTerminals } from "../stores/terminals.ts"
 import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
@@ -208,16 +212,9 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const [isSending, trackSending] = usePending(thread.id)
   const [isStaging, trackStaging] = usePending(thread.id)
   const isPlacing = useDrafts((state) => state.placing[thread.id] !== undefined)
-  const shownThreadId = useRef<string | null>(null)
-  useEffect(() => {
-    shownThreadId.current = thread.id
-    return () => {
-      shownThreadId.current = null
-    }
-  }, [thread.id])
-  const navigate = useNavigate()
+  const isSaving = useDrafts((state) => state.saving[thread.id] !== undefined)
+  const follow = useFollowDraft(thread.id)
   const savingSecrets = useRef(new Set<string>())
-  const savingMessage = useRef(new Set<string>())
   const inputRef = useRef<ComposerInputHandle>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const key = completionKey(thread)
@@ -245,7 +242,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const refreshRootBranch = useAtomRefresh(currentBranchAtom(thread.projectId))
   const busy = isThreadBusy(thread.status)
   const hasDraft = hasText || attachments.length > 0 || comments.length > 0 || quotes.length > 0
-  const canSend = hasDraft && !isSending && !isStaging && !isPlacing
+  const canSend = hasDraft && !isSending && !isStaging && !isPlacing && !isSaving
   const steers = providerInfo[thread.provider].steersRunningTurn
   const placeholder =
     !steers && busy
@@ -265,33 +262,35 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const canStop = (busy || isSending || isDelivering) && !isPlacing
   const sendMode: SendGlyphMode = !canStop ? "send" : hasDraft ? clickDelivery : "stop"
 
-  const sendToMachine = (machine: string, sent: Draft, text: string, delivery: Delivery) => {
+  const sendToMachine = (machine: string, text: string, delivery: Delivery) => {
+    const sent = useDrafts.getState().take(thread.id)
     const workspace = choosesWorkspace ? sent.workspace : null
-    savingMessage.current.add(thread.id)
     void trackSending(async () => {
       try {
-        await outbox.enqueue({
-          machine,
-          threadId: thread.id,
-          text,
-          ...splitLocalFiles(sent.attachments),
-          workspace: workspace && { mode: workspace.mode, target: toCheckoutTarget(workspace.ref) },
-          steer: delivery === "steer",
-          seen: seenOf(thread),
-          reopen: thread.status === "archived",
-          access: accessToSend(thread),
-          stop: pressedStop(thread),
+        await useDrafts.getState().save(thread.id, sent, () => {
+          flushDrafts()
+          return outbox.enqueue({
+            machine,
+            threadId: thread.id,
+            text,
+            ...splitLocalFiles(sent.attachments),
+            workspace: workspace && { mode: workspace.mode, target: toCheckoutTarget(workspace.ref) },
+            steer: delivery === "steer",
+            seen: seenOf(thread),
+            reopen: thread.status === "archived",
+            access: accessToSend(thread),
+            stop: pressedStop(thread),
+          })
         })
-        useDrafts.getState().clearSent(thread.id, sent)
+        flushDrafts()
         dropLocalFiles(sent.attachments)
       } catch (cause) {
+        useDrafts.getState().restore(thread.id, sent)
         const message =
           cause instanceof OutboxFilesTooLargeError
             ? m.outbox_files_too_large()
             : m.outbox_not_saved({ message: errorMessage(cause) })
         setErrorState({ threadId: thread.id, message })
-      } finally {
-        savingMessage.current.delete(thread.id)
       }
     })
   }
@@ -300,7 +299,8 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const [resettingThreadId, setResettingThreadId] = useState<string | null>(null)
 
   const send = (delivery: Delivery) => {
-    if (!canSend || savingSecrets.current.has(thread.id) || savingMessage.current.has(thread.id)) return
+    if (!canSend || savingSecrets.current.has(thread.id)) return
+    if (useDrafts.getState().saving[thread.id] !== undefined) return
     if (isReset) {
       if (isSidechat) setError(m.reset_sidechat())
       else setResettingThreadId(thread.id)
@@ -312,7 +312,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     const question = offersSidechat ? sidechatQuestion(prompt) : null
     const races = choosesWorkspace && draft.raceContenders.length > 0
     setError(null)
-    if (environment !== null && question === null && !races) return sendToMachine(environment, draft, prompt, delivery)
+    if (environment !== null && question === null && !races) return sendToMachine(environment, prompt, delivery)
     const sent = useDrafts.getState().take(thread.id)
     void trackSending(async () => {
       const chosen = choosesWorkspace ? sent.workspace : null
@@ -329,12 +329,9 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
           if (thread.status === "draft" && environment === null) {
             const { thread: _thread, ...draft } = placed
             const count = 1 + (choosesWorkspace ? sent.raceContenders.length : 0)
-            const isShown = () => shownThreadId.current === thread.id
             placed = await useDrafts
               .getState()
-              .place(thread.id, sent, () =>
-                placeDraft(thread, { ...draft, count, runOn: sent.runOn }, { isShown, navigate }),
-              )
+              .place(thread.id, sent, () => placeDraft(thread, { ...draft, count, runOn: sent.runOn }, follow))
             if (placed.thread.id !== thread.id)
               raceContenders = raceContenders.map((contender) => ({ ...contender, accountId: null }))
           }
@@ -358,7 +355,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
         })
         const message = errorMessage(cause)
         setErrorState({ threadId: id, message })
-        if (shownThreadId.current !== thread.id && shownThreadId.current !== id) toast.error(message)
+        if (!follow.isShown() && !follow.isShown(id)) toast.error(message)
       }
       if (sent.workspace?.mode === "local") refreshRootBranch()
     })
@@ -426,6 +423,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   }
   const reviewing = useDrafts(
     useShallow((state) => {
+      if (pastedSecrets.length === 0) return NO_SECRETS
       const text = state.byThreadId[thread.id]?.text ?? ""
       return pastedSecrets.filter((secret) => text.includes(secret.match))
     }),
@@ -472,6 +470,24 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     attachFiles(images)
   }
 
+  const place = useDraftPlace(thread, projects)
+  const foldersRefused = inBrowser()
+    ? m.composer_folder_no_path()
+    : environment !== null || place === "cloud"
+      ? m.composer_folder_elsewhere()
+      : null
+
+  const insertFolders = (folders: ReadonlyArray<File>) => {
+    if (foldersRefused !== null) return setError(foldersRefused)
+    const paths = folders.map((folder) => window.hinacode.pathForFile(folder)).filter((path) => path !== "")
+    setError(paths.length < folders.length ? m.composer_folder_no_path() : null)
+    if (paths.length === 0) return
+    const tokens = paths.map(pathToken).join(" ")
+    if (inputRef.current) inputRef.current.insertAfterSelection(tokens)
+    else useDrafts.getState().appendText(thread.id, tokens)
+    if (place === "auto") toast(m.composer_folder_may_move())
+  }
+
   const [draggingThreadId, setDraggingThreadId] = useState<string | null>(null)
   const dragging = draggingThreadId === thread.id
   const dropZone = {
@@ -485,10 +501,11 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     },
     onDropCapture: (event: ReactDragEvent<HTMLDivElement>) => {
       setDraggingThreadId(null)
-      const dropped = [...event.dataTransfer.files]
-      if (dropped.length === 0) return
+      const { files: droppedFiles, folders } = splitDropped(event.dataTransfer)
+      if (droppedFiles.length === 0 && folders.length === 0) return
       event.preventDefault()
-      attachFiles(dropped)
+      attachFiles(droppedFiles)
+      if (folders.length > 0) insertFolders(folders)
     },
   }
 
@@ -497,17 +514,14 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     const previous = useDrafts.getState().byThreadId[thread.id]?.text ?? ""
     if (previous === "" && next !== "" && canWarm)
       callPromise("threads.warm", { threadId: thread.id }).catch(() => undefined)
-    useDrafts.getState().setText(thread.id, next)
+    useDrafts.getState().setText(thread.id, next, { fromEditor: true })
   }
 
   const stop = () => {
-    outbox.hold(thread.id).catch((cause: unknown) => setError(errorMessage(cause)))
-    callPromise("threads.interrupt", { threadId: thread.id }).catch((cause: unknown) => setError(errorMessage(cause)))
+    stopThread(thread.id).catch((cause: unknown) => setError(errorMessage(cause)))
   }
 
-  const focusWhenReady = useComposerRequests(inputRef, isSidechat, () => {
-    if (canStop) stop()
-  })
+  const focusWhenReady = useComposerRequests(thread.id, inputRef, isSidechat)
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -549,7 +563,11 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
           />
         )}
       </ComposerNotices>
-      <form data-composer-form onSubmit={onSubmit} className="flex max-h-[60cqh] min-h-0 shrink-0 flex-col">
+      <form
+        data-composer-form
+        onSubmit={onSubmit}
+        className="pointer-events-auto flex max-h-[60cqh] min-h-0 shrink-0 flex-col"
+      >
         <ComposerRoot className="mx-auto flex min-h-0 max-w-3xl flex-col [--composer-edge:color-mix(in_oklab,var(--border)_60%,transparent)] has-[[data-slot=composer-bar]:focus-within]:[--composer-edge:var(--ring)]">
           <ActivityIndicator thread={thread}>
             <OutboxBar threadId={thread.id} onEdit={() => inputRef.current?.focus()} onError={setError} />
@@ -562,7 +580,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
             dragActive={dragging}
             className="composer-edge min-h-0 has-[[role=listbox]]:z-20 data-drag-active:[--composer-edge:var(--ring)]"
           >
-            {dragging && <DropHint />}
+            {dragging && <DropHint takesFolders={foldersRefused === null} />}
             {quotes.length > 0 && (
               <ul
                 aria-label={m.quote_pending_label()}
@@ -702,15 +720,14 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
 }
 
 export function ComposerNotices({ children }: { children?: ReactNode }) {
-  return <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-col bg-background empty:hidden">{children}</div>
+  return (
+    <div className="pointer-events-auto mx-auto flex min-h-0 w-full max-w-3xl flex-col bg-background empty:hidden">
+      {children}
+    </div>
+  )
 }
 
-function useComposerRequests(
-  inputRef: RefObject<ComposerInputHandle | null>,
-  isSidechat: boolean,
-  onInterrupt: () => void,
-) {
-  const interrupt = useEffectEvent(onInterrupt)
+function useComposerRequests(threadId: string, inputRef: RefObject<ComposerInputHandle | null>, isSidechat: boolean) {
   const [focusWhenReady, setFocusWhenReady] = useState(false)
   const focus = useEffectEvent(() => {
     if (inputRef.current) inputRef.current.focus()
@@ -720,10 +737,12 @@ function useComposerRequests(
   useEffect(() => {
     if (isSidechat) return
     return useUi.subscribe((state, previous) => {
+      const request = state.threadFocusRequest
+      if (request !== previous.threadFocusRequest && request?.threadId === threadId) return focus()
+      if (!takesPaneRequests(threadId, useProjectPanels.getState())) return
       if (state.composerFocusRequest !== previous.composerFocusRequest) focus()
-      if (state.interruptRequest !== previous.interruptRequest) interrupt()
     })
-  }, [isSidechat])
+  }, [isSidechat, threadId])
 
   const sidechatFocusRequested = useUi((state) => isSidechat && state.viewFocusRequest === "sidechat")
   useEffect(() => {
@@ -776,11 +795,11 @@ function AttachButton({ onClick, disabled }: { onClick: () => void; disabled: bo
   )
 }
 
-function DropHint() {
+function DropHint({ takesFolders }: { takesFolders: boolean }) {
   return (
     <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-[inherit] bg-background/90 text-sm transition-opacity duration-150 ease-out motion-reduce:transition-none starting:opacity-0">
       <UploadIcon aria-hidden className="size-4 text-muted-foreground" />
-      {m.attachment_drop_hint()}
+      {takesFolders ? m.composer_drop_hint() : m.attachment_drop_hint()}
     </div>
   )
 }
@@ -826,6 +845,8 @@ function SendButton({ mode, canSend, onStop }: { mode: SendGlyphMode; canSend: b
   )
 }
 
+const readDraftText = (threadId: string, _version: number) => useDrafts.getState().byThreadId[threadId]?.text ?? ""
+
 function DraftComposerInput({
   threadId,
   inputRef,
@@ -859,7 +880,8 @@ function DraftComposerInput({
   readonly onPaste: (event: ClipboardEvent) => void
   readonly focusOnMount: boolean
 }) {
-  const text = useDrafts((state) => state.byThreadId[threadId]?.text ?? "")
+  const version = useDrafts((state) => state.revisionByThreadId[threadId] ?? 0)
+  const text = readDraftText(threadId, version)
   return (
     <Suspense fallback={<DraftPreview text={text} placeholder={placeholder} />}>
       <ComposerInput
@@ -868,6 +890,7 @@ function DraftComposerInput({
         aria-label={label}
         placeholder={placeholder}
         value={text}
+        valueVersion={version}
         onValueChange={onValueChange}
         commands={commands}
         files={files}

@@ -244,13 +244,28 @@ const make = (options: DevicesOptions) =>
 
     const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect)
 
+    let hasThreadDevices = yield* sql`SELECT 1 FROM thread_device LIMIT 1`.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.orElseSucceed(() => true),
+    )
+
+    const refreshHasThreadDevices = sql`SELECT 1 FROM thread_device LIMIT 1`.pipe(
+      Effect.map((rows) => {
+        hasThreadDevices = rows.length > 0
+      }),
+      Effect.orElseSucceed(() => undefined),
+    )
+
     const readRows = (threadId: string) =>
       run(
         sql<{
           deviceId: DeviceId
           owned: number
         }>`SELECT device_id, owned FROM thread_device WHERE thread_id = ${threadId} ORDER BY rowid`.pipe(
-          Effect.map((rows) => rows.map((row): Row => ({ deviceId: row.deviceId, owned: row.owned === 1 }))),
+          Effect.map((rows) => {
+            if (rows.length > 0) hasThreadDevices = true
+            return rows.map((row): Row => ({ deviceId: row.deviceId, owned: row.owned === 1 }))
+          }),
         ),
       )
     const readRow = async (threadId: string, deviceId: DeviceId) =>
@@ -259,10 +274,20 @@ const make = (options: DevicesOptions) =>
       run(
         sql`INSERT INTO thread_device (thread_id, device_id, owned, client_id, client_name, claimed_at)
             VALUES (${threadId}, ${row.deviceId}, ${row.owned ? 1 : 0}, ${client?.id ?? null}, ${client?.name ?? null}, ${client ? Date.now() : null})
-            ON CONFLICT (thread_id, device_id) DO NOTHING`,
+            ON CONFLICT (thread_id, device_id) DO NOTHING`.pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              hasThreadDevices = true
+            }),
+          ),
+        ),
       )
     const deleteRow = (threadId: string, deviceId: DeviceId) =>
-      run(sql`DELETE FROM thread_device WHERE thread_id = ${threadId} AND device_id = ${deviceId}`)
+      run(
+        sql`DELETE FROM thread_device WHERE thread_id = ${threadId} AND device_id = ${deviceId}`.pipe(
+          Effect.andThen(refreshHasThreadDevices),
+        ),
+      )
     const ownedRows = () =>
       run(sql<{ threadId: string; deviceId: string }>`SELECT thread_id, device_id FROM thread_device WHERE owned = 1`)
 
@@ -1018,18 +1043,29 @@ const make = (options: DevicesOptions) =>
     const expireSounds = Effect.map(Clock.currentTimeMillis, (now) => {
       for (const sound of sounds.values()) if (now - sound.heardAt > AUDIO_LEASE_MS) closeSound(sound)
     })
-    const releasePutAway = sql<{ threadId: string }>`
-      SELECT DISTINCT thread_device.thread_id FROM thread_device LEFT JOIN thread ON thread.id = thread_device.thread_id
-      WHERE thread_device.client_id IS NULL
-        AND (thread.id IS NULL OR thread.status = 'archived' OR thread.settled_at IS NOT NULL)
-    `.pipe(
-      Effect.flatMap((rows) => Effect.forEach(rows, (row) => releaseThread(row.threadId), { discard: true })),
-      Effect.catchCause((cause) => Effect.logWarning("device cleanup failed", cause)),
-    )
+    const releasePutAway = Effect.suspend(() => {
+      if (!hasThreadDevices) return Effect.void
+      return sql<{ threadId: string }>`
+        SELECT DISTINCT thread_device.thread_id FROM thread_device LEFT JOIN thread ON thread.id = thread_device.thread_id
+        WHERE thread_device.client_id IS NULL
+          AND (thread.id IS NULL OR thread.status = 'archived' OR thread.settled_at IS NOT NULL)
+      `.pipe(
+        Effect.flatMap((rows) =>
+          rows.length > 0
+            ? Effect.forEach(rows, (row) => releaseThread(row.threadId), { discard: true }).pipe(
+                Effect.andThen(refreshHasThreadDevices),
+              )
+            : states.size === 0
+              ? refreshHasThreadDevices
+              : Effect.void,
+        ),
+        Effect.catchCause((cause) => Effect.logWarning("device cleanup failed", cause)),
+      )
+    })
     yield* broadcast.subscribe((event) => {
       if (!enabled) return
       const threadId = putAwayThreadId(event)
-      if (threadId !== undefined) runFork(releaseThread(threadId))
+      if (threadId !== undefined && (hasThreadDevices || states.has(threadId))) runFork(releaseThread(threadId))
     })
     yield* Effect.all([expireLeases, expireSounds, releasePutAway, dropIdleUploads]).pipe(
       Effect.when(Effect.sync(() => enabled)),

@@ -12,7 +12,7 @@ import {
   type ThreadStatus,
 } from "../../../shared/domain.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
-import { callPromise, fileContentAtom, onPushEvent, RpcError } from "../../lib/rpc.ts"
+import { callPromise, fileContentAtom, fileContentKey, onPushEvent, RpcError } from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
 import { Markdown } from "../Markdown.tsx"
 import { Button } from "../ui/button.tsx"
@@ -58,7 +58,7 @@ interface BotFile {
 }
 
 function useBotFile({ root, path, busy }: BotFile & { readonly busy: boolean }) {
-  const contentAtom = fileContentAtom(JSON.stringify([root, path]))
+  const contentAtom = fileContentAtom(fileContentKey(root, path))
   const result = useAtomValue(contentAtom)
   const reload = useAtomRefresh(contentAtom)
 
@@ -98,7 +98,9 @@ function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps)
 
   const [seenDisk, setSeenDisk] = useState(disk)
   if (disk !== seenDisk) {
+    // oxlint-disable-next-line hinacode/no-render-set-state -- clears stale saved banner when disk content changes
     setSeenDisk(disk)
+    // oxlint-disable-next-line hinacode/no-render-set-state -- clears stale saved banner when disk content changes
     setSaved(null)
   }
 

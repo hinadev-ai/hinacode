@@ -7,13 +7,17 @@ import { m } from "../paraglide/messages.js"
 import { router } from "../router.tsx"
 import { useLocale } from "../stores/locale.ts"
 import { useMessages } from "../stores/messages.ts"
+import { useProjectPanels } from "../stores/projectPanels.ts"
 import { useThreads } from "../stores/threads.ts"
+import { ownsThread } from "../stores/threadWindows.ts"
+import { useUi } from "../stores/ui.ts"
 import { useUnseen } from "../stores/unseen.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
 import { notify, type Surface } from "./notify.ts"
 import { registry } from "./registry.ts"
 import { callPromise, projectsAtom } from "./rpc.ts"
 import { inBrowser } from "./runtime.ts"
+import { focusShownThread } from "./shownThreads.ts"
 
 export const MAX_DETAIL_CHARS = 120
 const MAX_DURATION_MS = 24 * 60 * 60 * 1000
@@ -92,7 +96,8 @@ const alertFor = (threadId: string, event: AgentEvent): RaisedAlert | undefined 
     }
     case "approval_requested": {
       const body = m.notification_approval()
-      const detail = firstLine(event.request.detail) || event.request.title
+      const { serviceTool, title } = event.request
+      const detail = (serviceTool === undefined && firstLine(event.request.detail)) || title
       return {
         alert: "needsInput",
         body,
@@ -128,11 +133,17 @@ const alertFor = (threadId: string, event: AgentEvent): RaisedAlert | undefined 
 export const inlineQuestion = ({ questions: [question, ...rest] }: QuestionRequest) =>
   question !== undefined && rest.length === 0 && question.allowsText && !question.secret ? question : undefined
 
-const isOpen = (threadId: string) => router.matchRoute({ to: "/thread/$threadId", params: { threadId } }) !== false
+const isOpen = (threadId: string) =>
+  router.matchRoute({ to: "/thread/$threadId", params: { threadId } }) !== false ||
+  useProjectPanels.getState().visibleThreadId === threadId
 
-const surfaceFor = (threadId: string): Surface | null => {
+const showsRequests = (threadId: string) =>
+  useProjectPanels.getState().composerThreadId === threadId &&
+  useMessages.getState().byThread[threadId]?.status === "ready"
+
+const surfaceFor = (threadId: string, alert: ThreadAlert): Surface | null => {
   if (!document.hasFocus()) return "desktop"
-  return isOpen(threadId) ? null : "toast"
+  return isOpen(threadId) || (alert === "needsInput" && showsRequests(threadId)) ? null : "toast"
 }
 
 const continuesFromQueue = (threadId: string, event: AgentEvent) =>
@@ -144,7 +155,12 @@ export const recordUnseenOutcome = (threadId: string, event: AgentEvent) => {
   useUnseen.getState().record(threadId, outcome)
 }
 
-export const openThread = (threadId: string) => void router.navigate({ to: "/thread/$threadId", params: { threadId } })
+export const openThread = (threadId: string) => {
+  if (!ownsThread(threadId)) return void callPromise("windows.openThread", { threadId })
+  if (focusShownThread(threadId)) return
+  useUi.setState({ sidePanelExpanded: false, sidePanelOverlayOpen: false })
+  void router.navigate({ to: "/thread/$threadId", params: { threadId } })
+}
 
 export const dismissThreadNotification = (threadId: string, questionId?: string) => {
   if (inBrowser()) return
@@ -247,7 +263,7 @@ export const notifyThreadEvent = (threadId: string, event: AgentEvent, settings:
     continuesFromQueue(threadId, event)
   )
     return
-  const surface = surfaceFor(threadId)
+  const surface = surfaceFor(threadId, raised.alert)
   if (surface === null) return
   raise(surface, thread, raised, settings, {
     supportsReply:

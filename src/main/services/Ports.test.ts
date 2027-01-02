@@ -1,11 +1,18 @@
 import { describe, expect, it } from "@effect/vitest"
+import { Deferred, Effect, Fiber } from "effect"
+import { TestClock } from "effect/testing"
 import {
   agentPidsBySession,
   agentPidsOf,
   belongsToWorkspace,
+  collectProcParents,
+  type ListeningProcess,
   listeningSockets,
+  makeCachedScanner,
   parseNetstat,
   parseSs,
+  PORTS_SNAPSHOT_TTL_MS,
+  PortsError,
   registerAgentPid,
   registerTerminalPid,
   socketsFingerprint,
@@ -129,4 +136,163 @@ describe("agent pid registry", () => {
     unregister.forEach((release) => release())
     expect([...agentPidsBySession().keys()].filter((sessionId) => sessionId.startsWith("registry-"))).toStrictEqual([])
   })
+})
+
+describe("collectProcParents", () => {
+  it("memoizes shared ancestor /proc stat lookups across concurrent pids", async () => {
+    const tree = new Map<number, number>([
+      [401, 300],
+      [402, 300],
+      [403, 300],
+      [404, 300],
+      [300, 200],
+      [200, 100],
+      [100, 1],
+    ])
+    const reads = new Map<number, number>()
+    const parents = await collectProcParents([401, 402, 403, 404], async (pid) => {
+      reads.set(pid, (reads.get(pid) ?? 0) + 1)
+      await Promise.resolve()
+      return tree.get(pid)
+    })
+
+    expect(parents).toStrictEqual(tree)
+    expect(reads.get(300)).toBe(1)
+    expect(reads.get(200)).toBe(1)
+    expect(reads.get(100)).toBe(1)
+  })
+
+  it("stops on cycles and missing pids without re-reading them", async () => {
+    const reads = new Map<number, number>()
+    const parents = await collectProcParents([10, 11, 20], async (pid) => {
+      reads.set(pid, (reads.get(pid) ?? 0) + 1)
+      if (pid === 10) return 11
+      if (pid === 11) return 10
+      return undefined
+    })
+
+    expect(parents.get(10)).toBe(11)
+    expect(parents.get(11)).toBe(10)
+    expect(parents.has(20)).toBe(false)
+    expect(reads.get(10)).toBe(1)
+    expect(reads.get(11)).toBe(1)
+    expect(reads.get(20)).toBe(1)
+  })
+})
+
+const sampleListener = (port: number): ListeningProcess => ({
+  pid: port,
+  command: "node",
+  cwd: "/ws",
+  ancestors: [],
+  port,
+})
+
+describe("makeCachedScanner", () => {
+  it.effect("deduplicates concurrent scans, caches within TTL, and re-scans after expiry or invalidation", () =>
+    Effect.gen(function* () {
+      let scans = 0
+      const gate = yield* Deferred.make<void>()
+      const scanner = makeCachedScanner({
+        ttlMs: PORTS_SNAPSHOT_TTL_MS,
+        scan: () =>
+          Effect.gen(function* () {
+            const current = ++scans
+            if (current === 1) yield* Deferred.await(gate)
+            return [sampleListener(3000 + current)]
+          }),
+      })
+
+      const concurrent = yield* Effect.forkDetach(
+        Effect.all(
+          [scanner.snapshot(false), scanner.snapshot(false), scanner.snapshot(false), scanner.snapshot(false)],
+          { concurrency: "unbounded" },
+        ),
+      )
+      yield* Effect.yieldNow
+      yield* Deferred.succeed(gate, undefined)
+      const firstBatch = yield* Fiber.await(concurrent)
+      expect(firstBatch._tag).toBe("Success")
+      expect(scans).toBe(1)
+
+      expect(yield* scanner.snapshot(false)).toStrictEqual([sampleListener(3001)])
+      expect(scans).toBe(1)
+
+      yield* TestClock.adjust("1600 millis")
+      expect(yield* scanner.snapshot(false)).toStrictEqual([sampleListener(3002)])
+      expect(scans).toBe(2)
+
+      expect(yield* scanner.snapshot(true)).toStrictEqual([sampleListener(3003)])
+      expect(scans).toBe(3)
+
+      scanner.invalidate()
+      expect(yield* scanner.snapshot(false)).toStrictEqual([sampleListener(3004)])
+      expect(scans).toBe(4)
+    }),
+  )
+
+  it.effect("re-scans immediately within TTL when socket fingerprint changes, and does not cache failures", () =>
+    Effect.gen(function* () {
+      let fp = "sock-a"
+      let scans = 0
+      let shouldFail = false
+      const scanner = makeCachedScanner({
+        ttlMs: PORTS_SNAPSHOT_TTL_MS,
+        fingerprint: Effect.sync(() => fp),
+        scan: () =>
+          Effect.suspend(() => {
+            scans += 1
+            if (shouldFail) return Effect.fail(new PortsError({ message: "boom" }))
+            return Effect.succeed([sampleListener(4000 + scans)])
+          }),
+      })
+
+      expect(yield* scanner.snapshot(false)).toStrictEqual([sampleListener(4001)])
+      expect(yield* scanner.snapshot(false)).toStrictEqual([sampleListener(4001)])
+      expect(scans).toBe(1)
+
+      fp = "sock-b"
+      shouldFail = true
+      const failed = yield* scanner.snapshot(false).pipe(Effect.flip)
+      expect(failed.message).toBe("boom")
+      expect(scans).toBe(2)
+
+      shouldFail = false
+      expect(yield* scanner.snapshot(false)).toStrictEqual([sampleListener(4003)])
+      expect(scans).toBe(3)
+    }),
+  )
+
+  it.effect("does not let an older slow scan overwrite a newer fresh snapshot", () =>
+    Effect.gen(function* () {
+      const releaseSlow = yield* Deferred.make<void>()
+      const slowStarted = yield* Deferred.make<void>()
+      let scans = 0
+      const scanner = makeCachedScanner({
+        ttlMs: PORTS_SNAPSHOT_TTL_MS,
+        scan: (fresh) =>
+          Effect.gen(function* () {
+            scans += 1
+            if (!fresh) {
+              yield* Deferred.succeed(slowStarted, undefined)
+              yield* Deferred.await(releaseSlow)
+              return [sampleListener(5001)]
+            }
+            return [sampleListener(5002)]
+          }),
+      })
+
+      const slowFiber = yield* Effect.forkDetach(scanner.snapshot(false))
+      yield* Deferred.await(slowStarted)
+
+      const freshResult = yield* scanner.snapshot(true)
+      expect(freshResult).toStrictEqual([sampleListener(5002)])
+
+      yield* Deferred.succeed(releaseSlow, undefined)
+      expect(yield* Fiber.join(slowFiber)).toStrictEqual([sampleListener(5001)])
+
+      expect(yield* scanner.snapshot(false)).toStrictEqual([sampleListener(5002)])
+      expect(scans).toBe(2)
+    }),
+  )
 })

@@ -55,6 +55,7 @@ export class Scratch extends Context.Service<
     ) => Effect.Effect<void, PersistenceError>
     readonly removeSecretCommand: (threadId: string) => Effect.Effect<void>
     readonly unreadableBy: (threadId: string) => Effect.Effect<ReadonlyArray<string>>
+    readonly folder: (threadId: string) => Effect.Effect<{ readonly root: string; readonly path: string } | null>
     readonly remove: (threadId: string) => Effect.Effect<void, PersistenceError>
     readonly removeTmp: (threadId: string) => Effect.Effect<void>
   }
@@ -85,8 +86,20 @@ export const layer = (
       const find = (threadId: string) =>
         names.pipe(Effect.map((all) => all.find((name) => name.endsWith(`-${threadId}`))))
 
+      const folder = (threadId: string) =>
+        find(threadId).pipe(
+          Effect.flatMap((name) =>
+            name === undefined
+              ? Effect.succeed(null)
+              : Effect.map(fs.realPath(root), (realRoot) => ({ root: realRoot, path: join(realRoot, name) })),
+          ),
+          Effect.orElseSucceed(() => null),
+        )
+
       const findSync = (threadId: string) => {
+        // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- sync scratch dir lookup during atomic secret launcher creation
         if (!fsWithoutAsar.existsSync(root)) return undefined
+        // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- sync scratch dir lookup during atomic secret launcher creation
         const name = fsWithoutAsar.readdirSync(root).find((entry) => entry.endsWith(`-${threadId}`))
         return name === undefined ? undefined : join(root, name)
       }
@@ -191,9 +204,12 @@ export const layer = (
         Effect.try({
           try: () => {
             const folder = join(findSync(thread.id) ?? newFolder(thread), SECRET_COMMAND_FOLDER)
+            // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- recreates tiny per-turn secret helper folder before agent spawn
             fsWithoutAsar.rmSync(folder, { recursive: true, force: true })
+            // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- recreates tiny per-turn secret helper folder before agent spawn
             fsWithoutAsar.mkdirSync(folder, { recursive: true, mode: 0o700 })
             for (const { name, content, mode } of launcherFiles(endpoint))
+              // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- writes tiny per-turn secret helper files before agent spawn
               fsWithoutAsar.writeFileSync(join(folder, name), content, { mode })
           },
           catch: persistence("scratch.writeSecretCommand"),
@@ -215,6 +231,7 @@ export const layer = (
         Effect.try(() => {
           const folder = findSync(threadId)
           if (folder !== undefined)
+            // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- removes tiny per-turn secret helper folder on turn end
             fsWithoutAsar.rmSync(join(folder, SECRET_COMMAND_FOLDER), { recursive: true, force: true })
         }).pipe(Effect.catchCause((cause) => Effect.logWarning("secret command removal failed", threadId, cause)))
 
@@ -234,6 +251,7 @@ export const layer = (
         writeSecretCommand,
         removeSecretCommand,
         unreadableBy,
+        folder,
         remove,
         removeTmp,
       })

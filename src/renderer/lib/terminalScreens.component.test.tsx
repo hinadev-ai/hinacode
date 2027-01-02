@@ -1,7 +1,7 @@
 import { expect, test } from "vitest"
 import type { HinacodeBridge } from "../../shared/contract.ts"
 import type { TerminalSession } from "../../shared/domain.ts"
-import { attachTerminal, attachTerminalOutput, writeTerminal } from "./terminalScreens.ts"
+import { attachTerminal, attachTerminalOutput, showTerminal, writeTerminal } from "./terminalScreens.ts"
 
 const osc52 = (text: string) => `\x1b]52;c;${btoa(text)}\x07`
 
@@ -54,4 +54,24 @@ test("a program on a remote pty copies to this machine's clipboard with OSC 52, 
   writeTerminal(session.id, osc52("copied in vim over ssh"), history.length)
 
   await expect.poll(() => copied).toEqual(["copied in vim over ssh"])
+})
+
+test("keeps protocol effects like OSC 52 active while hidden with rendering paused", async () => {
+  const pausedSession: TerminalSession = { ...session, id: "terminal-paused" }
+  const container = document.createElement("div")
+  container.style.cssText = "width: 640px; height: 320px; display: flex"
+  document.body.append(container)
+  const detach = attachTerminal(pausedSession.id, container)
+  writeTerminal(pausedSession.id, "visible-before\r\n")
+  await expect.poll(() => container.textContent).toContain("visible-before")
+
+  showTerminal(pausedSession.id, false)
+  copied.length = 0
+  writeTerminal(pausedSession.id, `${osc52("copied while hidden")}hidden-output\r\n`)
+  await expect.poll(() => copied).toEqual(["copied while hidden"])
+
+  showTerminal(pausedSession.id, true)
+  await expect.poll(() => container.textContent).toContain("hidden-output")
+  detach()
+  container.remove()
 })

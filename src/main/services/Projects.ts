@@ -7,8 +7,11 @@ import { SqlClient, SqlError, SqlSchema } from "effect/sql"
 import {
   BotName,
   Project,
+  ProjectAccounts,
+  type ProjectAccountsPatch,
   ProjectAction,
   type ProjectKind,
+  patchProjectAccounts,
   ProjectPlacement,
   ProjectThreadModel,
   type RepoConfig,
@@ -58,10 +61,10 @@ interface UpdateProject {
   readonly actions?: ReadonlyArray<ProjectAction> | undefined
   readonly folderIds?: ReadonlyArray<string> | undefined
   readonly seenFolderIds?: ReadonlyArray<string> | undefined
-  readonly paused?: boolean | undefined
   readonly peerMessages?: boolean | undefined
   readonly placement?: ProjectPlacement | null | undefined
   readonly threadModel?: ProjectThreadModel | null | undefined
+  readonly defaultAccount?: ProjectAccountsPatch | undefined
   readonly archived?: boolean | undefined
   readonly icon?: string | null | undefined
 }
@@ -143,10 +146,10 @@ const ICON_LIMIT_BYTES = 100 * 1024
 const ProjectRow = Schema.Struct({
   ...Project.fields,
   linearReview: Schema.BooleanFromBit,
-  paused: Schema.BooleanFromBit,
   peerMessages: Schema.BooleanFromBit,
   placement: Schema.NullOr(ProjectPlacement),
   threadModel: Schema.NullOr(Schema.fromJsonString(ProjectThreadModel)),
+  defaultAccount: Schema.fromJsonString(ProjectAccounts),
   archivedAt: Schema.NullOr(Schema.String),
   icon: Schema.NullOr(Schema.String),
   actions: Schema.fromJsonString(Schema.Array(ProjectAction)),
@@ -241,7 +244,6 @@ const make = Effect.gen(function* () {
       const now = yield* nowIso
       const {
         linearReview,
-        paused,
         peerMessages,
         actions,
         folderIds: _,
@@ -250,7 +252,6 @@ const make = Effect.gen(function* () {
         id: randomUUID(),
         ...input,
         linearReview: false,
-        paused: false,
         peerMessages: false,
         placement: kind === "bot" ? placement : null,
         icon: kind === "bot" ? icon : null,
@@ -267,7 +268,7 @@ const make = Effect.gen(function* () {
       )
       yield* Cache.invalidate(repositories, input.rootPath)
       yield* events.publish({ type: "projects.changed" })
-      return { ...row, linearReview, paused, peerMessages, actions, folderIds: folders }
+      return { ...row, linearReview, peerMessages, actions, folderIds: folders }
     })
 
   const publish = (rootPath: string, visibility: RepositoryVisibility) =>
@@ -384,7 +385,6 @@ const make = Effect.gen(function* () {
         setupScript: input.setupScript === undefined ? current.setupScript : input.setupScript,
         linearReview: input.linearReview ?? current.linearReview,
         actions: input.actions ?? current.actions,
-        paused: current.kind === "bot" ? (input.paused ?? current.paused ?? false) : false,
         peerMessages: isBot && (input.peerMessages ?? current.peerMessages ?? false),
         placement:
           current.kind === "bot"
@@ -393,6 +393,7 @@ const make = Effect.gen(function* () {
               : input.placement
             : null,
         threadModel: isBot && input.threadModel !== undefined ? input.threadModel : (current.threadModel ?? null),
+        defaultAccount: patchProjectAccounts(current.defaultAccount ?? {}, input.defaultAccount ?? {}),
         archivedAt:
           isBot && input.archived !== undefined
             ? input.archived
@@ -406,8 +407,9 @@ const make = Effect.gen(function* () {
         UPDATE project
         SET name = ${next.name}, root_path = ${next.rootPath}, setup_script = ${next.setupScript},
             linear_review = ${next.linearReview ? 1 : 0}, actions = ${JSON.stringify(next.actions)},
-            paused = ${next.paused ? 1 : 0}, peer_messages = ${next.peerMessages ? 1 : 0}, placement = ${next.placement ?? null},
+            peer_messages = ${next.peerMessages ? 1 : 0}, placement = ${next.placement ?? null},
             thread_model = ${next.threadModel === null ? null : JSON.stringify(next.threadModel)},
+            default_account = ${JSON.stringify(next.defaultAccount)},
             archived_at = ${next.archivedAt ?? null}, icon = ${next.icon ?? null}, updated_at = ${next.updatedAt}
         WHERE id = ${next.id}
       `
@@ -440,7 +442,7 @@ const make = Effect.gen(function* () {
     sql`
       SELECT 1 FROM project receiver JOIN project sender ON sender.id = ${senderId}
       WHERE receiver.id = ${receiverId} AND receiver.kind = 'bot' AND receiver.peer_messages = 1
-        AND receiver.paused = 0 AND receiver.archived_at IS NULL
+        AND receiver.archived_at IS NULL
         AND (sender.kind != 'bot' OR sender.peer_messages = 1)
     `.pipe(
       Effect.map((rows) => rows.length > 0),

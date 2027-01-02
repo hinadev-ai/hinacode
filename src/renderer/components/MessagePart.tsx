@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react"
 import { todosInCall } from "../../shared/todos.ts"
 import { TodoRow } from "./TodoActivity.tsx"
 import { RiGitPullRequestLine, RiSendToBack } from "react-icons/ri"
-import { useParams } from "@tanstack/react-router"
+import { useShownThreadId } from "../lib/paneThread.ts"
 import { createContext, Fragment, type ReactNode, use, useId, useState } from "react"
 import { AnimatePresence, m as Motion, type Transition } from "motion/react"
 import { toast } from "sonner"
@@ -52,7 +52,7 @@ import {
   toolRowLabel,
   type ToolRowLabel,
 } from "../lib/toolCall.ts"
-import { onSharedClock } from "../lib/sharedClock.ts"
+import { observeSharedVisibleAnimation } from "../lib/visibleAnimation.ts"
 import { useSecondsNow } from "../lib/useNow.ts"
 import { type SteadyActivity, useSteadyActivity } from "../lib/useSteadyActivity.ts"
 import { decodeUnicodeEscapes } from "../lib/unicodeEscapes.ts"
@@ -245,6 +245,7 @@ function ToolCallDetails({ call: shipped, summary }: { call: ToolCall; summary: 
   }
   return (
     <div className="flex flex-col gap-2">
+      {/* oxlint-disable-next-line hinacode/no-json-stringify-in-render -- expanded tool input view */}
       <ToolSection label={m.tool_input()} text={JSON.stringify(call.input, null, 2)} />
       <ToolSection
         label={m.tool_output()}
@@ -275,7 +276,7 @@ function useFullOutput(shipped: ToolCall) {
 }
 
 function SubagentCallPart({ part }: { part: Extract<MessagePart, { type: "tool_call" }> }) {
-  const { threadId } = useParams({ from: "/thread/$threadId" })
+  const threadId = useShownThreadId() ?? ""
   const provider = useThreads((state) => state.byId[threadId]?.provider)
   const model = useThreads((state) => state.byId[threadId]?.model ?? "")
   const subagent = useSubagentByCallId(threadId, part.callId)
@@ -410,7 +411,9 @@ export function useFindDisclosure(request: FindRevealRequest | null) {
   const [open, setOpen] = useState(id !== null)
   const [revealedId, setRevealedId] = useState(id)
   if (id !== revealedId) {
+    // oxlint-disable-next-line hinacode/no-render-set-state -- expands disclosure when a new find match targets it
     setRevealedId(id)
+    // oxlint-disable-next-line hinacode/no-render-set-state -- expands disclosure when a new find match targets it
     if (id !== null) setOpen(true)
   }
   return [open, setOpen] as const
@@ -421,7 +424,7 @@ const MAX_GROUP_THUMBNAILS = 3
 export function WorkingDots({ className }: { className?: string }) {
   return (
     <svg
-      ref={onSharedClock}
+      ref={observeSharedVisibleAnimation}
       aria-hidden
       viewBox="0 0 14 14"
       fill="currentColor"

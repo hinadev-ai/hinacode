@@ -140,17 +140,19 @@ describe("service badge blocks", () => {
 
   test("falls back to one markdown segment when the block does not parse", () => {
     const changed = "Body.\n\n<!-- codesmith:footer -->\nJust text, no badges.\n<!-- /codesmith:footer -->"
-    expect(segmentServiceBlocks(changed)).toEqual([{ type: "markdown", text: changed }])
+    expect(segmentServiceBlocks(changed)).toEqual([{ type: "markdown", text: changed, offset: 0 }])
     expect(render(changed)).toContain("Just text, no badges.")
     const unclosed = "Body.\n\n<!-- codesmith:footer -->\nTrailing"
-    expect(segmentServiceBlocks(unclosed)).toEqual([{ type: "markdown", text: unclosed }])
+    expect(segmentServiceBlocks(unclosed)).toEqual([{ type: "markdown", text: unclosed, offset: 0 }])
   })
 
   test("leaves unknown markers and plain text in one segment", () => {
     const text = "<!-- bundle-size -->\n### Bundle size\n\n| a |\n| --- |\n| 1 |"
-    expect(segmentServiceBlocks(text)).toEqual([{ type: "markdown", text }])
+    expect(segmentServiceBlocks(text)).toEqual([{ type: "markdown", text, offset: 0 }])
     expect(render(text)).not.toContain("bundle-size")
     expect(render(text)).toContain("<table>")
-    expect(segmentServiceBlocks("No markers at all")).toEqual([{ type: "markdown", text: "No markers at all" }])
+    expect(segmentServiceBlocks("No markers at all")).toEqual([
+      { type: "markdown", text: "No markers at all", offset: 0 },
+    ])
   })
 })

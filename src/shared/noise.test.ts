@@ -1,16 +1,20 @@
 import { sha256 } from "@noble/hashes/sha2.js"
 import { bytesToHex, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js"
-import { describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 import {
   approvalCode,
   type Channel,
   commitment,
+  createNoise,
   decodeKey,
+  defaultBackend,
   encodeKey,
   generateKeyPair,
   initiate,
   keyPairFromSecret,
+  nativeBackend,
   newNonce,
+  nobleBackend,
   REMOTE_PROLOGUE,
   respond,
   sameBytes,
@@ -284,5 +288,142 @@ describe("encodeKey and decodeKey", () => {
     ["an empty string", ""],
   ])("refuses %s", (_, text) => {
     expect(decodeKey(text)).toBeNull()
+  })
+})
+
+describe("default backend", () => {
+  test.skipIf(process.versions["electron"])("selects native OpenSSL backend on Node", () => {
+    expect(nativeBackend).not.toBeNull()
+    expect(defaultBackend.name).toBe("native")
+  })
+
+  test("falls back to noble when the runtime lacks ChaCha20-Poly1305, as Electron does", async () => {
+    const nodeCrypto = process.getBuiltinModule("node:crypto")
+    const lookup = vi
+      .spyOn(process, "getBuiltinModule")
+      .mockReturnValue({ ...nodeCrypto, getCiphers: () => ["aes-256-gcm"] })
+    vi.resetModules()
+    try {
+      const electron = await import("./noise.ts")
+      expect(electron.nativeBackend).toBeNull()
+      expect(electron.defaultBackend.name).toBe("noble")
+    } finally {
+      lookup.mockRestore()
+      vi.resetModules()
+    }
+  })
+})
+
+describe.skipIf(nativeBackend === null)("native node:crypto and @noble wire interoperability", () => {
+  test.each([
+    ["native initiator -> noble responder", nativeBackend!, nobleBackend],
+    ["noble initiator -> native responder", nobleBackend, nativeBackend!],
+  ] as const)(
+    "completes handshake and bidirectional transport across backends (%s)",
+    (_label, clientBackend, serverBackend) => {
+      const clientNoise = createNoise(clientBackend)
+      const serverNoise = createNoise(serverBackend)
+      const host = serverNoise.generateKeyPair()
+      const device = clientNoise.generateKeyPair()
+
+      const initiator = clientNoise.initiate({
+        prologue: REMOTE_PROLOGUE,
+        local: device,
+        remoteStatic: host.publicKey,
+        payload: frame('{"hello":"cross-backend"}'),
+      })
+      const responder = serverNoise.respond({
+        prologue: REMOTE_PROLOGUE,
+        local: host,
+        message: initiator.message,
+      })
+      const reply = responder.reply(frame('{"ready":true}'))
+      const finished = initiator.finish(reply.message)
+
+      expect(responder.remoteStatic).toEqual(device.publicKey)
+      expect(new TextDecoder().decode(responder.payload)).toBe('{"hello":"cross-backend"}')
+      expect(new TextDecoder().decode(finished.payload)).toBe('{"ready":true}')
+      expect(finished.channel.handshakeHash).toEqual(reply.channel.handshakeHash)
+
+      for (const payload of [
+        new Uint8Array(0),
+        frame("short frame"),
+        new Uint8Array(64 * 1024).map((_, i) => i % 251),
+        new Uint8Array(2 * 1024 * 1024).map((_, i) => (i * 7) % 251),
+      ]) {
+        const c2s = finished.channel.encrypt(payload)
+        expect(sameBytes(reply.channel.decrypt(c2s), payload)).toBe(true)
+        const s2c = reply.channel.encrypt(payload)
+        expect(sameBytes(finished.channel.decrypt(s2c), payload)).toBe(true)
+      }
+    },
+  )
+
+  test("produces byte-for-byte identical AEAD ciphertexts, keys, and DH secrets with and without AAD", () => {
+    const native = nativeBackend!
+    const secretA = new Uint8Array(32).map((_, i) => i + 1)
+    const secretB = new Uint8Array(32).map((_, i) => 255 - i)
+    const pubA = native.publicKeyFromSecret(secretA)
+    const pubB = nobleBackend.publicKeyFromSecret(secretB)
+
+    expect(pubA).toEqual(nobleBackend.publicKeyFromSecret(secretA))
+    expect(native.publicKeyFromSecret(secretB)).toEqual(pubB)
+    expect(native.dh(secretA, pubB)).toEqual(nobleBackend.dh(secretA, pubB))
+    expect(native.dh(secretB, pubA)).toEqual(nobleBackend.dh(secretB, pubA))
+    expect(() => native.dh(secretA, new Uint8Array(32))).toThrow()
+    expect(() => nobleBackend.dh(secretA, new Uint8Array(32))).toThrow()
+
+    const key = new Uint8Array(32).map((_, i) => (i * 13) % 256)
+    const nonce = new Uint8Array([0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0x01, 0x00, 0x00, 0x00])
+    const plaintext = new Uint8Array(128 * 1024).map((_, i) => (i * 31) % 256)
+    const aadCases: ReadonlyArray<Uint8Array | undefined> = [undefined, new Uint8Array(0), frame("noise-aad-header")]
+
+    for (const aad of aadCases) {
+      const nativeCt = native.encrypt(key, nonce, plaintext, aad)
+      const nobleCt = nobleBackend.encrypt(key, nonce, plaintext, aad)
+      expect(sameBytes(nativeCt, nobleCt)).toBe(true)
+      expect(sameBytes(nobleBackend.decrypt(key, nonce, nativeCt, aad), plaintext)).toBe(true)
+      expect(sameBytes(native.decrypt(key, nonce, nobleCt, aad), plaintext)).toBe(true)
+      expect(() => native.decrypt(key, nonce, flipBit(nobleCt, nobleCt.length - 1), aad)).toThrow()
+      expect(() => nobleBackend.decrypt(key, nonce, flipBit(nativeCt, 0), aad)).toThrow()
+      if (aad !== undefined && aad.length > 0) {
+        expect(() => native.decrypt(key, nonce, nobleCt, frame("wrong-aad"))).toThrow()
+        expect(() => nobleBackend.decrypt(key, nonce, nativeCt, frame("wrong-aad"))).toThrow()
+      }
+    }
+  })
+
+  test.each(vectors)("matches vector $source with @noble initiator and native responder", (vector) => {
+    const nobleNoise = createNoise(nobleBackend)
+    const nativeNoise = createNoise(nativeBackend!)
+    const prologue = hexToBytes(vector.prologue)
+    const initiatorStatic = nobleNoise.keyPairFromSecret(hexToBytes(vector.initiatorStatic))
+    const responderStatic = nativeNoise.keyPairFromSecret(hexToBytes(vector.responderStatic))
+    const [first, second, ...transport] = vector.messages
+    if (!first || !second) throw new Error(`The ${vector.source} vector has no handshake`)
+    const initiator = nobleNoise.initiate({
+      prologue,
+      local: initiatorStatic,
+      remoteStatic: responderStatic.publicKey,
+      payload: hexToBytes(first.payload),
+      ephemeral: nobleNoise.keyPairFromSecret(hexToBytes(vector.initiatorEphemeral)),
+    })
+    const responder = nativeNoise.respond({
+      prologue,
+      local: responderStatic,
+      message: initiator.message,
+      ephemeral: nativeNoise.keyPairFromSecret(hexToBytes(vector.responderEphemeral)),
+    })
+    const reply = responder.reply(hexToBytes(second.payload))
+    const finished = initiator.finish(reply.message)
+
+    expect(bytesToHex(initiator.message)).toBe(first.ciphertext)
+    expect(bytesToHex(reply.message)).toBe(second.ciphertext)
+    transport.forEach((message, index) => {
+      const [sender, receiver] = index % 2 === 0 ? [finished.channel, reply.channel] : [reply.channel, finished.channel]
+      const ciphertext = sender.encrypt(hexToBytes(message.payload))
+      expect(bytesToHex(ciphertext)).toBe(message.ciphertext)
+      expect(bytesToHex(receiver.decrypt(ciphertext))).toBe(message.payload)
+    })
   })
 })

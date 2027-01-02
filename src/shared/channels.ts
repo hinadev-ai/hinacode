@@ -1,5 +1,8 @@
+import type { MediaKind } from "./domain.ts"
+
 export const RPC_CHANNEL = "rpc"
 export const EVENT_CHANNEL = "event"
+export const RENDERER_STALL_CHANNEL = "renderer-stall"
 export const SAVE_PENDING = "hinacodeSavePending"
 export const SAVE_TIMEOUT_MS = 2000
 
@@ -41,6 +44,15 @@ export const ARTIFACT_PROTOCOL = "hinacode-artifact"
 
 export const artifactUrl = (id: string, path = "") =>
   `${ARTIFACT_PROTOCOL}://${id}/${path.split("/").map(encodeURIComponent).join("/")}`
+
+export const MEDIA_PROTOCOL = "hinacode-media"
+
+export const mediaUrl = (threadId: string, kind: MediaKind, source: string) =>
+  `${MEDIA_PROTOCOL}://thread/${encodeURIComponent(threadId)}/${kind}/${encodeURIComponent(source)}`
+
+export const REMOTE_MEDIA_PROTOCOL = "hinacode-remote-media"
+
+export const remoteMediaUrl = (url: string) => `${REMOTE_MEDIA_PROTOCOL}://media/${encodeURIComponent(url)}`
 
 const WEB_RESOURCE_PATH = "/_r/"
 

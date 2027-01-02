@@ -5,6 +5,7 @@ import { render } from "vitest-browser-react"
 import type { HinacodeBridge } from "../../shared/contract.ts"
 import type { PullRequest } from "../../shared/domain.ts"
 import { ThreadRepository } from "../lib/threadRepository.ts"
+import { fadeInSince, useArrivals } from "../lib/useArrivals.ts"
 import "../index.css"
 import { Markdown } from "./Markdown.tsx"
 
@@ -172,4 +173,23 @@ test("continues a running fade when its element is rebuilt", async () => {
   const [after] = document.querySelectorAll("[data-fresh]")
   expect(after).not.toBe(before)
   expect(Number(getComputedStyle(after!).opacity)).toBeGreaterThan(0.2)
+})
+
+test("useArrivals advances in a single render per streaming chunk and stabilizes fade callbacks", async () => {
+  let renders = 0
+  function Probe({ text }: { text: string }) {
+    renders++
+    const arrivals = useArrivals(text, true)
+    return <span data-count={arrivals.length}>{text}</span>
+  }
+
+  const { rerender } = await render(<Probe text="Hello" />)
+  const afterMount = renders
+  await rerender(<Probe text="Hello world" />)
+  expect(renders).toBe(afterMount + 1)
+  await rerender(<Probe text="Hello world!" />)
+  expect(renders).toBe(afterMount + 2)
+
+  expect(fadeInSince(1234)).toBe(fadeInSince(1234))
+  expect(fadeInSince(1234)).not.toBe(fadeInSince(5678))
 })

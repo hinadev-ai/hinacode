@@ -6,6 +6,8 @@ export type Entity =
   | "worktree"
   | "terminal"
   | "routine"
+  | "pipeline"
+  | "pipelineRun"
   | "request"
   | "root"
   | "stream"
@@ -103,6 +105,7 @@ export const routes: Record<RpcMethod, Route> = {
   "shell.openWith": client,
   "shell.dragFile": client,
   "shell.download": client,
+  "shell.downloadShared": client,
   "notifications.permission": client,
   "notifications.askPermission": client,
   "notifications.show": client,
@@ -208,6 +211,9 @@ export const routes: Record<RpcMethod, Route> = {
   "projects.cancelClone": named,
   "ports.kill": named,
   "routines.list": all,
+  "pipelines.list": all,
+  "pipelines.runs": all,
+  "pipelines.attention": all,
   "projects.update": project,
   "projects.delete": project,
   "projects.currentBranch": project,
@@ -224,11 +230,7 @@ export const routes: Record<RpcMethod, Route> = {
   "threads.draft": owner("project", "projectId"),
   "worktrees.create": owner("project", "projectId"),
   "routines.create": owner("project", "projectId"),
-  "bots.connectors": owner("project", "projectId"),
-  "bots.connect": owner("project", "projectId"),
-  "bots.disconnect": owner("project", "projectId"),
-  "bots.allow": owner("project", "projectId"),
-  "bots.forget": owner("project", "projectId"),
+  "pipelines.create": owner("project", "projectId"),
   "commands.forProject": owner("project", "projectId"),
   "github.repository": owner("project", "projectId"),
   "threads.update": owner("thread", "id"),
@@ -271,6 +273,11 @@ export const routes: Record<RpcMethod, Route> = {
   "commands.list": thread,
   "files.list": thread,
   "search.files": thread,
+  "media.check": thread,
+  "media.read": thread,
+  "sharedFiles.find": thread,
+  "sharedFiles.open": thread,
+  "sharedFiles.readChunk": thread,
   "subagents.list": thread,
   "subagents.stop": thread,
   "subagents.transcript": thread,
@@ -292,6 +299,7 @@ export const routes: Record<RpcMethod, Route> = {
   "vm.control": thread,
   "vm.desktop.url": thread,
   "vm.screen.open": thread,
+  "vm.audio": thread,
   "vm.files.drop": thread,
   "vm.profile.save": thread,
   "vm.screenshot.save": thread,
@@ -312,6 +320,13 @@ export const routes: Record<RpcMethod, Route> = {
   "routines.runs": owner("routine", "id"),
   "routines.webhook": owner("routine", "id"),
   "routines.rotateWebhookSecret": owner("routine", "id"),
+  "pipelines.update": owner("pipeline", "id"),
+  "pipelines.delete": owner("pipeline", "id"),
+  "pipelines.run": owner("pipeline", "id"),
+  "pipelines.getRun": owner("pipelineRun", "id"),
+  "pipelines.decide": owner("pipelineRun", "id"),
+  "pipelines.cancelRun": owner("pipelineRun", "id"),
+  "pipelines.resumeRun": owner("pipelineRun", "id"),
   "approvals.respond": owner("request", "requestId"),
   "questions.respond": owner("request", "requestId"),
   "secrets.respond": owner("request", "requestId"),

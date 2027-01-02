@@ -31,6 +31,7 @@ import * as Attachments from "./Attachments.ts"
 import * as Messages from "./Messages.ts"
 import * as Projects from "./Projects.ts"
 import * as PullRequests from "./PullRequests.ts"
+import * as RemoteServices from "./remoteServices/RemoteServices.ts"
 import * as Secrets from "./Secrets.ts"
 import * as ThreadSecrets from "./ThreadSecrets.ts"
 import * as Settings from "./Settings.ts"
@@ -146,6 +147,7 @@ const makeLayer = (dbPath: string, pushes: PubSub.PubSub<PushEvent>, named: Defe
     Messages.layer,
     Attachments.layer(join(dirname(dbPath), "attachments")),
     credentialsLayer,
+    RemoteServices.layer.pipe(Layer.provide(Secrets.layer), Layer.provide(Secrets.noKeyring)),
   )
   return AgentRunner.layer.pipe(
     Layer.provideMerge(observedNaming(named).pipe(Layer.provide(domain))),

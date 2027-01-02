@@ -15,6 +15,8 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("NotFound
     "thread",
     "worktree",
     "routine",
+    "pipeline",
+    "pipelineRun",
     "terminal",
     "account",
     "fork point",
@@ -26,6 +28,7 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("NotFound
     "message",
     "checkpoint",
     "secret",
+    "service",
   ]),
   id: Schema.String,
 }) {

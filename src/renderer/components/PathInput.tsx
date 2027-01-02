@@ -26,6 +26,7 @@ function useDirectorySuggestions(environment: EnvironmentId, query: string): Rea
   const answer = AsyncResult.isSuccess(result) ? result.value : null
   const [last, setLast] = useState({ environment, suggestions: none })
   if (answer !== null && (answer !== last.suggestions || environment !== last.environment))
+    // oxlint-disable-next-line hinacode/no-render-set-state -- caches last resolved suggestions while debounced query loads
     setLast({ environment, suggestions: answer })
   if (!looksLikeDirectoryPath(query)) return none
   if (settled === query && answer !== null) return answer

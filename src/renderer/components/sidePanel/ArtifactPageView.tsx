@@ -19,6 +19,7 @@ import { errorMessage } from "../../lib/errorMessage.ts"
 import { resourceUrl, servedSandbox } from "../../lib/resourceUrl.ts"
 import { callPromise } from "../../lib/rpc.ts"
 import { cn } from "../../lib/utils.ts"
+import { observeVisibleAnimation } from "../../lib/visibleAnimation.ts"
 import { m } from "../../paraglide/messages.js"
 import { useDrafts } from "../../stores/drafts.ts"
 import { CommentInput } from "../artifactComments/CommentInput.tsx"
@@ -150,6 +151,7 @@ function ArtifactIframeStage({
     >
       {!loaded && (
         <output
+          ref={observeVisibleAnimation}
           aria-label={m.artifacts_page_loading()}
           className="pointer-events-none artifact-load-bar absolute inset-x-0 top-0 z-10 h-0.5 animate-reveal"
         />

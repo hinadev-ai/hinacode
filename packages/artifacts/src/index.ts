@@ -31,7 +31,7 @@ export {
   type CommentMessage,
   waitingOnDeveloper,
 } from "./feedback.ts"
-export { ARTIFACT_HEADERS, fileResponse, handleArtifactRequest } from "./http.ts"
+export { ARTIFACT_HEADERS, fileResponse, rangedResponse, handleArtifactRequest } from "./http.ts"
 export {
   ArtifactConflictError,
   ArtifactDataConflictError,

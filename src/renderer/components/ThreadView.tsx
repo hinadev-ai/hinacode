@@ -15,7 +15,10 @@ import {
 import { useShallow } from "zustand/react/shallow"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Thread } from "../../shared/domain.ts"
+import { ComposerDock } from "../lib/composerDock.ts"
+import { useThreadEnvironment } from "../lib/environments.ts"
 import { findPattern } from "../lib/find.ts"
+import { useSettings } from "../lib/settings.ts"
 import { useDebouncedValue } from "../lib/useDebouncedValue.ts"
 import { useBotName, useIsChat } from "../lib/useIsChat.ts"
 import { artifactSkillCommands } from "../lib/artifactSkills.ts"
@@ -62,10 +65,41 @@ interface ThreadViewProps {
   readonly agent?: string
   readonly actions?: ReactNode
   readonly overlay?: ReactNode
+  readonly leading?: ReactNode
   readonly headerClassName?: string | undefined
+  readonly content?: ReactNode
 }
 
-export function ThreadView({ thread, agent, actions, overlay, headerClassName }: ThreadViewProps) {
+export function ThreadHeader({
+  thread,
+  agent,
+  actions,
+  leading,
+  headerClassName,
+}: Omit<ThreadViewProps, "overlay" | "agent" | "content"> & { readonly agent?: string | undefined }) {
+  return (
+    <header
+      className={cn(
+        "@container/thread flex min-h-12 shrink-0 flex-wrap items-center gap-2 px-3 py-2 window-drag",
+        headerClassName,
+      )}
+    >
+      {leading}
+      <ThreadBreadcrumb thread={thread} agent={agent} />
+      <div className="ms-auto flex shrink-0 items-center gap-2 empty:hidden">{actions}</div>
+    </header>
+  )
+}
+
+export function ThreadView({
+  thread,
+  agent,
+  actions,
+  overlay,
+  leading,
+  headerClassName,
+  content = null,
+}: ThreadViewProps) {
   const repository = AsyncResult.getOrElse(useAtomValue(repositoryAtom(thread.projectId)), () => null)
   const folder = useThreadRoot(thread)?.path ?? null
   const regionRef = useRef<HTMLDivElement>(null)
@@ -77,12 +111,20 @@ export function ThreadView({ thread, agent, actions, overlay, headerClassName }:
       .load(thread.id)
       .catch(() => undefined)
   }, [thread.id])
+  const load = useMessages((state) => state.load)
+  useEffect(() => {
+    void load(thread.id)
+  }, [load, thread.id])
   const findOpen = useUi((state) => state.findThreadId === thread.id)
   const deviceFloating = useUi((state) => state.devicePlacements[thread.id] === "floating")
+  const loadError = useMessages((state) => {
+    const history = state.byThread[thread.id]
+    return content !== null && history?.status === "error" ? history.message : null
+  })
   const loaded = useMessages((state) => state.byThread[thread.id]?.status === "ready")
   const centered = useMessages((state) => {
     const history = state.byThread[thread.id]
-    return agent === undefined && history?.status === "ready" && history.messages.length === 0
+    return content === null && agent === undefined && history?.status === "ready" && history.messages.length === 0
   })
   const notices = (
     <>
@@ -93,17 +135,15 @@ export function ThreadView({ thread, agent, actions, overlay, headerClassName }:
   )
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header
-        className={cn(
-          "@container/thread flex min-h-12 shrink-0 flex-wrap items-center gap-2 px-3 py-2 window-drag",
-          headerClassName,
-        )}
-      >
-        <ThreadBreadcrumb thread={thread} agent={agent} />
-        <div className="ms-auto flex shrink-0 items-center gap-2 empty:hidden">{actions}</div>
-      </header>
+      <ThreadHeader
+        thread={thread}
+        agent={agent}
+        actions={actions}
+        leading={leading}
+        headerClassName={headerClassName}
+      />
       {agent === undefined && <ProjectBar thread={thread} />}
-      {agent === undefined && <RaceBar thread={thread} />}
+      {agent === undefined && content === null && <RaceBar thread={thread} />}
       <div
         ref={regionRef}
         className={cn(
@@ -111,13 +151,21 @@ export function ThreadView({ thread, agent, actions, overlay, headerClassName }:
           agent === undefined ? "[container:thread/size]" : "@container-size",
         )}
       >
-        <div className="flex min-h-0 flex-1 scrollbar-gutter-auto flex-col overflow-auto">
-          <ThreadRepository value={repository}>
-            <ThreadFolder value={folder}>
-              <Transcript thread={thread} agent={agent} />
-            </ThreadFolder>
-          </ThreadRepository>
-        </div>
+        {content === null ? (
+          <div className="flex min-h-0 flex-1 scrollbar-gutter-auto flex-col overflow-auto">
+            <ThreadRepository value={repository}>
+              <ThreadFolder value={folder}>
+                <ComposerDock value={dockRef}>
+                  <Transcript thread={thread} agent={agent} />
+                </ComposerDock>
+              </ThreadFolder>
+            </ThreadRepository>
+          </div>
+        ) : (
+          <div className="absolute inset-x-0 top-0 bottom-[var(--dock-height,0px)] flex min-h-0 flex-col">
+            {content}
+          </div>
+        )}
         <div
           className={cn(
             "absolute inset-e-4 z-10 flex max-w-[calc(100%-2rem)] flex-col items-end gap-2 empty:hidden",
@@ -125,8 +173,8 @@ export function ThreadView({ thread, agent, actions, overlay, headerClassName }:
             centered ? "max-h-[calc(50%-var(--dock-height)/2-1.5rem)]" : "max-h-[calc(100%-var(--dock-height)-1.5rem)]",
           )}
         >
-          {overlay}
-          {agent === undefined && deviceFloating && (
+          {content === null && overlay}
+          {content === null && agent === undefined && deviceFloating && (
             <Suspense>
               <FloatingDevice threadId={thread.id} />
             </Suspense>
@@ -136,12 +184,14 @@ export function ThreadView({ thread, agent, actions, overlay, headerClassName }:
           ref={dockRef}
           data-composer-dock
           data-centered={centered}
-          data-loaded={loaded}
+          data-loaded={loaded || loadError !== null}
           className={cn(
-            "absolute inset-x-0 bottom-0 flex max-h-full clear-overview flex-col data-[centered=true]:translate-y-[calc(var(--dock-height)/2-50cqh)] data-[loaded=false]:opacity-0 data-[loaded=true]:data-[centered=false]:transition-transform data-[loaded=true]:data-[centered=false]:duration-300 data-[loaded=true]:data-[centered=false]:ease-drawer motion-reduce:transition-none",
+            "pointer-events-none absolute inset-x-0 bottom-0 flex max-h-full clear-overview flex-col data-[centered=true]:translate-y-[calc(var(--dock-height)/2-50cqh)] data-[loaded=false]:opacity-0 data-[loaded=true]:data-[centered=false]:transition-transform data-[loaded=true]:data-[centered=false]:duration-300 data-[loaded=true]:data-[centered=false]:ease-drawer motion-reduce:transition-none",
           )}
         >
-          {agent === undefined ? (
+          {loadError !== null ? (
+            <LoadError threadId={thread.id} message={loadError} className="pointer-events-auto mx-auto py-4" />
+          ) : agent === undefined ? (
             <Composer thread={thread}>{notices}</Composer>
           ) : (
             <div className="px-3 pb-3">
@@ -281,10 +331,26 @@ const Separator = () => (
   </span>
 )
 
+function LoadError({ threadId, message, className }: { threadId: string; message: string; className?: string }) {
+  const retry = async () => {
+    await useMessages.getState().load(threadId)
+    useUi.getState().requestComposerFocus()
+  }
+  return (
+    <div role="alert" className={cn("flex max-w-3xl flex-col items-center gap-2 px-4", className)}>
+      <p className="max-h-40 overflow-y-auto text-center text-sm wrap-anywhere text-destructive">
+        {m.thread_load_failed({ message })}
+      </p>
+      <Button variant="outline" size="sm" action={retry}>
+        {m.common_retry()}
+      </Button>
+    </div>
+  )
+}
+
 function Transcript({ thread, agent }: { thread: Thread; agent: string | undefined }) {
   const history = useMessages((state) => state.byThread[thread.id])
   const worktree = useWorktrees((state) => (thread.worktreeId ? state.byId[thread.worktreeId] : undefined))
-  const load = useMessages((state) => state.load)
   const label = providerLabel[thread.provider]()
   const agentCommands = useAtomValue(commandsAtom(completionKey(thread)))
   const commands = [
@@ -299,36 +365,25 @@ function Transcript({ thread, agent }: { thread: Thread; agent: string | undefin
     FIND_DEBOUNCE_MS,
   )
   const pattern = findOpen ? findPattern(findQuery) : null
+  const interactive = useSettings(useThreadEnvironment(thread.id)).experimental.messageUi
   const listRef = useRef<LegendListRef>(null)
-
-  useEffect(() => {
-    void load(thread.id)
-  }, [load, thread.id])
-
-  const retry = () => {
-    useUi.getState().requestComposerFocus()
-    return load(thread.id)
-  }
 
   if (history === undefined || history.status === "loading") {
     return <p className="m-auto clear-overview animate-reveal text-sm text-muted-foreground">{m.thread_loading()}</p>
   }
   if (history.status === "error") {
-    return (
-      <div role="alert" className="m-auto flex max-w-3xl clear-overview flex-col items-center gap-2 px-4">
-        <p className="text-center text-sm wrap-break-word text-destructive">
-          {m.thread_load_failed({ message: history.message })}
-        </p>
-        <Button variant="outline" size="sm" action={retry}>
-          {m.common_retry()}
-        </Button>
-      </div>
-    )
+    return <LoadError threadId={thread.id} message={history.message} className="m-auto clear-overview" />
   }
   return (
     <FindPatternContext value={pattern}>
       {findOpen && agent === undefined && (
-        <FindBar messages={history.messages} commands={commands} query={findQuery} listRef={listRef} />
+        <FindBar
+          messages={history.messages}
+          commands={commands}
+          query={findQuery}
+          interactive={interactive}
+          listRef={listRef}
+        />
       )}
       {agent !== undefined ? (
         <SubagentTranscript

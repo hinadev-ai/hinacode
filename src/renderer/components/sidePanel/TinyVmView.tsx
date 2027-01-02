@@ -1,7 +1,17 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
-import { type DragEvent, lazy, type ReactNode, Suspense, useRef, useState, useTransition } from "react"
+import {
+  type DragEvent,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useTransition,
+} from "react"
 import type { RpcRequest } from "../../../shared/contract.ts"
 import type { Thread, ThreadVm, VmControl, VmTemplate } from "../../../shared/domain.ts"
 import { useThreadEnvironment } from "../../lib/environments.ts"
@@ -13,17 +23,19 @@ import { m } from "../../paraglide/messages.js"
 import { useUi } from "../../stores/ui.ts"
 import { isSnapshotMissing, PlainSelect, snapshotItems } from "../BoatSpecFields.tsx"
 import { ChordKeys } from "../ChordKeys.tsx"
-import { HoldToConfirmButton } from "../HoldToConfirmButton.tsx"
 import { Button } from "../ui/button.tsx"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip.tsx"
 import {
   CameraIcon,
   ComputerIcon,
+  CursorIcon,
   FullscreenIcon,
+  HeadphonesIcon,
   type IconComponent,
   PipExitIcon,
   PipIcon,
+  RobotIcon,
   SaveIcon,
   SpinnerIcon,
   UploadIcon,
@@ -31,6 +43,8 @@ import {
 } from "@hinacode/icons"
 import { withCode } from "../withCode.tsx"
 import { Link } from "@tanstack/react-router"
+import { isLabelCollapsed, VmStopButton } from "./VmStopButton.tsx"
+import { VmSound } from "./vmSound.ts"
 
 export const TinyVmScreen = lazy(() => import("./TinyVmScreen.tsx"))
 const BoatVmScreen = lazy(() => import("./BoatVmScreen.tsx"))
@@ -41,6 +55,8 @@ interface VmScreenProps {
   readonly bare?: boolean
   readonly screenId?: string
   readonly fullscreenControls?: ReactNode
+  readonly listening?: boolean
+  readonly onSoundError?: (message: string) => void
   readonly onHandBack: () => void
   readonly onReconnect: () => void
   readonly drop: VmDrop
@@ -48,7 +64,15 @@ interface VmScreenProps {
 
 export const vmScreenKind = (vm: RunningVm) => (vm.provider === "boat" ? "boat" : "noVnc")
 
-export function VmScreen({ vm, ...rest }: VmScreenProps) {
+export function VmScreen({ vm, listening = false, onSoundError, ...rest }: VmScreenProps) {
+  const reportSoundError = useEffectEvent((message: string) => onSoundError?.(message))
+
+  useEffect(() => {
+    if (!listening) return
+    const player = new VmSound(rest.threadId, reportSoundError)
+    return () => player.dispose()
+  }, [listening, rest.threadId])
+
   switch (vmScreenKind(vm)) {
     case "boat":
       return <BoatVmScreen control={vm.control} sandboxId={vm.sandboxId} {...rest} />
@@ -357,12 +381,18 @@ function Running({ threadId, vm }: { threadId: string; vm: RunningVm }) {
   const drop = useVmDrop(threadId, run)
   const floating = useUi((state) => state.vmPlacements[threadId] === "floating")
   const setPlacement = useUi((state) => state.setVmPlacement)
+  const sound = useUi((state) => state.vmSounds[threadId])
+  const setVmSound = useUi((state) => state.setVmSound)
   const [attempt, setAttempt] = useState(0)
+  const listening = sound?.sandboxId === vm.sandboxId && sound.unavailable === null
   const control = <ControlButton threadId={threadId} vm={vm} pending={pending} run={run} />
+  const request = vm.control === "user" && vm.agentWaiting ? vm.request : undefined
 
   return (
     <>
-      <div className="flex min-h-10 shrink-0 items-center justify-end gap-2 border-b border-border px-3 py-1.5">
+      <div className="@container/vm-controls flex h-10 shrink-0 items-center gap-0.5 border-b border-border px-2">
+        {control}
+        <ControlStatus vm={vm} requestBelow className="mx-1" />
         {vm.profile === "owner" && (
           <IconAction
             icon={SaveIcon}
@@ -370,6 +400,7 @@ function Running({ threadId, vm }: { threadId: string; vm: RunningVm }) {
             onClick={() => run(() => callPromise("vm.profile.save", { threadId }))}
           />
         )}
+        <SoundButton threadId={threadId} sandboxId={vm.sandboxId} />
         <ScreenshotButton threadId={threadId} run={run} />
         {!floating && (
           <>
@@ -377,9 +408,21 @@ function Running({ threadId, vm }: { threadId: string; vm: RunningVm }) {
             <IconAction icon={FullscreenIcon} label={m.vm_fullscreen()} onClick={() => showVmFullscreen(threadId)} />
           </>
         )}
-        <HoldToConfirmButton disabled={pending} onConfirm={() => run(() => callPromise("vm.stop", { threadId }))}>
-          {m.vm_stop()}
-        </HoldToConfirmButton>
+        <VmStopButton
+          key={vm.sandboxId}
+          disabled={pending}
+          onStop={() => run(() => callPromise("vm.stop", { threadId }))}
+        />
+      </div>
+      <div aria-live="polite" className="shrink-0">
+        {request && (
+          <p
+            dir="auto"
+            className="max-h-24 scrollbar-gutter-auto overflow-y-auto border-b border-border bg-attention/10 px-3 py-1.5 text-xs text-pretty wrap-anywhere text-attention"
+          >
+            {request}
+          </p>
+        )}
       </div>
       {error && (
         <p role="alert" className="border-b border-border px-3 py-1.5 text-xs text-destructive">
@@ -409,6 +452,8 @@ function Running({ threadId, vm }: { threadId: string; vm: RunningVm }) {
               threadId={threadId}
               vm={vm}
               fullscreenControls={control}
+              listening={listening}
+              onSoundError={(message) => setVmSound(threadId, { sandboxId: vm.sandboxId, unavailable: message })}
               onHandBack={() => run(() => callPromise("vm.control", { threadId, control: "agent" }))}
               // oxlint-disable-next-line hinacode/prefer-start-transition -- a transition would hold this back until every pending async action in the app settles
               onReconnect={() => setAttempt((count) => count + 1)}
@@ -417,32 +462,37 @@ function Running({ threadId, vm }: { threadId: string; vm: RunningVm }) {
           </Suspense>
         </div>
       )}
-      <div className="flex min-h-10 shrink-0 items-center gap-2 border-t border-border px-3 py-1.5">
-        <ControlStatus vm={vm} />
-        {control}
-      </div>
     </>
   )
 }
 
-export function ControlStatus({ vm }: { vm: RunningVm }) {
+interface ControlStatusProps {
+  readonly vm: RunningVm
+  readonly requestBelow?: boolean
+  readonly className?: string
+}
+
+export function ControlStatus({ vm, requestBelow = false, className }: ControlStatusProps) {
   const waiting = vm.control === "user" && vm.agentWaiting
+  const request = waiting && !requestBelow ? vm.request : undefined
   const label = waiting
-    ? (vm.request ?? m.vm_agent_waiting())
+    ? (request ?? m.vm_agent_waiting())
     : vm.control === "user"
       ? m.vm_control_user()
       : m.vm_control_agent()
+  const Icon = waiting ? WarningIcon : vm.control === "user" ? CursorIcon : RobotIcon
   return (
     <p
       aria-live="polite"
       title={label}
       className={cn(
-        "flex min-w-0 flex-1 items-center gap-1.5 text-xs",
+        "@container/vm-status flex min-w-3.5 flex-1 items-center gap-1.5 text-xs",
         waiting ? "font-medium text-attention" : vm.control === "user" ? "text-foreground" : "text-muted-foreground",
+        className,
       )}
     >
-      {waiting && <WarningIcon aria-hidden className="size-3.5 shrink-0" />}
-      <span className="truncate">{label}</span>
+      <Icon aria-hidden className={cn("size-3.5 shrink-0", !waiting && "hidden @max-[4rem]/vm-status:block")} />
+      <span className="truncate @max-[4rem]/vm-status:sr-only">{label}</span>
     </p>
   )
 }
@@ -455,29 +505,76 @@ interface ControlButtonProps {
 }
 
 export function ControlButton({ threadId, vm, pending, run }: ControlButtonProps) {
+  const labelRef = useRef<HTMLSpanElement>(null)
+  const [hinted, setHinted] = useState(false)
+  const agentControls = vm.control === "agent"
+  const label = agentControls ? m.vm_take_control() : m.vm_hand_back()
+  const chord = !agentControls && vmScreenKind(vm) === "noVnc" && <ChordKeys chord={HAND_BACK_CHORD} />
+  const Icon = agentControls ? CursorIcon : RobotIcon
   const setControl = (control: VmControl) => run(() => callPromise("vm.control", { threadId, control }))
   return (
-    <Button
-      variant="outline"
-      size="xs"
-      disabled={pending}
-      onClick={() => setControl(vm.control === "agent" ? "user" : "agent")}
-    >
-      {vm.control === "agent" ? (
-        m.vm_take_control()
-      ) : (
-        <>
-          {m.vm_hand_back()}
-          {vmScreenKind(vm) === "noVnc" && <ChordKeys chord={HAND_BACK_CHORD} />}
-        </>
-      )}
-    </Button>
+    <Tooltip open={hinted} onOpenChange={(open) => setHinted(open && isLabelCollapsed(labelRef.current))}>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="outline"
+            size="xs"
+            disabled={pending}
+            onClick={() => setControl(agentControls ? "user" : "agent")}
+            className="@max-[22.75rem]/vm-controls:w-7 @max-[22.75rem]/vm-controls:px-0"
+          />
+        }
+      >
+        <Icon aria-hidden className="hidden size-3.5 @max-[22.75rem]/vm-controls:block" />
+        <span ref={labelRef} className="@max-[22.75rem]/vm-controls:sr-only">
+          {label}
+        </span>
+        {chord && <span className="inline-flex @max-2xl/vm-controls:sr-only">{chord}</span>}
+      </TooltipTrigger>
+      <TooltipContent>
+        {label}
+        {chord}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 
 interface VmActionButtonProps {
   readonly threadId: string
   readonly run: (action: () => Promise<unknown>) => void
+}
+
+export function SoundButton({ threadId, sandboxId }: { readonly threadId: string; readonly sandboxId: string }) {
+  const sound = useUi((state) => state.vmSounds[threadId])
+  const setVmSound = useUi((state) => state.setVmSound)
+  const unavailable = sound?.sandboxId === sandboxId ? sound.unavailable : null
+  const listening = sound?.sandboxId === sandboxId && unavailable === null
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant={listening ? "secondary" : "ghost"}
+            size="icon-sm"
+            aria-label={m.vm_sound()}
+            aria-pressed={listening}
+            onClick={() => setVmSound(threadId, listening ? null : { sandboxId, unavailable: null })}
+            className={cn(listening && "text-primary", unavailable !== null && "text-destructive")}
+          />
+        }
+      >
+        <HeadphonesIcon aria-hidden />
+      </TooltipTrigger>
+      <TooltipContent>
+        {unavailable !== null
+          ? m.vm_sound_unavailable({ reason: unavailable })
+          : listening
+            ? m.vm_sound_stop()
+            : m.vm_sound_play()}
+      </TooltipContent>
+    </Tooltip>
+  )
 }
 
 export function ScreenshotButton({ threadId, run }: VmActionButtonProps) {

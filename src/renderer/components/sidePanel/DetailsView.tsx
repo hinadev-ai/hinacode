@@ -2,7 +2,7 @@ import { RiGitPullRequestLine } from "react-icons/ri"
 import { useAtomValue } from "@effect/atom-react"
 import { useAutoAnimate } from "@formkit/auto-animate/react"
 import { listMotion } from "../../lib/listMotion.ts"
-import { useParams } from "@tanstack/react-router"
+import { useShownThreadId } from "../../lib/paneThread.ts"
 import { AsyncResult, Atom } from "effect/reactivity"
 import {
   type CheckoutState,
@@ -184,7 +184,7 @@ function WorktreeWorkspace({
 }
 
 function PullRequestBadge({ pullRequest }: { pullRequest: PullRequest }) {
-  const { threadId } = useParams({ strict: false })
+  const threadId = useShownThreadId()
   const href = usePullRequestHref(threadId, pullRequest.url)
   const label = m.panel_pr_badge({ state: pullRequestStatusLabel[pullRequest.status]() })
   return (

@@ -48,6 +48,10 @@ const rpcFor = (desktop: URL): { method: RpcMethod; payload: object; environment
       const [root, ...path] = parts
       return desktop.host === "root" && root ? { method: "fs.preview", payload: { root, path: path.join("/") } } : null
     }
+    case "hinacode-media:": {
+      const [threadId, kind, source] = parts
+      return desktop.host === "thread" ? { method: "media.read", payload: { threadId, kind, source } } : null
+    }
     case "hinacode-artifact:":
       return { method: "artifacts.file", payload: { id: desktop.host, path: parts.join("/") } }
     default:

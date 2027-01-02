@@ -24,6 +24,19 @@ describe("useActivity", () => {
     expect(line("a")).toBeUndefined()
   })
 
+  test("names the tool when a remote service asks", () => {
+    const serviceTool = {
+      service: "studio",
+      host: "mcp.studio.example",
+      tool: "x",
+      readOnly: false,
+      nowReadOnly: false,
+    }
+    const asked = approval('{\n  "count": 50\n}', "Run x on studio")
+    receive("a", { ...asked, request: { ...asked.request, serviceTool } })
+    expect(line("a")?.text).toBe("Run x on studio")
+  })
+
   test("holds what an agent asks, then treats an approved command as running", () => {
     receive("a", approval("pnpm install\nsecond line"))
     expect(line("a")).toStrictEqual({ text: "pnpm install", code: true, kind: "ask" })
