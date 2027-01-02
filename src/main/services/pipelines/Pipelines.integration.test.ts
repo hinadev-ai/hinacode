@@ -835,7 +835,7 @@ describe("Pipelines durable orchestration", () => {
       yield* sql.withTransaction(
         Effect.gen(function* () {
           for (let i = 0; i < 55; i += 1) {
-            const ts = `2027-01-01T00:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.000Z`
+            const ts = new Date(Date.parse(awaiting.updatedAt) + (i + 1) * 1000).toISOString()
             yield* sql`
               INSERT INTO pipeline_run (id, pipeline_id, project_id, thread_id, definition, status, input, current_stage_index, revision_count, flagged, flag_reasons, proof, error, started_at, updated_at, finished_at)
               VALUES (${`newer-${i}`}, ${pipeline.id}, ${project.id}, NULL, ${definition}, 'completed', 'done', 1, 0, 0, '[]', NULL, NULL, ${ts}, ${ts}, ${ts})
