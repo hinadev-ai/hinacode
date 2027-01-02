@@ -187,7 +187,6 @@ function RoutineList({ projects, onEdit }: RoutineListProps) {
                       key={routine.id}
                       routine={routine}
                       environment={environment}
-                      machine={machine}
                       projectName={projectNameOf(projects, routine.projectId) ?? ""}
                       project={projects.find(({ id }) => id === routine.projectId)}
                       onEdit={() => onEdit(routine)}
@@ -214,13 +213,12 @@ function RoutineList({ projects, onEdit }: RoutineListProps) {
 interface RoutineRowProps {
   readonly routine: Routine
   readonly environment: EnvironmentId
-  readonly machine: string
   readonly projectName: string
   readonly project: Project | undefined
   readonly onEdit: () => void
 }
 
-function RoutineRow({ routine, environment, machine, projectName, project, onEdit }: RoutineRowProps) {
+function RoutineRow({ routine, environment, projectName, project, onEdit }: RoutineRowProps) {
   const refreshList = useAtomRefresh(routinesAtom)
   const [expanded, setExpanded] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -342,7 +340,7 @@ function RoutineRow({ routine, environment, machine, projectName, project, onEdi
       {error && <FieldError>{error}</FieldError>}
       {expanded && (
         <div id={detailsId} className="ps-6">
-          <RoutineDetails routine={routine} environment={environment} machine={machine} />
+          <RoutineDetails routine={routine} environment={environment} />
         </div>
       )}
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>

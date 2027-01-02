@@ -46,7 +46,7 @@ import * as ThreadNaming from "../ThreadNaming.ts"
 import * as Threads from "../Threads.ts"
 import * as Worktrees from "../Worktrees.ts"
 import { type LowMemory, Placement } from "../sandboxes/Placement.ts"
-import { MAX_ROUTINES, Routines, layer as routinesLayer, WEBHOOK_SECRET } from "./Routines.ts"
+import { MAX_ROUTINES, Routines, layer as routinesLayer, webhookSecretName } from "./Routines.ts"
 
 const provider = (id: AgentProvider["id"]): AgentProvider => ({
   id,
@@ -562,7 +562,7 @@ describe("routine webhook", () => {
     withApp(({ projectId, port }) =>
       Effect.gen(function* () {
         const routine = yield* createRoutine(projectId, { schedule: null })
-        const { secret } = yield* Routines.use((routines) => routines.rotateWebhookSecret)
+        const { secret } = yield* Routines.use((routines) => routines.rotateWebhookSecret(routine.id))
         const oversized = yield* post(port, routine.id, {
           body: "x".repeat(1024 * 1024 + 1),
           headers: { authorization: `Bearer ${secret}` },
@@ -593,13 +593,13 @@ describe("routine webhook", () => {
         expect((yield* Routines.use((routines) => routines.webhook(routine.id))).relayUrl).toBeNull()
 
         expect((yield* post(port, routine.id)).status).toBe(401)
-        const { secret } = yield* Routines.use((routines) => routines.rotateWebhookSecret)
+        const { secret } = yield* Routines.use((routines) => routines.rotateWebhookSecret(routine.id))
         expect((yield* Routines.use((routines) => routines.webhook(routine.id))).hasSecret).toBe(true)
         expect((yield* post(port, routine.id, { headers: { authorization: "Bearer wrong" } })).status).toBe(401)
         expect((yield* post(port, routine.id, { headers: { "x-hub-signature-256": sign("wrong", "") } })).status).toBe(
           401,
         )
-        expect((yield* post(port, "unknown", { headers: { authorization: `Bearer ${secret}` } })).status).toBe(404)
+        expect((yield* post(port, "unknown", { headers: { authorization: `Bearer ${secret}` } })).status).toBe(401)
 
         const body = JSON.stringify({ ref: "main" })
         const bearer = yield* post(port, routine.id, { body, headers: { authorization: `Bearer ${secret}` } })
@@ -624,8 +624,8 @@ describe("routine webhook", () => {
   it.live("answers 409 for a disabled routine and dedupes retries by idempotency key", () =>
     withApp(({ projectId, port }) =>
       Effect.gen(function* () {
-        yield* Secrets.Secrets.use((secrets) => secrets.set(WEBHOOK_SECRET, "s3cret"))
         const routine = yield* createRoutine(projectId, { enabled: false, schedule: null })
+        yield* Secrets.Secrets.use((secrets) => secrets.set(webhookSecretName(routine.id), "s3cret"))
         const auth = { authorization: "Bearer s3cret" }
         expect((yield* post(port, routine.id, { headers: auth })).status).toBe(409)
         expect(
@@ -641,7 +641,7 @@ describe("routine webhook", () => {
         const retry = yield* post(port, routine.id, { headers })
         expect(retry.status).toBe(200)
         expect(retry.body["skipped"]).toBe(true)
-        expect((yield* runsOf(routine.id)).map((run) => run.status)).toStrictEqual(["skipped", "started"])
+        expect((yield* runsOf(routine.id)).map((run) => run.status)).toStrictEqual(["started"])
       }),
     ),
   )
@@ -650,7 +650,6 @@ describe("routine webhook", () => {
     withApp(({ projectId, port }) =>
       Effect.gen(function* () {
         const secret = "github-webhook-secret"
-        yield* Secrets.Secrets.use((secrets) => secrets.set(WEBHOOK_SECRET, secret))
         const routine = yield* createRoutine(projectId, {
           schedule: null,
           webhookFilter: {
@@ -661,6 +660,7 @@ describe("routine webhook", () => {
             branches: ["main"],
           },
         })
+        yield* Secrets.Secrets.use((secrets) => secrets.set(webhookSecretName(routine.id), secret))
 
         const sendGitHub = (event: string, payload: unknown, delivery: string) => {
           const body = JSON.stringify(payload)
@@ -714,24 +714,21 @@ describe("routine webhook", () => {
         expect(featureFail).toEqual({ status: 200, body: { ok: true, ignored: true, reason: "branch_mismatch" } })
         expect(yield* runsOf(routine.id)).toHaveLength(0)
 
-        const mainFail = yield* sendGitHub(
-          "workflow_run",
-          {
-            action: "completed",
-            repository: { full_name: "hinadev-ai/hinacode", forks_url: "https://api.github.com/noise" },
-            workflow_run: {
-              id: 3,
-              name: "CI",
-              run_number: 77,
-              conclusion: "failure",
-              head_branch: "main",
-              head_sha: "ccc",
-              head_repository: { full_name: "hinadev-ai/hinacode" },
-              html_url: "https://github.com/hinadev-ai/hinacode/actions/runs/3",
-            },
+        const mainFailure = {
+          action: "completed",
+          repository: { full_name: "hinadev-ai/hinacode", forks_url: "https://api.github.com/noise" },
+          workflow_run: {
+            id: 3,
+            name: "CI",
+            run_number: 77,
+            conclusion: "failure",
+            head_branch: "main",
+            head_sha: "ccc",
+            head_repository: { full_name: "hinadev-ai/hinacode" },
+            html_url: "https://github.com/hinadev-ai/hinacode/actions/runs/3",
           },
-          "d-main-fail",
-        )
+        }
+        const mainFail = yield* sendGitHub("workflow_run", mainFailure, "d-main-fail")
         expect(mainFail.status).toBe(202)
         const transcript = yield* AgentRunner.AgentRunner.use((runner) =>
           runner.transcript(String(mainFail.body["threadId"])),
@@ -773,22 +770,7 @@ describe("routine webhook", () => {
         })
         expect(formFail.status).toBe(202)
 
-        const duplicate = yield* sendGitHub(
-          "workflow_run",
-          {
-            action: "completed",
-            repository: { full_name: "hinadev-ai/hinacode" },
-            workflow_run: {
-              id: 3,
-              name: "CI",
-              conclusion: "failure",
-              head_branch: "main",
-              head_sha: "ccc",
-              head_repository: { full_name: "hinadev-ai/hinacode" },
-            },
-          },
-          "d-main-fail",
-        )
+        const duplicate = yield* sendGitHub("workflow_run", mainFailure, "d-main-fail")
         expect(duplicate.status).toBe(200)
         expect(duplicate.body["skipped"]).toBe(true)
       }),

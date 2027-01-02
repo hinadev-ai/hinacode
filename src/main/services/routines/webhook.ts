@@ -1,10 +1,10 @@
-import { createHmac, timingSafeEqual } from "node:crypto"
 import { createServer } from "node:http"
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer"
-import { ByteSize, Effect, Layer } from "effect"
+import { ByteSize, Clock, Effect, Layer } from "effect"
 import { HttpIncomingMessage, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import type { RoutineRun, RoutineWebhookFilter } from "../../../shared/domain.ts"
-import { evaluateWebhook, isGitHubPing } from "./webhookFilter.ts"
+import { readCredential, verify } from "./webhookAuth.ts"
+import { evaluateWebhook, githubEvent, isGitHubPing } from "./webhookFilter.ts"
 
 export const HOOK_PATH_PREFIX = "/hooks/routines/"
 export const hookPath = (routineId: string) => `${HOOK_PATH_PREFIX}${routineId}`
@@ -19,31 +19,25 @@ export const isRoutineHookPath = (url: string | undefined) => {
   )
 }
 
-const SIGNATURE_HEADERS = ["x-hinacode-signature", "x-hub-signature-256"]
-const EVENT_KEY_HEADERS = ["idempotency-key", "x-github-delivery"]
-
-export const signatureMatches = (secret: string, body: Uint8Array, header: string | undefined) => {
-  const hex = header?.startsWith("sha256=") ? header.slice("sha256=".length) : undefined
-  if (hex === undefined || !/^[0-9a-f]{64}$/i.test(hex)) return false
-  const expected = createHmac("sha256", secret).update(body).digest()
-  return timingSafeEqual(expected, Buffer.from(hex, "hex"))
-}
-
-export const bearerMatches = (secret: string, header: string | undefined) => {
-  const token = header?.startsWith("Bearer ") ? Buffer.from(header.slice("Bearer ".length)) : undefined
-  const expected = Buffer.from(secret)
-  return token !== undefined && token.length === expected.length && timingSafeEqual(token, expected)
-}
-
 export interface WebhookRoutineInfo {
   readonly enabled: boolean
   readonly webhookFilter: RoutineWebhookFilter | null
 }
 
+export type WebhookOutcome =
+  | { readonly kind: "run"; readonly run: RoutineRun }
+  | { readonly kind: "duplicate"; readonly runId: string }
+  | { readonly kind: "rate_limited" }
+
 export interface WebhookHandlers {
-  readonly secret: Effect.Effect<string | undefined>
+  readonly secret: (routineId: string) => Effect.Effect<string | undefined>
   readonly lookup: (routineId: string) => Effect.Effect<WebhookRoutineInfo | undefined>
-  readonly deliver: (routineId: string, body: string | null, eventKey: string | null) => Effect.Effect<RoutineRun>
+  readonly firstEvent: (routineId: string, deliveryKey: string, event: string) => Effect.Effect<string>
+  readonly deliver: (
+    routineId: string,
+    body: string | null,
+    deliveryKey: string | null,
+  ) => Effect.Effect<WebhookOutcome>
   readonly onListening: (port: number | null) => void
 }
 
@@ -51,24 +45,27 @@ const MAX_BODY_BYTES = 1024 * 1024
 
 const json = (body: unknown, status: number) => HttpServerResponse.jsonUnsafe(body, { status })
 
-const firstHeader = (headers: Readonly<Record<string, string | undefined>>, names: ReadonlyArray<string>) =>
-  names.map((name) => headers[name]).find((value) => value !== undefined && value !== "")
+const unauthorized = () => json({ error: "unauthorized" }, 401)
 
 const handleHook = (handlers: WebhookHandlers) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
     const { id } = yield* HttpRouter.params
-    const secret = yield* handlers.secret
-    if (secret === undefined) return json({ error: "unauthorized" }, 401)
+    const credential = readCredential(request.headers)
+    const secret = id === undefined || credential === null ? undefined : yield* handlers.secret(id)
+    if (id === undefined || credential === null || secret === undefined) return unauthorized()
     if (Number(request.headers["content-length"]) > MAX_BODY_BYTES) return json({ error: "body_too_large" }, 413)
     const raw = new Uint8Array(yield* request.arrayBuffer)
-    const authorized =
-      bearerMatches(secret, request.headers["authorization"]) ||
-      signatureMatches(secret, raw, firstHeader(request.headers, SIGNATURE_HEADERS))
-    if (!authorized) return json({ error: "unauthorized" }, 401)
+    const verified = verify(secret, credential, raw, yield* Clock.currentTimeMillis)
+    if (verified === null) return unauthorized()
 
-    const routine = id === undefined ? undefined : yield* handlers.lookup(id)
-    if (id === undefined || routine === undefined) return json({ error: "unknown_routine" }, 404)
+    const routine = yield* handlers.lookup(id)
+    if (routine === undefined) return json({ error: "unknown_routine" }, 404)
+    const { deliveryKey } = verified
+    const event = githubEvent(request.headers) ?? ""
+    if (deliveryKey !== null && (yield* handlers.firstEvent(id, deliveryKey, event)) !== event) {
+      return json({ error: "event_changed" }, 409)
+    }
     if (isGitHubPing(request.headers)) {
       return json({ ok: true, ignored: true, reason: "github_ping", pong: true }, 200)
     }
@@ -89,7 +86,12 @@ const handleHook = (handlers: WebhookHandlers) =>
       )
     }
 
-    const run = yield* handlers.deliver(id, evaluated.payload, firstHeader(request.headers, EVENT_KEY_HEADERS) ?? null)
+    const outcome = yield* handlers.deliver(id, evaluated.payload, deliveryKey)
+    if (outcome.kind === "duplicate") {
+      return json({ runId: outcome.runId, threadId: null, skipped: true, reason: "already_delivered" }, 200)
+    }
+    if (outcome.kind === "rate_limited") return json({ error: "too_many_runs" }, 429)
+    const { run } = outcome
     switch (run.status) {
       case "started":
         return json({ runId: run.id, threadId: run.threadId }, 202)

@@ -249,7 +249,7 @@ HinaCode runs agents that execute code on your machine, so a few boundaries are 
 - `shell.openExternal` only opens `http(s)` URLs.
 - The MCP server for agents listens on loopback only, and its credential scopes each call to one thread.
 - The MCP server for apps you connect is reachable only through your relay hostname, only after you approve the app with a one-time code, and only offers project and thread tools.
-- Webhooks require an HMAC signature, checked with `timingSafeEqual`.
+- Every routine has its own webhook secret. A public webhook address accepts only HMAC signed requests, checked with `timingSafeEqual`, and starts a routine at most once per signed delivery.
 - The attachment protocol refuses paths outside its root.
 - Secrets go through `services/Secrets.ts`, sealed by the OS keyring. They are never logged, put in a URL, or sent to the renderer.
 

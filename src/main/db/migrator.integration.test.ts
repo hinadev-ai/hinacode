@@ -81,6 +81,7 @@ describe("runMigrations", () => {
       yield* sql`DROP TABLE worker_report`
       yield* sql`ALTER TABLE routine DROP COLUMN owner_project_id`
       yield* sql`ALTER TABLE routine DROP COLUMN webhook_filter`
+      yield* sql`DROP TABLE routine_delivery`
       yield* sql`DROP TABLE IF EXISTS bot_event`
       yield* sql`DROP TABLE IF EXISTS bot_request`
       yield* sql`DROP TABLE IF EXISTS bot_conversation`
@@ -148,7 +149,8 @@ describe("runMigrations", () => {
         [85, "drop_bot_connectors"],
         [86, "project_default_account"],
         [87, "pipelines"],
-        [88, "routine_webhook_filter"],
+        [89, "routine_webhook_filter"],
+        [90, "routine_delivery"],
       ])
       expect(yield* columnsOf("routine")).toContain("webhook_filter")
       expect(
@@ -187,7 +189,7 @@ describe("runMigrations", () => {
 
       expect(upgraded.thread).toStrictEqual({ title: "t", provider: "claude" })
       expect(upgraded.ids.slice(0, 4)).toStrictEqual([1, 2, 3, 4])
-      expect(upgraded.ids.at(-1)).toBe(88)
+      expect(upgraded.ids.at(-1)).toBe(90)
       expect(upgraded.projectColumns).toContain("trusted")
     }),
   )
@@ -234,6 +236,7 @@ describe("runMigrations", () => {
       yield* sql`DROP TABLE worker_report`
       yield* sql`ALTER TABLE routine DROP COLUMN owner_project_id`
       yield* sql`ALTER TABLE routine DROP COLUMN webhook_filter`
+      yield* sql`DROP TABLE routine_delivery`
       yield* sql`DROP TABLE sandbox_machine`
       yield* sql`DROP TABLE environment_answer`
       yield* sql`ALTER TABLE environment DROP COLUMN asleep`
@@ -268,6 +271,7 @@ describe("runMigrations", () => {
       yield* botConnector
       yield* sql`ALTER TABLE project DROP COLUMN default_account`
       yield* sql`ALTER TABLE routine DROP COLUMN webhook_filter`
+      yield* sql`DROP TABLE routine_delivery`
       yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 83`
       yield* sql`INSERT INTO remote_service ${sql.insert({
         id: "s",
@@ -326,6 +330,7 @@ describe("runMigrations", () => {
         yield* sql`INSERT INTO setting ${sql.insert({ key: "secret.linear.apiKey", value: "lin-keep" })}`
         yield* sql`ALTER TABLE project DROP COLUMN default_account`
         yield* sql`ALTER TABLE routine DROP COLUMN webhook_filter`
+        yield* sql`DROP TABLE routine_delivery`
         yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 85`
 
         const ran = yield* runMigrations
@@ -334,7 +339,8 @@ describe("runMigrations", () => {
           [85, "drop_bot_connectors"],
           [86, "project_default_account"],
           [87, "pipelines"],
-          [88, "routine_webhook_filter"],
+          [89, "routine_webhook_filter"],
+          [90, "routine_delivery"],
         ])
         expect(
           yield* sql<{ readonly name: string }>`
@@ -393,7 +399,7 @@ describe("runMigrations", () => {
           const sql = yield* SqlClient.SqlClient
           const seeded = yield* seedThread({ rootPath: "/repo" })
           yield* sql`ALTER TABLE thread ADD COLUMN from_the_future TEXT NOT NULL DEFAULT 'kept'`
-          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (89, 'from_the_future')`
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (91, 'from_the_future')`
           return seeded
         }),
       )
@@ -413,7 +419,7 @@ describe("runMigrations", () => {
         ran: [],
         thread: { title: "t", provider: "claude" },
         future: { fromTheFuture: "kept" },
-        ids: expect.arrayContaining([88, 89]),
+        ids: expect.arrayContaining([90, 91]),
       })
     }),
   )

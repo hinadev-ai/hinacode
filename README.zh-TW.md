@@ -246,7 +246,7 @@ Apple 晶片上的 macOS、Windows，以及以 AppImage 形式提供的 Linux。
 - `shell.openExternal` 只會開啟 `http(s)` URL。
 - 提供給代理的 MCP 伺服器只在回送位址上監聽，其憑證會將每次呼叫限定在一個對話串內。
 - 提供給你所連接應用程式的 MCP 伺服器只能透過你的中繼主機名稱存取，必須先用一次性代碼核准該應用程式，而且只提供專案和對話串工具。
-- Webhook 要求 HMAC 簽章，並使用 `timingSafeEqual` 驗證。
+- 每個例行任務都有自己的 Webhook 密鑰。公開的 Webhook 位址只接受 HMAC 簽章的請求，以 `timingSafeEqual` 驗證，且每次簽章的傳送最多啟動例行任務一次。
 - 附件協定會拒絕其根目錄之外的路徑。
 - 密鑰透過 `services/Secrets.ts` 處理，由作業系統鑰匙圈封存。它們絕不會寫入日誌、放進 URL 或傳送給渲染行程。
 

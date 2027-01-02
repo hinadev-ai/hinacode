@@ -276,8 +276,10 @@ const evaluateGitHub = (filter: GitHubWebhookFilter, event: string | undefined, 
   }
 }
 
-export const isGitHubPing = (headers: Readonly<Record<string, string | undefined>>) =>
-  headers["x-github-event"]?.trim() === "ping"
+export const githubEvent = (headers: Readonly<Record<string, string | undefined>>) =>
+  headers["x-github-event"]?.trim() || undefined
+
+export const isGitHubPing = (headers: Readonly<Record<string, string | undefined>>) => githubEvent(headers) === "ping"
 
 const jsonBody = (headers: Readonly<Record<string, string | undefined>>, body: string) => {
   const isForm = headers["content-type"]?.toLowerCase().startsWith("application/x-www-form-urlencoded") ?? false
@@ -290,11 +292,11 @@ export const evaluateWebhook = (
   body: string,
 ): WebhookEvaluation => {
   if (isGitHubPing(headers)) return { kind: "ignore", reason: "github_ping", pong: true }
-  const githubEvent = headers["x-github-event"]?.trim() || undefined
-  const rawBody = githubEvent === undefined ? body : jsonBody(headers, body)
+  const event = githubEvent(headers)
+  const rawBody = event === undefined ? body : jsonBody(headers, body)
   if (filter === null) return { kind: "deliver", payload: rawBody.trim() === "" ? null : rawBody }
   switch (filter.kind) {
     case "github":
-      return evaluateGitHub(filter, githubEvent, rawBody)
+      return evaluateGitHub(filter, event, rawBody)
   }
 }

@@ -85,7 +85,8 @@ import perfIndexes from "./migrations/0084_perf_indexes.ts"
 import dropBotConnectors from "./migrations/0085_drop_bot_connectors.ts"
 import projectDefaultAccount from "./migrations/0086_project_default_account.ts"
 import pipelines from "./migrations/0087_pipelines.ts"
-import routineWebhookFilter from "./migrations/0088_routine_webhook_filter.ts"
+import routineWebhookFilter from "./migrations/0089_routine_webhook_filter.ts"
+import routineDelivery from "./migrations/0090_routine_delivery.ts"
 
 const run = Migrator.make({})
 
@@ -176,7 +177,8 @@ export const runMigrations = run({
     "85_drop_bot_connectors": dropBotConnectors,
     "86_project_default_account": projectDefaultAccount,
     "87_pipelines": pipelines,
-    "88_routine_webhook_filter": routineWebhookFilter,
+    "89_routine_webhook_filter": routineWebhookFilter,
+    "90_routine_delivery": routineDelivery,
   }),
 }).pipe(
   Effect.tap((ran) =>

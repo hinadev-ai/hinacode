@@ -37,6 +37,7 @@ import { isPrivateAddress } from "../network.ts"
 import { PushBroadcast } from "../services/Events.ts"
 import { Routines } from "../services/routines/Routines.ts"
 import { isRoutineHookPath } from "../services/routines/webhook.ts"
+import { RELAY_HEADER } from "../services/routines/webhookAuth.ts"
 import { Settings } from "../services/Settings.ts"
 import { advertisedHosts, appsRelayHostname, type Hello, RemoteAccess, relayHostname, type Waiting } from "./access.ts"
 import { type Hub, Peers } from "./peers.ts"
@@ -103,6 +104,7 @@ const forward = (
   target: { readonly host: string; readonly port: number },
   request: IncomingMessage,
   response: ServerResponse,
+  headers: IncomingMessage["headers"] = request.headers,
 ) => {
   const upstream = httpRequest(
     {
@@ -110,7 +112,7 @@ const forward = (
       port: target.port,
       method: request.method,
       path: request.url,
-      headers: request.headers,
+      headers,
       agent: false,
     },
     (answer) => {
@@ -156,7 +158,7 @@ const make = Effect.fnUntraced(function* (features: ReadonlyArray<RemoteFeature>
     if (isRoutineHookPath(request.url)) {
       const target = routines.webhookTarget()
       if (target === null) return void response.writeHead(404).end()
-      return forward(target, request, response)
+      return forward(target, request, response, { ...request.headers, [RELAY_HEADER]: "1" })
     }
     const port = apps.port()
     if (port === null) return void response.writeHead(404).end()

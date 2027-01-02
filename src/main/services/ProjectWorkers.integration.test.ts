@@ -650,6 +650,7 @@ describe("ProjectWorkers across restarts", () => {
     yield* sql`DROP TABLE remote_service`
     yield* botConnector
     yield* sql`ALTER TABLE routine DROP COLUMN webhook_filter`
+    yield* sql`DROP TABLE routine_delivery`
     yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 81`
   })
 

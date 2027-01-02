@@ -30,18 +30,12 @@ import { formatTime, RunStatusBadge, runSourceLabel } from "./shared.tsx"
 interface RoutineDetailsProps {
   readonly routine: Routine
   readonly environment: EnvironmentId
-  readonly machine: string
 }
 
-export function RoutineDetails({ routine, environment, machine }: RoutineDetailsProps) {
+export function RoutineDetails({ routine, environment }: RoutineDetailsProps) {
   return (
     <div className="flex flex-col gap-5 pb-2">
-      <Webhook
-        routineId={routine.id}
-        webhookFilter={routine.webhookFilter}
-        environment={environment}
-        machine={machine}
-      />
+      <Webhook routineId={routine.id} webhookFilter={routine.webhookFilter} environment={environment} />
       <RecentRuns routineId={routine.id} />
     </div>
   )
@@ -75,12 +69,10 @@ function Webhook({
   routineId,
   webhookFilter,
   environment,
-  machine,
 }: {
   routineId: string
   webhookFilter: RoutineWebhookFilter | null
   environment: EnvironmentId
-  machine: string
 }) {
   const id = useId()
   const localId = useId()
@@ -109,7 +101,7 @@ function Webhook({
         .onInitial(() => <SkeletonList label={m.routines_loading()} rowClassName="h-8" />)
         .onSuccess(({ url, relayUrl, hasSecret, listenError }) => {
           const primaryUrl = relayUrl ?? url
-          const curl = curlExample(primaryUrl, webhookFilter)
+          const curl = curlExample(url, webhookFilter)
           return (
             <>
               <CopyField id={id} value={primaryUrl} copyLabel={m.routines_copy_url()} />
@@ -135,7 +127,7 @@ function Webhook({
               </div>
               <div className="flex items-center gap-2">
                 {hasSecret ? (
-                  <RotateSecret machine={machine} pending={pending} onConfirm={rotate} />
+                  <RotateSecret pending={pending} onConfirm={rotate} />
                 ) : (
                   <Button variant="outline" size="sm" disabled={pending} onClick={rotate}>
                     {m.routines_secret_create()}
@@ -154,12 +146,11 @@ function Webhook({
 }
 
 interface RotateSecretProps {
-  readonly machine: string
   readonly pending: boolean
   readonly onConfirm: () => void
 }
 
-function RotateSecret({ machine, pending, onConfirm }: RotateSecretProps) {
+function RotateSecret({ pending, onConfirm }: RotateSecretProps) {
   return (
     <AlertDialog>
       <AlertDialogTrigger render={<Button variant="outline" size="sm" disabled={pending} />}>
@@ -168,7 +159,7 @@ function RotateSecret({ machine, pending, onConfirm }: RotateSecretProps) {
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{m.routines_secret_rotate_title()}</AlertDialogTitle>
-          <AlertDialogDescription>{m.routines_secret_rotate_description({ machine })}</AlertDialogDescription>
+          <AlertDialogDescription>{m.routines_secret_rotate_description()}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
@@ -194,12 +185,11 @@ function SecretDialog({ secret, onClose }: { secret: string; onClose: () => void
             <CopyField id={id} value={secret} copyLabel={m.routines_copy_secret()} />
           </Field>
           <div className="flex flex-col gap-2 text-sm">
-            <p>{m.routines_secret_auth()}</p>
+            <p>{m.routines_secret_auth_github()}</p>
+            <p>{m.routines_secret_auth_standard()}</p>
+            <p>{m.routines_secret_auth_local()}</p>
             <code className="rounded-lg bg-muted px-2.5 py-1.5 font-mono text-xs wrap-anywhere">
               Authorization: Bearer &lt;secret&gt;
-            </code>
-            <code className="rounded-lg bg-muted px-2.5 py-1.5 font-mono text-xs wrap-anywhere">
-              X-Hub-Signature-256: sha256=&lt;HMAC-SHA256(secret, body)&gt;
             </code>
           </div>
         </div>

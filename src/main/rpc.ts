@@ -1023,7 +1023,7 @@ const handlers: Handlers = {
   "routines.run": ({ id }) => Routines.use((routines) => routines.run(id, "manual", null)),
   "routines.runs": ({ id, limit }) => Routines.use((routines) => routines.runs(id, limit)),
   "routines.webhook": ({ id }) => Routines.use((routines) => routines.webhook(id)),
-  "routines.rotateWebhookSecret": () => Routines.use((routines) => routines.rotateWebhookSecret),
+  "routines.rotateWebhookSecret": ({ id }) => Routines.use((routines) => routines.rotateWebhookSecret(id)),
   "pipelines.list": () => Pipelines.use((pipelines) => pipelines.list),
   "pipelines.create": (input) => Pipelines.use((pipelines) => pipelines.create(input)),
   "pipelines.update": (input) => Pipelines.use((pipelines) => pipelines.update(input)),

@@ -23,7 +23,7 @@ import { RemoteAccess } from "../../remote/access.ts"
 import { unusedLoopbackPort } from "../../remote/testing.ts"
 import { makeTestAppLayer } from "../../testing.ts"
 import { AgentRunner } from "../AgentRunner.ts"
-import { Routines } from "./Routines.ts"
+import { MAX_WEBHOOK_RUNS_PER_HOUR, Routines } from "./Routines.ts"
 
 vi.mock("electron", () => ({
   Notification: EventTarget,
@@ -37,6 +37,8 @@ vi.mock("electron", () => ({
 
 const HOSTNAME = "desk1234.hinacode.app"
 const WAIT = { timeout: 20_000 }
+const NOW = new Date("2027-01-02T12:00:00.000Z")
+const NOW_SECONDS = NOW.getTime() / 1000
 
 const replyingProvider = (id: AgentProvider["id"]): AgentProvider => ({
   id,
@@ -143,6 +145,7 @@ const withRelayApp = async (
     readonly restart: () => Promise<void>
   }) => Promise<void>,
 ) => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW })
   const dir = mkdtempSync(join(tmpdir(), "kk-relay-webhook-"))
   const repo = makeRepo(dir)
   let app = await openApp(dir)
@@ -166,6 +169,7 @@ const withRelayApp = async (
   } finally {
     await app.runtime.dispose()
     rmSync(dir, { recursive: true, force: true })
+    vi.useRealTimers()
   }
 }
 
@@ -187,8 +191,8 @@ const createRoutine = ({ runtime }: App, projectId: string, webhookFilter: Routi
     ),
   )
 
-const newSecret = ({ runtime }: App, _routineId: string) =>
-  runtime.runPromise(Routines.use((routines) => routines.rotateWebhookSecret)).then(({ secret }) => secret)
+const newSecret = ({ runtime }: App, routineId: string) =>
+  runtime.runPromise(Routines.use((routines) => routines.rotateWebhookSecret(routineId))).then(({ secret }) => secret)
 
 const startedRuns = async ({ runtime }: App, routineId: string) =>
   (await runtime.runPromise(Routines.use((routines) => routines.runs(routineId, 100)))).filter(
@@ -216,20 +220,209 @@ const fromGitHub = (
 const viaRelay = ({ remotePort }: App, routineId: string, captured: Captured) =>
   postViaListener(remotePort, HOSTNAME, `/hooks/routines/${routineId}`, captured)
 
-describe("a captured GitHub delivery", () => {
+const asMessage = (secret: string, { id = "msg_1", seconds = NOW_SECONDS, body = "Extra context" } = {}): Captured => ({
+  headers: {
+    "webhook-id": id,
+    "webhook-timestamp": String(seconds),
+    "webhook-signature": `v1,${createHmac("sha256", Buffer.from(secret.slice("whsec_".length), "base64"))
+      .update(`${id}.${seconds}.${body}`)
+      .digest("base64")}`,
+  },
+  body,
+})
+
+const schemes = [
+  ["GitHub", fromGitHub],
+  ["Standard Webhooks", asMessage],
+] as const
+
+describe.each(schemes)("a captured %s delivery", (_name, sign) => {
   test("starts only the routine it was made for, and only once", () =>
     withRelayApp(async ({ app, projectId }) => {
       const a = await createRoutine(app(), projectId)
       const b = await createRoutine(app(), projectId)
-      const captured = fromGitHub(await newSecret(app(), a.id))
+      await newSecret(app(), b.id)
+      const captured = sign(await newSecret(app(), a.id))
 
       expect((await viaRelay(app(), a.id, captured)).status).toBe(202)
-      await viaRelay(app(), a.id, captured)
-      await viaRelay(app(), b.id, captured)
-      const relabelled = { ...captured, headers: { ...captured.headers, "x-github-delivery": "delivery-2" } }
-      await viaRelay(app(), a.id, relabelled)
+      const replay = await viaRelay(app(), a.id, captured)
+      expect([replay.status, JSON.parse(replay.body).reason]).toEqual([200, "already_delivered"])
+      expect((await viaRelay(app(), b.id, captured)).status).toBe(401)
+      expect((await viaRelay(app(), crypto.randomUUID(), captured)).status).toBe(401)
+      expect((await viaRelay(app(), a.id, { ...captured, body: `${captured.body} ` })).status).toBe(401)
 
       expect({ a: await startedRuns(app(), a.id), b: await startedRuns(app(), b.id) }).toEqual({ a: 1, b: 0 })
+    }))
+
+  test("starts one run when its copies arrive together", () =>
+    withRelayApp(async ({ app, projectId }) => {
+      const routine = await createRoutine(app(), projectId)
+      const captured = sign(await newSecret(app(), routine.id))
+      const answers = await Promise.all(Array.from({ length: 20 }, () => viaRelay(app(), routine.id, captured)))
+      expect(answers.map(({ status }) => status).toSorted()).toEqual([...Array(19).fill(200), 202])
+      expect(await startedRuns(app(), routine.id)).toBe(1)
+    }))
+
+  test("starts nothing after a restart", () =>
+    withRelayApp(async ({ app, projectId, restart }) => {
+      const routine = await createRoutine(app(), projectId)
+      const captured = sign(await newSecret(app(), routine.id))
+      expect((await viaRelay(app(), routine.id, captured)).status).toBe(202)
+      await restart()
+      expect((await viaRelay(app(), routine.id, captured)).status).toBe(200)
+      expect(await startedRuns(app(), routine.id)).toBe(1)
+    }))
+
+  test("is refused once the secret is rotated", () =>
+    withRelayApp(async ({ app, projectId }) => {
+      const routine = await createRoutine(app(), projectId)
+      const unseen = sign(await newSecret(app(), routine.id))
+      const secret = await newSecret(app(), routine.id)
+      expect((await viaRelay(app(), routine.id, unseen)).status).toBe(401)
+      expect((await viaRelay(app(), routine.id, sign(secret))).status).toBe(202)
+    }))
+})
+
+describe("a public routine address", () => {
+  test("ignores changes to the headers GitHub does not sign", () =>
+    withRelayApp(async ({ app, projectId }) => {
+      const routine = await createRoutine(app(), projectId, { kind: "github", events: ["push"], branches: ["main"] })
+      const secret = await newSecret(app(), routine.id)
+      const relabel = (captured: Captured, headers: Record<string, string>) =>
+        viaRelay(app(), routine.id, { ...captured, headers: { ...captured.headers, ...headers } })
+
+      const push = fromGitHub(secret)
+      expect((await viaRelay(app(), routine.id, push)).status).toBe(202)
+      expect((await relabel(push, { "x-github-delivery": "delivery-2" })).status).toBe(200)
+      expect((await relabel(push, { "x-hinacode-signature": push.headers["x-hub-signature-256"] })).status).toBe(200)
+
+      const filtered = fromGitHub(secret, { event: "create", body: '{"ref":"main"}' })
+      expect(JSON.parse((await viaRelay(app(), routine.id, filtered)).body).reason).toBe("event_mismatch")
+      expect((await relabel(filtered, { "x-github-event": "push" })).status).toBe(409)
+
+      const ping = fromGitHub(secret, { event: "ping", body: '{"zen":"Design for failure.","ref":"main"}' })
+      expect((await viaRelay(app(), routine.id, ping)).status).toBe(200)
+      expect((await relabel(ping, { "x-github-event": "push" })).status).toBe(409)
+
+      expect(await startedRuns(app(), routine.id)).toBe(1)
+    }))
+
+  test("runs a redelivery that was ignored or refused before", () =>
+    withRelayApp(async ({ app, projectId }) => {
+      const routine = await createRoutine(app(), projectId, { kind: "github", events: ["issues"] })
+      const captured = fromGitHub(await newSecret(app(), routine.id))
+      const update = (patch: { enabled?: boolean; webhookFilter?: null }) =>
+        app().runtime.runPromise(Routines.use((routines) => routines.update({ id: routine.id, ...patch })))
+
+      expect((await viaRelay(app(), routine.id, captured)).status).toBe(200)
+      await update({ enabled: false, webhookFilter: null })
+      expect((await viaRelay(app(), routine.id, captured)).status).toBe(409)
+      await update({ enabled: true })
+      expect((await viaRelay(app(), routine.id, captured)).status).toBe(202)
+      expect((await viaRelay(app(), routine.id, captured)).status).toBe(200)
+      expect(await startedRuns(app(), routine.id)).toBe(1)
+    }))
+
+  test("runs a delivery again only when its first run never got a thread", () =>
+    withRelayApp(async ({ app, projectId }) => {
+      const routine = await createRoutine(app(), projectId)
+      const captured = fromGitHub(await newSecret(app(), routine.id))
+      const setRoot = (move: "break" | "mend") =>
+        app().runtime.runPromise(
+          SqlClient.SqlClient.use((sql) =>
+            move === "break"
+              ? sql`UPDATE project SET root_path = root_path || '-gone' WHERE id = ${projectId}`
+              : sql`UPDATE project SET root_path = replace(root_path, '-gone', '') WHERE id = ${projectId}`,
+          ),
+        )
+      await setRoot("break")
+      expect((await viaRelay(app(), routine.id, captured)).status).toBe(500)
+      await setRoot("mend")
+      expect((await viaRelay(app(), routine.id, captured)).status).toBe(202)
+      expect((await viaRelay(app(), routine.id, captured)).status).toBe(200)
+      expect(await startedRuns(app(), routine.id)).toBe(1)
+    }))
+
+  test("refuses a stale message, a missing or malformed signature and a bearer token", () =>
+    withRelayApp(async ({ app, projectId }) => {
+      const routine = await createRoutine(app(), projectId)
+      const secret = await newSecret(app(), routine.id)
+      const { body, headers } = fromGitHub(secret)
+      const hour = 60 * 60
+      const refused: ReadonlyArray<Captured> = [
+        asMessage(secret, { seconds: NOW_SECONDS - hour }),
+        asMessage(secret, { seconds: NOW_SECONDS + hour }),
+        { body, headers: {} },
+        { body, headers: { ...headers, "x-hub-signature-256": "sha256=" } },
+        {
+          body,
+          headers: { ...headers, "x-hub-signature-256": headers["x-hub-signature-256"].slice("sha256=".length) },
+        },
+        { body, headers: { ...headers, "x-hub-signature-256": `${headers["x-hub-signature-256"]}00` } },
+        { body, headers: { authorization: `Bearer ${secret}` } },
+        {
+          body,
+          headers: { authorization: `Bearer ${secret}`, "x-hinacode-relay": "", connection: "x-hinacode-relay" },
+        },
+      ]
+      for (const captured of refused) expect((await viaRelay(app(), routine.id, captured)).status).toBe(401)
+      expect(await startedRuns(app(), routine.id)).toBe(0)
+    }))
+
+  test("answers 401 until its routine has a secret, whatever secrets other routines have", () =>
+    withRelayApp(async ({ app, projectId }) => {
+      const closed = await createRoutine(app(), projectId)
+      const open = await createRoutine(app(), projectId)
+      expect((await viaRelay(app(), closed.id, fromGitHub(await newSecret(app(), open.id)))).status).toBe(401)
+    }))
+
+  test("starts a limited number of runs an hour, and the limit survives a restart", () =>
+    withRelayApp(async ({ app, projectId, restart }) => {
+      const routine = await createRoutine(app(), projectId)
+      const secret = await newSecret(app(), routine.id)
+      const now = NOW.toISOString()
+      await app().runtime.runPromise(
+        SqlClient.SqlClient.use((sql) =>
+          Effect.forEach(
+            Array.from({ length: MAX_WEBHOOK_RUNS_PER_HOUR - 1 }),
+            () =>
+              sql`INSERT INTO routine_run ${sql.insert({ id: crypto.randomUUID(), routineId: routine.id, threadId: null, source: "webhook", payload: null, status: "started", error: null, createdAt: now })}`,
+          ),
+        ),
+      )
+      const bodies = ["1", "2", "3", "4"].map((body) => fromGitHub(secret, { body }))
+      const answers = await Promise.all(bodies.map((captured) => viaRelay(app(), routine.id, captured)))
+      expect(answers.map(({ status }) => status).toSorted()).toEqual([202, 429, 429, 429])
+      await restart()
+      expect((await viaRelay(app(), routine.id, fromGitHub(secret, { body: "5" }))).status).toBe(429)
+      expect(await startedRuns(app(), routine.id)).toBe(1)
+    }))
+
+  test("keeps secrets and signatures out of the log", () =>
+    withRelayApp(async ({ app, projectId }) => {
+      const written: Array<string> = []
+      const spies = [process.stdout, process.stderr].map((stream) =>
+        vi.spyOn(stream, "write").mockImplementation((chunk) => written.push(String(chunk)) > 0),
+      )
+      const consoles = (["log", "info", "warn", "error", "debug"] as const).map((level) =>
+        vi.spyOn(console, level).mockImplementation((...args) => void written.push(args.map(String).join(" "))),
+      )
+      try {
+        const routine = await createRoutine(app(), projectId)
+        const secret = await newSecret(app(), routine.id)
+        const captured = fromGitHub(secret)
+        const signature = captured.headers["x-hub-signature-256"].slice("sha256=".length)
+        await viaRelay(app(), routine.id, captured)
+        await viaRelay(app(), routine.id, captured)
+        await viaRelay(app(), routine.id, { ...captured, body: "changed" })
+        await app().runtime.runPromise(Effect.logWarning("the log is captured"))
+        const log = written.join("\n")
+        expect(log).toContain("the log is captured")
+        expect(log).not.toContain(secret)
+        expect(log).not.toContain(signature)
+      } finally {
+        for (const spy of [...spies, ...consoles]) spy.mockRestore()
+      }
     }))
 })
 
