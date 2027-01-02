@@ -22,8 +22,9 @@ it("finds nothing when the thread was opened from elsewhere", () => {
 it("knows whether the conversation below is on its Chat tab", () => {
   const on = (tab: string) => ({ name: "thread/[id]/index", params: { id: "chat", tab } })
   const sheet = { name: "thread/[id]/chat", params: { id: "chat" } }
-  expect(chatOpenBelow([home, thread("chat"), artifact("chat"), sheet], "chat")).toBe(true)
-  expect(chatOpenBelow([home, on("chat"), artifact("chat"), sheet], "chat")).toBe(true)
-  expect(chatOpenBelow([home, on("artifacts"), artifact("chat"), sheet], "chat")).toBe(false)
-  expect(chatOpenBelow([home, artifact("chat"), sheet], "chat")).toBe(false)
+  expect(chatOpenBelow([home, thread("chat"), artifact("chat"), sheet], "chat", false)).toBe(true)
+  expect(chatOpenBelow([home, on("chat"), artifact("chat"), sheet], "chat", false)).toBe(true)
+  expect(chatOpenBelow([home, on("artifacts"), artifact("chat"), sheet], "chat", false)).toBe(false)
+  expect(chatOpenBelow([home, artifact("chat"), sheet], "chat", false)).toBe(false)
+  expect(chatOpenBelow([home, on("artifacts"), artifact("chat"), sheet], "chat", true)).toBe(true)
 })

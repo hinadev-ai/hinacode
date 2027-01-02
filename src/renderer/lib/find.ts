@@ -1,7 +1,8 @@
 import { type Message, type MessagePart, publishesArtifact } from "../../shared/domain.ts"
 import { replaceInteractiveBlocks } from "../../shared/interactiveBlocks.ts"
+import { shownVersions } from "../../shared/publishedVersions.ts"
 import { ownParts, transcriptBlocks } from "./assistantPresentation.ts"
-import { publishedCardTitle, shownVersions } from "./publishedVersions.ts"
+import { publishedCardTitle } from "./publishedVersions.ts"
 import { type SkillLabels, toolRowLabel } from "./toolCall.ts"
 
 export interface FindMatch {

@@ -14,6 +14,15 @@ export const ATTACHMENT_LIMIT_BYTES = 5 * 1024 * 1024
 export type FileSource =
   | { readonly type: "project"; readonly server: string; readonly root: string; readonly path: string }
   | { readonly type: "attachment"; readonly server: string; readonly path: string; readonly name: string; readonly bytes: number }
+  | {
+      readonly type: "shared"
+      readonly server: string
+      readonly threadId: string
+      readonly messageId: string
+      readonly callId: string
+      readonly name: string
+      readonly bytes: number
+    }
 
 export type FileLoad =
   | { readonly status: "loading"; readonly received: number; readonly size: number | null }
@@ -23,10 +32,17 @@ export type FileLoad =
 
 type OnProgress = (received: number, size: number) => void
 
-const keyOf = (source: FileSource): FileKey =>
-  source.type === "project"
-    ? { server: source.server, id: JSON.stringify([source.root, source.path]), name: basename(source.path) }
-    : { server: source.server, id: source.path, name: source.name }
+const keyOf = (source: FileSource): FileKey => {
+  const { server } = source
+  switch (source.type) {
+    case "project":
+      return { server, id: JSON.stringify([source.root, source.path]), name: basename(source.path) }
+    case "attachment":
+      return { server, id: source.path, name: source.name }
+    case "shared":
+      return { server, id: JSON.stringify([source.threadId, source.messageId, source.callId]), name: source.name }
+  }
+}
 
 const wholeFile = (dataUrl: string): FileChunk => ({
   data: dataUrl.slice(dataUrl.indexOf(",") + 1),
@@ -51,6 +67,25 @@ async function loadAttachment(source: Extract<FileSource, { type: "attachment" }
   if (cached?.size === bytes) return cached
   const whole = wholeFile((await call("attachments.read", { path }, { server })).dataUrl)
   return save(source, async () => whole, whole, onProgress, signal)
+}
+
+async function loadShared(source: Extract<FileSource, { type: "shared" }>, onProgress: OnProgress, signal: AbortSignal) {
+  const { server, threadId, messageId, callId, bytes } = source
+  const cached = findFile(keyOf(source))
+  if (cached?.size === bytes) return cached
+  const read = (offset: number) => call("sharedFiles.readChunk", { threadId, messageId, callId, offset }, { server })
+  return save(source, read, await read(0), onProgress, signal)
+}
+
+function loadSource(source: FileSource, onProgress: OnProgress, signal: AbortSignal) {
+  switch (source.type) {
+    case "project":
+      return loadProjectFile(source, onProgress, signal)
+    case "attachment":
+      return loadAttachment(source, onProgress, signal)
+    case "shared":
+      return loadShared(source, onProgress, signal)
+  }
 }
 
 async function save(
@@ -94,8 +129,7 @@ export const fileLoads = familyOf((source: FileSource) =>
     const unchecked = isConnected(source.server) ? null : findFile(keyOf(source))
     let waiting = unchecked !== null
     let shown = unchecked
-    const load = (onProgress: OnProgress) =>
-      source.type === "project" ? loadProjectFile(source, onProgress, signal) : loadAttachment(source, onProgress, signal)
+    const load = (onProgress: OnProgress) => loadSource(source, onProgress, signal)
     const show = (next: FileLoad) => {
       if (signal.aborted) return
       get.setSelf(next)

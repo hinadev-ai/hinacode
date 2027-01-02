@@ -29,6 +29,17 @@ export interface WorkerEvent {
   readonly words: string
 }
 
+export const latestReports = (events: ReadonlyArray<WorkerEvent>): ReadonlyArray<WorkerEvent> => [
+  ...new Map(events.map((event) => [event.threadId, event])).values(),
+]
+
+const UNFINISHED_STOPS = ["waiting", "failed", "interrupted", "limited"] as const satisfies ReadonlyArray<WorkerStop>
+
+export const unfinishedStops = (events: ReadonlyArray<WorkerEvent>) =>
+  UNFINISHED_STOPS.map((stop) => ({ stop, count: events.filter((event) => event.stop === stop).length })).filter(
+    ({ count }) => count > 0,
+  )
+
 export type CoordinatorEvent =
   | { readonly kind: "workers"; readonly workers: ReadonlyArray<WorkerEvent> }
   | { readonly kind: "peer"; readonly peer: PeerMessage }

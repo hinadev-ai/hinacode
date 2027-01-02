@@ -14,13 +14,14 @@ import { HIT, radius, subheading } from "@/constants/theme"
 import { useActiveSignal, usePullRequestsActive, useThreadsActive } from "@/hooks/use-active"
 import { useRowSignals } from "@/hooks/use-row-signals"
 import { useShownServers } from "@/hooks/use-server"
+import { useThreadDetail } from "@/hooks/use-thread-detail"
 import { useTheme } from "@/hooks/use-theme"
 import { artifactKinds, openArtifact } from "@/lib/artifact-kinds"
 import { newestByThread } from "@/lib/artifact-neighbours"
 import { artifactsAtom } from "@/lib/artifacts"
 import { copy } from "@/lib/copy"
 import { projectMembers, projectPlaces, type ProjectThreadGroup, projectThreadGroups } from "@/lib/project-threads"
-import { rowStatus } from "@/lib/row-reason"
+import { type RowStatus, rowStatus } from "@/lib/row-reason"
 import { threadsOnServers } from "@/lib/thread-filter"
 import { usePreferences } from "@/stores/preferences"
 import { listedThreads } from "@/stores/threads"
@@ -38,7 +39,7 @@ const groupTitles: Record<ProjectThreadGroup, string> = {
 
 type Item =
   | { readonly key: string; readonly id: ProjectThreadGroup; readonly count: number; readonly open: boolean }
-  | { readonly key: string; readonly thread: Thread }
+  | { readonly key: string; readonly thread: Thread; readonly group: ProjectThreadGroup }
 
 export function ProjectThreads({ project, conversation }: { project: Project; conversation: Thread }) {
   const signal = useActiveSignal()
@@ -71,7 +72,7 @@ export function ProjectThreads({ project, conversation }: { project: Project; co
     const open = !folded.has(group.id)
     return [
       { key: group.id, id: group.id, count: group.threads.length, open },
-      ...(open ? group.threads.map((thread) => ({ key: thread.id, thread })) : []),
+      ...(open ? group.threads.map((thread) => ({ key: thread.id, thread, group: group.id })) : []),
     ]
   })
   const toggle = (id: ProjectThreadGroup) => {
@@ -92,7 +93,7 @@ export function ProjectThreads({ project, conversation }: { project: Project; co
       renderItem={({ item }) =>
         "thread" in item ? (
           <View>
-            <ThreadRow thread={item.thread} status={rowStatus(item.thread, signals)} showProject withinProject />
+            <ProjectThreadRow thread={item.thread} group={item.group} status={rowStatus(item.thread, signals)} />
             <ThreadArtifact threadId={item.thread.id} artifact={artifacts.get(item.thread.id)} />
           </View>
         ) : (
@@ -101,6 +102,19 @@ export function ProjectThreads({ project, conversation }: { project: Project; co
       }
     />
   )
+}
+
+function ProjectThreadRow({
+  thread,
+  group,
+  status,
+}: {
+  thread: Thread
+  group: ProjectThreadGroup
+  status: RowStatus
+}) {
+  const detail = useThreadDetail(thread, group)
+  return <ThreadRow thread={thread} status={status} showProject withinProject detail={detail} />
 }
 
 function ThreadArtifact({ threadId, artifact }: { threadId: string; artifact: Artifact | undefined }) {

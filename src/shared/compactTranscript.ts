@@ -1,5 +1,17 @@
 import { Option, Schema } from "effect"
-import { isPublishArtifactTool, isPublishDocumentTool, outputText, publishedArtifact, toolArgument } from "./agent.ts"
+import {
+  createdThreadId,
+  isCreateThreadTool,
+  isPublishArtifactTool,
+  isPublishDocumentTool,
+  isSendToThreadTool,
+  isShareFileTool,
+  outputText,
+  publishedArtifact,
+  sharedFileIn,
+  textArgument,
+  toolArgument,
+} from "./agent.ts"
 import type { PushEvent, TranscriptPush } from "./contract.ts"
 import { DocumentOutline, documentOutline, shortenText } from "./documentOutline.ts"
 import { type Message, type MessagePart, spawnsSubagent } from "./domain.ts"
@@ -26,14 +38,17 @@ export function toolSummary(input: unknown): { readonly key: string; readonly li
   return null
 }
 
-const PUBLISH_TITLE_LENGTH = 200
-const PUBLISHED_LINE_LENGTH = 512
+const TITLE_LENGTH = 200
+const RESULT_LINE_LENGTH = 512
+const ID_LENGTH = 128
 
 function compactPublishInput(name: string, input: unknown) {
   const title = toolArgument(input, "title")
   const markdown = isPublishDocumentTool(name) ? toolArgument(input, "markdown") : undefined
+  const id = textArgument(input, "id")
   return {
-    ...(typeof title === "string" && { title: shortenText(title, PUBLISH_TITLE_LENGTH) }),
+    ...(id !== null && id.length <= ID_LENGTH && { id }),
+    ...(typeof title === "string" && { title: shortenText(title, TITLE_LENGTH) }),
     ...(typeof markdown === "string" && { outline: documentOutline(markdown) }),
   }
 }
@@ -48,9 +63,23 @@ export function publishPreview(input: unknown) {
   }
 }
 
-function firstLineOfPublished(output: unknown) {
-  const text = outputText(output)
-  return publishedArtifact(text) === null ? null : text.split("\n", 1)[0]!.slice(0, PUBLISHED_LINE_LENGTH)
+function compactArguments(input: unknown, keys: ReadonlyArray<string>) {
+  return Object.fromEntries(
+    keys.flatMap((key) => {
+      const value = textArgument(input, key)
+      return value === null ? [] : [[key, shortenText(value, TITLE_LENGTH)]]
+    }),
+  )
+}
+
+const namesItsResult = (line: string) =>
+  publishedArtifact(line) !== null || createdThreadId(line) !== null || sharedFileIn(line) !== null
+
+const keepsResult = (name: string) => isPublishArtifactTool(name) || isCreateThreadTool(name) || isShareFileTool(name)
+
+function resultLine(output: unknown) {
+  const [line = ""] = outputText(output).split("\n", 1)
+  return namesItsResult(line) ? line.slice(0, RESULT_LINE_LENGTH) : null
 }
 
 function compactChanges(input: unknown): Array<{ readonly path: string }> | null {
@@ -66,6 +95,9 @@ function compactChanges(input: unknown): Array<{ readonly path: string }> | null
 function compactInput(name: string, input: unknown) {
   if (isTodoTool(name)) return input
   if (isPublishArtifactTool(name)) return compactPublishInput(name, input)
+  if (isCreateThreadTool(name)) return compactArguments(input, ["title"])
+  if (isSendToThreadTool(name)) return compactArguments(input, ["threadId"])
+  if (isShareFileTool(name)) return compactArguments(input, ["path", "name"])
   if (name === "Skill" || name === "read_skill") {
     const key = name === "Skill" ? "skill" : "name"
     const value = toolArgument(input, key)
@@ -89,8 +121,8 @@ function compactPartWith(part: MessagePart, keepStartedAt: boolean): MessagePart
         input: compactInput(part.name, input),
       }
       if (isTodoTool(part.name)) return { ...compacted, output }
-      const published = isPublishArtifactTool(part.name) && part.status === "done" ? firstLineOfPublished(output) : null
-      return published === null ? compacted : { ...compacted, output: published }
+      const result = keepsResult(part.name) && part.status === "done" ? resultLine(output) : null
+      return result === null ? compacted : { ...compacted, output: result }
     }
     case "file_change":
       return part.diff === "" ? part : { ...part, diff: "" }
@@ -132,7 +164,7 @@ export function compactPushes() {
         if (subagentCallIdsByThread.get(threadId)?.delete(event.callId)) return null
         const { fullOutputBytes: _fullOutputBytes, ...rest } = event
         if (createdTaskId(event.output) !== null) return { ...push, event: rest }
-        return { ...push, event: { ...rest, output: (!event.isError && firstLineOfPublished(event.output)) || "" } }
+        return { ...push, event: { ...rest, output: (!event.isError && resultLine(event.output)) || "" } }
       }
       case "file_changed":
         return { ...push, event: { ...event, diff: "" } }

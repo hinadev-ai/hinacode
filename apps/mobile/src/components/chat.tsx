@@ -9,7 +9,6 @@ import {
   isThreadBusy,
   type Message,
   type MessagePart,
-  publishesArtifact,
   type QueuedMessage,
   spawnsSubagent,
   type Thread,
@@ -30,7 +29,8 @@ import {
   View,
 } from "react-native"
 import Animated, { type SharedValue, useAnimatedStyle, useReducedMotion, useSharedValue } from "react-native-reanimated"
-import { ArtifactCard } from "@/components/artifact-card"
+import { DeliveredCards, isDelivered } from "@/components/delivered-cards"
+import { ContactedThreads, contactsIn, ForwardedLine } from "@/components/thread-lines"
 import { AttachmentView, formatBytes } from "@/components/attachment-view"
 import { Flash } from "@/components/flash"
 import { Composer } from "@/components/composer"
@@ -827,6 +827,7 @@ function UserMessage({ message }: { message: Message }) {
           ))}
         </Pressable>
       )}
+      <ForwardedLine message={message} />
       {menuOpen && <MessageMenu message={message} open onClose={() => setMenuOpen(false)} />}
     </View>
   )
@@ -893,6 +894,9 @@ function searchedText(part: MessagePart): string {
   }
 }
 
+const isRunningCall = (block: TranscriptBlock | undefined) =>
+  block?.type === "part" && block.part.type === "tool_call" && block.part.status === "running"
+
 const blockMentions = (block: TranscriptBlock, query: string) => {
   const needle = query.toLowerCase()
   const parts = block.type === "part" ? [block.part] : block.parts.map(({ part }) => part)
@@ -930,7 +934,13 @@ export function AssistantMessage({
   if (!streaming && parts.length === 0) return null
   const last = parts.at(-1)
   const writingIndex = streaming && last?.part.type === "text" ? last.index : undefined
-  const blocks = fold === null ? transcriptBlocks(message) : fold.visible
+  const allBlocks = fold === null ? transcriptBlocks(message) : fold.visible
+  const contacted = new Set(contactsIn(message).map(({ partIndex }) => partIndex))
+  const blocks = allBlocks.filter(
+    (block) =>
+      block.type === "activity" ||
+      !(isDelivered(message, block.part) || contacted.has(block.index)),
+  )
   return (
     <View aria-busy={streaming} style={styles.reply}>
       {fold !== null && (
@@ -957,7 +967,10 @@ export function AssistantMessage({
         writingIndex={writingIndex}
         latest={latest}
         waitingOnUser={waitingOnUser}
+        cardFollows={isRunningCall(allBlocks.at(-1))}
       />
+      <DeliveredCards message={message} />
+      <ContactedThreads message={message} />
       {streaming && parts.length === 0 && (
         <Pulse text={copy("mobile_chat_thinking")} style={styles.pulse} />
       )}
@@ -974,6 +987,7 @@ function AssistantParts({
   writingIndex,
   latest = false,
   waitingOnUser = false,
+  cardFollows = false,
 }: {
   blocks: ReadonlyArray<TranscriptBlock>
   root: string | null
@@ -983,6 +997,7 @@ function AssistantParts({
   writingIndex?: number
   latest?: boolean
   waitingOnUser?: boolean
+  cardFollows?: boolean
 }) {
   const { threadId } = message
   return blocks.map((block, position) => {
@@ -994,7 +1009,7 @@ function AssistantParts({
           parts={block.parts}
           threadId={threadId}
           streaming={streaming}
-          trailing={position === blocks.length - 1 && writingIndex === undefined}
+          trailing={position === blocks.length - 1 && writingIndex === undefined && !cardFollows}
           waitingOnUser={waitingOnUser}
           startedAt={message.createdAt}
           showElapsedTime={showElapsedTime}
@@ -1071,7 +1086,6 @@ function PartView({
       return <ReasoningRow text={part.text} />
     case "tool_call": {
       if (spawnsSubagent(part)) return <SubagentCall part={part} threadId={threadId} />
-      if (publishesArtifact(part)) return <ArtifactCard part={part} threadId={threadId} />
       return <ToolCallRow call={part} threadId={threadId} />
     }
     case "file_change":

@@ -13,10 +13,13 @@ import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { fileKind, isWebPage } from "@/lib/file-kinds"
 import type { LocalFile } from "@/lib/file-store"
-import { ATTACHMENT_LIMIT_BYTES, fileTexts } from "@/lib/open-file"
+import { ATTACHMENT_LIMIT_BYTES, type FileSource, fileTexts } from "@/lib/open-file"
 import { asLoaded } from "@/lib/remote"
 
-type Params = { id: string; path: string; name: string; mime: string; bytes: string }
+type Params = { id: string; name: string; mime?: string; bytes: string } & (
+  | { path: string; message?: undefined; call?: undefined }
+  | { path?: undefined; message: string; call: string }
+)
 
 export default function AttachmentScreen() {
   const theme = useTheme()
@@ -30,11 +33,11 @@ export default function AttachmentScreen() {
 }
 
 function AttachmentBody() {
-  const { id, path, name, mime, bytes: size } = useLocalSearchParams<Params>()
+  const { id, path, message, call, name, mime = "", bytes: size } = useLocalSearchParams<Params>()
   const server = useThreadServer(id)
   const bytes = Number(size)
   if (fileKind(name, mime) === "blocked") return <BlockedFile />
-  if (bytes > ATTACHMENT_LIMIT_BYTES) {
+  if (path !== undefined && bytes > ATTACHMENT_LIMIT_BYTES) {
     return (
       <EmptyState
         icon="File"
@@ -44,8 +47,12 @@ function AttachmentBody() {
     )
   }
   if (server === undefined) return <Loading label={copy("mobile_files_loading_thread")} />
+  const source: FileSource =
+    path === undefined
+      ? { type: "shared", server: server.id, threadId: id, messageId: message, callId: call, name, bytes }
+      : { type: "attachment", server: server.id, path, name, bytes }
   return (
-    <DownloadedFile source={{ type: "attachment", server: server.id, path, name, bytes }}>
+    <DownloadedFile source={source}>
       {(file) => <AttachmentContent key={file.uri} file={file} name={name} mime={mime} threadId={id} />}
     </DownloadedFile>
   )

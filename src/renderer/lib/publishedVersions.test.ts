@@ -1,7 +1,7 @@
 import { expect, test } from "vitest"
 import type { Message, MessagePart } from "../../shared/domain.ts"
 import { findMatches } from "./find.ts"
-import { shownVersions } from "./publishedVersions.ts"
+import { shownVersions } from "../../shared/publishedVersions.ts"
 
 const publish = (callId: string, version: number | null, input: object = {}): MessagePart => ({
   type: "tool_call",

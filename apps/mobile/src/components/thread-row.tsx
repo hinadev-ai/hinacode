@@ -48,11 +48,13 @@ export function ThreadRow({
   status: { state, reason },
   showProject,
   withinProject = false,
+  detail = null,
 }: {
   thread: Thread
   status: RowStatus
   showProject: boolean
   withinProject?: boolean
+  detail?: string | null
 }) {
   const theme = useTheme()
   const signal = useActiveSignal()
@@ -88,6 +90,7 @@ export function ThreadRow({
     signal,
   )
 
+  const line = asks ?? detail
   const title = thread.title || copy("mobile_home_untitled")
   const time = relativeTime(thread.updatedAt, now)
   const pullRequest =
@@ -99,7 +102,7 @@ export function ThreadRow({
   const label = [
     title,
     reason === null ? isIndicated(state) && statusLabel[state] : reason.label,
-    asks,
+    line,
     several && server !== undefined && serverLabel(server),
     place,
     branch && copy("mobile_row_branch", { branch: branch.name }),
@@ -136,9 +139,9 @@ export function ThreadRow({
             />
             {reason === null && isIndicated(state) && <StatusIndicator state={state} />}
           </View>
-          {asks !== null && (
+          {line !== null && (
             <Text numberOfLines={1} style={[styles.asks, { color: theme.textMuted }]}>
-              {asks}
+              {line}
             </Text>
           )}
           <View style={[styles.metaLine, wraps && styles.wraps]}>

@@ -29,7 +29,10 @@ export default function ThreadSheet() {
   const title = useThreadTitle(thread, copy("mobile_home_untitled"))
   const returnToThread = useReturnToThread()
   const navigation = useNavigation()
-  const [announcedBelow] = useState(() => chatOpenBelow(navigation.getState()?.routes ?? [], id))
+  const inProject = useThreads((state) =>
+    state.projects.some(({ id: projectId, kind }) => projectId === thread?.projectId && kind === "bot"),
+  )
+  const [announcedBelow] = useState(() => chatOpenBelow(navigation.getState()?.routes ?? [], id, inProject))
   useRemovedWhenCovered()
   useSeenThread(id)
 

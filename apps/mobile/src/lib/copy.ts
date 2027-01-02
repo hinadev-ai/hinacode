@@ -43,6 +43,9 @@ type Key = Extract<
   | `bot_${"instructions" | "memory" | "file"}_${string}`
   | `viewer_discard${"" | "_title" | "_body"}`
   | "bot_bar_running"
+  | "project_threads_progress"
+  | "thread_card_open"
+  | `thread_line_${"starting" | "unavailable" | "waiting" | "failed" | "interrupted" | "limited"}`
   | `secret_request_${string}`
   | "secret_paste_name"
   | "secret_paste_keep"
@@ -63,6 +66,8 @@ type Key = Extract<
 >
 
 type PluralKey =
+  | "thread_line_forwarded"
+  | "thread_line_reports"
   | "message_rewind_restored"
   | "tool_kind_command"
   | "tool_kind_read"

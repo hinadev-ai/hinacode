@@ -1,5 +1,12 @@
 import { describe, expect, test } from "vitest"
-import { coordinatorSnippet, parseCoordinatorEvent } from "./coordinatorEvents.ts"
+import {
+  coordinatorSnippet,
+  latestReports,
+  parseCoordinatorEvent,
+  unfinishedStops,
+  type WorkerEvent,
+  type WorkerStop,
+} from "./coordinatorEvents.ts"
 import { peerMessageFrame } from "./peerMessage.ts"
 
 const NOTICE_ID = "bot-worker-t1-2026-12-24T10:00:00.000Z"
@@ -135,4 +142,29 @@ describe("coordinatorSnippet", () => {
     const typed = '[HinaCode] @thread:t1 "Fix login" ended its turn.'
     expect(coordinatorSnippet("4f1c", typed)).toBe(typed)
   })
+})
+
+test("a run of reports keeps each thread's latest one and counts what did not finish", () => {
+  const report = (threadId: string, stop: WorkerStop): WorkerEvent => ({
+    threadId,
+    title: threadId,
+    machine: null,
+    stop,
+    words: stop,
+  })
+  const latest = latestReports([
+    report("a", "interrupted"),
+    report("b", "failed"),
+    report("a", "finished"),
+    report("c", "waiting"),
+  ])
+  expect(latest.map(({ threadId, stop }) => [threadId, stop])).toEqual([
+    ["a", "finished"],
+    ["b", "failed"],
+    ["c", "waiting"],
+  ])
+  expect(unfinishedStops(latest)).toEqual([
+    { stop: "waiting", count: 1 },
+    { stop: "failed", count: 1 },
+  ])
 })

@@ -5,6 +5,7 @@ import { Suspense } from "react"
 import { toast } from "sonner"
 import { type Artifact, artifactKindOf } from "../../../shared/artifact.ts"
 import type { PullRequest, PullRequestLink, Thread } from "../../../shared/domain.ts"
+import { currentStep } from "../../../shared/threadSteps.ts"
 import { useArtifactPreview } from "../../lib/artifactPreview.ts"
 import { useCloud, useThreadEnvironment } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
@@ -25,7 +26,7 @@ import { checksIndicator, reviewLabel, StatusIcon } from "../pullRequest/indicat
 import { SidebarPullRequests } from "../SidebarPullRequests.tsx"
 import { ActivityTime, rowStateLabel } from "../SidebarThreadList.tsx"
 import { ThreadLink } from "../ThreadLink.tsx"
-import { currentStep, StepDial, useThreadSteps } from "../ThreadSteps.tsx"
+import { StepDial, useThreadSteps } from "../ThreadSteps.tsx"
 import { Button } from "../ui/button.tsx"
 
 const noLinks: ReadonlyArray<PullRequestLink> = []
