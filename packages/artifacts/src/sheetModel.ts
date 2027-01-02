@@ -205,7 +205,7 @@ const mergeHidden = (base: SheetHidden, remote: SheetHidden, local: SheetHidden)
   const [before, theirs, ours] = [new Set(base), new Set(remote), new Set(local)]
   return [...new Set([...theirs, ...ours])]
     .filter((index) => pick(before.has(index), theirs.has(index), ours.has(index)))
-    .toSorted((left, right) => left - right)
+    .sort((left, right) => left - right)
 }
 
 const REFERENCES = /\$?[A-Z]{1,3}\$?\d+|#REF!/gi
@@ -217,7 +217,7 @@ const linesOf = (tab: SheetTab, axis: keyof CellCoordinate): Lines => {
       if (coordinate === null || input === "") return []
       return [{ coordinate, text: isFormula(input) ? input.replace(REFERENCES, "#") : String(input) }]
     })
-    .toSorted(
+    .sort(
       (left, right) => left.coordinate.row - right.coordinate.row || left.coordinate.column - right.coordinate.column,
     )
   const lines = new Map<number, string[]>()

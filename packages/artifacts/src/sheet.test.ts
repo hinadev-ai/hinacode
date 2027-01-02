@@ -472,6 +472,23 @@ test("aligns long sheets quickly", () => {
   expect(mergeWorkbooks(base, remote, local).tabs[0]?.hiddenRows).toEqual(hiddenRows.map((row) => row + 1))
 }, 5000)
 
+test("a pending hide follows its row when every row after the insert has a twin", () => {
+  const rows = ["Ann", "Ann", "Bob", "Bob"]
+  const base = sheetOf({ cells: listOf("Team", ...rows) })
+  const remote = sheetOf({ cells: listOf("Team", "New", ...rows) })
+  const local = sheetOf({ cells: base.tabs[0]!.cells, hiddenRows: [3] })
+  expect(mergeWorkbooks(base, remote, local).tabs[0]?.hiddenRows).toEqual([4])
+})
+
+test("aligns a long run of equal rows quickly", () => {
+  const rows = Array.from({ length: 8_000 }, () => "Same")
+  const base = sheetOf({ cells: listOf("Team", ...rows) })
+  const remote = sheetOf({ cells: listOf("Team", "New", ...rows) })
+  const hiddenRows = rows.map((_, row) => row + 1)
+  const local = sheetOf({ cells: base.tabs[0]!.cells, hiddenRows })
+  expect(mergeWorkbooks(base, remote, local).tabs[0]?.hiddenRows).toEqual(hiddenRows.map((row) => row + 1))
+}, 5000)
+
 test("keeps row heights, hidden blank rows and hidden columns through Excel", async () => {
   const layout = { heights: { "1": 48 }, hiddenRows: [1, 7], widths: { "0": 140 }, hiddenColumns: [0, 3] }
   const book = sheetOf({ cells: { A1: { input: "Team" } }, ...layout })

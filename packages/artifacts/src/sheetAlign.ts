@@ -21,7 +21,7 @@ const longestRising = (pairs: ReadonlyArray<Pair>): ReadonlyArray<Pair> => {
   }
   const rising: Pair[] = []
   for (let position = ends.at(-1); position !== undefined; position = previous[position]) rising.push(pairs[position]!)
-  return rising.toReversed()
+  return rising.reverse()
 }
 
 const uniqueIn = (lines: Lines, after: number, before: number, textOf: typeof keyOf) => {
@@ -43,7 +43,7 @@ const pairUnique = (base: Lines, remote: Lines, pairs: ReadonlyArray<Pair>, text
       const to = places.get(text)
       return from === null || to === undefined || to === null ? [] : [{ from, to }]
     })
-    return [pair, ...longestRising(found.toSorted((left, right) => left.from - right.from))]
+    return [pair, ...longestRising([...found].sort((left, right) => left.from - right.from))]
   })
 
 const shiftOf = (pair: Pair | undefined) => (pair === undefined ? undefined : pair.to - pair.from)
@@ -54,6 +54,12 @@ const atShifts = (pairs: ReadonlyArray<Pair>) =>
     return position === 0 || shiftOf(pairs[position - 1]) !== shift || shiftOf(pairs[position + 1]) !== shift
   })
 
+const endOf = (lines: Lines) => {
+  let end = 0
+  for (const index of lines.keys()) end = Math.max(end, index + 1)
+  return end
+}
+
 export const alignLines = (base: Lines, remote: Lines): ((index: number) => number | null) => {
   const pairs = atShifts(
     [keyOf, labelOf].reduce<ReadonlyArray<Pair>>(
@@ -62,28 +68,34 @@ export const alignLines = (base: Lines, remote: Lines): ((index: number) => numb
     ),
   )
   const isSame = (from: number, to: number) => keyOf(base.get(from)) === keyOf(remote.get(to))
+  const afterData: Pair = { from: endOf(base), to: endOf(remote) }
 
-  return (index) => {
-    const position = pairs.findLastIndex(({ from }) => from <= index)
-    const start = pairs[position]!
-    const end = pairs[position + 1]
-    const kept = start.to + index - start.from
-    if (index === start.from) return kept
-    if (end === undefined) return base.has(index) && !remote.has(kept) ? null : kept
-    if (end.from - start.from === end.to - start.to) return kept
-
+  const matchGap = (start: Pair, end: Pair) => {
     let { from, to } = start
     while (from + 1 < end.from && to + 1 < end.to && isSame(from + 1, to + 1)) {
       from += 1
       to += 1
     }
-    if (index <= from) return kept
     let { from: lastFrom, to: lastTo } = end
     while (lastFrom - 1 > from && lastTo - 1 > to && isSame(lastFrom - 1, lastTo - 1)) {
       lastFrom -= 1
       lastTo -= 1
     }
-    if (index >= lastFrom) return end.to - (end.from - index)
-    return kept < lastTo ? kept : null
+    return { from, lastFrom, lastTo }
+  }
+  const gaps = new Map<number, ReturnType<typeof matchGap>>()
+
+  return (index) => {
+    const position = pairs.findLastIndex(({ from }) => from <= index)
+    const start = pairs[position]!
+    const end = pairs[position + 1] ?? afterData
+    const kept = start.to + index - start.from
+    if (index === start.from || index >= end.from || end.from - start.from === end.to - start.to) return kept
+
+    const gap = gaps.get(position) ?? matchGap(start, end)
+    gaps.set(position, gap)
+    if (index <= gap.from) return kept
+    if (index >= gap.lastFrom) return end.to - (end.from - index)
+    return kept < gap.lastTo ? kept : null
   }
 }
