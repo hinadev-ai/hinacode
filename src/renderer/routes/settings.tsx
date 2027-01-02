@@ -5,6 +5,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import { type ComponentType, type ReactNode, useState } from "react"
 import { AppConnectionsSettings } from "../components/settings/AppConnectionsSettings.tsx"
+import { ServicesSettings } from "../components/settings/ServicesSettings.tsx"
 import { AppearanceSettings } from "../components/settings/AppearanceSettings.tsx"
 import { EnvironmentSettings } from "../components/settings/EnvironmentSettings.tsx"
 import { ExperimentalSettings } from "../components/settings/ExperimentalSettings.tsx"
@@ -65,6 +66,7 @@ const components: Record<string, ComponentType> = {
   connections: ConnectionSettings,
   sandboxes: SandboxSettings,
   apps: AppConnectionsSettings,
+  services: ServicesSettings,
   experimental: ExperimentalSettings,
 }
 

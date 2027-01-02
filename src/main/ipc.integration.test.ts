@@ -59,6 +59,7 @@ import * as PullRequests from "./services/PullRequests.ts"
 import * as Settings from "./services/Settings.ts"
 import * as Threads from "./services/Threads.ts"
 import * as Worktrees from "./services/Worktrees.ts"
+import { startMockService } from "./services/remoteServices/testing.ts"
 import { startFakeSbx } from "./services/tinyVm/testing.ts"
 
 type IpcHandler = (event: { sender: object; senderFrame: Frame }, raw: unknown) => Promise<unknown>
@@ -76,6 +77,7 @@ const electron = vi.hoisted(() => ({
   focused: [] as Array<object>,
   notifications: [] as Array<{ title: string; body: string; silent: boolean }>,
   notificationOutcome: "show" as "show" | "failed",
+  openExternal: async (_url: string) => {},
   userData: "",
 }))
 
@@ -126,7 +128,7 @@ vi.mock("electron", () => ({
     }),
   },
   dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
-  shell: { showItemInFolder: () => undefined },
+  shell: { showItemInFolder: () => undefined, openExternal: (url: string) => electron.openExternal(url) },
   safeStorage: { isEncryptionAvailable: () => false },
 }))
 
@@ -545,6 +547,26 @@ describe("rpc contract", () => {
     expect(["unknown", "granted", "denied", "notDetermined"]).toContain(
       result(await invoke("notifications.permission", undefined)),
     )
+  })
+
+  test("a service sign-in ends at once when the browser cannot be opened, and can be tried again", async () => {
+    const mock = await startMockService()
+    const openExternal = vi.spyOn(electron, "openExternal").mockRejectedValueOnce(new Error("no browser"))
+    const { id } = result(await invoke("services.add", { url: mock.url, name: "studio" }))
+    const service = async () => result(await invoke("services.list", undefined)).find((listed) => listed.id === id)
+    try {
+      await invoke("services.signIn", { id })
+      await vi.waitFor(async () =>
+        expect(await service()).toMatchObject({ status: "signedOut", problem: "browserNotOpened" }),
+      )
+      openExternal.mockImplementation(async (url) => void (await (await fetch(url)).text()))
+      await invoke("services.signIn", { id })
+      await vi.waitFor(async () => expect(await service()).toMatchObject({ status: "ready", problem: null }))
+    } finally {
+      openExternal.mockRestore()
+      await invoke("services.remove", { id })
+      await mock.close()
+    }
   })
 
   test("opens a pull request in its own window from the app frame only", async () => {

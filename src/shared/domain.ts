@@ -1805,12 +1805,16 @@ export const RemoteServiceProblem = Schema.Literals([
   "signInFailed",
   "tooLarge",
   "secretInUrl",
+  "browserNotOpened",
 ])
 export type RemoteServiceProblem = typeof RemoteServiceProblem.Type
 
 export const RemoteServiceTool = Schema.Struct({
   name: Schema.String,
   description: Schema.String,
+  inputSchema: Schema.String,
+  inputSchemaCut: Schema.Boolean,
+  labels: Schema.String,
   digest: Schema.String,
   readOnly: Schema.Boolean,
   nowReadOnly: Schema.Boolean,

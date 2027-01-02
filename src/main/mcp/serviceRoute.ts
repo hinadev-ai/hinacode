@@ -94,6 +94,12 @@ const callServiceTool = (
       sendTo = service.value
       const definition = JSON.stringify([id, account, tool.digest])
       if (approved?.definition === definition) {
+        if (!isCurrent) {
+          return text(
+            `HinaCode could not check whether the tool changed on ${serviceName}, so ${name} did not run. Try again later.`,
+            true,
+          )
+        }
         if (approved.always) yield* services.alwaysAllow(service.value, name, tool.digest)
         break
       }
