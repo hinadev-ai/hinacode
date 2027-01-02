@@ -16,6 +16,9 @@ import {
 } from "./compactTranscript.ts"
 import { OUTLINE_MAX_BLOCKS } from "./documentOutline.ts"
 import { foldEvent } from "./foldEvent.ts"
+import { ownParts } from "./activityFold.ts"
+import { outputText, sharedFileIn, sharedFileResult } from "./agent.ts"
+import { threadContacts } from "./threadContacts.ts"
 import { latestTodos } from "./todos.ts"
 
 const message = (parts: Message["parts"]): Message => ({
@@ -410,7 +413,7 @@ describe("a publish call when compact", () => {
         input: { id: "page-1", title: "Report", files: [{ path: "index.html", content: "<h1>Hi</h1>" }] },
       }),
     )
-    expect(part.input).toEqual({ title: "Report" })
+    expect(part.input).toEqual({ id: "page-1", title: "Report" })
   })
 
   test("keeps only the first line of a successful publish, also from structured output", () => {
@@ -605,5 +608,48 @@ describe("wire byte budgets", () => {
     const rawPushBytes = utf8ByteLength(JSON.stringify(rawPushes))
     const compactPushBytes = utf8ByteLength(JSON.stringify(compactedPushes))
     expect(compactPushBytes / rawPushBytes).toBeLessThan(0.1)
+  })
+})
+
+describe("what a project conversation shows below a reply", () => {
+  const call = (name: string, input: unknown, output: string): MessagePart => ({
+    type: "tool_call",
+    callId: name,
+    name: `mcp__hinacode__${name}`,
+    input,
+    status: "done",
+    output,
+  })
+  const file = { name: "invoices.csv", bytes: 2048, path: "/files/invoices.csv" }
+  const parts = [
+    call("create_thread", { title: "Site", prompt: "A long brief" }, 'Created thread w-1 "Site" and sent it.\nMore.'),
+    call("send_to_thread", { threadId: "w-2", message: "A long message" }, "Queued message on thread w-2."),
+    call("share_file", { path: "/files/invoices.csv", name: "Invoices" }, sharedFileResult(file)),
+  ]
+
+  test("survives in a compact transcript without the briefs", () => {
+    const compact = compactMessage(message(parts))
+    expect(threadContacts(ownParts(compact))).toEqual([
+      { partIndex: 0, threadId: "w-1", title: "Site", starting: false },
+      { partIndex: 1, threadId: "w-2", title: null, starting: false },
+    ])
+    const shared = compact.parts[2]
+    expect(shared?.type === "tool_call" && sharedFileIn(outputText(shared.output))).toEqual(file)
+    expect(JSON.stringify(compact)).not.toContain("A long")
+  })
+
+  test("survives while the reply is still running", () => {
+    const compact = compactPushes()
+    const outputOf = (output: string) => {
+      const push = compact({
+        type: "thread.event",
+        threadId: "t",
+        event: { type: "tool_call_finished", callId: "c", output, isError: false },
+      } as Parameters<typeof compact>[0])
+      return push?.type === "thread.event" && push.event.type === "tool_call_finished" ? push.event.output : null
+    }
+    expect(outputOf('Created thread w-1 "Site" and sent it.\nMore.')).toBe('Created thread w-1 "Site" and sent it.')
+    expect(outputOf(sharedFileResult(file))).toBe(sharedFileResult(file))
+    expect(outputOf("Some other output")).toBe("")
   })
 })
