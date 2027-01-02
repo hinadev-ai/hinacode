@@ -1805,6 +1805,7 @@ export const RemoteServiceProblem = Schema.Literals([
   "signInFailed",
   "tooLarge",
   "secretInUrl",
+  "browserNotOpened",
 ])
 export type RemoteServiceProblem = typeof RemoteServiceProblem.Type
 

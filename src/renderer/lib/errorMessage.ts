@@ -106,6 +106,7 @@ const problemMessages: Readonly<Record<RemoteServiceProblem, (options?: MessageO
   signInFailed: (options) => m.services_problem_sign_in_failed({}, options),
   tooLarge: (options) => m.services_problem_too_large({}, options),
   secretInUrl: (options) => m.services_problem_secret_in_url({}, options),
+  browserNotOpened: (options) => m.services_problem_browser_not_opened({}, options),
 }
 
 export const serviceProblemMessage = (problem: RemoteServiceProblem, options?: MessageOptions) =>

@@ -194,7 +194,7 @@ export interface DesktopCalls {
   ) => Effect.Effect<void, HandlerError>
   readonly dragFile: (path: string) => Effect.Effect<void, HandlerError>
   readonly downloadsFolder: string
-  readonly openExternal: (url: string) => Effect.Effect<void>
+  readonly openExternal: (url: string) => Effect.Effect<void, HandlerError>
   readonly pickFolder: Effect.Effect<string | null>
   readonly pickFiles: Effect.Effect<ReadonlyArray<string>>
   readonly exportArtifact: (request: ArtifactExportRequest) => Effect.Effect<string | null, HandlerError>
@@ -659,7 +659,7 @@ const handlers: Handlers = {
     Effect.gen(function* () {
       const account = yield* RelayAccount
       const relay = yield* Relay
-      const openInBrowser = (url: string) => desktop?.openExternal(url) ?? Effect.void
+      const openInBrowser = (url: string) => Effect.ignore(desktop?.openExternal(url) ?? Effect.void)
       const status = yield* account.signIn({ openUrl: openInBrowser })
       if (status.state === "signedIn") yield* desktop?.focus ?? Effect.void
       if (status.state !== "signedIn" || (yield* relay.status).state !== "off") return status

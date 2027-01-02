@@ -1557,6 +1557,7 @@
   "services_problem_sign_in_failed": "登入未完成，請再試一次。",
   "services_problem_too_large": "服務傳送的資料超出 HinaCode 的上限。",
   "services_problem_secret_in_url": "這個網址似乎包含金鑰或權杖，而 HinaCode 會以明文儲存並顯示網址。請使用不含金鑰的網址。",
+  "services_problem_browser_not_opened": "HinaCode 無法開啟瀏覽器。請檢查預設瀏覽器，然後重新登入。",
   "update_restart": "重新啟動以更新",
   "update_ready_tooltip": "HinaCode {version} 已可安裝",
   "settings_version": "版本",

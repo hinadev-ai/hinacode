@@ -117,6 +117,7 @@ test.each([
   [{ status: "expired", problem: "needsSignIn" }, "Sign-in expired. Sign in again.", "Sign in", "services.signIn"],
   [{ status: "ready", problem: "unreachable" }, "The service did not answer.", "Check again", "services.check"],
   [{ status: "signedOut", problem: "rejected" }, "does not accept HinaCode", "Sign in", "services.signIn"],
+  [{ status: "signedOut", problem: "browserNotOpened" }, "could not open your browser", "Sign in", "services.signIn"],
   [{ status: "ready" }, "Ready", "Sign out", "services.signOut"],
   [{ status: "ready" }, "Ready", "Remove studio", "services.remove"],
 ] as const)("shows %o and its next step", async (state, text, action, method) => {

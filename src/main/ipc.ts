@@ -86,10 +86,11 @@ const desktopCalls = (window: BrowserWindow | null, windows: SecondaryWindows, h
   openExternal: (url) => {
     const allowed = externalUrl(url)
     return allowed === null
-      ? Effect.void
-      : Effect.tryPromise(() => shell.openExternal(allowed)).pipe(
-          Effect.catch((error) => Effect.logWarning("could not open the browser", error)),
-        )
+      ? Effect.fail({ _tag: "OpenFailed", message: "Not a web address" })
+      : Effect.tryPromise({
+          try: () => shell.openExternal(allowed),
+          catch: (cause) => ({ _tag: "OpenFailed", message: cause instanceof Error ? cause.message : String(cause) }),
+        }).pipe(Effect.tapError(({ message }) => Effect.logWarning("could not open the browser", message)))
   },
   openers: listOpeners,
   openWith,

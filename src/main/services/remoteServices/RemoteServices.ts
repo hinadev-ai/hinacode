@@ -10,7 +10,7 @@ import { NotFoundError, type PersistenceError, persistence } from "../errors.ts"
 import { Events } from "../Events.ts"
 import { Secrets } from "../Secrets.ts"
 import { makeGuardedFetch, secureUrl } from "./guardedFetch.ts"
-import { Authorization, refresh, revoke, signIn } from "./oauth.ts"
+import { Authorization, type OpenUrl, refresh, revoke, signIn } from "./oauth.ts"
 import { RemoteServiceError } from "./problem.ts"
 import { hasSecret } from "./secretInUrl.ts"
 import { makeServiceEndpoint } from "./serviceFetch.ts"
@@ -151,7 +151,7 @@ export class RemoteServices extends Context.Service<
     readonly add: (input: { readonly url: string; readonly name: string }) => Effect.Effect<RemoteService, ServiceError>
     readonly signIn: (input: {
       readonly id: string
-      readonly openUrl: (url: string) => Effect.Effect<void>
+      readonly openUrl: OpenUrl
       readonly onSignedIn: Effect.Effect<void>
     }) => Effect.Effect<void, ServiceError>
     readonly cancelSignIn: (id: string) => Effect.Effect<void>
@@ -486,7 +486,7 @@ const make = Effect.gen(function* () {
 
   const startSignIn = (
     id: string,
-    openUrl: (url: string) => Effect.Effect<void>,
+    openUrl: OpenUrl,
     onSignedIn: Effect.Effect<void>,
   ): Effect.Effect<void, ServiceError> =>
     Effect.gen(function* () {
@@ -518,7 +518,7 @@ const make = Effect.gen(function* () {
     onSignedIn,
   }: {
     readonly id: string
-    readonly openUrl: (url: string) => Effect.Effect<void>
+    readonly openUrl: OpenUrl
     readonly onSignedIn: Effect.Effect<void>
   }) =>
     Effect.gen(function* () {

@@ -1575,6 +1575,7 @@
   "services_problem_sign_in_failed": "登录未完成，请重试。",
   "services_problem_too_large": "服务发送的数据超出了 HinaCode 的上限。",
   "services_problem_secret_in_url": "这个地址似乎包含密钥或令牌，而 HinaCode 会以明文保存并显示地址。请使用不含密钥的地址。",
+  "services_problem_browser_not_opened": "HinaCode 无法打开浏览器。请检查默认浏览器，然后重新登录。",
   "update_restart": "重启以更新",
   "update_ready_tooltip": "HinaCode {version} 已可安装",
   "settings_version": "版本",

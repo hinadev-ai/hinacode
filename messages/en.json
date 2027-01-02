@@ -1593,6 +1593,7 @@
   "services_problem_sign_in_failed": "The sign-in did not finish. Try again.",
   "services_problem_too_large": "The service sent more data than HinaCode accepts.",
   "services_problem_secret_in_url": "This URL seems to contain a key or token, which HinaCode would store and show as plain text. Use a URL without one.",
+  "services_problem_browser_not_opened": "HinaCode could not open your browser. Check your default browser, then sign in again.",
   "update_restart": "Restart to update",
   "update_ready_tooltip": "HinaCode {version} is ready to install",
   "settings_version": "Version",
