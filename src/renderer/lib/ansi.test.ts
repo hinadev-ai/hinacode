@@ -22,10 +22,10 @@ describe("ansiSegments", () => {
     ])
   })
 
-  test("keeps black for labels on a background and uses the text color without one", () => {
+  test("picks a readable color for labels and the text color for plain black", () => {
     expect(ansiSegments("\x1b[30mplain\x1b[0m\x1b[30;42mPASS\x1b[0m")).toEqual([
       { text: "plain", style: {} },
-      { text: "PASS", style: { color: "var(--term-color-0)", backgroundColor: "var(--term-color-2)" } },
+      { text: "PASS", style: { color: "contrast-color(var(--term-color-2))", backgroundColor: "var(--term-color-2)" } },
     ])
   })
 

@@ -1,6 +1,6 @@
 import type { WTerm } from "@wterm/dom"
 
-type TerminalColors = Parameters<WTerm["setThemeColors"]>[0]
+export type TerminalColors = Parameters<WTerm["setThemeColors"]>[0] & { readonly muted: number }
 
 const ANSI_COLORS = Array.from({ length: 16 }, (_, index) => `--term-color-${index}`)
 
@@ -22,6 +22,7 @@ export const terminalColors = (): TerminalColors => {
     foreground,
     background: resolve("--background"),
     cursor: foreground,
+    muted: resolve("--muted-foreground"),
     palette: ANSI_COLORS.map(resolve),
   }
   probe.remove()

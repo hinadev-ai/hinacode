@@ -21,10 +21,12 @@ export function ansiSegments(text: string): Array<AnsiSegment> {
     if (decorations.includes("hidden")) return []
     const backgroundColor = color(entry.bg, entry.bg_truecolor)
     const isPlainBlack = entry.fg === "ansi-black" && backgroundColor === undefined
+    const isLabel = backgroundColor !== undefined && entry.bg_truecolor === null
     const style: CSSProperties = {
-      color:
-        (isPlainBlack ? undefined : color(entry.fg, entry.fg_truecolor)) ??
-        (decorations.includes("dim") ? "var(--muted-foreground)" : undefined),
+      color: isLabel
+        ? `contrast-color(${backgroundColor})`
+        : ((isPlainBlack ? undefined : color(entry.fg, entry.fg_truecolor)) ??
+          (decorations.includes("dim") ? "var(--muted-foreground)" : undefined)),
       backgroundColor,
       fontWeight: decorations.includes("bold") ? "bold" : undefined,
       fontStyle: decorations.includes("italic") ? "italic" : undefined,
