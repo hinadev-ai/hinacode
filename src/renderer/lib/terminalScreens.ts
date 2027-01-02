@@ -1,9 +1,11 @@
 import type { WTerm } from "@wterm/dom"
 import wasmUrl from "@wterm/ghostty/ghostty-vt.wasm?url"
 import { m } from "../paraglide/messages.js"
+import { onThemeChange } from "./artifactTheme.ts"
 import { callPromise } from "./rpc.ts"
 import { TerminalBacklog } from "./terminalBacklog.ts"
 import { TerminalStream } from "./terminalStream.ts"
+import { type TerminalColors, terminalColors } from "./terminalColors.ts"
 
 interface Screen {
   readonly element: HTMLDivElement
@@ -58,9 +60,34 @@ const screenFor = (id: string) => {
 
 const ignore = () => {}
 
+let colors: TerminalColors | null = null
+const currentColors = () => (colors ??= terminalColors())
+
+const recolor = () => {
+  colors = null
+  const terms = [...screens.values()].flatMap(({ term }) => term ?? [])
+  if (terms.length === 0) return
+  for (const term of terms) term.setThemeColors(currentColors())
+}
+
+let followsTheme = false
+const followTheme = () => {
+  if (followsTheme) return
+  followsTheme = true
+  onThemeChange(recolor)
+}
+
 const start = async (id: string, screen: Screen) => {
-  const [{ WTerm }, { GhosttyCore }] = await Promise.all([import("@wterm/dom"), import("@wterm/ghostty")])
-  const core = await GhosttyCore.load({ wasmPath: wasmUrl, scrollbackLimit: SCROLLBACK_BYTES })
+  const [{ WTerm }, { GhosttyCore }, { withReadableCells }] = await Promise.all([
+    import("@wterm/dom"),
+    import("@wterm/ghostty"),
+    import("./terminalCells.ts"),
+  ])
+  followTheme()
+  const core = withReadableCells(
+    await GhosttyCore.load({ wasmPath: wasmUrl, scrollbackLimit: SCROLLBACK_BYTES }),
+    currentColors,
+  )
   const { element } = screen
   // FIXME: wterm checks whether the view sits at the bottom only after the element shrinks
   let atBottom = true
@@ -90,6 +117,7 @@ const start = async (id: string, screen: Screen) => {
     onResize: resize,
   })
   await term.init()
+  term.setThemeColors(currentColors())
   // FIXME: wterm init() does not report its first size through onResize
   void callPromise("terminal.resize", { id, cols: term.cols, rows: term.rows }).catch(ignore)
   if (!screens.has(id)) return term.destroy()

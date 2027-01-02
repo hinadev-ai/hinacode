@@ -83,7 +83,7 @@ function TonePicker({
       <DropdownMenuTrigger
         aria-label={m.documents_callout_type({ type: TONES[tone].label() })}
         data-callout-label
-        className="-ms-1.5 flex h-6 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        className="-ms-1.5 flex h-6 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <ToneLabel tone={tone} />
         <ChevronDownIcon

@@ -56,7 +56,7 @@ export function VmHandOverCard({ threadId, call }: { threadId: string; call: Too
     >
       <span
         className={cn(
-          "grid size-10 shrink-0 place-items-center rounded-lg bg-background ring-1 ring-foreground/10 dark:bg-foreground/8",
+          "grid size-10 shrink-0 place-items-center rounded-lg bg-background ring-1 ring-border dark:bg-foreground/8",
           waiting ? "text-attention" : "text-muted-foreground",
         )}
       >

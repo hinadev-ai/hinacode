@@ -459,3 +459,18 @@ test("a sidebar row moved with the keyboard glides to its new place", async () =
   await expect.poll(() => moved).toContain("translate")
   await userEvent.keyboard("{Escape}")
 })
+
+test("a tab describes its thread's status without changing its name", async () => {
+  await render(<RouterProvider router={makeRouter("/thread/t1")} />)
+  await expect.element(tabByName("Fix auth flow")).toHaveAccessibleDescription("Running")
+})
+
+test("typing a thread's name in the tabs menu finds a thread that shows a status", async () => {
+  useWorkspaceTabs.setState({ tabs: [threadTab("t3"), threadTab("t1")], activeId: "thread:t3", closed: [] })
+  await render(<RouterProvider router={makeRouter("/thread/t3")} />)
+  await page.getByRole("button", { name: "All open tabs" }).click()
+  const item = page.getByRole("menuitem", { name: /Fix auth flow/ })
+  await expect.element(item).toBeVisible()
+  await userEvent.keyboard("f")
+  await expect.element(item).toHaveFocus()
+})

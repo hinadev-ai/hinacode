@@ -72,7 +72,7 @@ export function EditorToolbar({
     <div
       role="toolbar"
       aria-label={m.image_editor_toolbar()}
-      className="flex items-center gap-1 rounded-2xl bg-popover/95 p-1.5 text-popover-foreground shadow-2xl ring-1 ring-foreground/10 backdrop-blur-md"
+      className="flex items-center gap-1 rounded-2xl bg-popover/95 p-1.5 text-popover-foreground shadow-2xl ring-1 ring-border backdrop-blur-md"
     >
       {TOOL_KEYS.map(([each, key]) => {
         const Icon = TOOL_ICONS[each]

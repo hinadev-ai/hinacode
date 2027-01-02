@@ -62,13 +62,7 @@ export function Comment({
   const where = showLocation && commentLocation(comment)
 
   return (
-    <li
-      className={cn(
-        "flex flex-col gap-1.5",
-        comment.authorKind === "bot" &&
-          "opacity-70 transition-opacity duration-200 ease-out focus-within:opacity-100 hover:opacity-100",
-      )}
-    >
+    <li className="flex flex-col gap-1.5">
       <header className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
         <span className="min-w-0 truncate font-medium text-foreground">{comment.author}</span>
         {comment.authorKind === "bot" && (

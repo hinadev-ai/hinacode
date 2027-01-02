@@ -297,7 +297,7 @@ function CompactArtifactThumb({
     return (
       <span
         className={cn(
-          "relative block h-18.5 w-14 shrink-0 overflow-clip rounded-md bg-background text-foreground shadow-xs ring-1 ring-foreground/10 transition-[translate,box-shadow] duration-150 ease-out group-hover/card:shadow-md motion-safe:group-hover/card:-translate-y-0.5 dark:bg-foreground/8",
+          "relative block h-18.5 w-14 shrink-0 overflow-clip rounded-md bg-background text-foreground shadow-xs ring-1 ring-border transition-[translate,box-shadow] duration-150 ease-out group-hover/card:shadow-md motion-safe:group-hover/card:-translate-y-0.5 dark:bg-foreground/8",
           loading && "surface-shimmer",
         )}
       >
@@ -313,7 +313,7 @@ function CompactArtifactThumb({
   return (
     <span
       className={cn(
-        "relative block h-15 w-24 shrink-0 overflow-clip rounded-md bg-background text-foreground shadow-xs ring-1 ring-foreground/10 transition-[translate,box-shadow] duration-150 ease-out group-hover/card:shadow-md motion-safe:group-hover/card:-translate-y-0.5 dark:bg-foreground/8",
+        "relative block h-15 w-24 shrink-0 overflow-clip rounded-md bg-background text-foreground shadow-xs ring-1 ring-border transition-[translate,box-shadow] duration-150 ease-out group-hover/card:shadow-md motion-safe:group-hover/card:-translate-y-0.5 dark:bg-foreground/8",
         loading && "surface-shimmer",
       )}
     >
@@ -348,7 +348,7 @@ function CardArtifactThumb({
   return (
     <span
       className={cn(
-        "relative block aspect-16/10 w-full overflow-clip rounded-lg bg-muted/50 text-foreground ring-1 ring-foreground/10 dark:bg-foreground/6",
+        "relative block aspect-16/10 w-full overflow-clip rounded-lg bg-muted/50 text-foreground ring-1 ring-border dark:bg-foreground/6",
         loading && "surface-shimmer",
       )}
     >
@@ -367,7 +367,7 @@ function CardArtifactThumb({
         )
       ) : kind === "document" ? (
         <span className="flex size-full items-start justify-center px-5 pt-3">
-          <span className="block h-full w-28 overflow-clip rounded-t-md bg-background shadow-xs ring-1 ring-foreground/10 transition-transform duration-200 ease-out motion-safe:group-hover/card:-translate-y-0.5 dark:bg-foreground/8">
+          <span className="block h-full w-28 overflow-clip rounded-t-md bg-background shadow-xs ring-1 ring-border transition-transform duration-200 ease-out motion-safe:group-hover/card:-translate-y-0.5 dark:bg-foreground/8">
             <svg aria-hidden viewBox={`0 0 ${THUMBNAIL_WIDTH} ${THUMBNAIL_HEIGHT}`} className="w-full">
               {thumbnailMarks(blocks).map((mark, index) => (
                 <ThumbnailMarkView key={index} mark={mark} />

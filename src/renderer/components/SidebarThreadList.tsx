@@ -369,7 +369,7 @@ export const SETTLED_GROUP = "settled"
 export const ARCHIVED_GROUP = "archived"
 
 const rowClassName =
-  "group/thread relative rounded-lg text-sidebar-title transition-colors duration-0 motion-safe:hover:not-has-[a[data-status=active]]:duration-100 hover:bg-sidebar-row-hover hover:text-sidebar-foreground hover:[--sidebar-meta:var(--sidebar-meta-raised)] has-[a[data-status=active]]:bg-sidebar-row-selected has-[a[data-status=active]]:text-sidebar-foreground has-[a[data-status=active]]:[--sidebar-meta:var(--sidebar-meta-raised)] data-[dimmed=true]:not-hover:not-has-[a[data-status=active]]:text-sidebar-title-read data-[dragging=true]:bg-sidebar-row-selected data-[dragging=true]:opacity-80 data-[emphasis=working]:not-hover:not-has-[a[data-status=active]]:text-sidebar-meta data-[emphasis=working]:not-has-[a[data-status=active]]:not-hover:not-focus-within:opacity-60 data-[nested=true]:ms-3.5 data-[stale=true]:data-[emphasis=resting]:text-sidebar-meta"
+  "group/thread relative rounded-lg text-sidebar-title transition-colors duration-0 motion-safe:hover:not-has-[a[data-status=active]]:duration-100 hover:bg-sidebar-row-hover hover:text-sidebar-foreground hover:[--sidebar-meta:var(--sidebar-meta-raised)] has-[a[data-status=active]]:selected-bar has-[a[data-status=active]]:bg-sidebar-row-selected has-[a[data-status=active]]:text-sidebar-foreground has-[a[data-status=active]]:[--sidebar-meta:var(--sidebar-meta-raised)] data-[dimmed=true]:not-hover:not-has-[a[data-status=active]]:text-sidebar-title-read data-[dragging=true]:bg-sidebar-row-selected data-[emphasis=working]:not-hover:not-has-[a[data-status=active]]:text-sidebar-meta data-[nested=true]:ms-3.5 data-[stale=true]:data-[emphasis=resting]:text-sidebar-meta"
 const rowLinkClassName =
   "flex items-center gap-2 rounded-lg px-2.5 pt-1.75 pb-1.5 outline-none [grid-area:1/1] group-data-[show-project=true]/thread:pt-1 after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-sidebar-ring data-[reorderable=true]:cursor-grab"
 const rowActionsClassName =
@@ -590,7 +590,7 @@ const ThreadRow = memo(function ThreadRow({
           >
             <span
               dir="auto"
-              className="min-w-0 flex-1 truncate text-left text-sm group-hover/thread:text-clip group-data-[emphasis=attention]/thread:font-medium"
+              className="min-w-0 flex-1 truncate text-left text-sm group-hover/thread:text-clip group-data-[emphasis=attention]/thread:font-medium group-has-[a[data-status=active]]/thread:font-medium"
               title={thread.title}
             >
               <span data-title-text className="group-hover/thread:inline-block">

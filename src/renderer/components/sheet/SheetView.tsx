@@ -3,6 +3,7 @@ import {
   type ChangedCell,
   diffCells,
   formatRange,
+  keepLayoutInRange,
   parseAddress,
   parseRange,
   sameCell,
@@ -14,6 +15,7 @@ import {
   createUniver,
   type FUniver,
   type ICellData,
+  type IRange,
   CellValueType,
   ICommandService,
   IContextService,
@@ -28,7 +30,11 @@ import {
   type FWorksheet,
   ErrorType,
   SetActivateCellEditOperation,
+  MarkDirtyRowAutoHeightOperation,
   SetRangeValuesMutation,
+  SetWorksheetColWidthMutation,
+  SetWorksheetRowHeightMutation,
+  SetWorksheetRowIsAutoHeightMutation,
   SheetsSelectionsService,
   UniverSheetsCorePreset,
 } from "@univerjs/preset-sheets-core"
@@ -196,7 +202,68 @@ const readRangeSelection = (
   return { rangeLabel, formulaValue, format, frozenRows: freeze.ySplit }
 }
 
-const syncTabIntoUniver = (sheet: FWorksheet, tab: SheetTab, current: SheetTab | undefined) => {
+const rowRange = (sheet: FWorksheet, row: number) => sheet.getRange(row, 0, 1, sheet.getMaxColumns()).getRange()
+const columnRange = (sheet: FWorksheet, column: number) => sheet.getRange(0, column, sheet.getMaxRows(), 1).getRange()
+
+const isDraggedShut = (pixels: number | undefined) => pixels !== undefined && Math.round(pixels) === 0
+
+const resetSizes = (indices: ReadonlyArray<string | number>, kept: SheetTab["widths"], size: number) =>
+  Object.fromEntries(indices.filter((index) => kept?.[index] === undefined).map((index) => [index, size]))
+
+const changedSizes = (next: SheetTab["widths"] = {}, current: SheetTab["widths"] = {}) =>
+  Object.fromEntries(Object.entries(next).filter(([index, size]) => current[index] !== size))
+
+const syncLayout = (univerAPI: FUniver, sheet: FWorksheet, tab: SheetTab, current: SheetTab | undefined) => {
+  // FIXME: the facade's layout methods add undo steps or move the selection, so run the mutations they wrap
+  const run = (id: string, ranges: ReadonlyArray<IRange>, params: object = {}) => {
+    if (ranges.length === 0) return
+    univerAPI.syncExecuteCommand(id, {
+      unitId: sheet.getWorkbook().getUnitId(),
+      subUnitId: sheet.getSheetId(),
+      ranges,
+      ...params,
+    })
+  }
+  const rowsIn = (rows: ReadonlyArray<number> = []) => rows.map((row) => rowRange(sheet, row))
+  const columnsIn = (columns: ReadonlyArray<number> = []) => columns.map((column) => columnRange(sheet, column))
+
+  // FIXME: Univer ignores the width of a hidden column, so show everything while sizes change
+  run("sheet.mutation.set-row-visible", rowsIn(current?.hiddenRows))
+  run("sheet.mutation.set-col-visible", columnsIn(current?.hiddenColumns))
+
+  const worksheet = sheet.getSheet()
+  const { defaultColumnWidth, defaultRowHeight } = worksheet.getConfig()
+  const draggedShutColumns = (current?.hiddenColumns ?? []).filter((column) =>
+    isDraggedShut(worksheet.getColumnManager().getColumn(column)?.w),
+  )
+  const colWidth = {
+    ...resetSizes([...Object.keys(current?.widths ?? {}), ...draggedShutColumns], tab.widths, defaultColumnWidth),
+    ...changedSizes(tab.widths, current?.widths),
+  }
+  const resizedColumns = columnsIn(Object.keys(colWidth).map(Number))
+  run(SetWorksheetColWidthMutation.id, resizedColumns, { colWidth })
+
+  const draggedShutRows = (current?.hiddenRows ?? []).filter((row) =>
+    isDraggedShut(worksheet.getRowManager().getRow(row)?.h),
+  )
+  const released = resetSizes(
+    [...Object.keys(current?.heights ?? {}), ...draggedShutRows],
+    tab.heights,
+    defaultRowHeight,
+  )
+  const pinned = changedSizes(tab.heights, current?.heights)
+  const releasedRows = rowsIn(Object.keys(released).map(Number))
+  const pinnedRows = rowsIn(Object.keys(pinned).map(Number))
+  run(SetWorksheetRowHeightMutation.id, [...releasedRows, ...pinnedRows], { rowHeight: { ...released, ...pinned } })
+  run(SetWorksheetRowIsAutoHeightMutation.id, releasedRows, { autoHeightInfo: BooleanNumber.TRUE })
+  run(SetWorksheetRowIsAutoHeightMutation.id, pinnedRows, { autoHeightInfo: BooleanNumber.FALSE })
+  run(MarkDirtyRowAutoHeightOperation.id, [...releasedRows, ...resizedColumns], { id: crypto.randomUUID() })
+
+  run("sheet.mutation.set-row-hidden", rowsIn(tab.hiddenRows))
+  run("sheet.mutation.set-col-hidden", columnsIn(tab.hiddenColumns))
+}
+
+const syncTabIntoUniver = (univerAPI: FUniver, sheet: FWorksheet, tab: SheetTab, current: SheetTab | undefined) => {
   if (sheet.getSheetName() !== tab.name) sheet.setName(tab.name)
   const { rowCount, columnCount } = univerSize(tab)
   if (sheet.getMaxRows() < rowCount) sheet.setRowCount(rowCount)
@@ -211,9 +278,7 @@ const syncTabIntoUniver = (sheet: FWorksheet, tab: SheetTab, current: SheetTab |
   }
   if (Object.keys(updates).length > 0) sheet.getRange(0, 0).setValues(updates)
 
-  for (const [column, width] of Object.entries(tab.widths ?? {})) {
-    if (current?.widths?.[column] !== width) sheet.setColumnWidth(Number(column), width)
-  }
+  syncLayout(univerAPI, sheet, tab, current)
   const { xSplit, ySplit } = sheet.getFreeze()
   const freeze = univerFreeze(tab)
   if (xSplit !== freeze.xSplit || ySplit !== freeze.ySplit) sheet.setFreeze(freeze)
@@ -227,6 +292,7 @@ const readBook = (book: FWorkbook) =>
   )
 
 const syncBookIntoUniver = (
+  univerAPI: FUniver,
   book: FWorkbook,
   workbook: SheetWorkbook,
   agentChanges: ReadonlyArray<ChangedCell>,
@@ -234,10 +300,10 @@ const syncBookIntoUniver = (
 ) => {
   const currentTabs = new Map(readBook(book).tabs.map((tab) => [tab.id, tab]))
   const activeId = book.getActiveSheet()?.getSheetId()
-  for (const [index, tab] of workbook.tabs.entries()) {
+  for (const [index, tab] of workbook.tabs.map(keepLayoutInRange).entries()) {
     const sheet =
       book.getSheetBySheetId(tab.id) ?? book.insertSheet(tab.name, { index, sheet: { id: tab.id, name: tab.name } })
-    syncTabIntoUniver(sheet, tab, currentTabs.get(tab.id))
+    syncTabIntoUniver(univerAPI, sheet, tab, currentTabs.get(tab.id))
   }
   const kept = new Set(workbook.tabs.map((tab) => tab.id))
   for (const sheet of book.getSheets()) if (!kept.has(sheet.getSheetId())) book.deleteSheet(sheet)
@@ -421,7 +487,7 @@ function SheetWorkspace({
     const grid = {
       isSettled: settling.isSettled,
       onRemote: (remote: SheetWorkbook, agentChanges: ReadonlyArray<ChangedCell>) => {
-        syncBookIntoUniver(book, remote, left ? [] : agentChanges, highlights)
+        syncBookIntoUniver(univerAPI, book, remote, left ? [] : agentChanges, highlights)
         if (left) return
         setAgentEditCount(highlights.count())
         setUi(readBookUi(book, selections))

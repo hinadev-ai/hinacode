@@ -53,6 +53,7 @@ export function doneToday(threads: readonly Thread[], waiting: readonly Thread[]
   return threads.filter(
     (thread) =>
       thread.status === "idle" &&
+      thread.lastStop?.reason !== "failed" &&
       thread.turnEndedAt !== null &&
       new Date(thread.turnEndedAt).toDateString() === today &&
       !waitingIds.has(thread.id),

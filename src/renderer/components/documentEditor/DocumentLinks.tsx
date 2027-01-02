@@ -13,10 +13,10 @@ const OPEN_DELAY_MS = 500
 const CLOSE_DELAY_MS = 200
 
 export const popupSurface =
-  "origin-(--transform-origin) rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden transition-[opacity,scale] duration-150 ease-out data-starting-style:opacity-0 motion-safe:data-starting-style:scale-97"
+  "origin-(--transform-origin) rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-border outline-hidden transition-[opacity,scale] duration-150 ease-out data-starting-style:opacity-0 motion-safe:data-starting-style:scale-97"
 
 const field =
-  "h-8 rounded-md border border-input bg-transparent px-2.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:text-destructive"
+  "h-8 rounded-md border border-input bg-transparent px-2.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:text-destructive"
 
 type Hover = { readonly link: HTMLAnchorElement | null; readonly open: boolean }
 
