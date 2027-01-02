@@ -12,3 +12,13 @@ export function artifactNeighbours(artifacts: readonly Artifact[], threadId: str
     count: siblings.length,
   }
 }
+
+export function newestByThread(artifacts: readonly Artifact[]): ReadonlyMap<string, Artifact> {
+  const newest = new Map<string, Artifact>()
+  for (const artifact of artifacts) {
+    if (artifact.threadId === undefined) continue
+    const known = newest.get(artifact.threadId)
+    if (known === undefined || known.updatedAt < artifact.updatedAt) newest.set(artifact.threadId, artifact)
+  }
+  return newest
+}

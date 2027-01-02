@@ -1,6 +1,6 @@
 import type { Artifact } from "@shared/artifact.ts"
 import { expect, it } from "vitest"
-import { artifactNeighbours } from "./artifact-neighbours"
+import { artifactNeighbours, newestByThread } from "./artifact-neighbours"
 
 const artifact = (id: string, day: number, fields: Partial<Artifact> = {}) =>
   ({ id, threadId: "t1", createdAt: `2026-01-0${day}`, updatedAt: `2026-01-0${day}`, ...fields }) as Artifact
@@ -23,4 +23,17 @@ it("keeps its place when a live turn publishes a new version", () => {
 
 it("offers nothing for an artifact that is gone", () => {
   expect(around([artifact("a", 1)], "gone")).toEqual([undefined, undefined, 0, 1])
+})
+
+it("shows each thread's most recently changed artifact", () => {
+  const newest = newestByThread([
+    artifact("a", 1, { updatedAt: "2026-01-09" }),
+    artifact("b", 2),
+    artifact("other", 3, { threadId: "t2" }),
+    { ...artifact("loose", 4), threadId: undefined } as unknown as Artifact,
+  ])
+  expect([...newest].map(([threadId, { id }]) => [threadId, id])).toEqual([
+    ["t1", "a"],
+    ["t2", "other"],
+  ])
 })
