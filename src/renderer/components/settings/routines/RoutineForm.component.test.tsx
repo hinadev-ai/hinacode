@@ -183,6 +183,41 @@ test("keeps saved filter values that contain commas when another field is edited
   })
 })
 
+test.each([
+  ["no filter", null],
+  ["a filter", saved.webhookFilter],
+])("leaves the webhook filter out of an unrelated edit when the routine opened with %s", async (_, webhookFilter) => {
+  updated.length = 0
+  render(
+    <RegistryProvider>
+      <RoutineDialog
+        state={{ mode: "edit", routine: { ...saved, webhookFilter } }}
+        projects={[project]}
+        onClose={() => {}}
+      />
+    </RegistryProvider>,
+  )
+  await page.getByRole("textbox", { name: "Name" }).fill("Renamed")
+  await page.getByRole("button", { name: "Save" }).click()
+  await expect.poll(() => updated).toHaveLength(1)
+  expect(updated[0]).toMatchObject({ id: saved.id, name: "Renamed" })
+  expect(updated[0]).not.toHaveProperty("webhookFilter")
+})
+
+test("sends null when the user removes the webhook filter", async () => {
+  updated.length = 0
+  render(
+    <RegistryProvider>
+      <RoutineDialog state={{ mode: "edit", routine: saved }} projects={[project]} onClose={() => {}} />
+    </RegistryProvider>,
+  )
+  await page.getByRole("combobox", { name: "Webhook filter" }).click()
+  await page.getByRole("option", { name: "Any webhook" }).click()
+  await page.getByRole("button", { name: "Save" }).click()
+  await expect.poll(() => updated).toHaveLength(1)
+  expect(updated[0]).toHaveProperty("webhookFilter", null)
+})
+
 test("names a filtered event in the curl example", async () => {
   render(
     <RegistryProvider>

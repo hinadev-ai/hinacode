@@ -2,7 +2,7 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { BranchIcon } from "@hinacode/icons"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
-import { Option, Schema } from "effect"
+import { Equal, Option, Schema } from "effect"
 import { type FormEvent, lazy, startTransition, Suspense, useActionState, useState } from "react"
 import { type AgentCommand, ProviderId } from "../../../../shared/agent.ts"
 import {
@@ -217,6 +217,8 @@ function RoutineForm({ state, projects, onDone }: RoutineFormProps) {
 
   const [error, submit, isPending] = useActionState(async (_: string | null, input: Draft) => {
     if (input.prompt.trim() === "") return m.routines_prompt_required()
+    const webhookFilter = toWebhookFilter(input.webhookFilter)
+    const keepsFilter = editing && Equal.equals(webhookFilter, input.webhookFilter.saved)
     const fields = {
       name: input.name.trim(),
       enabled: input.enabled,
@@ -226,7 +228,7 @@ function RoutineForm({ state, projects, onDone }: RoutineFormProps) {
       effort: input.effort,
       workspace: input.workspace,
       schedule: cron === null ? null : { cron, timezone },
-      webhookFilter: toWebhookFilter(input.webhookFilter),
+      ...(!keepsFilter && { webhookFilter }),
     }
     try {
       if (editing) await callPromise("routines.update", { id: state.routine.id, ...fields })
