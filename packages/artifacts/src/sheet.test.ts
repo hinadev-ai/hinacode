@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, onTestFinished, test } from "vitest"
-import { describeCellRange, describeWorkbook, mergeWorkbook } from "./sheet.ts"
+import { describeCellRange, describeWorkbook, mergeWorkbook, parseWorkbook, workbookFile } from "./sheet.ts"
 import {
   cellDisplayText,
   diffCells,
@@ -11,6 +11,7 @@ import {
   parseAddress,
   parseCellInput,
   parseRange,
+  type SheetTab,
   type SheetWorkbook,
 } from "./sheetModel.ts"
 import { workbookFromCsv, workbookFromXlsx, workbookToCsv, workbookToXlsx } from "./sheetXlsx.ts"
@@ -347,4 +348,35 @@ test("a new sheet holds only the tabs it was given, and an invalid workbook is r
 test("describing a huge range reads only its filled cells", () => {
   const book: SheetWorkbook = { tabs: [{ id: "a", name: "A", cells: { C3: { input: 7 } } }] }
   expect(describeCellRange(book, { tab: "A", range: "A1:ZZZ999999" })).toBe("  C3: 7")
+})
+
+const sheetOf = (tab: Partial<SheetTab>): SheetWorkbook => ({
+  tabs: [{ id: "a", name: "A", cells: {}, ...tab }],
+  activeTab: "a",
+})
+
+test.each<[string, Partial<SheetTab>, Partial<SheetTab>]>([
+  ["a width far past the last column", { widths: { "3": 40, "1000000000": 80 } }, { widths: { "3": 40 } }],
+  ["a width right past the last column", { widths: { "16383": 40, "16384": 80 } }, { widths: { "16383": 40 } }],
+  ["a width by column letter", { widths: { "3": 40, A: 80 } }, { widths: { "3": 40 } }],
+  ["a height past the last row", { heights: { "1048575": 40, "1048576": 30 } }, { heights: { "1048575": 40 } }],
+  ["a hidden row past the last one", { hiddenRows: [3, 1_000_000_000] }, { hiddenRows: [3] }],
+  ["a hidden column past the last one", { hiddenColumns: [3, 16_384] }, { hiddenColumns: [3] }],
+])("refuses to write %s, and ignores it in a stored file", async (_, layout, kept) => {
+  const store = openArtifactStore(join(tempDir(), "store"))
+  await expect(store.publish({ kind: "sheet", title: "T", workbook: sheetOf(layout) })).rejects.toThrow("not valid")
+  await expect(store.publish({ kind: "sheet", title: "T", workbook: sheetOf(kept) })).resolves.toBeDefined()
+  expect(parseWorkbook(workbookFile(sheetOf(layout)))).toEqual(sheetOf(kept))
+})
+
+test("publish_sheet refuses a column width past the last column", () => {
+  const input = { title: "T", tabs: [{ name: "A", widths: { "1000000000": 80 } }] }
+  expect(artifactTools.publish_sheet.input.safeParse(input).success).toBe(false)
+})
+
+test("inserting above a layout on the last row drops it instead of refusing the change", () => {
+  const next = mergeWorkbook(sheetOf({ heights: { "1048575": 30, "4": 50 }, hiddenRows: [1_048_575] }), {
+    tabs: [{ id: "a", rows: insertRowAt2 }],
+  })
+  expect(next.tabs[0]).toMatchObject({ heights: { "5": 50 }, hiddenRows: [] })
 })

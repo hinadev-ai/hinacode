@@ -3,6 +3,7 @@ import {
   type ChangedCell,
   diffCells,
   formatRange,
+  keepLayoutInRange,
   parseAddress,
   parseRange,
   sameCell,
@@ -283,7 +284,7 @@ const syncBookIntoUniver = (
 ) => {
   const currentTabs = new Map(readBook(book).tabs.map((tab) => [tab.id, tab]))
   const activeId = book.getActiveSheet()?.getSheetId()
-  for (const [index, tab] of workbook.tabs.entries()) {
+  for (const [index, tab] of workbook.tabs.map(keepLayoutInRange).entries()) {
     const sheet =
       book.getSheetBySheetId(tab.id) ?? book.insertSheet(tab.name, { index, sheet: { id: tab.id, name: tab.name } })
     syncTabIntoUniver(univerAPI, sheet, tab, currentTabs.get(tab.id))

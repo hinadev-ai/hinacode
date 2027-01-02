@@ -22,7 +22,14 @@ import type {
   SheetWorkbook,
   SheetWrap,
 } from "../../../shared/artifact.ts"
-import { formatAddress, isFormula, parseAddress, parseCellInput, tabBounds } from "@hinacode/artifacts/sheet-model"
+import {
+  formatAddress,
+  isFormula,
+  keepLayoutInRange,
+  parseAddress,
+  parseCellInput,
+  tabBounds,
+} from "@hinacode/artifacts/sheet-model"
 
 const MIN_ROWS = 100
 const MIN_COLUMNS = 26
@@ -239,12 +246,11 @@ export const univerFreeze = (tab: SheetTab) => ({
   startColumn: freezeAt(tab.frozenColumns ?? 0),
 })
 
+const pastLast = (sizes: SheetTab["widths"], hidden: ReadonlyArray<number> = []) =>
+  [...Object.keys(sizes ?? {}).map(Number), ...hidden].reduce((end, index) => Math.max(end, index + 1), 0)
+
 export const univerSize = (tab: SheetTab) => {
   const { rows, columns } = tabBounds(tab)
-  const pastLast = (sizes: SheetTab["widths"], hidden: ReadonlyArray<number> = []) =>
-    [...Object.keys(sizes ?? {}).map(Number), ...hidden]
-      .filter(Number.isInteger)
-      .reduce((end, index) => Math.max(end, index + 1), 0)
   return {
     rowCount: Math.max(MIN_ROWS, rows + EXTRA_ROWS, pastLast(tab.heights, tab.hiddenRows)),
     columnCount: Math.max(MIN_COLUMNS, columns + EXTRA_COLUMNS, pastLast(tab.widths, tab.hiddenColumns)),
@@ -278,7 +284,8 @@ const readAxis = <A extends { hd?: BooleanNumber }>(
   return { sizes, hidden }
 }
 
-const toUniverSheet = (tab: SheetTab): Partial<IWorksheetData> => {
+const toUniverSheet = (stored: SheetTab): Partial<IWorksheetData> => {
+  const tab = keepLayoutInRange(stored)
   const cellData: Record<number, Record<number, ICellData>> = {}
   for (const [address, cell] of Object.entries(tab.cells)) {
     const coordinate = parseAddress(address)
@@ -352,7 +359,7 @@ export const fromUniverWorkbookData = (
     )
     const frozenRows = raw.freeze && raw.freeze.ySplit > 0 ? raw.freeze.ySplit : undefined
     const frozenColumns = raw.freeze && raw.freeze.xSplit > 0 ? raw.freeze.xSplit : undefined
-    tabs.push({
+    const tab: SheetTab = {
       id: raw.id || sheetId,
       name: raw.name || `Sheet ${tabs.length + 1}`,
       ...(frozenRows === undefined ? {} : { frozenRows }),
@@ -362,7 +369,8 @@ export const fromUniverWorkbookData = (
       ...(hiddenRows.length > 0 ? { hiddenRows } : {}),
       ...(hiddenColumns.length > 0 ? { hiddenColumns } : {}),
       cells,
-    })
+    }
+    tabs.push(keepLayoutInRange(tab))
   }
 
   const finalTabs = tabs.length > 0 ? tabs : [{ id: "sheet1", name: "Sheet 1", cells: {} }]

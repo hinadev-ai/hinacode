@@ -892,3 +892,17 @@ test("two views of one sheet agree and stop saving", async () => {
   await savePending()
   expect(saves.length).toBe(count)
 }, 30_000)
+
+const withLayout = (layout: Partial<SheetWorkbook["tabs"][number]>, workbook = INITIAL_WORKBOOK): SheetWorkbook => ({
+  ...workbook,
+  tabs: workbook.tabs.map((tab, index) => (index === 0 ? { ...tab, ...layout } : tab)),
+})
+
+test("a sheet with a hidden last row opens and saves", async () => {
+  stored = { ...stored, workbook: withLayout({ hiddenRows: [1_048_575], widths: { "1000000000": 80 } }) }
+  await openSheet()
+  await type("A2", "Mine")
+  await expect.poll(() => lastCell("A2")?.input, { timeout: 5000 }).toBe("Mine")
+  expect(saves.at(-1)?.workbook.tabs[0]?.hiddenRows).toEqual([1_048_575])
+  expect(saves.at(-1)?.workbook.tabs[0]?.widths).toBeUndefined()
+})

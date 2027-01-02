@@ -6,7 +6,11 @@ import {
   dateText,
   EMPTY_WORKBOOK,
   formatAddress,
+  isAxisIndex,
   isFormula,
+  keepLayoutInRange,
+  MAX_COLUMNS,
+  MAX_ROWS,
   parseAddress,
   parseRange,
   type SheetCell,
@@ -43,21 +47,42 @@ export const SheetCellSchema = z.object({
   format: SheetCellFormatSchema.optional(),
 })
 
+const SizeSchema = z.number().positive()
+const RowKeySchema = z
+  .string()
+  .refine((key) => isAxisIndex(key, MAX_ROWS), `Name rows by 0-based index, from "0" to "${MAX_ROWS - 1}".`)
+const ColumnKeySchema = z
+  .string()
+  .refine((key) => isAxisIndex(key, MAX_COLUMNS), `Name columns by 0-based index, from "0" to "${MAX_COLUMNS - 1}".`)
+
 export const SheetTabSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   frozenRows: z.number().int().nonnegative().optional(),
   frozenColumns: z.number().int().nonnegative().optional(),
-  widths: z.record(z.string(), z.number().positive()).optional(),
-  heights: z.record(z.string(), z.number().positive()).optional(),
-  hiddenRows: z.array(z.number().int().nonnegative()).optional(),
-  hiddenColumns: z.array(z.number().int().nonnegative()).optional(),
+  widths: z.record(ColumnKeySchema, SizeSchema).optional(),
+  heights: z.record(RowKeySchema, SizeSchema).optional(),
+  hiddenRows: z.array(z.number().int().nonnegative().lt(MAX_ROWS)).optional(),
+  hiddenColumns: z.array(z.number().int().nonnegative().lt(MAX_COLUMNS)).optional(),
   cells: z.record(z.string(), SheetCellSchema),
 })
 
 export const SheetWorkbookSchema = z.object({
   tabs: z.array(SheetTabSchema).min(1),
   activeTab: z.string().optional(),
+})
+
+const StoredWorkbookSchema = SheetWorkbookSchema.extend({
+  tabs: z
+    .array(
+      SheetTabSchema.extend({
+        widths: z.record(z.string(), SizeSchema).optional(),
+        heights: z.record(z.string(), SizeSchema).optional(),
+        hiddenRows: z.array(z.number()).optional(),
+        hiddenColumns: z.array(z.number()).optional(),
+      }).transform(keepLayoutInRange),
+    )
+    .min(1),
 })
 
 export const SheetAxisOpSchema = z.object({
@@ -71,7 +96,7 @@ export const SheetTabPatchSchema = z.object({
   name: z.string().min(1).optional(),
   frozenRows: z.number().int().nonnegative().optional(),
   frozenColumns: z.number().int().nonnegative().optional(),
-  widths: z.record(z.string(), z.number().positive()).optional(),
+  widths: z.record(ColumnKeySchema, SizeSchema).optional(),
   cells: z.record(CellAddressSchema, z.union([SheetCellSchema, z.null()])).optional(),
   rows: z.array(SheetAxisOpSchema).optional(),
   columns: z.array(SheetAxisOpSchema).optional(),
@@ -93,7 +118,7 @@ export const workbookFile = (workbook: SheetWorkbook) => `${JSON.stringify(workb
 
 export const parseWorkbook = (text: string): SheetWorkbook | null => {
   try {
-    const parsed = SheetWorkbookSchema.safeParse(JSON.parse(text))
+    const parsed = StoredWorkbookSchema.safeParse(JSON.parse(text))
     return parsed.success ? parsed.data : null
   } catch {
     return null
@@ -131,12 +156,12 @@ const moveCells = (tab: SheetTab, shift: AxisShift): SheetTab => {
     const index = moved(Number(key))
     return index === null ? [] : [[String(index), size] as const]
   })
-  return {
+  return keepLayoutInRange({
     ...tab,
     cells,
     ...(tab[sizes] === undefined ? {} : { [sizes]: Object.fromEntries(movedSizes) }),
     ...(tab[hidden] === undefined ? {} : { [hidden]: tab[hidden].flatMap((index) => moved(index) ?? []) }),
-  }
+  })
 }
 
 const applyAxisOp = (tabs: ReadonlyArray<SheetTab>, tabId: string, axis: AxisShift["axis"], op: SheetAxisOp) => {
