@@ -40,10 +40,10 @@ export function StepDots({ steps, live }: { steps: ReadonlyArray<ThreadTodo>; li
             className={cn(
               "size-1 rounded-full transition-colors duration-200 ease-out motion-reduce:transition-none",
               index < solid
-                ? "bg-muted-foreground"
+                ? "bg-foreground"
                 : current
                   ? "animate-pulse bg-working motion-reduce:animate-none"
-                  : "bg-foreground/20",
+                  : "bg-input",
             )}
           />
         )

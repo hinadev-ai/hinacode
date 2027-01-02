@@ -16,10 +16,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover.tsx"
 const line = "relative flex min-h-7 min-w-0 items-center gap-2 ps-5 text-sm text-muted-foreground"
 
 const curveDown =
-  "before:absolute before:start-1 before:top-0 before:h-1/2 before:w-3 before:rounded-es-lg before:border-s before:border-b before:border-foreground/20 not-last:after:absolute not-last:after:start-1 not-last:after:inset-y-0 not-last:after:border-s not-last:after:border-foreground/20"
+  "before:absolute before:start-1 before:top-0 before:h-1/2 before:w-3 before:rounded-es-lg before:border-s before:border-b before:border-border not-last:after:absolute not-last:after:start-1 not-last:after:inset-y-0 not-last:after:border-s not-last:after:border-border"
 
 const curveUp =
-  "before:absolute before:start-1 before:top-1/2 before:-bottom-2 before:w-3 before:rounded-ss-lg before:border-s before:border-t before:border-foreground/20"
+  "before:absolute before:start-1 before:top-1/2 before:-bottom-2 before:w-3 before:rounded-ss-lg before:border-s before:border-t before:border-border"
 
 const target =
   "min-w-0 truncate rounded-sm underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
@@ -169,7 +169,7 @@ export function ThreadReports({ workers, reportedAt }: { workers: ReadonlyArray<
 
 export function ForwardedLine({ count }: { count: number }) {
   return (
-    <p className="relative me-4 pe-4 pt-1 text-end text-xs text-muted-foreground before:absolute before:inset-e-0 before:-top-1.5 before:h-4 before:w-3 before:rounded-ee-lg before:border-e before:border-b before:border-foreground/20">
+    <p className="relative me-4 pe-4 pt-1 text-end text-xs text-muted-foreground before:absolute before:inset-e-0 before:-top-1.5 before:h-4 before:w-3 before:rounded-ee-lg before:border-e before:border-b before:border-border">
       {m.thread_line_forwarded({ count })}
     </p>
   )
