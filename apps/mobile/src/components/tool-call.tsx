@@ -27,6 +27,7 @@ import {
   toolIconForCall,
   toolRowLabel,
 } from "@/lib/tool-call"
+import { dimOnPress } from "@/lib/dim-on-press"
 import { loadToolOutputAtom, toolOutputKey, useToolOutputs } from "@/stores/tool-outputs"
 
 const ROW_HEIGHT = 26
@@ -148,7 +149,7 @@ export function ActivityGroup({
         aria-expanded={open}
         hitSlop={ROW_SLOP}
         onPress={() => startTransition(() => setOpen(!open))}
-        style={styles.groupRow}
+        style={dimOnPress(styles.groupRow)}
       >
         {labelRow}
         <Rotate turned={open}>
@@ -205,7 +206,7 @@ export function ToolCallRow({ call, threadId }: { call: ToolCall; threadId: stri
         aria-expanded={open}
         hitSlop={ROW_SLOP}
         onPress={() => startTransition(() => setOpen(!open))}
-        style={styles.row}
+        style={dimOnPress(styles.row)}
       >
         {rowContent}
         <Rotate turned={open}>
@@ -264,7 +265,7 @@ export function ReasoningRow({ text }: { text: string }) {
         accessibilityLabel={copy("mobile_chat_reasoning")}
         hitSlop={ROW_SLOP}
         onPress={() => startTransition(() => setOpen(!open))}
-        style={styles.row}
+        style={dimOnPress(styles.row)}
       >
         <Icon name="Brain" size={ICON_SIZE} color={theme.textMuted} />
         <Text numberOfLines={1} style={[styles.label, { color: theme.textMuted }]}>
@@ -287,6 +288,7 @@ export function ReasoningRow({ text }: { text: string }) {
 
 function InputSection({ input }: { input: unknown }) {
   const theme = useTheme()
+  // oxlint-disable-next-line hinacode/no-json-stringify-in-render -- formats expanded tool call input for display
   const text = JSON.stringify(input, null, 2)
   if (text === undefined || text === "{}") return null
   return (

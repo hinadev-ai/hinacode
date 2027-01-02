@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react"
 import { Link } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
-import { type ReactNode, type RefObject, startTransition, useRef, useState } from "react"
+import { type ReactNode, type RefObject, startTransition, useEffect, useRef, useState } from "react"
 import { RiGitPullRequestLine, RiGithubFill, RiGitlabFill } from "react-icons/ri"
 import { toast } from "sonner"
 import { useShallow } from "zustand/react/shallow"
@@ -18,7 +18,14 @@ import { errorMessage } from "../lib/errorMessage.ts"
 import { useOpenSubagent } from "../lib/subagents.ts"
 import { environmentName, useCloud, useClouds, usePullRequestHref, useThreadEnvironment } from "../lib/environments.ts"
 import { useSettings } from "../lib/settings.ts"
-import { branchPullRequestAtom, callPromise, projectsAtom, pullRequestStatusAtom, routinesAtom } from "../lib/rpc.ts"
+import {
+  branchPullRequestAtom,
+  callPromise,
+  projectRepoConfigAtom,
+  projectsAtom,
+  pullRequestStatusAtom,
+  routinesAtom,
+} from "../lib/rpc.ts"
 import { lineCounts } from "../lib/patch.ts"
 import { openPullRequest } from "../lib/openPullRequest.ts"
 import { useThreadChanges } from "../lib/threadChanges.ts"
@@ -95,12 +102,24 @@ const useThreadProject = (thread: Thread) =>
 const runInTerminal = (threadId: string) => (command: TerminalCommand) =>
   void useTerminals.getState().openSession(threadId, command)
 
+function useRepoConfig(project: Project) {
+  const result = useAtomValue(projectRepoConfigAtom(project.id))
+  return project.kind === "folder" ? AsyncResult.getOrElse(result, () => null) : null
+}
+
 function useActionRows(thread: Thread, project: Project) {
   const globalActions = useSettings(useThreadEnvironment(thread.id)).actions
+  const repoConfig = useRepoConfig(project)
+  const localNames = new Set(project.actions.map((action) => action.name.trim().toLowerCase()))
+  const repoActions =
+    project.kind === "folder"
+      ? (repoConfig?.actions ?? []).filter((action) => !localNames.has(action.name.trim().toLowerCase()))
+      : []
   return [
     ...(project.kind === "folder"
       ? project.actions.map((action, index) => ({ action, scope: "project" as const, index }))
       : []),
+    ...repoActions.map((action, index) => ({ action, scope: "repo" as const, index })),
     ...globalActions.map((action, index) => ({ action, scope: "global" as const, index })),
   ]
 }
@@ -146,6 +165,32 @@ function ActionsMenuButton({ thread, project }: { thread: Thread; project: Proje
 }
 
 export function ThreadOverview({ thread }: { thread: Thread }) {
+  const asideRef = useRef<HTMLElement>(null)
+  const [visible, setVisible] = useState(false)
+
+  useEffect(() => {
+    const aside = asideRef.current
+    if (!aside) return
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry?.borderBoxSize[0]?.inlineSize ?? entry?.contentRect.width ?? 0
+      setVisible(width > 0)
+    })
+    observer.observe(aside)
+    return () => observer.disconnect()
+  }, [])
+
+  return (
+    <aside
+      ref={asideRef}
+      aria-label={m.overview_label()}
+      className="-m-1 hidden min-h-0 w-70 scroll-fade-y scrollbar-none flex-col overflow-y-auto p-1 beside-overview:flex"
+    >
+      {visible && <ThreadOverviewContent thread={thread} />}
+    </aside>
+  )
+}
+
+function ThreadOverviewContent({ thread }: { thread: Thread }) {
   const project = useThreadProject(thread)
   const worktree = useWorktrees((state) => (thread.worktreeId ? state.byId[thread.worktreeId] : undefined))
   if (!project) return null
@@ -153,19 +198,14 @@ export function ThreadOverview({ thread }: { thread: Thread }) {
   const run = runInTerminal(thread.id)
 
   return (
-    <aside
-      aria-label={m.overview_label()}
-      className="-m-1 hidden min-h-0 w-70 scroll-fade-y scrollbar-none flex-col overflow-y-auto p-1 beside-overview:flex"
-    >
-      <div className="flex flex-col gap-0.5 rounded-2xl border border-border bg-background/95 p-1.5 shadow-sm backdrop-blur">
-        <RoutineRuns thread={thread} />
-        <Environment thread={thread} project={project} worktree={live} />
-        <PullRequests thread={thread} worktree={live} />
-        {project.kind === "folder" && <SetupScript thread={thread} project={project} worktree={live} onRun={run} />}
-        <Actions thread={thread} project={project} onRun={run} />
-        <Subagents thread={thread} />
-      </div>
-    </aside>
+    <div className="flex flex-col gap-0.5 rounded-2xl border border-border bg-background/95 p-1.5 shadow-sm">
+      <RoutineRuns thread={thread} />
+      <Environment thread={thread} project={project} worktree={live} />
+      <PullRequests thread={thread} worktree={live} />
+      {project.kind === "folder" && <SetupScript thread={thread} project={project} worktree={live} onRun={run} />}
+      <Actions thread={thread} project={project} onRun={run} />
+      <Subagents thread={thread} />
+    </div>
   )
 }
 
@@ -391,7 +431,8 @@ const SCRIPT_PREVIEW_LINES = 3
 
 function SetupScript({ thread, project, worktree, onRun }: WorkspaceProps & { onRun: RunCommand }) {
   const [editing, setEditing] = useState(false)
-  const script = project.setupScript
+  const repoConfig = useRepoConfig(project)
+  const script = project.setupScript ?? repoConfig?.setupScript ?? null
   const failed = worktree?.status === "failed"
   const edit = () => startTransition(() => setEditing(true))
 
@@ -710,15 +751,17 @@ function Actions({ thread, project, onRun }: { thread: Thread; project: Project;
                 </span>
               )}
             </button>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={m.overview_action_edit({ name: action.name })}
-              className="mr-1 opacity-0 group-hover/action:opacity-100 focus-visible:opacity-100"
-              onClick={() => edit({ scope, index })}
-            >
-              <PencilIcon aria-hidden />
-            </Button>
+            {scope !== "repo" && (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={m.overview_action_edit({ name: action.name })}
+                className="mr-1 opacity-0 group-hover/action:opacity-100 focus-visible:opacity-100"
+                onClick={() => edit({ scope, index })}
+              >
+                <PencilIcon aria-hidden />
+              </Button>
+            )}
           </li>
         ))}
       </ul>

@@ -34,7 +34,7 @@ import type { LimitWindow, PlanLimits } from "../../../shared/limits.ts"
 import { nowIso } from "../../services/clock.ts"
 import { installedBinary } from "../binary.ts"
 import { COMPACT_COMMAND, isCompactCommand } from "../compact.ts"
-import { instructionsUpdate } from "../instructions.ts"
+import { instructionsUpdate, withoutEnvironment } from "../instructions.ts"
 import {
   AgentError,
   type AgentProvider,
@@ -232,7 +232,12 @@ const make = Effect.gen(function* () {
   const subagentChanges = yield* Queue.unbounded<SubagentChange>()
   const loadedThreads = new Map<
     string,
-    { readonly autoCompactTokens: number | null; readonly instructions: string; readonly sandboxed: boolean }
+    {
+      readonly autoCompactTokens: number | null
+      readonly instructions: string
+      readonly sandboxed: boolean
+      readonly coordinator: boolean
+    }
   >()
   const loadedSessions = new Map<string, { readonly client: CodexClient; readonly codexThreadId: string }>()
   const terminalsByThread = new Map<string, Terminals>()
@@ -547,7 +552,8 @@ const make = Effect.gen(function* () {
           )
 
           const userSandbox = input.accessMode === "full" ? null : yield* readSandboxConfig(client, input.cwd)
-          const access = threadAccess(input.accessMode, input.unreadablePaths, userSandbox)
+          const coordinator = Boolean(input.coordinator)
+          const access = threadAccess(input.accessMode, input.unreadablePaths, userSandbox, coordinator)
           const overrides = {
             cwd: input.cwd,
             model: input.model,
@@ -561,7 +567,7 @@ const make = Effect.gen(function* () {
                 hinacode: {
                   url: input.mcpServer.url,
                   http_headers: input.mcpServer.headers,
-                  tool_timeout_sec: MCP_TOOL_TIMEOUT_SECONDS,
+                  tool_timeout_sec: MCP_TOOL_TIMEOUT_SECONDS.codex,
                 },
               },
             },
@@ -572,7 +578,9 @@ const make = Effect.gen(function* () {
           const sandboxed = access.config !== undefined
           const reloads =
             loaded !== undefined &&
-            (loaded.autoCompactTokens !== input.autoCompactTokens || loaded.sandboxed !== sandboxed)
+            (loaded.autoCompactTokens !== input.autoCompactTokens ||
+              loaded.sandboxed !== sandboxed ||
+              loaded.coordinator !== coordinator)
           if (resumed !== null && reloads) {
             // FIXME: Codex ignores thread/resume config for a thread it has loaded
             yield* client.request("thread/unsubscribe", { threadId: resumed })
@@ -592,22 +600,25 @@ const make = Effect.gen(function* () {
                     lastTurnId: input.forkAt,
                     excludeTurns: true,
                   } satisfies ThreadForkParams)
-          const update =
-            loaded === undefined || reloads || thread.id !== resumed
-              ? null
-              : instructionsUpdate(loaded.instructions, input.instructions)
-          if (update !== null) {
-            yield* client
+          const seen =
+            loaded !== undefined && thread.id === resumed ? loaded.instructions : withoutEnvironment(input.instructions)
+          const update = resumed === null ? null : instructionsUpdate(seen, input.instructions)
+          const isTold =
+            update === null ||
+            (yield* client
               .request("thread/inject_items", {
                 threadId: thread.id,
                 items: [{ type: "message", role: "developer", content: [{ type: "input_text", text: update }] }],
               } satisfies ThreadInjectItemsParams)
-              .pipe(Effect.ignore)
-          }
+              .pipe(
+                Effect.as(true),
+                Effect.orElseSucceed(() => false),
+              ))
           loadedThreads.set(thread.id, {
             autoCompactTokens: input.autoCompactTokens,
-            instructions: input.instructions,
+            instructions: isTold ? input.instructions : seen,
             sandboxed,
+            coordinator,
           })
           loadedSessions.set(input.threadId, { client, codexThreadId: thread.id })
           yield* emit({ type: "session_bound", providerSessionId: thread.id })
@@ -623,7 +634,7 @@ const make = Effect.gen(function* () {
               cwd: input.cwd,
               ...(input.effort === null ? {} : { effort: input.effort }),
               serviceTier: input.fastMode ? FAST_SERVICE_TIER : null,
-              ...turnAccess(input.accessMode, sandbox),
+              ...turnAccess(input.accessMode, sandbox, coordinator),
             }
             const { turn } = yield* client.request<TurnStartResponse>("turn/start", turnStart)
             return turn.id
@@ -1057,8 +1068,8 @@ const make = Effect.gen(function* () {
   const respondQuestion = (requestId: string, answers: QuestionAnswers) =>
     Effect.suspend(() => {
       const deferred = questions.get(requestId)
-      return deferred ? Deferred.succeed(deferred, answers) : Effect.void
-    }).pipe(Effect.asVoid)
+      return deferred ? Deferred.succeed(deferred, answers) : Effect.succeed(false)
+    })
 
   return {
     id: "codex",
@@ -1083,27 +1094,41 @@ const make = Effect.gen(function* () {
   } satisfies AgentProvider
 })
 
-const planNames: Partial<Record<PlanType, string>> = {
+const planNames: Readonly<Record<string, string>> = {
   free: "Free",
   go: "Go",
   plus: "Plus",
+  prolite: "Pro 100",
   pro: "Pro",
+  promax: "Pro 500",
   team: "Team",
+  self_serve_business_prolite: "Business Premium",
+  self_serve_business_usage_based: "Business",
   business: "Business",
+  ent26: "Enterprise",
+  enterprise_cbp_automation: "Enterprise",
+  enterprise_cbp_usage_based: "Enterprise",
   enterprise: "Enterprise",
   edu: "Edu",
+  edu_plus: "Edu",
+  edu_pro: "Edu",
 }
 
-const planName = (plan: PlanType) =>
-  plan === "unknown"
-    ? null
-    : `ChatGPT ${
-        planNames[plan] ??
-        plan
-          .split("_")
-          .map((word) => word[0]?.toUpperCase() + word.slice(1))
-          .join(" ")
-      }`
+const shortPlanName = (plan: string | null | undefined): string | undefined => {
+  if (plan == null || plan === "unknown") return undefined
+  return (
+    planNames[plan] ??
+    plan
+      .split("_")
+      .map((word) => word[0]?.toUpperCase() + word.slice(1))
+      .join(" ")
+  )
+}
+
+const planName = (plan: PlanType) => {
+  const short = shortPlanName(plan)
+  return short === undefined ? null : `ChatGPT ${short}`
+}
 
 const toAccount = (account: GetAccountResponse["account"]): AgentAccount => {
   switch (account?.type) {
@@ -1120,6 +1145,7 @@ const toAccount = (account: GetAccountResponse["account"]): AgentAccount => {
 
 const SESSION_MINUTES = 5 * 60
 const WEEK_MINUTES = 7 * 24 * 60
+const MONTH_MINUTES = 30 * 24 * 60
 
 const toLimitWindow = (window: RateLimitWindow | null): ReadonlyArray<LimitWindow> => {
   const minutes = window?.windowDurationMins ?? null
@@ -1131,7 +1157,9 @@ const toLimitWindow = (window: RateLimitWindow | null): ReadonlyArray<LimitWindo
           ? { kind: "session" }
           : minutes === WEEK_MINUTES
             ? { kind: "weekly" }
-            : { kind: "minutes", minutes },
+            : minutes >= MONTH_MINUTES
+              ? { kind: "monthly" }
+              : { kind: "minutes", minutes },
       usedPercent: window.usedPercent,
       resetsAt: window.resetsAt === null ? null : new Date(window.resetsAt * 1000).toISOString(),
     },
@@ -1140,7 +1168,25 @@ const toLimitWindow = (window: RateLimitWindow | null): ReadonlyArray<LimitWindo
 
 const toPlanLimits = (response: GetAccountRateLimitsResponse, readAt: string): PlanLimits => {
   const snapshot = response.rateLimitsByLimitId?.["codex"] ?? response.rateLimits
-  return { windows: [...toLimitWindow(snapshot.primary), ...toLimitWindow(snapshot.secondary)], readAt }
+  const plan = shortPlanName(snapshot.planType)
+  const individual: ReadonlyArray<LimitWindow> =
+    snapshot.individualLimit != null
+      ? [
+          {
+            window: { kind: "monthly" },
+            usedPercent: Math.min(100, Math.max(0, 100 - snapshot.individualLimit.remainingPercent)),
+            resetsAt:
+              snapshot.individualLimit.resetsAt === null
+                ? null
+                : new Date(snapshot.individualLimit.resetsAt * 1000).toISOString(),
+          },
+        ]
+      : []
+  return {
+    windows: [...toLimitWindow(snapshot.primary), ...toLimitWindow(snapshot.secondary), ...individual],
+    readAt,
+    ...(plan !== undefined ? { plan } : {}),
+  }
 }
 
 export class CodexProvider extends Context.Service<CodexProvider, AgentProvider>()("hinacode/CodexProvider") {

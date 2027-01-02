@@ -122,6 +122,11 @@ test("places a text label on click, keeps shortcuts out of it, and returns to Se
   await expect.element(label).toHaveFocus()
   await cdp().send("Input.insertText", { text: "rv" })
   await expect.element(label).toHaveValue("rv")
+  await cdp().send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 })
+  await key("Enter")
+  await expect.element(label).toHaveFocus()
+  await cdp().send("Input.insertText", { text: "二" })
+  await expect.element(label).toHaveValue("rv二")
   await key("Enter")
 
   await expect.element(label).not.toBeInTheDocument()

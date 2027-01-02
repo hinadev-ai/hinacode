@@ -15,6 +15,7 @@ import type { Artifact, ArtifactComment, WhiteboardContent } from "../../../shar
 import { useTheme } from "../../lib/appearance.ts"
 import { readAsDataUrl } from "../../lib/dataUrl.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
+import { saveBeforeLeaving } from "../../lib/pendingSaves.ts"
 import { call, callPromise, type EnvironmentId, familyOf, onPushEvent } from "../../lib/rpc.ts"
 import { useClientSettings } from "../../lib/settings.ts"
 import { cn } from "../../lib/utils.ts"
@@ -140,12 +141,13 @@ function WhiteboardCanvas({
     sync.open()
     sync.attach(api)
     fitIfReady(api.getSceneElementsIncludingDeleted(), api.getAppState().width)
-    const stop = onPushEvent((event) => {
-      if (event.type === "artifact.updated" && event.artifact.id === artifact.id)
-        sync.published(event.artifact.revision)
+    const stop = onPushEvent("artifact.updated", (event) => {
+      if (event.artifact.id === artifact.id) sync.published(event.artifact.revision)
     })
+    const stopSaving = saveBeforeLeaving(sync.save)
     return () => {
       stop()
+      stopSaving()
       sync.close()
       controller.destroy()
       if (activeWhiteboardApi === api) activeWhiteboardApi = null

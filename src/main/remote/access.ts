@@ -91,11 +91,21 @@ export class RemoteAccess extends Context.Service<
   }
 >()("hinacode/RemoteAccess") {}
 
+const MAX_MACHINE_NAME_LENGTH = 64
+
+export const machineName = (env: NodeJS.ProcessEnv = process.env, fallback: string = hostname()) => {
+  const configured = env["HINACODE_MACHINE_NAME"]
+    ?.replace(/[\r\n\0]/g, "")
+    .trim()
+    .slice(0, MAX_MACHINE_NAME_LENGTH)
+  return configured ? configured : fallback
+}
+
 const loadIdentity = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   yield* sql`INSERT INTO setting (key, value) VALUES (${ENVIRONMENT_ID_KEY}, ${randomUUID()}) ON CONFLICT (key) DO NOTHING`
   const [row] = yield* sql<{ value: string }>`SELECT value FROM setting WHERE key = ${ENVIRONMENT_ID_KEY}`
-  return { id: row!.value, name: hostname() }
+  return { id: row!.value, name: machineName() }
 }).pipe(Effect.mapError(persistence("remote.identity")))
 
 const sameSecret = (expected: string, candidate: string) => {

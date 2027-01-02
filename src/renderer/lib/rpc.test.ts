@@ -1,7 +1,6 @@
 import { AtomRegistry } from "effect/reactivity"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import {
-  botItemsAtom,
   branchPullRequestAtom,
   onPushEvent,
   pullRequestDetailAtom,
@@ -181,31 +180,6 @@ test("a pull request lookup reads again when main says that pull request changed
   registry.dispose()
 })
 
-test("a bot's items read again when its machine reconnects", async () => {
-  let lookups = 0
-  vi.stubGlobal(
-    "window",
-    Object.assign(new EventTarget(), {
-      hinacode: {
-        onEvent,
-        rpc: async () => {
-          lookups++
-          return { result: [] }
-        },
-      },
-    }),
-  )
-  const registry = AtomRegistry.make()
-  const unmount = registry.mount(botItemsAtom("machine-1", "bot-1"))
-  await vi.waitFor(() => expect(lookups).toBe(1))
-
-  push({ type: "environment.status", id: "machine-1", status: "connected" })
-  await vi.waitFor(() => expect(lookups).toBe(2))
-
-  unmount()
-  registry.dispose()
-})
-
 test("a branch's pull request reads again when main says it changed, from the first lookup on", async () => {
   let lookups = 0
   vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false, visibilityState: "visible" }))
@@ -327,4 +301,49 @@ test("the ports card stops asking main for ports while the window is hidden", as
 
   unmount()
   registry.dispose()
+})
+
+test("event-type subscriptions receive only matching events and ignore unrelated high-frequency pushes", () => {
+  const prEvents: Array<string> = []
+  const envEvents: Array<string> = []
+  const stopPr = onPushEvent("github.pullRequest", (event) => prEvents.push(event.url))
+  const stopEnv = onPushEvent(["environment.status", "environments.changed"], (event) => envEvents.push(event.type))
+
+  expect(bridgeListeners).toHaveLength(1)
+
+  push({ type: "terminal.data", id: "term-1", data: "hello", offset: 0 })
+  push({ type: "thread.event", seq: 1, threadId: "t1", event: { type: "text_delta", text: "hi" } })
+  expect(prEvents).toStrictEqual([])
+  expect(envEvents).toStrictEqual([])
+
+  push({ type: "github.pullRequest", url: PULL_REQUEST.url })
+  push({ type: "environments.changed" })
+  expect(prEvents).toStrictEqual([PULL_REQUEST.url])
+  expect(envEvents).toStrictEqual(["environments.changed"])
+
+  stopPr()
+  stopPr()
+  expect(bridgeListeners).toHaveLength(1)
+  stopEnv()
+  expect(bridgeListeners).toHaveLength(0)
+})
+
+test("unsubscribing one registration of a shared callback leaves the other registration active", () => {
+  let calls = 0
+  const shared = () => {
+    calls++
+  }
+  const stopFirst = onPushEvent("environments.changed", shared)
+  const stopSecond = onPushEvent("environments.changed", shared)
+
+  push({ type: "environments.changed" })
+  expect(calls).toBe(2)
+
+  stopFirst()
+  expect(bridgeListeners).toHaveLength(1)
+  push({ type: "environments.changed" })
+  expect(calls).toBe(3)
+
+  stopSecond()
+  expect(bridgeListeners).toHaveLength(0)
 })

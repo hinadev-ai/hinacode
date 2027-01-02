@@ -1,21 +1,23 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import * as SourceControl from "./SourceControl.ts"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, watch, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
-import { describe, expect, it } from "@effect/vitest"
+import { afterAll, describe, expect, it } from "@effect/vitest"
 import { NodeServices } from "@effect/platform-node"
-import { Context, Deferred, Effect, Fiber, Layer, ManagedRuntime, PubSub } from "effect"
+import { Context, Deferred, Effect, Fiber, Layer, ManagedRuntime, PubSub, Schedule } from "effect"
 import { SqlClient } from "effect/sql"
 import { TestClock } from "effect/testing"
 import type { PushEvent } from "../../shared/contract.ts"
-import type { Thread, Worktree } from "../../shared/domain.ts"
+import type { CheckoutTarget, Thread, Worktree } from "../../shared/domain.ts"
 import * as Db from "../db/client.ts"
 import * as AgentAccounts from "./AgentAccounts.ts"
 import { Events } from "./Events.ts"
 import * as Git from "./Git.ts"
 import * as GitHub from "./GitHub.ts"
+import { Messages } from "./Messages.ts"
+import * as MessagesLayer from "./Messages.ts"
 import { Projects } from "./Projects.ts"
 import * as ProjectsLayer from "./Projects.ts"
 import * as Terminals from "./Terminals.ts"
@@ -30,7 +32,7 @@ import * as Secrets from "./Secrets.ts"
 
 const git = (cwd: string, ...args: Array<string>) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" })
 
-type Services = Threads | Worktrees | Projects | Settings | SqlClient.SqlClient | Pushes
+type Services = Threads | Messages | Worktrees | Projects | Settings | SqlClient.SqlClient | Pushes
 
 class Pushes extends Context.Service<Pushes, PubSub.PubSub<PushEvent>>()("test/Pushes") {}
 
@@ -39,6 +41,7 @@ const makeLayer = (
   pushes: PubSub.PubSub<PushEvent>,
   events: Events["Service"] = Events.of({ publish: (event) => Effect.asVoid(PubSub.publish(pushes, event)) }),
   setupTiming: WorktreesLayer.SetupTiming = WorktreesLayer.SETUP_TIMING,
+  wrapGit: (git: Git.Git["Service"]) => Git.Git["Service"] = (git) => git,
 ) =>
   ThreadsLayer.layer.pipe(
     Layer.provideMerge(Scratch.layer(mkdtempSync(join(tmpdir(), "kk-scratch-")))),
@@ -46,11 +49,19 @@ const makeLayer = (
     Layer.provide(Terminals.layer),
     Layer.provideMerge(WorktreesLayer.layerWithSetupTiming(setupTiming)),
     Layer.provideMerge(ProjectsLayer.layer),
+    Layer.provideMerge(MessagesLayer.layer),
     Layer.provide(AgentAccounts.layer),
     Layer.provideMerge(SettingsLayer.layer(dirname(dbPath))),
     Layer.provide(
       SourceControl.layer
-        .pipe(Layer.provideMerge(Layer.mergeAll(Git.layer, GitHub.layer)))
+        .pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              Layer.effect(Git.Git, Effect.map(Git.Git, wrapGit)).pipe(Layer.provide(Git.layer)),
+              GitHub.layer,
+            ),
+          ),
+        )
         .pipe(Layer.provideMerge(Layer.succeed(Events, events))),
     ),
     Layer.provideMerge(Db.layer(dbPath)),
@@ -95,6 +106,44 @@ const waitUntilDeleted = (path: string) =>
     return Effect.sync(() => watcher.close())
   })
 
+// FIXME: `git worktree list` fails while another git deletes `.git/worktrees` along with its last worktree.
+const waitUntilUnregistered = (root: string, path: string) =>
+  Effect.try(() => git(root, "worktree", "list", "--porcelain")).pipe(
+    Effect.retry({ times: 3, schedule: Schedule.spaced("10 millis") }),
+    Effect.orDie,
+    Effect.repeat({ until: (list) => !list.includes(basename(path)), schedule: Schedule.spaced("10 millis") }),
+  )
+
+const LISTENER = "require('net').createServer().listen(0, '127.0.0.1', () => console.log(process.pid))"
+
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const listenerPids: Array<number> = []
+afterAll(() => listenerPids.filter(isAlive).forEach((pid) => process.kill(pid, "SIGKILL")))
+
+const detachedListenerIn = (cwd: string) =>
+  Effect.promise(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const shell = spawn("sh", ["-c", `"$0" -e "$1" &`, process.execPath, LISTENER], {
+          cwd,
+          stdio: ["ignore", "pipe", "inherit"],
+        })
+        shell.once("error", reject)
+        shell.stdout.once("data", (chunk) => {
+          listenerPids.push(Number(chunk))
+          resolve(Number(chunk))
+        })
+      }),
+  )
+
 const waitForAllSetups = Worktrees.use((worktrees) => worktrees.list).pipe(
   Effect.flatMap(Effect.forEach((worktree) => waitUntilSetUp(worktree.id))),
   Effect.orDie,
@@ -105,6 +154,7 @@ const withRepo = <A, E>(
   options: {
     readonly events?: (pushes: PubSub.PubSub<PushEvent>) => Events["Service"]
     readonly setupTiming?: Partial<WorktreesLayer.SetupTiming>
+    readonly wrapGit?: (git: Git.Git["Service"]) => Git.Git["Service"]
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -132,7 +182,13 @@ const withRepo = <A, E>(
     }).pipe(
       Effect.ensuring(waitForAllSetups),
       Effect.provide(
-        makeLayer(dbPath, pushes, options.events?.(pushes), { ...WorktreesLayer.SETUP_TIMING, ...options.setupTiming }),
+        makeLayer(
+          dbPath,
+          pushes,
+          options.events?.(pushes),
+          { ...WorktreesLayer.SETUP_TIMING, ...options.setupTiming },
+          options.wrapGit,
+        ),
       ),
     )
   })
@@ -430,6 +486,154 @@ describe("background setup", () => {
       { setupTiming: quickForceKill },
     ),
   )
+
+  it.live("coalesces bursty setup script output into fewer writes while preserving every line", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const events = yield* PubSub.subscribe(yield* Pushes)
+        yield* Projects.use((projects) =>
+          projects.update({
+            id: projectId,
+            setupScript: `node -e 'let i = 0; const timer = setInterval(() => { process.stdout.write("line-" + i + "\\n"); i += 1; if (i >= 25) clearInterval(timer); }, 10)'`,
+          }),
+        )
+        const thread = yield* createThread(projectId, "bursty", "kk/bursty")
+        const prepared = yield* Worktrees.use((worktrees) => worktrees.whenPrepared(thread.worktreeId!))
+        const collected: Array<PushEvent> = []
+        while (true) {
+          const next = yield* PubSub.take(events).pipe(Effect.timeoutOption("50 millis"))
+          if (next._tag === "None") break
+          collected.push(next.value)
+        }
+        const logChunks = collected.flatMap((event) =>
+          event.type === "worktree.setupLog" && event.id === prepared.id ? [event.chunk] : [],
+        )
+        const expected = Array.from({ length: 25 }, (_, i) => `line-${i}\n`).join("")
+
+        expect(prepared.status).toBe("ready")
+        expect(prepared.setupLog).toBe(expected)
+        expect(logChunks.join("")).toBe(expected)
+        expect(logChunks.length).toBeLessThan(8)
+      }).pipe(Effect.scoped),
+    ),
+  )
+
+  it.live("fails the worktree if flushing trailing setup log output fails", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`
+          CREATE TRIGGER fail_trailing_log
+          BEFORE UPDATE OF setup_log ON worktree
+          WHEN NEW.setup_log LIKE '%second%'
+          BEGIN
+            SELECT RAISE(ABORT, 'disk full');
+          END
+        `
+        yield* Projects.use((projects) =>
+          projects.update({
+            id: projectId,
+            setupScript: `node -e 'process.stdout.write("first\\n"); setTimeout(() => process.stdout.write("second\\n"), 20)'`,
+          }),
+        )
+        const thread = yield* createThread(projectId, "fail-flush", "kk/fail-flush")
+        const prepared = yield* Worktrees.use((worktrees) => worktrees.whenPrepared(thread.worktreeId!))
+
+        expect(prepared.status).toBe("failed")
+        expect(prepared.setupLog).toBe("first\n")
+      }),
+    ),
+  )
+
+  it.live("fails the worktree if flushing trailing setup log output fails on drain timeout", () =>
+    withRepo(
+      ({ projectId }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          yield* sql`
+            CREATE TRIGGER fail_drain_log
+            BEFORE UPDATE OF setup_log ON worktree
+            WHEN NEW.setup_log LIKE '%second%'
+            BEGIN
+              SELECT RAISE(ABORT, 'disk full');
+            END
+          `
+          yield* Projects.use((projects) =>
+            projects.update({
+              id: projectId,
+              setupScript: `node -e 'const { spawn } = require("node:child_process"); process.stdout.write("first\\n"); setTimeout(() => { process.stdout.write("second\\n"); const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", 1, 2] }); child.unref(); process.exit(0); }, 20)'`,
+            }),
+          )
+          const thread = yield* createThread(projectId, "fail-drain", "kk/fail-drain")
+          const prepared = yield* Worktrees.use((worktrees) => worktrees.whenPrepared(thread.worktreeId!))
+
+          expect(prepared.status).toBe("failed")
+        }),
+      { setupTiming: { outputDrainTimeout: "100 millis" } },
+    ),
+  )
+
+  it.live("prunes removed branches using the newest created_at baseRef even when rows are inserted out of order", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        git(root, "branch", "release")
+        git(root, "branch", "kk/pruned-sentinel", "main")
+        git(root, "checkout", "-q", "-b", "kk/reused", "main")
+        writeFileSync(join(root, "release-only.txt"), "not in release\n")
+        git(root, "add", "release-only.txt")
+        git(root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "on reused")
+        git(root, "checkout", "-q", "main")
+        git(root, "merge", "--ff-only", "-q", "kk/reused")
+
+        yield* sql`INSERT INTO worktree ${sql.insert({
+          id: "wt-newer",
+          projectId,
+          path: join(root, "..", "wt-newer"),
+          branch: "kk/reused",
+          baseRef: "release",
+          status: "removed",
+          setupLog: "",
+          createdAt: "2026-12-20T00:00:00.000Z",
+        })}`
+        yield* sql`INSERT INTO worktree ${sql.insert({
+          id: "wt-older-imported",
+          projectId,
+          path: join(root, "..", "wt-older"),
+          branch: "kk/reused",
+          baseRef: "main",
+          status: "removed",
+          setupLog: "",
+          createdAt: "2026-12-10T00:00:00.000Z",
+        })}`
+        yield* sql`INSERT INTO worktree ${sql.insert({
+          id: "wt-sentinel",
+          projectId,
+          path: join(root, "..", "wt-sentinel"),
+          branch: "kk/pruned-sentinel",
+          baseRef: "main",
+          status: "removed",
+          setupLog: "",
+          createdAt: "2026-12-25T00:00:00.000Z",
+        })}`
+
+        const trigger = yield* Worktrees.use((worktrees) =>
+          worktrees.create({ projectId, branch: "kk/trigger", baseRef: "main" }),
+        )
+        yield* Worktrees.use((worktrees) => worktrees.whenPrepared(trigger.id))
+        yield* Worktrees.use((worktrees) => worktrees.remove(trigger.id, "ifMerged"))
+        yield* Effect.sync(() => git(root, "branch", "--format=%(refname:short)").split("\n")).pipe(
+          Effect.repeat({
+            until: (list) => !list.includes("kk/pruned-sentinel"),
+            schedule: Schedule.spaced("10 millis"),
+          }),
+        )
+
+        const branches = git(root, "branch", "--format=%(refname:short)").split("\n")
+        expect(branches).toContain("kk/reused")
+      }),
+    ),
+  )
 })
 
 const quickForceKill = { forceKillAfter: "50 millis" } as const
@@ -465,15 +669,6 @@ const waitForSetupOutput = (worktreeId: string | null) =>
       if (event.type === "worktree.setupLog" && event.id === worktreeId) return
     }
   }).pipe(Effect.scoped)
-
-const isAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
 
 describe("worktree ownership", () => {
   it.live("a second thread on a taken branch gets its own branch and checkout", () =>
@@ -560,6 +755,104 @@ describe("worktree ownership", () => {
     ),
   )
 
+  it.live("deleting the conversation a reset archived never removes the thread's worktree", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const live = yield* createThread(projectId, "live", "kk/reset")
+        const old = yield* createThread(projectId, "old")
+        yield* waitUntilSetUp(live.worktreeId)
+        yield* shareWorktree(old.id, live.worktreeId)
+        yield* Threads.use((threads) => threads.update({ id: old.id, status: "archived" }))
+        yield* Threads.use((threads) => threads.settle(live.id))
+        const worktree = yield* worktreeOf(live.worktreeId)
+        writeFileSync(join(worktree.path, "draft.txt"), "uncommitted")
+
+        const error = yield* Effect.flip(Threads.use((threads) => threads.remove(old.id, { removeWorktree: true })))
+        expect(error._tag).toBe("WorktreeBusyError")
+        expect(existsSync(join(worktree.path, "draft.txt"))).toBe(true)
+      }),
+    ),
+  )
+
+  for (const act of ["deleting", "force-archiving"] as const) {
+    it.live(`${act} a reopened old conversation keeps the settled thread's uncommitted work`, () =>
+      withRepo(({ projectId }) =>
+        Effect.gen(function* () {
+          const live = yield* createThread(projectId, "live", "kk/reset-settled")
+          const reopened = yield* createThread(projectId, "reopened")
+          yield* waitUntilSetUp(live.worktreeId)
+          yield* shareWorktree(reopened.id, live.worktreeId)
+          const worktree = yield* worktreeOf(live.worktreeId)
+          writeFileSync(join(worktree.path, "draft.txt"), "uncommitted")
+          yield* Threads.use((threads) => threads.settle(live.id))
+
+          if (act === "deleting") {
+            yield* Effect.flip(Threads.use((threads) => threads.remove(reopened.id, { removeWorktree: true })))
+          } else yield* archiveRemovingWorktree(reopened.id, { discardChanges: true })
+          expect((yield* worktreeOf(live.worktreeId)).status).toBe("ready")
+          expect(existsSync(join(worktree.path, "draft.txt"))).toBe(true)
+        }),
+      ),
+    )
+  }
+
+  it.live("deleting an archived conversation keeps the uncommitted work of the thread archived beside it", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const live = yield* createThread(projectId, "live", "kk/both-archived")
+        const old = yield* createThread(projectId, "old")
+        yield* waitUntilSetUp(live.worktreeId)
+        yield* shareWorktree(old.id, live.worktreeId)
+        yield* Threads.use((threads) => threads.update({ id: old.id, status: "archived" }))
+        const { path } = yield* worktreeOf(live.worktreeId)
+        writeFileSync(join(path, "draft.txt"), "uncommitted")
+        yield* archiveRemovingWorktree(live.id)
+
+        const error = yield* Effect.flip(Threads.use((threads) => threads.remove(old.id, { removeWorktree: true })))
+        expect(error._tag).toBe("WorktreeBusyError")
+        expect((yield* worktreeOf(live.worktreeId)).status).not.toBe("removed")
+        expect(existsSync(join(path, "draft.txt"))).toBe(true)
+      }),
+    ),
+  )
+
+  for (const act of ["deleting", "archiving"] as const) {
+    it.live(`${act} a reset thread removes its worktree although the old conversation had a side chat`, () =>
+      withRepo(({ projectId }) =>
+        Effect.gen(function* () {
+          const live = yield* createThread(projectId, "live", "kk/reset-side")
+          yield* waitUntilSetUp(live.worktreeId)
+          yield* Threads.use((threads) => threads.sidechat(live.id))
+          const { archived } = yield* Threads.use((threads) => threads.reset(live.id))
+          expect(archived).not.toBeNull()
+
+          if (act === "deleting") yield* Threads.use((threads) => threads.remove(live.id, { removeWorktree: true }))
+          else yield* archiveRemovingWorktree(live.id)
+          expect((yield* worktreeOf(live.worktreeId)).status).toBe("removed")
+        }),
+      ),
+    )
+  }
+
+  it.live("an archived conversation gets its checkout back after the reset thread was deleted with it", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const live = yield* createThread(projectId, "live", "kk/reset-deleted")
+        const old = yield* createThread(projectId, "old")
+        yield* waitUntilSetUp(live.worktreeId)
+        yield* shareWorktree(old.id, live.worktreeId)
+        yield* Threads.use((threads) => threads.update({ id: old.id, status: "archived" }))
+        const { path } = yield* worktreeOf(live.worktreeId)
+
+        yield* Threads.use((threads) => threads.remove(live.id, { removeWorktree: true }))
+        yield* Threads.use((threads) => threads.unarchive(old.id))
+        yield* waitUntilSetUp(live.worktreeId)
+        expect(existsSync(path)).toBe(true)
+        expect((yield* worktreeOf(live.worktreeId)).branch).toBe("kk/reset-deleted")
+      }),
+    ),
+  )
+
   it.live("a fork gets its own checkout with the source's uncommitted work, so either can be archived", () =>
     withRepo(({ projectId }) =>
       Effect.gen(function* () {
@@ -616,6 +909,28 @@ describe("worktree ownership", () => {
     ),
   )
 
+  it.live.skipIf(process.platform === "win32")(
+    "archiving stops a dev server left in the checkout it removes, and no other",
+    () =>
+      withRepo(({ root, projectId }) =>
+        Effect.gen(function* () {
+          const thread = yield* createThread(projectId, "served", "kk/served")
+          yield* waitUntilSetUp(thread.worktreeId)
+          const { path } = yield* worktreeOf(thread.worktreeId)
+          const inCheckout = yield* detachedListenerIn(path)
+          const inRoot = yield* detachedListenerIn(root)
+
+          yield* archiveRemovingWorktree(thread.id)
+          yield* waitUntilDeleted(path)
+
+          expect({ inCheckout: isAlive(inCheckout), inRoot: isAlive(inRoot) }).toStrictEqual({
+            inCheckout: false,
+            inRoot: true,
+          })
+        }),
+      ),
+  )
+
   it.live("archiving keeps a checkout with uncommitted changes unless the caller confirmed losing them", () =>
     withRepo(({ projectId }) =>
       Effect.gen(function* () {
@@ -635,6 +950,76 @@ describe("worktree ownership", () => {
         expect((yield* archiveRemovingWorktree(discarded.id, { discardChanges: true })).status).toBe("archived")
         expect((yield* worktreeOf(discarded.worktreeId)).status).toBe("removed")
         yield* waitUntilDeleted(discardedCheckout.path)
+      }),
+    ),
+  )
+
+  const asTester = ["-c", "user.email=t@t", "-c", "user.name=t"]
+
+  const archivedWithTwoCommits = (root: string, projectId: string, branch: string) =>
+    Effect.gen(function* () {
+      const thread = yield* createThread(projectId, "back again", branch)
+      yield* waitUntilSetUp(thread.worktreeId)
+      const { path } = yield* worktreeOf(thread.worktreeId)
+      for (const message of ["first", "second"]) git(path, ...asTester, "commit", "--allow-empty", "-qm", message)
+      const head = git(path, "rev-parse", "HEAD").trim()
+      yield* archiveRemovingWorktree(thread.id)
+      yield* waitUntilUnregistered(root, path)
+      return { thread, path, head }
+    })
+
+  it.live.each([
+    { local: "is behind", moves: [["branch", "-f", "kk/back", "kk/back~1"]], keepsBranch: true },
+    { local: "is checked out in the project folder", moves: [["switch", "-q", "kk/back"]], keepsBranch: false },
+    {
+      local: "went another way",
+      moves: [
+        ["branch", "-f", "kk/back", "kk/back~1"],
+        ["switch", "-q", "kk/back"],
+        [...asTester, "commit", "--allow-empty", "-qm", "other"],
+        ["switch", "-q", "-"],
+      ],
+      keepsBranch: false,
+    },
+  ])("a thread comes back at the commit it left when its local branch $local", ({ moves, keepsBranch }) =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const { thread, head } = yield* archivedWithTwoCommits(root, projectId, "kk/back")
+        for (const move of moves) git(root, ...move)
+        yield* Threads.use((threads) => threads.unarchive(thread.id))
+        const restored = yield* worktreeOf(thread.worktreeId)
+        expect(restored.branch).toBe(keepsBranch ? "kk/back" : `kk/back-${restored.id.slice(0, 5)}`)
+        expect(git(restored.path, "branch", "--show-current").trim()).toBe(restored.branch)
+        expect(git(restored.path, "rev-parse", "HEAD").trim()).toBe(head)
+      }),
+    ),
+  )
+
+  it.live("a thread comes back with the commits its local branch gained meanwhile", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const { thread } = yield* archivedWithTwoCommits(root, projectId, "kk/ahead")
+        git(root, "switch", "-q", "kk/ahead")
+        git(root, ...asTester, "commit", "--allow-empty", "-qm", "third")
+        git(root, "switch", "-q", "-")
+        yield* Threads.use((threads) => threads.unarchive(thread.id))
+        const restored = yield* worktreeOf(thread.worktreeId)
+        expect(restored.branch).toBe("kk/ahead")
+        expect(git(restored.path, "log", "-1", "--format=%s").trim()).toBe("third")
+      }),
+    ),
+  )
+
+  it.live("a thread whose worktree cannot come back stays in the project folder for good", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const { thread, path } = yield* archivedWithTwoCommits(root, projectId, "kk/blocked")
+        mkdirSync(path, { recursive: true })
+        writeFileSync(join(path, "in-the-way.txt"), "mine")
+        yield* Threads.use((threads) => threads.unarchive(thread.id))
+        rmSync(path, { recursive: true })
+        yield* Worktrees.use((worktrees) => worktrees.restore(thread.worktreeId!))
+        expect((yield* worktreeOf(thread.worktreeId)).status).toBe("removed")
       }),
     ),
   )
@@ -1070,6 +1455,211 @@ describe("thread changes", () => {
       }),
     ),
   )
+
+  it.live(
+    "rewinding across multiple turns restores earlier files, preserves gitignored files, and restores prior turn diff",
+    () =>
+      withRepo(({ root, projectId }) =>
+        Effect.gen(function* () {
+          const thread = yield* createThread(projectId, "rewind-multi")
+          const threads = yield* Threads
+          const messages = yield* Messages
+          writeFileSync(join(root, ".gitignore"), "ignored.log\n")
+          writeFileSync(join(root, "app.ts"), "v0\n")
+          writeFileSync(join(root, "keep.ts"), "orig\n")
+          git(root, "add", ".gitignore", "app.ts", "keep.ts")
+          writeFileSync(join(root, "ignored.log"), "runtime cache\n")
+
+          const t1Base = yield* threads.captureWorkingTree(root)
+          yield* messages.insert({
+            id: "u1",
+            threadId: thread.id,
+            role: "user",
+            parts: [{ type: "text", text: "first turn prompt" }],
+            createdAt: "2026-12-19T00:00:01.000Z",
+            completedAt: "2026-12-19T00:00:01.000Z",
+            usage: null,
+            forkPoint: null,
+          })
+          yield* threads.recordTurnBase({ threadId: thread.id, tree: t1Base })
+          yield* threads.recordTurnCheckpoint({ threadId: thread.id, messageId: "u1", baseTree: t1Base! })
+          writeFileSync(join(root, "app.ts"), "v1\n")
+          const t1End = yield* threads.captureWorkingTree(root)
+          yield* threads.recordTurnEnd({ threadId: thread.id, tree: t1End, messageId: "u1" })
+          yield* messages.insert({
+            id: "a1",
+            threadId: thread.id,
+            role: "assistant",
+            parts: [{ type: "text", text: "done 1" }],
+            createdAt: "2026-12-19T00:00:02.000Z",
+            completedAt: "2026-12-19T00:00:02.000Z",
+            usage: null,
+            forkPoint: null,
+          })
+
+          const t2Base = yield* threads.captureWorkingTree(root)
+          yield* messages.insert({
+            id: "u2",
+            threadId: thread.id,
+            role: "user",
+            parts: [{ type: "text", text: "second turn prompt" }],
+            createdAt: "2026-12-19T00:00:03.000Z",
+            completedAt: "2026-12-19T00:00:03.000Z",
+            usage: null,
+            forkPoint: null,
+          })
+          yield* threads.recordTurnBase({ threadId: thread.id, tree: t2Base })
+          yield* threads.recordTurnCheckpoint({ threadId: thread.id, messageId: "u2", baseTree: t2Base! })
+          writeFileSync(join(root, "app.ts"), "v2\n")
+          rmSync(join(root, "keep.ts"))
+          writeFileSync(join(root, "added-in-t2.ts"), "bad\n")
+          const t2End = yield* threads.captureWorkingTree(root)
+          yield* threads.recordTurnEnd({ threadId: thread.id, tree: t2End, messageId: "u2" })
+          yield* messages.insert({
+            id: "a2",
+            threadId: thread.id,
+            role: "assistant",
+            parts: [{ type: "text", text: "done 2" }],
+            createdAt: "2026-12-19T00:00:04.000Z",
+            completedAt: "2026-12-19T00:00:04.000Z",
+            usage: null,
+            forkPoint: null,
+          })
+
+          const t3Base = yield* threads.captureWorkingTree(root)
+          yield* messages.insert({
+            id: "u3",
+            threadId: thread.id,
+            role: "user",
+            parts: [{ type: "text", text: "third turn prompt" }],
+            createdAt: "2026-12-19T00:00:05.000Z",
+            completedAt: "2026-12-19T00:00:05.000Z",
+            usage: null,
+            forkPoint: null,
+          })
+          yield* threads.recordTurnBase({ threadId: thread.id, tree: t3Base })
+          yield* threads.recordTurnCheckpoint({ threadId: thread.id, messageId: "u3", baseTree: t3Base! })
+          writeFileSync(join(root, "app.ts"), "v3\n")
+          writeFileSync(join(root, "added-in-t3.ts"), "worse\n")
+          const t3End = yield* threads.captureWorkingTree(root)
+          yield* threads.recordTurnEnd({ threadId: thread.id, tree: t3End, messageId: "u3" })
+
+          const beforeList = yield* messages.list(thread.id)
+          expect(beforeList.filter((m) => m.hasCheckpoint).map((m) => m.id)).toStrictEqual(["u1", "u2", "u3"])
+
+          const rewound = yield* threads.rewind({ threadId: thread.id, messageId: "u2", files: "restore" })
+
+          expect(rewound.restoredPrompt).toBe("second turn prompt")
+          expect(rewound.removedMessageIds).toStrictEqual(["u2", "a2", "u3"])
+          expect(rewound.restoredFiles.toSorted()).toStrictEqual([
+            "added-in-t2.ts",
+            "added-in-t3.ts",
+            "app.ts",
+            "keep.ts",
+          ])
+          expect(readFileSync(join(root, "app.ts"), "utf8")).toBe("v1\n")
+          expect(readFileSync(join(root, "keep.ts"), "utf8")).toBe("orig\n")
+          expect(existsSync(join(root, "added-in-t2.ts"))).toBe(false)
+          expect(existsSync(join(root, "added-in-t3.ts"))).toBe(false)
+          expect(readFileSync(join(root, "ignored.log"), "utf8")).toBe("runtime cache\n")
+          expect((yield* messages.list(thread.id)).map((m) => m.id)).toStrictEqual(["u1", "a1"])
+          const turnChanges = yield* threads.changes(thread.id, "turn")
+          expect(turnChanges?.files.map((file) => file.path)).toStrictEqual(["app.ts"])
+        }),
+      ),
+  )
+
+  it.live("rewinding chat only preserves workspace edits while truncating the transcript", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const thread = yield* createThread(projectId, "rewind-keep")
+        const threads = yield* Threads
+        const messages = yield* Messages
+        writeFileSync(join(root, "app.ts"), "v0\n")
+        git(root, "add", "app.ts")
+        const base = yield* threads.captureWorkingTree(root)
+        yield* messages.insert({
+          id: "u1",
+          threadId: thread.id,
+          role: "user",
+          parts: [{ type: "text", text: "try this" }],
+          createdAt: "2026-12-19T00:00:01.000Z",
+          completedAt: "2026-12-19T00:00:01.000Z",
+          usage: null,
+          forkPoint: null,
+        })
+        yield* threads.recordTurnCheckpoint({ threadId: thread.id, messageId: "u1", baseTree: base! })
+        writeFileSync(join(root, "app.ts"), "v1\n")
+
+        const rewound = yield* threads.rewind({ threadId: thread.id, messageId: "u1", files: "keep" })
+
+        expect(rewound.restoredPrompt).toBe("try this")
+        expect(rewound.restoredFiles).toStrictEqual([])
+        expect(readFileSync(join(root, "app.ts"), "utf8")).toBe("v1\n")
+        expect(yield* messages.list(thread.id)).toStrictEqual([])
+      }),
+    ),
+  )
+
+  it.live("fails with CheckpointExpiredError and leaves messages intact when the stored tree is missing", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const thread = yield* createThread(projectId, "rewind-expired")
+        const threads = yield* Threads
+        const messages = yield* Messages
+        yield* messages.insert({
+          id: "u1",
+          threadId: thread.id,
+          role: "user",
+          parts: [{ type: "text", text: "old prompt" }],
+          createdAt: "2026-12-19T00:00:01.000Z",
+          completedAt: "2026-12-19T00:00:01.000Z",
+          usage: null,
+          forkPoint: null,
+        })
+        yield* threads.recordTurnCheckpoint({
+          threadId: thread.id,
+          messageId: "u1",
+          baseTree: "0000000000000000000000000000000000000000",
+        })
+
+        const error = yield* Effect.flip(threads.rewind({ threadId: thread.id, messageId: "u1", files: "restore" }))
+
+        expect(error._tag).toBe("CheckpointExpiredError")
+        expect((yield* messages.list(thread.id)).map((m) => m.id)).toStrictEqual(["u1"])
+      }),
+    ),
+  )
+
+  it.live("runs hinacode.json setupScript and settleScript and retries failed setup in place", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const flagFile = join(root, "allow-setup")
+        writeFileSync(
+          join(root, "hinacode.json"),
+          JSON.stringify({
+            setupScript: `test -f "${flagFile}" && echo "ok" > setup-ran.txt`,
+            settleScript: `rm -f setup-ran.txt && echo "settled" > settled.txt`,
+          }),
+        )
+        const worktrees = yield* Worktrees
+        const created = yield* worktrees.create({ projectId, branch: "feat/repo-config", baseRef: "HEAD" })
+        const first = yield* worktrees.whenPrepared(created.id)
+        expect(first.status).toBe("failed")
+
+        writeFileSync(flagFile, "1")
+        const retried = yield* worktrees.retrySetup(created.id)
+        expect(retried.status).toBe("preparing")
+        const ready = yield* worktrees.whenPrepared(created.id)
+        expect(ready.status).toBe("ready")
+        expect(readFileSync(join(ready.path, "setup-ran.txt"), "utf8").trim()).toBe("ok")
+
+        yield* worktrees.runSettleScript(created.id)
+        expect(existsSync(join(ready.path, "setup-ran.txt"))).toBe(false)
+        expect(readFileSync(join(ready.path, "settled.txt"), "utf8").trim()).toBe("settled")
+      }),
+    ),
+  )
 })
 
 const endTurn = (threadId: string, cwd: string) =>
@@ -1258,6 +1848,210 @@ describe("project root checkout", () => {
   )
 })
 
+const commitFile = (cwd: string, name: string, content: string) => {
+  writeFileSync(join(cwd, name), content)
+  git(cwd, "add", name)
+  commit(cwd, `write ${name}`)
+}
+
+const startOn = (projectId: string, target: CheckoutTarget) =>
+  Effect.gen(function* () {
+    const { id } = yield* createThread(projectId, "root")
+    const { thread } = yield* Threads.use((threads) => threads.prepareWorkspace(id, { mode: "local", target }))
+    return { thread, worktree: thread.worktreeId === null ? null : yield* worktreeOf(thread.worktreeId) }
+  })
+
+const startOnBranch = (projectId: string, ref: string) => startOn(projectId, { _tag: "branch", ref })
+
+const addWorktree = (root: string, branch: string, folder = "elsewhere") => {
+  const parent = join(realpathSync(dirname(root)), folder)
+  mkdirSync(parent, { recursive: true })
+  writeFileSync(join(parent, "neighbour.txt"), "")
+  git(root, "worktree", "add", "-q", "-b", branch, join(parent, "checkout"))
+  return join(parent, "checkout")
+}
+
+const headOfRoot = (root: string) => git(root, "branch", "--show-current").trim()
+
+describe("picking a branch that another worktree has checked out", () => {
+  it.live("works in that worktree, with its uncommitted changes, and leaves the root alone", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const holder = yield* worktreeOf((yield* createThread(projectId, "first", "feat/taken")).worktreeId)
+        yield* waitUntilSetUp(holder.id)
+        writeFileSync(join(holder.path, "draft.txt"), "wip")
+        writeFileSync(join(root, "root-draft.txt"), "wip")
+
+        const { worktree } = yield* startOnBranch(projectId, "feat/taken")
+
+        expect(worktree?.id).toBe(holder.id)
+        expect(readFileSync(join(holder.path, "draft.txt"), "utf8")).toBe("wip")
+        expect(headOfRoot(root)).toBe("main")
+        expect(git(root, "status", "--porcelain").trim()).toBe("?? root-draft.txt")
+      }),
+    ),
+  )
+
+  it.live("goes there while threads run in the root and in the worktree", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const first = yield* createThread(projectId, "first", "feat/taken")
+        const busy = yield* createThread(projectId, "busy")
+        for (const { id } of [first, busy]) {
+          yield* Threads.use((threads) => threads.update({ id, status: "running" }))
+        }
+        expect((yield* startOnBranch(projectId, "feat/taken")).worktree?.id).toBe(first.worktreeId)
+      }),
+    ),
+  )
+
+  it.live("records the branch the worktree really has when it moved off the one HinaCode created", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const holder = yield* worktreeOf((yield* createThread(projectId, "first", "feat/before")).worktreeId)
+        git(holder.path, "switch", "-q", "-c", "feat/after")
+        const { worktree } = yield* startOnBranch(projectId, "feat/after")
+        expect(worktree).toMatchObject({ id: holder.id, branch: "feat/after" })
+      }),
+    ),
+  )
+
+  it.live("works in a worktree the user made, and never deletes it from disk", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const path = addWorktree(root, "feat/by-hand")
+        const { thread, worktree } = yield* startOnBranch(projectId, "feat/by-hand")
+        expect(worktree).toMatchObject({ path, branch: "feat/by-hand", status: "ready" })
+
+        yield* archiveRemovingWorktree(thread.id, { discardChanges: true })
+        expect((yield* worktreeOf(thread.worktreeId)).status).toBe("ready")
+        yield* Worktrees.use((worktrees) => worktrees.remove(worktree!.id, "force"))
+        expect((yield* worktreeOf(thread.worktreeId)).status).toBe("removed")
+        expect(git(path, "branch", "--show-current").trim()).toBe("feat/by-hand")
+
+        const again = yield* startOnBranch(projectId, "feat/by-hand")
+        expect(again.worktree).toMatchObject({ id: worktree!.id, status: "ready" })
+      }),
+    ),
+  )
+
+  it.live("works in the worktree that holds a picked origin branch or pull request", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        withOrigin(root)
+        const holder = yield* Worktrees.use((worktrees) =>
+          worktrees.createFromPullRequest(projectId, pullRequestHead({})),
+        )
+        const owner = yield* createThread(projectId, "root")
+        const fromOrigin = yield* startOnBranch(projectId, "origin/feature/login")
+        const fromPullRequest = yield* Worktrees.use((worktrees) =>
+          worktrees.checkoutPullRequest(projectId, pullRequestHead({}), owner.id),
+        )
+        expect([fromOrigin.worktree?.id, fromPullRequest?.id]).toStrictEqual([holder.id, holder.id])
+        expect(headOfRoot(root)).toBe("main")
+      }),
+    ),
+  )
+
+  it.live("goes to the worktree when git refuses a branch that the list did not show as taken", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const path = addWorktree(root, "feat/rebasing")
+        commitFile(path, "notes.txt", "theirs\n")
+        commitFile(root, "notes.txt", "ours\n")
+        expect(() => git(path, "-c", "user.email=t@t", "-c", "user.name=t", "rebase", "-q", "main")).toThrow()
+        expect(git(root, "worktree", "list", "--porcelain")).not.toContain("feat/rebasing")
+
+        const { worktree } = yield* startOnBranch(projectId, "feat/rebasing")
+        expect(worktree).toMatchObject({ path, branch: "feat/rebasing" })
+        expect(git(path, "status")).toContain("rebase in progress")
+        expect(headOfRoot(root)).toBe("main")
+
+        const forked = yield* createThread(projectId, "fork", "feat/rebasing")
+        expect((yield* worktreeOf(forked.worktreeId)).branch).toMatch(/^feat\/rebasing-[0-9a-f]{5}$/)
+      }),
+    ),
+  )
+
+  it.live("clears the record of a deleted worktree, and only that one, then switches the root", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const gone = addWorktree(root, "feat/gone")
+        const other = addWorktree(root, "feat/other", "other-place")
+        rmSync(gone, { recursive: true })
+        rmSync(other, { recursive: true })
+
+        const { thread } = yield* startOnBranch(projectId, "feat/gone")
+        expect(thread.worktreeId).toBeNull()
+        expect(headOfRoot(root)).toBe("feat/gone")
+        expect(git(root, "worktree", "list", "--porcelain")).toContain(other)
+      }),
+    ),
+  )
+
+  it.live("switches the root when the only worktree HinaCode made was deleted by hand", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const first = yield* createThread(projectId, "first", "feat/deleted")
+        const { path } = yield* worktreeOf(first.worktreeId)
+        yield* waitUntilSetUp(first.worktreeId)
+        rmSync(path, { recursive: true })
+
+        expect((yield* startOnBranch(projectId, "feat/deleted")).thread.worktreeId).toBeNull()
+        expect(headOfRoot(root)).toBe("feat/deleted")
+
+        const refused = yield* Effect.flip(Worktrees.use((worktrees) => worktrees.restore(first.worktreeId!)))
+        expect(refused._tag).toBe("BranchTakenError")
+        expect((yield* worktreeOf(first.worktreeId)).branch).toBe("feat/deleted")
+        expect(git(root, "branch", "--list", "feat/deleted-*").trim()).toBe("")
+      }),
+    ),
+  )
+
+  for (const [name, lose] of [
+    [
+      "locked",
+      (root: string, path: string) => {
+        git(root, "worktree", "lock", path)
+        rmSync(path, { recursive: true })
+      },
+    ],
+    ["on a drive that is gone", (_: string, path: string) => rmSync(dirname(path), { recursive: true })],
+    [
+      "on an empty mount point",
+      (_: string, path: string) => {
+        rmSync(dirname(path), { recursive: true })
+        mkdirSync(dirname(path))
+      },
+    ],
+  ] as const) {
+    it.live(`keeps the record of a missing worktree that is ${name}, and says so without git's words`, () =>
+      withRepo(({ root, projectId }) =>
+        Effect.gen(function* () {
+          const path = addWorktree(root, "feat/away", "media/usb")
+          lose(root, path)
+          const error = yield* Effect.flip(startOnBranch(projectId, "feat/away"))
+          expect(error._tag).toBe("WorktreeUnreachableError")
+          expect(error.message).not.toContain("already used by worktree")
+          expect(git(root, "worktree", "list", "--porcelain")).toContain(path)
+          expect(headOfRoot(root)).toBe("main")
+        }),
+      ),
+    )
+  }
+
+  it.live("lists the branches other worktrees have checked out, without the root's own", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        addWorktree(root, "feat/taken")
+        git(root, "branch", "free")
+        rmSync(addWorktree(root, "feat/deleted", "other-place"), { recursive: true })
+        expect(yield* Worktrees.use((worktrees) => worktrees.takenBranches(projectId))).toStrictEqual(["feat/taken"])
+      }),
+    ),
+  )
+})
+
 describe("fetching origin", () => {
   it.effect("fetches a project's origin at most once per interval", () =>
     withRepo(({ root, projectId }) =>
@@ -1399,4 +2193,164 @@ describe("new worktree from origin's default branch", () => {
       }),
     ),
   )
+})
+
+type GitRun = Git.Git["Service"]["run"]
+
+const makeInterference = (command: string, times: number, interfere: (run: GitRun) => GitRun) => {
+  const state = { armed: false, attempts: 0 }
+  const wrapGit = (inner: Git.Git["Service"]) =>
+    Git.Git.of({
+      ...inner,
+      run: (cwd, args, options) =>
+        Effect.suspend(() => {
+          if (!state.armed || !args.join(" ").startsWith(command)) return inner.run(cwd, args, options)
+          state.attempts += 1
+          return (state.attempts <= times ? interfere(inner.run) : inner.run)(cwd, args, options)
+        }),
+    })
+  return { state, wrapGit }
+}
+
+const failWith = (stderr: string) => (): GitRun => (_, args) =>
+  Effect.fail(new Git.CommandError({ command: "git", args, exitCode: 128, stderr }))
+
+const besideHalfWrittenRecord =
+  (run: GitRun): GitRun =>
+  (cwd, args, options) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const record = join(cwd, ".git", "worktrees", "half-written")
+        mkdirSync(record, { recursive: true })
+        writeFileSync(join(record, "gitdir"), join(cwd, "..", "half-written", ".git"))
+        writeFileSync(join(record, "HEAD"), "ref: refs/heads/half-written")
+        writeFileSync(join(record, "commondir"), "")
+        return record
+      }),
+      () => run(cwd, args, options),
+      (record) => Effect.sync(() => rmSync(record, { recursive: true })),
+    )
+
+describe("another worktree changing at the same moment", () => {
+  for (const stderr of [
+    "fatal: Invalid path '/repo/.git/worktrees': No such file or directory\n",
+    "fatal: failed to read '.git/worktrees/other/locked': No such file or directory\n",
+    "fatal: failed to read .git/worktrees/other/commondir: Success\n",
+    "fatal: failed to read .git/worktrees/other/commondir: Numerical result out of range\n",
+  ]) {
+    it.live(`creates a thread although the list first stops with ${stderr.trim()}`, () => {
+      const { state, wrapGit } = makeInterference("worktree list", 1, failWith(stderr))
+      return withRepo(
+        ({ projectId }) =>
+          Effect.gen(function* () {
+            state.armed = true
+            const thread = yield* createThread(projectId, "new", "feat/new")
+            expect((yield* worktreeOf(thread.worktreeId)).branch).toBe("feat/new")
+            expect(state.attempts).toBe(2)
+          }),
+        { wrapGit },
+      )
+    })
+  }
+
+  for (const command of ["worktree list", "worktree add"]) {
+    it.live(`creates a thread when real git fails in \`${command}\``, () => {
+      const { state, wrapGit } = makeInterference(command, 2, besideHalfWrittenRecord)
+      return withRepo(
+        ({ root, projectId }) =>
+          Effect.gen(function* () {
+            state.armed = true
+            const thread = yield* createThread(projectId, "new", "feat/new")
+            const { path, branch } = yield* worktreeOf(thread.worktreeId)
+            expect(branch).toBe("feat/new")
+            expect(git(path, "branch", "--show-current").trim()).toBe("feat/new")
+            expect(git(root, "branch", "--list", "feat/*").trim()).toBe("+ feat/new")
+            expect(state.attempts).toBe(3)
+          }),
+        { wrapGit },
+      )
+    })
+  }
+
+  for (const command of ["worktree list", "branch --force", "worktree add"]) {
+    it.live(`unarchives a thread with its worktree when real git fails in \`${command}\``, () => {
+      const { state, wrapGit } = makeInterference(command, 2, besideHalfWrittenRecord)
+      return withRepo(
+        ({ root, projectId }) =>
+          Effect.gen(function* () {
+            const thread = yield* createThread(projectId, "back", "feat/back")
+            const { path } = yield* worktreeOf(thread.worktreeId)
+            yield* waitUntilSetUp(thread.worktreeId)
+            commitFile(path, "first.txt", "kept\n")
+            commitFile(path, "second.txt", "kept\n")
+            const head = git(path, "rev-parse", "HEAD").trim()
+            yield* archiveRemovingWorktree(thread.id)
+            yield* waitUntilDeleted(path)
+            yield* waitUntilUnregistered(root, path)
+            git(root, "branch", "--force", "feat/back", `${head}~1`)
+
+            state.armed = true
+            yield* Threads.use((threads) => threads.unarchive(thread.id))
+            const restored = yield* worktreeOf(thread.worktreeId)
+            expect(restored).toMatchObject({ path, branch: "feat/back" })
+            expect(restored.status).not.toBe("removed")
+            expect(git(path, "rev-parse", "HEAD").trim()).toBe(head)
+            expect(state.attempts).toBe(3)
+          }),
+        { wrapGit },
+      )
+    })
+  }
+
+  it.live("switches the root when real git fails in `switch`", () => {
+    const { state, wrapGit } = makeInterference("switch", 2, besideHalfWrittenRecord)
+    return withRepo(
+      ({ root, projectId }) =>
+        Effect.gen(function* () {
+          git(root, "branch", "feat/free")
+          state.armed = true
+          yield* startOnBranch(projectId, "feat/free")
+          expect(headOfRoot(root)).toBe("feat/free")
+          expect(state.attempts).toBe(3)
+        }),
+      { wrapGit },
+    )
+  })
+
+  it.live("gives up after a few tries and says so without git's words", () => {
+    const { state, wrapGit } = makeInterference("worktree list", Infinity, besideHalfWrittenRecord)
+    return withRepo(
+      ({ projectId }) =>
+        Effect.gen(function* () {
+          state.armed = true
+          const error = yield* Effect.flip(createThread(projectId, "new", "feat/new"))
+          expect(error._tag).toBe("WorktreesChangingError")
+          expect(error.message).not.toMatch(/fatal|\.git|worktree list/)
+          expect(state.attempts).toBe(7)
+        }),
+      { wrapGit },
+    )
+  })
+
+  for (const stderr of [
+    "fatal: not a git repository (or any of the parent directories): .git\n",
+    "fatal: failed to read .git/worktrees/other/commondir: Permission denied\n",
+    "fatal: failed to read .git/worktrees/other/commondir: Is a directory\n",
+    "fatal: Invalid path '/gone/repo': No such file or directory\n",
+  ]) {
+    it.live(`reports at once ${stderr.trim()}`, () => {
+      const { state, wrapGit } = makeInterference("worktree list", Infinity, failWith(stderr))
+      return withRepo(
+        ({ projectId }) =>
+          Effect.gen(function* () {
+            state.armed = true
+            const error = yield* Effect.flip(createThread(projectId, "new", "feat/new"))
+            expect(error._tag).toBe("CommandError")
+            expect(error.message).toContain(stderr.trim())
+            expect(state.attempts).toBe(1)
+          }),
+        { wrapGit },
+      )
+    })
+  }
 })

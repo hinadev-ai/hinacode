@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto"
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { lock } from "proper-lockfile"
@@ -12,6 +12,7 @@ import {
   DOCUMENT_ENTRY,
   isArtifactId,
   normalizeArtifactPath,
+  SHEET_ENTRY,
   WHITEBOARD_ENTRY,
 } from "./artifact.ts"
 import {
@@ -34,6 +35,9 @@ import {
   type CommentMessage,
   emptyFeedback,
 } from "./feedback.ts"
+import { z } from "zod"
+import { mergeWorkbook, parseWorkbook, type SheetPatch, SheetWorkbookSchema, workbookFile } from "./sheet.ts"
+import type { SheetWorkbook } from "./sheetModel.ts"
 import {
   duplicateId,
   EMPTY_SCENE,
@@ -86,15 +90,23 @@ type ContentInput =
   | { kind?: "page"; entry?: string; files: FileInput[] }
   | { kind: "document"; markdown: string }
   | { kind: "whiteboard"; scene: WhiteboardScene }
+  | { kind: "sheet"; workbook: SheetWorkbook }
 
 export type PublishInput =
   | (PublishCommon & ContentInput)
   | (PublishCommon & { kind: "whiteboard"; patch: WhiteboardPatch })
+  | (PublishCommon & { kind: "sheet"; patch: SheetPatch })
 
 const sceneOf = (scene: WhiteboardScene) => {
   const duplicate = duplicateId(scene.elements.map((element) => element.id))
   if (duplicate !== undefined) throw new ArtifactError(`The element id "${duplicate}" appears more than once.`)
   return sceneFile(scene)
+}
+
+const checkedWorkbook = (workbook: SheetWorkbook) => {
+  const parsed = SheetWorkbookSchema.safeParse(workbook)
+  if (!parsed.success) throw new ArtifactError(`The workbook is not valid. ${z.prettifyError(parsed.error)}`)
+  return parsed.data
 }
 
 const contentOf = (input: ContentInput): { kind: ArtifactKind; entry: string; files: FileInput[] } => {
@@ -107,6 +119,12 @@ const contentOf = (input: ContentInput): { kind: ArtifactKind; entry: string; fi
         entry: WHITEBOARD_ENTRY,
         files: [{ path: WHITEBOARD_ENTRY, content: sceneOf(input.scene) }],
       }
+    case "sheet":
+      return {
+        kind: "sheet",
+        entry: SHEET_ENTRY,
+        files: [{ path: SHEET_ENTRY, content: workbookFile(checkedWorkbook(input.workbook)) }],
+      }
     case "page":
     case undefined:
       return { kind: "page", entry: input.entry ?? "index.html", files: input.files }
@@ -117,6 +135,7 @@ const updateTool: Record<ArtifactKind, string> = {
   page: "publish_artifact",
   document: "publish_document",
   whiteboard: "publish_whiteboard",
+  sheet: "publish_sheet",
 }
 
 const checkPatch = ({ upsert, remove = [] }: WhiteboardPatch) => {
@@ -143,14 +162,20 @@ export type ArtifactFileContent = {
   kind: ArtifactKind
 }
 
+export type ListedArtifact = Omit<Artifact, "author"> & {
+  author?: ArtifactAuthor
+  machine?: { id: string; name: string }
+}
+
 export type ArtifactStore = {
   root: string
   publish(input: PublishInput): Promise<Artifact>
-  get(id: string): Promise<Artifact | null>
-  list(): Promise<Artifact[]>
+  get(id: string): Promise<ListedArtifact | null>
+  list(threadId?: string): Promise<ListedArtifact[]>
   file(id: string, path: string): Promise<ArtifactFileContent | null>
   remove(id: string): Promise<boolean>
   rename(id: string, title: string): Promise<Artifact>
+  giveTo(id: string, threadId: string): Promise<Artifact>
   addDocumentImage(id: string, image: { bytes: Uint8Array; type: string }): Promise<string>
   feedback(id: string): Promise<ArtifactFeedback | null>
   comment(id: string, input: CommentInput): Promise<{ feedback: ArtifactFeedback; comment: ArtifactComment }>
@@ -275,6 +300,9 @@ const anchorOn = (artifact: Artifact, anchor: CommentAnchor): CommentAnchor => {
       `Artifact ${artifact.id} is a ${artifact.kind}. Only a whiteboard's comments name elements.`,
     )
   }
+  if (parsed.data.kind === "cells" && artifact.kind !== "sheet") {
+    throw new ArtifactError(`Artifact ${artifact.id} is a ${artifact.kind}. Only a sheet's comments name cells.`)
+  }
   return parsed.data
 }
 
@@ -296,6 +324,7 @@ const findComment = (current: ArtifactFeedback, artifact: Artifact, id: string) 
 
 export const openArtifactStore = (root: string, options: { now?: () => Date } = {}): ArtifactStore => {
   const now = options.now ?? (() => new Date())
+  const manifestCache = new Map<string, { readonly stamp: string; readonly artifact: Artifact }>()
 
   const withLock = async <T>(id: string, operation: (assertLocked: () => void) => Promise<T>): Promise<T> => {
     await mkdir(root, { recursive: true })
@@ -318,18 +347,37 @@ export const openArtifactStore = (root: string, options: { now?: () => Date } = 
 
   const get = async (id: string): Promise<Artifact | null> => {
     if (!isArtifactId(id)) return null
+    const manifestPath = join(root, id, "artifact.json")
     try {
-      const manifest = ArtifactSchema.safeParse(JSON.parse(await readFile(join(root, id, "artifact.json"), "utf8")))
-      return manifest.success && manifest.data.id === id ? manifest.data : null
+      const info = await stat(manifestPath, { bigint: true })
+      const stamp = `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`
+      const cached = manifestCache.get(id)
+      if (cached !== undefined && cached.stamp === stamp) return cached.artifact
+      const manifest = ArtifactSchema.safeParse(JSON.parse(await readFile(manifestPath, "utf8")))
+      if (!manifest.success || manifest.data.id !== id) {
+        manifestCache.delete(id)
+        return null
+      }
+      manifestCache.set(id, { stamp, artifact: manifest.data })
+      return manifest.data
     } catch {
+      manifestCache.delete(id)
       return null
     }
   }
 
-  const list = async () => {
+  const list = async (threadId?: string) => {
     const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
-    const artifacts = await Promise.all(entries.filter((entry) => entry.isDirectory()).map((entry) => get(entry.name)))
-    return artifacts.filter((artifact) => artifact !== null).toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    const directories = entries.filter((entry) => entry.isDirectory())
+    const present = new Set(directories.map((entry) => entry.name))
+    for (const id of manifestCache.keys()) {
+      if (!present.has(id)) manifestCache.delete(id)
+    }
+    const artifacts = await Promise.all(directories.map((entry) => get(entry.name)))
+    return artifacts
+      .filter((artifact) => artifact !== null)
+      .filter((artifact) => threadId === undefined || artifact.threadId === threadId)
+      .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }
 
   const writeJson = async (id: string, name: string, value: unknown, assertLocked: () => void) => {
@@ -351,6 +399,14 @@ export const openArtifactStore = (root: string, options: { now?: () => Date } = 
     return scene
   }
 
+  const currentWorkbook = async (artifact: Artifact | null) => {
+    if (artifact === null) return null
+    const text = await readFile(join(root, artifact.id, String(artifact.version), SHEET_ENTRY), "utf8")
+    const workbook = parseWorkbook(text)
+    if (workbook === null) throw new ArtifactError(`Sheet ${artifact.id} holds a workbook that cannot be read.`)
+    return workbook
+  }
+
   const prepare = (input: ContentInput) => {
     const content = contentOf(input)
     const files = decodeFiles(content.files)
@@ -365,8 +421,9 @@ export const openArtifactStore = (root: string, options: { now?: () => Date } = 
 
   const publish = async (input: PublishInput): Promise<Artifact> => {
     if (input.id === undefined) titleOf(input.title)
-    const patch = "patch" in input ? input.patch : undefined
-    if (patch !== undefined) checkPatch(patch)
+    const whiteboardPatch = input.kind === "whiteboard" && "patch" in input ? input.patch : undefined
+    const sheetPatch = input.kind === "sheet" && "patch" in input ? input.patch : undefined
+    if (whiteboardPatch !== undefined) checkPatch(whiteboardPatch)
     const prepared = "patch" in input ? null : prepare(input)
     if (input.id !== undefined && !isArtifactId(input.id)) {
       throw new ArtifactError(
@@ -387,10 +444,15 @@ export const openArtifactStore = (root: string, options: { now?: () => Date } = 
       }
       const { entry, files } =
         prepared ??
-        prepare({
-          kind: "whiteboard",
-          scene: mergeScene(await currentScene(previous), patch ?? { upsert: [] }),
-        })
+        (sheetPatch !== undefined
+          ? prepare({
+              kind: "sheet",
+              workbook: mergeWorkbook(await currentWorkbook(previous), sheetPatch),
+            })
+          : prepare({
+              kind: "whiteboard",
+              scene: mergeScene(await currentScene(previous), whiteboardPatch ?? { upsert: [] }),
+            }))
 
       const author = input.author ?? "agent"
       const inPlace = previous !== null && author === "developer" && previous.author === "developer"
@@ -502,7 +564,19 @@ export const openArtifactStore = (root: string, options: { now?: () => Date } = 
       if ((await get(id)) === null) return false
       assertLocked()
       await rm(join(root, id), { recursive: true, force: true })
+      manifestCache.delete(id)
       return true
+    })
+  }
+
+  const giveTo = async (id: string, threadId: string) => {
+    if (!isArtifactId(id)) throw missing(id)
+    return withLock(id, async (assertLocked) => {
+      const previous = await get(id)
+      if (previous === null) throw missing(id)
+      const artifact = { ...previous, threadId }
+      await writeManifest(artifact, assertLocked)
+      return artifact
     })
   }
 
@@ -673,6 +747,7 @@ export const openArtifactStore = (root: string, options: { now?: () => Date } = 
     file,
     remove,
     rename: renameArtifact,
+    giveTo,
     addDocumentImage,
     feedback,
     comment,

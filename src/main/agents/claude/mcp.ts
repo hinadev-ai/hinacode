@@ -8,8 +8,8 @@ import type { McpConnection } from "../../../shared/agent.ts"
 import { MCP_TOOL_TIMEOUT_SECONDS } from "../provider.ts"
 
 const longToolCalls = new Agent({
-  headersTimeout: MCP_TOOL_TIMEOUT_SECONDS * 1000,
-  bodyTimeout: MCP_TOOL_TIMEOUT_SECONDS * 1000,
+  headersTimeout: MCP_TOOL_TIMEOUT_SECONDS.claude * 1000,
+  bodyTimeout: MCP_TOOL_TIMEOUT_SECONDS.claude * 1000,
 })
 
 // FIXME: HinaCode's MCP server answers a tool call only when it ends, and Node's fetch gives up on headers after 300 seconds
@@ -31,9 +31,9 @@ const relay = async (cli: Transport, http: Transport) => {
 }
 
 // FIXME: the SDK writes HTTP mcpServers into the CLI's --mcp-config argv, readable by other local users
-export const hinacodeMcpServer = (connection: McpConnection): McpSdkServerConfigWithInstance => ({
+export const relayedMcpServer = (name: string, connection: McpConnection): McpSdkServerConfigWithInstance => ({
   type: "sdk",
-  name: "hinacode",
+  name,
   // FIXME: the SDK only calls connect on the instance
   instance: {
     connect: (cli: Transport) =>

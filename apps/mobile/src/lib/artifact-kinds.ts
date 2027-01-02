@@ -29,6 +29,12 @@ export const artifactKinds: Record<ArtifactKind, KindInfo> = {
     icon: "Flow",
     viewer: "/thread/[id]/artifact",
   },
+  sheet: {
+    label: copy("mobile_artifacts_sheet"),
+    untitled: copy("mobile_artifact_untitled_sheet"),
+    icon: "Table",
+    viewer: "/thread/[id]/artifact",
+  },
 }
 
 export const openArtifact = (

@@ -1,16 +1,19 @@
 import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams } from "expo-router"
 import { useHeaderHeight } from "expo-router/react-navigation"
 import { type ReactNode, useRef, useState } from "react"
-import { AppState, KeyboardAvoidingView, StyleSheet, Text, useWindowDimensions, View } from "react-native"
+import { AppState, StyleSheet, Text, useWindowDimensions, View } from "react-native"
 import { SafeAreaView } from "react-native-safe-area-context"
 import { ArtifactList } from "@/components/artifact-list"
 import { Chat, type ChatHandle } from "@/components/chat"
 import { ConversationOutline } from "@/components/conversation-outline"
 import { FilesPanel } from "@/components/files"
 import { isIOS } from "@/components/glass"
+import { KeyboardPadding } from "@/components/keyboard-padding"
 import { PullRequests } from "@/components/pull-requests"
+import { RaceBar } from "@/components/race-bar"
 import { TerminalPanel } from "@/components/terminal"
 import { ThreadActionsSheet, useThreadActions } from "@/components/thread-actions"
+import { ThreadRuns } from "@/components/thread-runs"
 import { ThreadControlBar } from "@/components/thread-control-bar"
 import { threadActionSymbols } from "@/lib/thread-actions"
 import { type ThreadTab, threadTabs } from "@/lib/thread-tabs"
@@ -18,14 +21,15 @@ import { SidebarButton, SidebarToolbarButton } from "@/components/thread-sidebar
 import { IconButton, Notice } from "@/components/ui"
 import { useThreadConnection, useVmScreenServed } from "@/hooks/use-server"
 import { BAR_TEXT_MAX_SCALE, type Palette, radius, READABLE_WIDTH } from "@/constants/theme"
-import { threadStatusLabel } from "@/constants/thread-status"
+import { threadStatusColor, threadStatusLabel } from "@/constants/thread-status"
 import { headerStatus } from "@/lib/header-status"
 import { useNow } from "@/hooks/use-now"
 import { useSplitLayout } from "@/hooks/use-split-layout"
 import { useTheme } from "@/hooks/use-theme"
+import { useThreadTitle } from "@/hooks/use-thread-title"
 import { copy } from "@/lib/copy"
 import { relativeTime } from "@/lib/relative-time"
-import type { Thread, ThreadStatus } from "@shared/domain.ts"
+import { routineIdOf, type Thread } from "@shared/domain.ts"
 import { pendingRequestCount } from "@shared/pendingRequests.ts"
 import { useMessages } from "@/stores/messages"
 import { useThreads } from "@/stores/threads"
@@ -37,7 +41,7 @@ const HEADER_ITEMS_WIDTH = 72
 export default function ThreadScreen() {
   const theme = useTheme()
   const split = useSplitLayout()
-  const { id, message } = useLocalSearchParams<{ id: string; message?: string }>()
+  const { id, message, query } = useLocalSearchParams<{ id: string; message?: string; query?: string }>()
   const thread = useThreads((state) => state.byId[id])
   const waiting = useMessages((state) => {
     const history = state.byThread[id]
@@ -45,7 +49,6 @@ export default function ThreadScreen() {
   })
   const loaded = useThreads((state) => state.status === "ready")
   const status = useThreadConnection(id)
-  // FIXME: KeyboardAvoidingView measures itself against its parent, which starts below the stack header.
   const headerHeight = useHeaderHeight()
   const [tab, setTab] = useState<ThreadTab>("chat")
   const [opened, setOpened] = useState<ReadonlySet<ThreadTab>>(() => new Set(["chat"]))
@@ -74,12 +77,14 @@ export default function ThreadScreen() {
     useMessages.getState().flush(id)
     setOutlineOpen(true)
   }
+  const [runsOpen, setRunsOpen] = useState(false)
+  const openRuns = thread !== undefined && routineIdOf(thread) !== null ? () => setRunsOpen(true) : undefined
   const jumpToMessage = (messageId: string) => {
     select("chat")
     chat.current?.jumpTo(messageId)
   }
 
-  const title = thread?.title || copy("mobile_notify_untitled")
+  const title = useThreadTitle(thread, copy("mobile_notify_untitled"))
 
   return (
     <SafeAreaView
@@ -103,6 +108,7 @@ export default function ThreadScreen() {
               onOpenTerminal={() => select("terminal")}
               onOpenVm={openVm}
               onOpenOutline={openOutline}
+              onOpenRuns={openRuns}
             />
           )}
         </>
@@ -131,6 +137,7 @@ export default function ThreadScreen() {
               onOpenTerminal={() => select("terminal")}
               onOpenVm={openVm}
               onOpenOutline={openOutline}
+              onOpenRuns={openRuns}
             />
           )}
         </View>
@@ -138,6 +145,11 @@ export default function ThreadScreen() {
       {status !== "connected" && (
         <View style={[styles.readable, styles.banner]}>
           <Notice text={copy("mobile_reconnecting_banner")} tone="attention" />
+        </View>
+      )}
+      {thread !== undefined && (
+        <View style={styles.readable}>
+          <RaceBar thread={thread} />
         </View>
       )}
       {thread === undefined ? (
@@ -148,10 +160,10 @@ export default function ThreadScreen() {
         </View>
       ) : (
         // FIXME: Android draws edge to edge, so the window no longer shrinks for the keyboard and needs padding too.
-        <KeyboardAvoidingView style={styles.flex} behavior="padding" keyboardVerticalOffset={headerHeight}>
+        <KeyboardPadding top={headerHeight}>
           <View style={styles.flex}>
             <TabPanel shown={tab === "chat"} readable>
-              <Chat ref={chat} thread={thread} active={tab === "chat"} focusMessageId={message} />
+              <Chat ref={chat} thread={thread} active={tab === "chat"} focusMessageId={message} focusQuery={query} />
             </TabPanel>
             {opened.has("files") && (
               <TabPanel shown={tab === "files"} readable>
@@ -170,7 +182,7 @@ export default function ThreadScreen() {
               </TabPanel>
             )}
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardPadding>
       )}
       {thread !== undefined && <ThreadControlBar tab={tab} onSelect={select} />}
       {thread !== undefined && (
@@ -181,6 +193,7 @@ export default function ThreadScreen() {
           onSelect={jumpToMessage}
         />
       )}
+      {thread !== undefined && <ThreadRuns thread={thread} open={runsOpen} onClose={() => setRunsOpen(false)} />}
     </SafeAreaView>
   )
 }
@@ -204,9 +217,10 @@ interface ThreadMenuProps {
   readonly onOpenTerminal: () => void
   readonly onOpenVm: (() => void) | undefined
   readonly onOpenOutline: () => void
+  readonly onOpenRuns: (() => void) | undefined
 }
 
-function ThreadMenu({ thread, onOpenTerminal, onOpenVm, onOpenOutline }: ThreadMenuProps) {
+function ThreadMenu({ thread, onOpenTerminal, onOpenVm, onOpenOutline, onOpenRuns }: ThreadMenuProps) {
   const state = useThreadActions(thread)
   return (
     <>
@@ -224,6 +238,11 @@ function ThreadMenu({ thread, onOpenTerminal, onOpenVm, onOpenOutline }: ThreadM
             <Stack.Toolbar.MenuAction icon="list.bullet.indent" onPress={onOpenOutline}>
               {copy("mobile_chat_outline")}
             </Stack.Toolbar.MenuAction>
+            {onOpenRuns !== undefined && (
+              <Stack.Toolbar.MenuAction icon="clock" onPress={onOpenRuns}>
+                {copy("overview_runs")}
+              </Stack.Toolbar.MenuAction>
+            )}
           </Stack.Toolbar.Menu>
           {state.actions.map((action) => (
             <Stack.Toolbar.MenuAction
@@ -249,7 +268,7 @@ function ThreadMenu({ thread, onOpenTerminal, onOpenVm, onOpenOutline }: ThreadM
 
 const leave = () => (router.canGoBack() ? router.back() : router.replace("/"))
 
-function ThreadActionsButton({ thread, onOpenTerminal, onOpenVm, onOpenOutline }: ThreadMenuProps) {
+function ThreadActionsButton({ thread, onOpenTerminal, onOpenVm, onOpenOutline, onOpenRuns }: ThreadMenuProps) {
   const theme = useTheme()
   const state = useThreadActions(thread)
   const [open, setOpen] = useState(false)
@@ -270,17 +289,11 @@ function ThreadActionsButton({ thread, onOpenTerminal, onOpenVm, onOpenOutline }
         onOpenTerminal={onOpenTerminal}
         onOpenVm={onOpenVm}
         onOpenOutline={onOpenOutline}
+        onOpenRuns={onOpenRuns}
       />
     </>
   )
 }
-
-const statusColor = (theme: Palette, status: ThreadStatus) =>
-  status === "awaiting_approval" || status === "interrupted" || status === "limited"
-    ? theme.attention
-    : status === "running"
-      ? theme.running
-      : theme.textMuted
 
 function ThreadTitle({
   title,
@@ -297,7 +310,7 @@ function ThreadTitle({
   const now = useNow(30_000, { paused: !useIsFocused() })
   const { width } = useWindowDimensions()
   const status = thread === undefined ? undefined : headerStatus(thread.status, waiting)
-  const color = status === undefined ? theme.textMuted : statusColor(theme, status)
+  const color = status === undefined ? theme.textMuted : threadStatusColor(theme, status)
   const tabLabel = threadTabs.find((item) => item.value === tab)?.label ?? ""
   return (
     <View style={[styles.titleBlock, isIOS ? { maxWidth: width - HEADER_ITEMS_WIDTH * 2 } : styles.flex]}>

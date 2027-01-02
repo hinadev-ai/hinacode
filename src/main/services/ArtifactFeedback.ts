@@ -1,9 +1,12 @@
 import {
-  type Artifact,
   ArtifactError,
   type ArtifactStore,
+  describeCellRange,
   describeScene,
+  type ListedArtifact,
   parseScene,
+  parseWorkbook,
+  SHEET_ENTRY,
   WHITEBOARD_ENTRY,
 } from "@hinacode/artifacts"
 import { Context, Effect, Layer, Schema } from "effect"
@@ -15,6 +18,7 @@ import type {
 } from "../../shared/artifact.ts"
 import { artifactFeedbackPrompt, feedbackTargets } from "../../shared/artifactFeedback.ts"
 import type { Attachment, Thread } from "../../shared/domain.ts"
+import { isUserMessageId } from "../../shared/userMessageId.ts"
 import { AgentRunner } from "./AgentRunner.ts"
 import { Artifacts } from "./Artifacts.ts"
 import { Attachments } from "./Attachments.ts"
@@ -63,6 +67,16 @@ const selectedElements = async (store: ArtifactStore, id: string, ids: ReadonlyA
   return selected.length === 0 ? undefined : describeScene(selected)
 }
 
+const selectedCells = async (
+  store: ArtifactStore,
+  id: string,
+  anchor: { readonly tab: string; readonly range: string },
+) => {
+  const file = await store.file(id, SHEET_ENTRY)
+  const workbook = file === null ? null : parseWorkbook(new TextDecoder().decode(file.bytes))
+  return workbook === null ? undefined : describeCellRange(workbook, anchor)
+}
+
 const attempt = <A>(run: () => Promise<A>) =>
   Effect.tryPromise({ try: run, catch: (cause) => cause }).pipe(
     Effect.catch((cause) =>
@@ -73,14 +87,17 @@ const attempt = <A>(run: () => Promise<A>) =>
   )
 
 type Undelivered = {
-  readonly artifact: Artifact
+  readonly artifact: ListedArtifact
   readonly comment: ArtifactComment
   readonly message: CommentMessage
 }
 
-const deliveryId = (message: CommentMessage, threadId: string) => `${message.id}-${threadId}`
+const deliveryId = (message: CommentMessage, threadId: string) => {
+  const id = `${message.id}-${threadId}`
+  return isUserMessageId(id) ? `comment-${id}` : id
+}
 
-const undeliveredIn = (artifact: Artifact, feedback: Feedback): ReadonlyArray<Undelivered> =>
+const undeliveredIn = (artifact: ListedArtifact, feedback: Feedback): ReadonlyArray<Undelivered> =>
   feedback.comments.flatMap((comment) =>
     comment.messages.flatMap((message, index) =>
       message.undelivered === true
@@ -106,7 +123,7 @@ const make = Effect.gen(function* () {
   const existing = (id: string) =>
     Effect.flatMap(
       Effect.promise(() => store.get(id)),
-      (artifact): Effect.Effect<Artifact, NotFoundError> =>
+      (artifact): Effect.Effect<ListedArtifact, NotFoundError> =>
         artifact === null ? Effect.fail(new NotFoundError({ entity: "artifact", id })) : Effect.succeed(artifact),
     )
 
@@ -136,8 +153,12 @@ const make = Effect.gen(function* () {
       Effect.andThen(Effect.forEach(attachments, (attachment) => attachmentFiles.copyInto(threadId, attachment))),
       Effect.flatMap((owned) =>
         runner
-          .steerWhen({ threadId, text: prompt, attachments: owned, messageId, when })
-          .pipe(Effect.catchTag("AgentError", () => runner.queue(threadId, prompt, owned, { messageId, when }))),
+          .steerWhen({ threadId, text: prompt, attachments: owned, messageId, when, fromUser: true })
+          .pipe(
+            Effect.catchTag("AgentError", () =>
+              runner.queue(threadId, prompt, owned, { messageId, when, fromUser: true }),
+            ),
+          ),
       ),
       Effect.as(true),
       Effect.catchTag("NotFoundError", (error) =>
@@ -181,6 +202,8 @@ const make = Effect.gen(function* () {
         anchor.kind === "elements"
           ? yield* Effect.promise(() => selectedElements(store, artifact.id, anchor.ids))
           : undefined
+      const cells =
+        anchor.kind === "cells" ? yield* Effect.promise(() => selectedCells(store, artifact.id, anchor)) : undefined
       const settled = yield* Effect.forEach(yield* recipients(message.body, artifact.threadId), (threadId) => {
         const messageId = deliveryId(message, threadId)
         const prompt = artifactFeedbackPrompt({
@@ -188,6 +211,7 @@ const make = Effect.gen(function* () {
           comment,
           mentioned: threadId !== artifact.threadId,
           ...(elements === undefined ? {} : { elements }),
+          ...(cells === undefined ? {} : { cells }),
         })
         return Effect.flatMap(handedOver(threadId, messageId), (done) =>
           done ? Effect.succeed(true) : deliver(threadId, prompt, attachments, messageId),
@@ -222,7 +246,7 @@ const make = Effect.gen(function* () {
       attempt(() => store.resolveComment(id, commentId, resolved)),
     )
 
-  const undeliveredOf = (artifact: Artifact) =>
+  const undeliveredOf = (artifact: ListedArtifact) =>
     Effect.tryPromise(() => store.feedback(artifact.id)).pipe(
       Effect.map((saved) => (saved === null ? [] : undeliveredIn(artifact, saved))),
       Effect.catch((cause) =>

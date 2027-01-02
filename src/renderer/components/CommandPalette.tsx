@@ -1,46 +1,65 @@
 import { Autocomplete } from "@base-ui/react/autocomplete"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { formatForDisplay, normalizeHotkey, useHotkeys } from "@tanstack/react-hotkeys"
-import { useDeferredValue, useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useCommandContext, useKeymap } from "../keybindings/useKeybindings.ts"
 import { type RankedItem, rankPalette } from "../palette/rank.ts"
 import { groupLabels, modeOf } from "../palette/modes.ts"
 import type { PaletteContext, PaletteItem, PaletteSource } from "../palette/types.ts"
 import { COMMAND_PREFIX, NEW_THREAD_PREFIX, SEARCH_PREFIX, usePalette } from "../palette/usePalette.ts"
 import { m } from "../paraglide/messages.js"
-import { useClouds } from "../lib/environments.ts"
+import { useClientSettings } from "../lib/settings.ts"
 import { useThreads } from "../stores/threads.ts"
 import { returnFocus } from "../stores/ui.ts"
 import { ChordKeys } from "./ChordKeys.tsx"
 import { CloudMark } from "./CloudMark.tsx"
+import { Badge } from "./ui/badge.tsx"
 import { Dialog, DialogOverlay, DialogPortal } from "./ui/dialog.tsx"
 import { Kbd } from "./ui/kbd.tsx"
-import { SearchIcon } from "@hinacode/icons"
+import { CheckIcon, SearchIcon } from "@hinacode/icons"
 
-type SourceResult = ReturnType<PaletteSource["items"]>
+type AsyncResult = Promise<ReadonlyArray<PaletteItem>>
 
-function useSourceItems(sources: ReadonlyArray<PaletteSource>, query: string, ctx: PaletteContext) {
-  const results = sources.map((source) => source.items(query, ctx))
-  const [settled, setSettled] = useState<ReadonlyMap<SourceResult, ReadonlyArray<PaletteItem>>>(new Map())
+function usePaletteContext(): PaletteContext {
+  const commandContext = useCommandContext()
+  const keymap = useKeymap()
+  const threads = useThreads((state) => state.byId)
+  const { appearance } = useClientSettings()
+  return { ...commandContext, keymap, threads, theme: appearance.theme }
+}
+
+function useStaticPaletteItems(sources: ReadonlyArray<PaletteSource>) {
+  const ctx = usePaletteContext()
+  return sources.flatMap((source) => {
+    if (source.usesQuery) return []
+    const result = source.items("", ctx)
+    return result instanceof Promise ? [] : result
+  })
+}
+
+function useQuerySourceItems(sources: ReadonlyArray<PaletteSource>, query: string, ctx: PaletteContext) {
+  const results = sources.flatMap((source) => (source.usesQuery ? [source.items(query, ctx)] : []))
+  const [settled, setSettled] = useState<ReadonlyMap<AsyncResult, ReadonlyArray<PaletteItem>>>(new Map())
+  const pending = results.filter((result): result is AsyncResult => result instanceof Promise && !settled.has(result))
 
   useEffect(() => {
+    if (pending.length === 0) return
     let current = true
-    for (const result of results) {
-      if (!(result instanceof Promise)) continue
-      void result.then((items) => {
+    for (const promise of pending) {
+      void promise.then((items) => {
         if (!current) return
         // oxlint-disable-next-line hinacode/no-promise-state-in-effect -- sync sources show at once and async ones join as they settle; Suspense would hold every keystroke for the slowest source.
         setSettled((previous) =>
-          previous.has(result)
+          previous.has(promise)
             ? previous
-            : new Map([...previous].filter(([key]) => results.includes(key))).set(result, items),
+            : new Map([...previous].filter(([key]) => results.includes(key))).set(promise, items),
         )
       })
     }
     return () => {
       current = false
     }
-  }, [results])
+  }, [pending, results])
 
   return results.flatMap((result) => (result instanceof Promise ? (settled.get(result) ?? []) : result))
 }
@@ -76,11 +95,16 @@ function PaletteResult({ entry, onChoose }: { entry: RankedItem; onChoose: (item
       onClick={() => onChoose(item)}
       className="flex min-h-9 cursor-default [scroll-margin-block:0.25rem] items-center gap-2.5 rounded-lg px-2.5 text-sm outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-highlighted:inset-ring data-highlighted:inset-ring-ring/50"
     >
-      <span className="flex size-4 shrink-0 items-center justify-center">{item.icon}</span>
+      <span className="flex h-4 min-w-4 shrink-0 items-center justify-center">{item.icon}</span>
       <span className="flex min-w-0 flex-1 items-baseline gap-2">
         <span className="min-w-0 truncate">
           <Highlighted text={item.title} matches={entry.titleMatches} />
         </span>
+        {item.label && (
+          <Badge variant="outline" className="self-center text-muted-foreground">
+            {item.label}
+          </Badge>
+        )}
         {item.cloud && (
           <span className="flex shrink-0 items-center gap-1 self-center text-xs text-muted-foreground">
             <CloudMark cloud={item.cloud} className="size-3.5" />
@@ -94,27 +118,43 @@ function PaletteResult({ entry, onChoose }: { entry: RankedItem; onChoose: (item
         )}
       </span>
       {item.chord && <ChordKeys chord={item.chord} />}
+      {item.checked && <CheckIcon aria-label={m.palette_current()} className="size-4 shrink-0 text-muted-foreground" />}
     </Autocomplete.Item>
   )
 }
 
 function PaletteBody({ onChoose }: { onChoose: (item: PaletteItem, remember: boolean) => void }) {
   const query = usePalette((state) => state.query)
-  const recent = usePalette((state) => state.recent)
-  const commandContext = useCommandContext()
-  const keymap = useKeymap()
-  const threads = useThreads((state) => state.byId)
-  const clouds = useClouds()
-  const ctx = { ...commandContext, keymap, threads, clouds }
-
   const { mode, query: modeQuery } = modeOf(query)
-  const search = useDeferredValue(modeQuery)
-  const items = useSourceItems(mode.sources, search, ctx)
-  const groups = mode.rank ? mode.rank(items, search) : rankPalette(items, search, recent)
-  const choose = (item: PaletteItem) => onChoose(item, mode.rank === undefined)
+  return <PaletteModeView mode={mode} query={query} modeQuery={modeQuery} onChoose={onChoose} />
+}
+
+function PaletteModeView({
+  mode,
+  query,
+  modeQuery,
+  onChoose,
+}: {
+  mode: ReturnType<typeof modeOf>["mode"]
+  query: string
+  modeQuery: string
+  onChoose: (item: PaletteItem, remember: boolean) => void
+}) {
+  const recent = usePalette((state) => state.recent)
+  const ctx = usePaletteContext()
+
+  const sources = mode.sources
+  const remember = mode.rank === undefined
+  const staticItems = useStaticPaletteItems(sources)
+  const queryItems = useQuerySourceItems(sources, modeQuery, ctx)
+  const items = queryItems.length === 0 ? staticItems : [...staticItems, ...queryItems]
+  const ranked = mode.rank ? mode.rank(items, modeQuery) : rankPalette(items, modeQuery, recent)
+  const order = modeQuery === "" ? mode.groupOrder : undefined
+  const groups = order ? ranked.toSorted((a, b) => order.indexOf(a.group) - order.indexOf(b.group)) : ranked
+  const choose = (item: PaletteItem) => onChoose(item, remember)
   useHotkeys(
     mode.runsChords
-      ? items.flatMap((item) =>
+      ? staticItems.flatMap((item) =>
           item.chord ? [{ hotkey: normalizeHotkey(item.chord), callback: () => choose(item) }] : [],
         )
       : [],
@@ -152,7 +192,7 @@ function PaletteBody({ onChoose }: { onChoose: (item: PaletteItem, remember: boo
       <Autocomplete.Empty className="px-3.5 py-6 text-center text-sm text-muted-foreground empty:hidden">
         {m.palette_empty()}
       </Autocomplete.Empty>
-      <Autocomplete.List className="min-h-0 scroll-py-1 scroll-fade-y scrollbar-gutter-stable overflow-y-auto overscroll-contain p-1.5 data-empty:hidden">
+      <Autocomplete.List className="min-h-0 scroll-fade-y scroll-py-1 scrollbar-gutter-stable overflow-y-auto overscroll-contain p-1.5 data-empty:hidden">
         {(group: (typeof groups)[number]) => (
           <Autocomplete.Group key={group.group} items={group.items} className="not-last:mb-1.5">
             <Autocomplete.GroupLabel className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-muted-foreground select-none">
@@ -247,7 +287,7 @@ export function CommandPalette() {
           <DialogPrimitive.Popup
             aria-label={m.palette_label()}
             finalFocus={returnFocus}
-            className="flex max-h-[min(30rem,76dvh)] w-full max-w-xl flex-col overflow-hidden rounded-xl bg-popover text-popover-foreground shadow-lg ring-1 ring-foreground/10 transition-[opacity,scale] duration-150 ease-out outline-none data-ending-style:scale-98 data-ending-style:opacity-0 data-ending-style:duration-100 data-starting-style:scale-98 data-starting-style:opacity-0"
+            className="flex max-h-[min(30rem,76dvh)] w-full max-w-xl flex-col overflow-hidden rounded-xl bg-popover text-popover-foreground shadow-lg ring-1 ring-foreground/10 outline-none"
           >
             <PaletteBody key={openRequest} onChoose={choose} />
           </DialogPrimitive.Popup>

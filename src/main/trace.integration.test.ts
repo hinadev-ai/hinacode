@@ -19,7 +19,6 @@ describe("traceLayer", () => {
     }).pipe(Effect.provide(Db.layer(":memory:").pipe(Layer.provideMerge(traceLayer(file, new SpanLedger(200))))))
     return Effect.gen(function* () {
       yield* traced
-      yield* Effect.sleep("50 millis")
       const spans = readFileSync(file, "utf8")
         .trim()
         .split("\n")

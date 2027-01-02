@@ -15,31 +15,45 @@ import {
 } from "effect"
 import { customAlphabet } from "nanoid"
 import { SqlClient, SqlSchema } from "effect/sql"
-import { ForkPoint, ProviderId } from "../../shared/agent.ts"
+import { AccountProviderId, ForkPoint, ProviderId } from "../../shared/agent.ts"
 import { UsageLimit } from "../../shared/limits.ts"
+import { RESET, clearStop, nextStop, resetStop, stateOf, transitions } from "../../shared/threadLifecycle.ts"
 import {
   type AccessMode,
+  authorThreadIdOf,
   type Changes,
   type ChangesScope,
   chatFolder,
   isThreadBusy,
+  MessagePart,
+  type Project,
+  ProjectBrief,
   QueuedMessage,
+  type RewindFilesMode,
+  type RewoundTurn,
   ScheduledMessage,
   Thread,
+  type ThreadReset,
   type ThreadStatus,
   type UndoneTurn,
   type CheckoutTarget,
   type WorkspaceChoice,
+  type Worktree,
+  LastStop,
+  type StopReason,
 } from "../../shared/domain.ts"
 import { parseGitHubRepository } from "../../shared/github.ts"
 import { nowIso } from "./clock.ts"
 import {
+  CheckpointExpiredError,
   type FolderMissingError,
   NotFoundError,
   type PersistenceError,
   persistence,
   PullRequestElsewhereError,
   type RootBusyError,
+  type WorktreesChangingError,
+  type WorktreeUnreachableError,
   BotChatPendingError,
   ThreadBusyError,
   ThreadStartedError,
@@ -48,13 +62,20 @@ import {
 import { AgentAccounts } from "./AgentAccounts.ts"
 import { Events } from "./Events.ts"
 import { folderFiles } from "./folderFiles.ts"
-import { slugifyBranch } from "./branchName.ts"
+import { placeholderBranch } from "./branchName.ts"
 import { type CommandError, Git } from "./Git.ts"
 import { GitHub, type GitHubError } from "./GitHub.ts"
 import { Projects } from "./Projects.ts"
 import { Scratch } from "./Scratch.ts"
 import { Secrets, threadSecretPrefix } from "./Secrets.ts"
-import { changedPaths, diffTrees, diffWorkingTree, snapshotWorkingTree } from "./workingTree.ts"
+import {
+  changedPaths,
+  diffTrees,
+  diffWorkingTree,
+  hasTreeObject,
+  restoreWorkingTree,
+  snapshotWorkingTree,
+} from "./workingTree.ts"
 import { Settings } from "./Settings.ts"
 import { Terminals } from "./Terminals.ts"
 import { makeActiveWorkspace } from "./workspace.ts"
@@ -73,6 +94,8 @@ const ThreadRow = Schema.Struct({
   forkedFrom: Schema.NullOr(Schema.fromJsonString(ForkPoint)),
   queue: Schema.fromJsonString(Schema.Array(QueuedMessage)),
   scheduled: Schema.fromJsonString(Schema.Array(ScheduledMessage)),
+  projectBrief: Schema.optional(Schema.NullOr(Schema.fromJsonString(ProjectBrief))),
+  lastStop: Schema.optional(Schema.NullOr(Schema.fromJsonString(LastStop))),
 })
 
 interface CreateThread {
@@ -86,9 +109,18 @@ interface CreateThread {
   readonly worktree?: { readonly branch: string; readonly baseRef: string } | undefined
   readonly createdBy?: string | undefined
   readonly parentId?: string | undefined
+  readonly raceId?: string | null | undefined
+  readonly accountId?: string | null | undefined
+  readonly ownerProjectId?: string | null | undefined
+  readonly projectBrief?: ProjectBrief | null | undefined
 }
 
-type DraftThread = Omit<CreateThread, "accessMode" | "worktree" | "createdBy" | "parentId">
+const orNull = <A, E>(effect: Effect.Effect<A, E | NotFoundError>) =>
+  effect.pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+
+type AccountScope = Pick<Thread, "projectId" | "ownerProjectId">
+
+type DraftThread = Omit<CreateThread, "worktree" | "createdBy" | "parentId" | "raceId" | "accountId">
 
 export interface ArchiveOptions {
   readonly discardChanges?: boolean
@@ -104,6 +136,8 @@ export interface UpdateThread {
   readonly fastMode?: boolean | undefined
   readonly accessMode?: AccessMode | undefined
   readonly status?: ThreadStatus | undefined
+  readonly stop?: StopReason | undefined
+  readonly startsItself?: boolean | undefined
   readonly usageLimit?: UsageLimit | null | undefined
   readonly sortIndex?: number | undefined
   readonly pinned?: boolean | undefined
@@ -112,6 +146,8 @@ export interface UpdateThread {
   readonly providerSessionId?: string | null | undefined
   readonly queue?: ReadonlyArray<QueuedMessage> | undefined
   readonly scheduled?: ReadonlyArray<ScheduledMessage> | undefined
+  readonly ownerProjectId?: string | null | undefined
+  readonly projectBrief?: ProjectBrief | null | undefined
 }
 
 const arranging = new Set([
@@ -127,6 +163,7 @@ const arranging = new Set([
   "effort",
   "fastMode",
   "accessMode",
+  "ownerProjectId",
 ])
 
 const startsWork = (from: ThreadStatus, to: ThreadStatus) =>
@@ -148,15 +185,31 @@ export class Threads extends Context.Service<
   Threads,
   {
     readonly list: Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
+    readonly sidechats: Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
+    readonly listByRace: (raceId: string) => Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
+    readonly setRaceId: (id: string, raceId: string | null) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly onAccount: (accountId: string) => Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
+    readonly projectAccount: (
+      scope: AccountScope,
+      provider: ProviderId,
+    ) => Effect.Effect<string | null, PersistenceError>
     readonly get: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
-    readonly create: (input: CreateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
+    readonly create: (
+      input: CreateThread,
+    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | WorktreesChangingError>
+    readonly askStop: (id: string, by: string, pressedAt?: number) => Effect.Effect<void, PersistenceError>
+    readonly stopBeforeStart: (id: string, by: string, pressedAt?: number) => Effect.Effect<void, PersistenceError>
+    readonly liftStop: (id: string) => Effect.Effect<void, PersistenceError>
+    readonly forgetFailures: (id: string) => Effect.Effect<void, PersistenceError>
     readonly update: (input: UpdateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly writes: Effect.Effect<Stream.Stream<Thread>, never, Scope.Scope>
     readonly fork: (
       threadId: string,
       messageId?: string,
-    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | PlatformError.PlatformError>
+    ) => Effect.Effect<
+      Thread,
+      PersistenceError | NotFoundError | CommandError | WorktreesChangingError | PlatformError.PlatformError
+    >
     readonly sidechat: (threadId: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly sidechatOf: (threadId: string) => Effect.Effect<Option.Option<Thread>, PersistenceError>
     readonly rebaseSidechat: (
@@ -168,11 +221,14 @@ export class Threads extends Context.Service<
       id: string,
     ) => Effect.Effect<ReadonlyArray<string>, PersistenceError | NotFoundError | FolderMissingError | CommandError>
     readonly started: (id: string) => Effect.Effect<boolean, PersistenceError>
-    readonly draft: (input: DraftThread) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
+    readonly draft: (
+      input: DraftThread,
+    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | WorktreesChangingError>
+    readonly whilePlacing: <A, E, R>(id: string, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     readonly latestActive: (projectId: string) => Effect.Effect<Option.Option<Thread>, PersistenceError>
     readonly latestActiveOrDraft: (
       input: DraftThread,
-    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
+    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | WorktreesChangingError>
     readonly promoteDraft: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly prepareWorkspace: (
       id: string,
@@ -187,6 +243,8 @@ export class Threads extends Context.Service<
       | Schema.SchemaError
       | PullRequestElsewhereError
       | RootBusyError
+      | WorktreesChangingError
+      | WorktreeUnreachableError
     >
     readonly archive: (id: string, options?: ArchiveOptions) => Effect.Effect<Thread, ArchiveError>
     readonly archiveIf: <E>(
@@ -197,6 +255,7 @@ export class Threads extends Context.Service<
       Option.Option<Thread>,
       E | PersistenceError | NotFoundError | CommandError | WorktreeBusyError | ThreadBusyError
     >
+    readonly adopt: (thread: Thread) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly unarchive: (id: string) => Effect.Effect<Thread, ArchiveError>
     readonly settle: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError | ThreadBusyError>
     readonly settleIf: (
@@ -231,14 +290,40 @@ export class Threads extends Context.Service<
       | PlatformError.PlatformError
       | ThreadBusyError
     >
+    readonly rewind: (input: {
+      readonly threadId: string
+      readonly messageId: string
+      readonly files: RewindFilesMode
+    }) => Effect.Effect<
+      RewoundTurn,
+      | PersistenceError
+      | NotFoundError
+      | FolderMissingError
+      | CommandError
+      | PlatformError.PlatformError
+      | ThreadBusyError
+      | CheckpointExpiredError
+    >
+    readonly reset: (
+      id: string,
+    ) => Effect.Effect<
+      ThreadReset & { readonly sidechat: Thread | null; readonly firstMessageId: string | null },
+      PersistenceError | NotFoundError | ThreadBusyError
+    >
     readonly captureWorkingTree: (cwd: string) => Effect.Effect<string | null>
     readonly recordTurnBase: (input: {
       readonly threadId: string
       readonly tree: string | null
     }) => Effect.Effect<void, PersistenceError>
+    readonly recordTurnCheckpoint: (input: {
+      readonly threadId: string
+      readonly messageId: string
+      readonly baseTree: string
+    }) => Effect.Effect<void, PersistenceError>
     readonly recordTurnEnd: (input: {
       readonly threadId: string
       readonly tree: string | null
+      readonly messageId?: string | undefined
     }) => Effect.Effect<void, PersistenceError>
     readonly resetInterrupted: Effect.Effect<void, PersistenceError>
   }
@@ -269,6 +354,17 @@ const make = Effect.gen(function* () {
     execute: () =>
       sql`SELECT * FROM thread WHERE side_of IS NULL AND ${sql.in("provider", [...ProviderId.literals])} ORDER BY project_id, sort_index`,
   })
+  const findSidechats = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: ThreadRow,
+    execute: () =>
+      sql`SELECT * FROM thread WHERE side_of IS NOT NULL AND ${sql.in("provider", [...ProviderId.literals])} ORDER BY created_at`,
+  })
+  const findByRace = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: ThreadRow,
+    execute: (raceId) => sql`SELECT * FROM thread WHERE race_id = ${raceId} ORDER BY created_at, rowid`,
+  })
   const findOnAccount = SqlSchema.findAll({
     Request: Schema.String,
     Result: ThreadRow,
@@ -279,11 +375,15 @@ const make = Effect.gen(function* () {
     Result: ThreadRow,
     execute: (id) => sql`SELECT * FROM thread WHERE id = ${id}`,
   })
+  const placing = new Set<string>()
   const findDraft = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: ThreadRow,
-    execute: (projectId) =>
-      sql`SELECT * FROM thread WHERE project_id = ${projectId} AND status = 'draft' AND created_by = 'user' ORDER BY created_at DESC LIMIT 1`,
+    execute: (projectId) => sql`
+      SELECT * FROM thread
+      WHERE ${sql.and([sql`project_id = ${projectId} AND status = 'draft' AND created_by = 'user'`, ...[...placing].map((id) => sql`id != ${id}`)])}
+      ORDER BY created_at DESC LIMIT 1
+    `,
   })
   const findLatestActive = SqlSchema.findOneOption({
     Request: Schema.String,
@@ -335,6 +435,63 @@ const make = Effect.gen(function* () {
     execute: (id) => sql`SELECT turn_base_tree, turn_end_tree FROM thread WHERE id = ${id}`,
   })
 
+  const findUserMessage = SqlSchema.findOneOption({
+    Request: Schema.Struct({ threadId: Schema.String, messageId: Schema.String }),
+    Result: Schema.Struct({
+      id: Schema.String,
+      createdAt: Schema.String,
+      rowid: Schema.Number,
+      parts: Schema.fromJsonString(Schema.Array(MessagePart)),
+    }),
+    execute: ({ threadId, messageId }) => sql`
+      SELECT id, created_at, rowid, parts FROM message
+      WHERE thread_id = ${threadId} AND id = ${messageId} AND role = 'user'
+    `,
+  })
+
+  const findCheckpoint = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: Schema.Struct({ baseTree: Schema.String, endTree: Schema.NullOr(Schema.String) }),
+    execute: (messageId) => sql`SELECT base_tree, end_tree FROM turn_checkpoint WHERE message_id = ${messageId}`,
+  })
+
+  const findForkPointsBefore = SqlSchema.findAll({
+    Request: Schema.Struct({ threadId: Schema.String, createdAt: Schema.String, rowid: Schema.Number }),
+    Result: Schema.Struct({ id: Schema.String, forkPoint: Schema.fromJsonString(ForkPoint) }),
+    execute: ({ threadId, createdAt, rowid }) => sql`
+      SELECT id, fork_point FROM message
+      WHERE thread_id = ${threadId}
+        AND fork_point IS NOT NULL
+        AND (created_at < ${createdAt} OR (created_at = ${createdAt} AND rowid < ${rowid}))
+      ORDER BY created_at DESC, rowid DESC
+    `,
+  })
+
+  const findMessagesFrom = SqlSchema.findAll({
+    Request: Schema.Struct({ threadId: Schema.String, createdAt: Schema.String, rowid: Schema.Number }),
+    Result: Schema.Struct({ id: Schema.String }),
+    execute: ({ threadId, createdAt, rowid }) => sql`
+      SELECT id FROM message
+      WHERE thread_id = ${threadId}
+        AND (created_at > ${createdAt} OR (created_at = ${createdAt} AND rowid >= ${rowid}))
+      ORDER BY created_at, rowid
+    `,
+  })
+
+  const findLatestCheckpointBefore = SqlSchema.findOneOption({
+    Request: Schema.Struct({ threadId: Schema.String, createdAt: Schema.String, rowid: Schema.Number }),
+    Result: Schema.Struct({ baseTree: Schema.String, endTree: Schema.NullOr(Schema.String) }),
+    execute: ({ threadId, createdAt, rowid }) => sql`
+      SELECT tc.base_tree, tc.end_tree
+      FROM turn_checkpoint tc
+      JOIN message m ON m.id = tc.message_id
+      WHERE tc.thread_id = ${threadId}
+        AND (m.created_at < ${createdAt} OR (m.created_at = ${createdAt} AND m.rowid < ${rowid}))
+      ORDER BY m.created_at DESC, m.rowid DESC
+      LIMIT 1
+    `,
+  })
+
   const findStarted = SqlSchema.findOne({
     Request: Schema.String,
     Result: Schema.Struct({ started: Schema.Number }),
@@ -367,6 +524,24 @@ const make = Effect.gen(function* () {
       ),
     )
 
+  const projectAccount = (scope: AccountScope, provider: ProviderId) =>
+    Effect.gen(function* () {
+      if (!Schema.is(AccountProviderId)(provider)) return null
+      for (const projectId of [scope.ownerProjectId ?? null, scope.projectId]) {
+        if (projectId === null) continue
+        const project: Project | null = yield* orNull(projects.get(projectId))
+        const accountId: string | undefined = project?.defaultAccount?.[provider]
+        if (accountId === undefined) continue
+        if ((yield* orNull(accounts.get(accountId)))?.provider === provider) return accountId
+      }
+      return null
+    })
+
+  const defaultAccountFor = (scope: AccountScope, provider: ProviderId) =>
+    Effect.gen(function* () {
+      return (yield* projectAccount(scope, provider)) ?? (yield* settings.get).defaultAccount[provider]
+    })
+
   const insertThread = (
     {
       worktree: worktreeInput,
@@ -375,6 +550,10 @@ const make = Effect.gen(function* () {
       fastMode = false,
       accessMode,
       parentId,
+      raceId = null,
+      accountId,
+      ownerProjectId,
+      projectBrief = null,
       ...input
     }: CreateThread,
     status: "draft" | "idle",
@@ -382,11 +561,24 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       yield* projects.get(input.projectId)
       const parent = parentId === undefined ? undefined : yield* get(parentId)
+      const resolvedOwnerProjectId =
+        ownerProjectId !== undefined
+          ? ownerProjectId
+          : yield* Effect.gen(function* () {
+              const creatorId = authorThreadIdOf({ createdBy })
+              if (creatorId === null) return null
+              const creator = yield* findById(creatorId).pipe(Effect.mapError(persistence("threads.create")))
+              if (Option.isNone(creator) || creator.value.projectId === input.projectId) return null
+              const creatorProject = yield* projects
+                .get(creator.value.projectId)
+                .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+              return creatorProject?.kind === "bot" ? creatorProject.id : null
+            })
       const worktree = worktreeInput
         ? yield* worktrees.create({ projectId: input.projectId, ...worktreeInput })
         : undefined
       const { next } = yield* nextSortIndex(input.projectId).pipe(Effect.mapError(persistence("threads.create")))
-      const { defaultAccessMode, defaultAccount } = yield* settings.get
+      const { defaultAccessMode } = yield* settings.get
       const now = yield* nowIso
       const thread: Thread = {
         id: newThreadId(),
@@ -395,19 +587,30 @@ const make = Effect.gen(function* () {
         effort,
         fastMode,
         accessMode: accessMode ?? defaultAccessMode,
-        accountId: defaultAccount[input.provider],
+        accountId:
+          accountId === undefined
+            ? yield* defaultAccountFor(
+                { projectId: input.projectId, ownerProjectId: resolvedOwnerProjectId },
+                input.provider,
+              )
+            : accountId,
         providerSessionId: null,
         forkedFrom: null,
         sideOf: null,
         parentId: parent === undefined ? null : (parent.parentId ?? parent.id),
+        raceId,
         status,
         usageLimit: null,
         sortIndex: next,
         pinnedAt: null,
         snoozedUntil: null,
         settledAt: null,
+        turnEndedAt: null,
+        lastStop: null,
         queue: [],
         scheduled: [],
+        ownerProjectId: resolvedOwnerProjectId,
+        projectBrief,
         createdBy,
         createdAt: now,
         updatedAt: now,
@@ -426,19 +629,29 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const existing = yield* findDraft(input.projectId).pipe(Effect.mapError(persistence("threads.draft")))
       if (Option.isNone(existing)) return yield* insertThread({ ...input, createdBy: "user" }, "draft")
-      const { defaultAccessMode, defaultAccount } = yield* settings.get
+      const { defaultAccessMode } = yield* settings.get
+      const ownerProjectId = input.ownerProjectId ?? null
       return yield* write(existing.value, {
         id: existing.value.id,
         provider: input.provider,
         model: input.model,
         effort: input.effort ?? null,
         fastMode: input.fastMode ?? false,
-        accessMode: defaultAccessMode,
-        accountId: defaultAccount[input.provider],
+        accessMode: input.accessMode ?? defaultAccessMode,
+        accountId: yield* defaultAccountFor({ projectId: input.projectId, ownerProjectId }, input.provider),
+        ownerProjectId,
+        projectBrief: input.projectBrief ?? null,
       })
     })
 
   const draft = (input: DraftThread) => writeDraft(input).pipe(drafting.withPermits(1))
+
+  const whilePlacing = <A, E, R>(id: string, effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => placing.add(id)),
+      () => effect,
+      () => Effect.sync(() => placing.delete(id)),
+    )
 
   const latestActive = (projectId: string) =>
     findLatestActive(projectId).pipe(Effect.mapError(persistence("threads.latestActive")))
@@ -502,12 +715,15 @@ const make = Effect.gen(function* () {
         forkedFrom,
         sideOf: null,
         parentId: null,
+        raceId: null,
         status: "idle",
         usageLimit: null,
         sortIndex: next,
         pinnedAt: null,
         snoozedUntil: null,
         settledAt: null,
+        turnEndedAt: null,
+        lastStop: null,
         queue: [],
         scheduled: [],
         createdBy: "user",
@@ -548,11 +764,14 @@ const make = Effect.gen(function* () {
         forkedFrom: null,
         sideOf: parent.id,
         parentId: null,
+        raceId: null,
         status: "idle",
         usageLimit: null,
         pinnedAt: null,
         snoozedUntil: null,
         settledAt: null,
+        turnEndedAt: null,
+        lastStop: null,
         queue: [],
         scheduled: [],
         createdBy: "user",
@@ -565,6 +784,33 @@ const make = Effect.gen(function* () {
       )
       const created = yield* findSidechat(parentId).pipe(Effect.mapError(persistence("threads.sidechat")))
       return Option.getOrElse(created, () => thread)
+    })
+
+  const adopt = (moved: Thread) =>
+    Effect.gen(function* () {
+      const failed = persistence("threads.adopt")
+      const isHere = (id: string | null) =>
+        id === null ? Effect.succeed(false) : findById(id).pipe(Effect.map(Option.isSome), Effect.mapError(failed))
+      const { next } = yield* nextSortIndex(moved.projectId).pipe(Effect.mapError(failed))
+      const thread: Thread = {
+        ...moved,
+        accountId: null,
+        providerSessionId: null,
+        forkedFrom: null,
+        sideOf: (yield* isHere(moved.sideOf)) ? moved.sideOf : null,
+        parentId: (yield* isHere(moved.parentId)) ? moved.parentId : null,
+        raceId: null,
+        status: moved.status === "archived" ? "archived" : "idle",
+        usageLimit: null,
+        lastStop: moved.status === "idle" ? moved.lastStop : clearStop(moved.lastStop),
+        sortIndex: next,
+        snoozedUntil: null,
+        scheduled: moved.scheduled.filter(({ failure }) => failure !== undefined),
+      }
+      const row = yield* encodeRow(thread).pipe(Effect.mapError(failed))
+      yield* sql`INSERT INTO thread ${sql.insert(row)}`.pipe(Effect.mapError(failed))
+      yield* syncChatFolder(thread, true)
+      return yield* get(thread.id)
     })
 
   const rebaseSidechat = (id: string, parent: Thread, forkPoint: ForkPoint | null) =>
@@ -605,7 +851,13 @@ const make = Effect.gen(function* () {
         input.accountId !== undefined
           ? input.accountId
           : switchesAgent
-            ? (yield* settings.get).defaultAccount[provider]
+            ? yield* defaultAccountFor(
+                {
+                  projectId: current.projectId,
+                  ownerProjectId: input.ownerProjectId === undefined ? current.ownerProjectId : input.ownerProjectId,
+                },
+                provider,
+              )
             : current.accountId
       if (
         accountId !== current.accountId &&
@@ -614,19 +866,104 @@ const make = Effect.gen(function* () {
       ) {
         return yield* new NotFoundError({ entity: "account", id: accountId })
       }
-      return yield* write(current, {
+      return yield* save(current, {
         ...input,
         accountId: accountId === current.accountId ? undefined : accountId,
         ...(switchesAgent && current.status === "limited" && { status: "idle" }),
       })
-    })
+    }).pipe(
+      sql.withTransaction,
+      Effect.catchTag("SqlError", (error) => Effect.fail(persistence("threads.update")(error))),
+      Effect.tap((thread) => PubSub.publish(written, thread)),
+    )
+
+  const encodeLastStop = (lastStop: LastStop | null | undefined) => (lastStop ? JSON.stringify(lastStop) : null)
+
+  const askStop = (id: string, by: string, pressedAt?: number) =>
+    Effect.flatMap(
+      nowIso,
+      (now) => sql`
+      UPDATE thread
+      SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'),
+        '$.askedBy', ${by},
+        '$.askedAt', max(coalesce(json_extract(last_stop, '$.seq'), 0) + 1,
+          coalesce(json_extract(last_stop, '$.askedAt'), 0) + 1, CAST(${pressedAt ?? Date.parse(now)} AS INTEGER)))
+      WHERE id = ${id} AND status IN ('running', 'awaiting_approval')
+        AND (json_extract(last_stop, '$.askedBy') IS NULL OR ${by} = 'user')
+    `,
+    ).pipe(Effect.asVoid, Effect.mapError(persistence("threads.askStop")))
+
+  const liftStop = (id: string) =>
+    Effect.gen(function* () {
+      const now = Date.parse(yield* nowIso)
+      const lifted = yield* sql`
+        UPDATE thread SET last_stop = json_set(json_remove(last_stop, '$.askedAt'), '$.askedBy', NULL, '$.seq', CASE
+          WHEN json_extract(last_stop, '$.reason') = 'waiting'
+          THEN max(json_extract(last_stop, '$.seq') + 1, CAST(${now} AS INTEGER))
+          ELSE json_extract(last_stop, '$.seq') END)
+        WHERE id = ${id} AND status != 'archived' AND json_extract(last_stop, '$.askedBy') IS NOT NULL
+        RETURNING id
+      `
+      if (lifted.length === 0) return
+      const thread = yield* get(id)
+      yield* events.publish({ type: "thread.updated", thread })
+      yield* PubSub.publish(written, thread)
+    }).pipe(
+      Effect.catchTag("NotFoundError", () => Effect.void),
+      Effect.mapError(persistence("threads.liftStop")),
+    )
+
+  const forgetFailures = (id: string) =>
+    sql`UPDATE thread SET last_stop = json_remove(last_stop, '$.failures') WHERE id = ${id}`.pipe(
+      Effect.asVoid,
+      Effect.mapError(persistence("threads.forgetFailures")),
+    )
+
+  const stopBeforeStart = (id: string, by: string, pressedAt?: number) =>
+    Effect.flatMap(
+      nowIso,
+      (now) => sql`
+      UPDATE thread
+      SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'),
+        '$.askedBy', ${by}, '$.askedAt', CAST(${pressedAt ?? Date.parse(now)} AS INTEGER)),
+        usage_limit = iif(json_extract(usage_limit, '$.reset.autoResume'),
+          json_set(usage_limit, '$.reset.autoResume', json('false')), usage_limit)
+      WHERE id = ${id} AND status NOT IN ('running', 'awaiting_approval', 'archived')
+        AND (coalesce(json_extract(last_stop, '$.askedBy'), '') NOT IN ('user', ${RESET}) OR ${by} = 'user')
+    `,
+    ).pipe(Effect.asVoid, Effect.mapError(persistence("threads.stopBeforeStart")))
+
+  const resetInterrupted = Effect.gen(function* () {
+    const now = Date.parse(yield* nowIso)
+    yield* sql`
+      UPDATE thread
+      SET status = iif(json_extract(last_stop, '$.askedBy') IS NULL, 'interrupted', 'idle'), snoozed_until = NULL,
+          last_stop = json_patch(json_object(
+            'seq', max(coalesce(json_extract(last_stop, '$.seq'), 0) + 1,
+              coalesce(json_extract(last_stop, '$.askedAt'), 0), CAST(${now} AS INTEGER)),
+            'reason', iif(json_extract(last_stop, '$.askedBy') IS NULL, 'interrupted', 'stopped'),
+            'askedBy', json_extract(last_stop, '$.askedBy'),
+            'failures', coalesce(json_extract(last_stop, '$.failures'), 0) + (json_extract(last_stop, '$.askedBy') IS NULL)
+          ), json_object('askedAt', json_extract(last_stop, '$.askedAt')))
+      WHERE status IN ('running', 'awaiting_approval')
+    `
+  }).pipe(Effect.mapError(persistence("threads.resetInterrupted")))
 
   const write = (current: Thread, input: UpdateThread) =>
+    save(current, input).pipe(Effect.tap((thread) => PubSub.publish(written, thread)))
+
+  const save = (current: Thread, input: UpdateThread) =>
     Effect.gen(function* () {
       const now = yield* nowIso
       const arranges = onlyArranges(input)
       const settling = input.settled === true
       const reopening = input.settled === false
+      const lastStop = nextStop(
+        current,
+        { status: input.status ?? current.status, stop: input.stop, startsItself: input.startsItself },
+        Date.parse(now),
+      )
+      const status = input.status ?? current.status
       const next: Thread = {
         ...current,
         title: input.title ?? current.title,
@@ -636,7 +973,7 @@ const make = Effect.gen(function* () {
         effort: input.effort === undefined ? current.effort : input.effort,
         fastMode: input.fastMode ?? current.fastMode,
         accessMode: input.accessMode ?? current.accessMode,
-        status: input.status ?? current.status,
+        status: status === "interrupted" && lastStop?.reason === "stopped" ? "idle" : status,
         usageLimit:
           input.status !== undefined && input.status !== "limited"
             ? null
@@ -677,8 +1014,20 @@ const make = Effect.gen(function* () {
             : current.forkedFrom,
         queue: input.queue ?? current.queue,
         scheduled: input.scheduled ?? current.scheduled,
+        ownerProjectId: input.ownerProjectId === undefined ? (current.ownerProjectId ?? null) : input.ownerProjectId,
+        projectBrief:
+          input.projectBrief !== undefined
+            ? input.projectBrief
+            : input.ownerProjectId !== undefined
+              ? null
+              : (current.projectBrief ?? null),
+        lastStop,
         updatedAt: arranges && !reopening ? current.updatedAt : now,
       }
+      const from = stateOf(current)
+      const to = stateOf(next)
+      if (from !== to && !transitions[from].includes(to))
+        yield* Effect.logWarning("a thread changed state outside the lifecycle", { id: next.id, from, to })
       yield* sql`
         UPDATE thread
         SET title = ${next.title}, provider = ${next.provider}, account_id = ${next.accountId}, model = ${next.model},
@@ -688,7 +1037,9 @@ const make = Effect.gen(function* () {
             provider_session_id = ${next.providerSessionId},
             forked_from = ${next.forkedFrom === null ? null : JSON.stringify(next.forkedFrom)},
             updated_at = ${next.updatedAt}, usage_limit = ${next.usageLimit === null ? null : JSON.stringify(next.usageLimit)},
-            queue = ${JSON.stringify(next.queue)}, scheduled = ${JSON.stringify(next.scheduled)}
+            queue = ${JSON.stringify(next.queue)}, scheduled = ${JSON.stringify(next.scheduled)},
+            owner_project_id = ${next.ownerProjectId ?? null}, last_stop = ${encodeLastStop(next.lastStop)},
+            project_brief = ${(next.projectBrief ?? null) === null ? null : JSON.stringify(next.projectBrief)}
         WHERE id = ${next.id}
       `.pipe(Effect.mapError(persistence("threads.update")))
       if (startsWork(current.status, next.status) || reopening) {
@@ -696,7 +1047,6 @@ const make = Effect.gen(function* () {
           Effect.mapError(persistence("threads.update")),
         )
       }
-      yield* PubSub.publish(written, next)
       return next
     })
 
@@ -716,16 +1066,27 @@ const make = Effect.gen(function* () {
       return head
     })
 
+  const moveInto = (thread: Thread, worktree: Worktree | null) =>
+    Effect.gen(function* () {
+      if (worktree === null) return thread
+      const updatedAt = yield* nowIso
+      yield* sql`UPDATE thread SET worktree_id = ${worktree.id}, updated_at = ${updatedAt} WHERE id = ${thread.id}`.pipe(
+        Effect.mapError(persistence("threads.moveInto")),
+      )
+      return { ...thread, worktreeId: worktree.id, updatedAt }
+    })
+
   const checkoutRoot = (thread: Thread, target: CheckoutTarget) =>
     Effect.gen(function* () {
       if (target._tag === "pullRequest") {
         const head = yield* resolvePullRequest(thread.projectId, target.selector)
-        yield* worktrees.checkoutPullRequest(thread.projectId, head, thread.id)
-        return { thread, pullRequestUrl: head.url }
+        const existing = yield* worktrees.checkoutPullRequest(thread.projectId, head, thread.id)
+        return { thread: yield* moveInto(thread, existing), pullRequestUrl: head.url }
       }
       const ref = target.ref.trim()
       if (ref !== "" && ref !== (yield* worktrees.currentBranch(thread.projectId))) {
-        yield* worktrees.checkout(thread.projectId, ref, thread.id)
+        const existing = yield* worktrees.checkout(thread.projectId, ref, thread.id)
+        return { thread: yield* moveInto(thread, existing), pullRequestUrl: null }
       }
       return { thread, pullRequestUrl: null }
     })
@@ -744,16 +1105,12 @@ const make = Effect.gen(function* () {
           : {
               worktree: yield* worktrees.create({
                 projectId: thread.projectId,
-                branch: `hinacode/${slugifyBranch(thread.title) || randomName()}`,
+                branch: placeholderBranch(thread),
                 baseRef: target.ref.trim() || (yield* worktrees.currentBranch(thread.projectId)),
               }),
               pullRequestUrl: null,
             }
-      const updatedAt = yield* nowIso
-      yield* sql`UPDATE thread SET worktree_id = ${worktree.id}, updated_at = ${updatedAt} WHERE id = ${thread.id}`.pipe(
-        Effect.mapError(persistence("threads.attachWorktree")),
-      )
-      return { thread: { ...thread, worktreeId: worktree.id, updatedAt }, pullRequestUrl }
+      return { thread: yield* moveInto(thread, worktree), pullRequestUrl }
     })
 
   const prepareWorkspace = (id: string, { mode, target }: WorkspaceChoice) =>
@@ -837,6 +1194,192 @@ const make = Effect.gen(function* () {
       }
     })
 
+  const rewind: typeof Threads.Service.rewind = ({ threadId, messageId, files }) =>
+    Effect.gen(function* () {
+      const thread = yield* get(threadId)
+      if (isThreadBusy(thread.status)) return yield* new ThreadBusyError({ id: threadId })
+      const targetOption = yield* findUserMessage({ threadId, messageId }).pipe(
+        Effect.mapError(persistence("threads.rewind")),
+      )
+      if (Option.isNone(targetOption)) return yield* new NotFoundError({ entity: "message", id: messageId })
+      const target = targetOption.value
+      const restoredPrompt = target.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n")
+
+      let restoredFiles: ReadonlyArray<string> = []
+      if (files === "restore") {
+        const checkpoint = yield* findCheckpoint(messageId).pipe(Effect.mapError(persistence("threads.rewind")))
+        if (Option.isNone(checkpoint)) return yield* new NotFoundError({ entity: "checkpoint", id: messageId })
+        const { cwd } = yield* activeWorkspace(threadId)
+        const exists = yield* hasTreeObject(cwd, checkpoint.value.baseTree).pipe(Effect.provideContext(gitContext))
+        if (!exists) return yield* new CheckpointExpiredError({ messageId })
+        restoredFiles = yield* restoreWorkingTree(cwd, checkpoint.value.baseTree).pipe(
+          Effect.provideContext(gitContext),
+        )
+      }
+
+      const priorPoints = yield* findForkPointsBefore({
+        threadId,
+        createdAt: target.createdAt,
+        rowid: target.rowid,
+      }).pipe(Effect.mapError(persistence("threads.rewind")))
+      const matched = priorPoints.find(
+        (point) => (point.forkPoint.owner?.provider ?? thread.provider) === thread.provider,
+      )
+      let forkedFrom: Thread["forkedFrom"] = null
+      let accountId = thread.accountId
+      if (matched !== undefined) {
+        const { owner, ...point } = matched.forkPoint
+        const ownerAccount = owner?.accountId ?? thread.accountId
+        const accountValid =
+          ownerAccount === null
+            ? true
+            : yield* accounts.get(ownerAccount).pipe(
+                Effect.as(true),
+                Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
+              )
+        if (accountValid) {
+          forkedFrom = point
+          accountId = ownerAccount
+        }
+      }
+
+      const now = yield* nowIso
+      const result = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const toRemove = yield* findMessagesFrom({
+              threadId,
+              createdAt: target.createdAt,
+              rowid: target.rowid,
+            })
+            const priorCheckpoint = yield* findLatestCheckpointBefore({
+              threadId,
+              createdAt: target.createdAt,
+              rowid: target.rowid,
+            })
+            yield* sql`
+              DELETE FROM message
+              WHERE thread_id = ${threadId}
+                AND (created_at > ${target.createdAt} OR (created_at = ${target.createdAt} AND rowid >= ${target.rowid}))
+            `
+            const nextBaseTree = Option.isSome(priorCheckpoint) ? priorCheckpoint.value.baseTree : null
+            const nextEndTree = Option.isSome(priorCheckpoint) ? priorCheckpoint.value.endTree : null
+            const [lastReply] = yield* sql<{ readonly completedAt: string | null }>`
+              SELECT MAX(completed_at) AS completed_at FROM message
+              WHERE thread_id = ${threadId} AND role = 'assistant'
+            `
+            const nextThread: Thread = {
+              ...thread,
+              providerSessionId: null,
+              forkedFrom,
+              accountId,
+              status: "idle",
+              usageLimit: null,
+              turnEndedAt: lastReply?.completedAt ?? null,
+              lastStop: clearStop(thread.lastStop),
+              updatedAt: now,
+            }
+            const encoded = yield* encodeRow(nextThread)
+            yield* sql`
+              UPDATE thread
+              SET provider_session_id = ${encoded.providerSessionId},
+                  forked_from = ${encoded.forkedFrom},
+                  account_id = ${encoded.accountId},
+                  status = ${encoded.status},
+                  usage_limit = ${encoded.usageLimit},
+                  last_stop = ${encoded.lastStop ?? null},
+                  turn_base_tree = ${nextBaseTree},
+                  turn_end_tree = ${nextEndTree},
+                  turn_ended_at = ${encoded.turnEndedAt},
+                  updated_at = ${encoded.updatedAt}
+              WHERE id = ${threadId}
+            `
+            return {
+              thread: nextThread,
+              restoredPrompt,
+              restoredFiles,
+              removedMessageIds: toRemove.map((row) => row.id),
+            }
+          }),
+        )
+        .pipe(Effect.mapError(persistence("threads.rewind")))
+      yield* PubSub.publish(written, result.thread)
+      return result
+    })
+
+  const archiveConversation = (thread: Thread, now: string) =>
+    Effect.gen(function* () {
+      const archived: Thread = {
+        ...thread,
+        id: newThreadId(),
+        createdBy: "user",
+        ownerProjectId: null,
+        parentId: null,
+        raceId: null,
+        status: "archived",
+        lastStop: null,
+        usageLimit: null,
+        pinnedAt: null,
+        snoozedUntil: null,
+        queue: [],
+        scheduled: [],
+        updatedAt: now,
+      }
+      yield* sql`INSERT INTO thread ${sql.insert(yield* encodeRow(archived))}`
+      yield* sql`UPDATE message SET thread_id = ${archived.id} WHERE thread_id = ${thread.id}`
+      yield* sql`DELETE FROM turn_checkpoint WHERE thread_id = ${thread.id}`
+      yield* sql`UPDATE thread SET side_of = ${archived.id} WHERE side_of = ${thread.id}`
+      return archived
+    })
+
+  const reset: typeof Threads.Service.reset = (id) =>
+    Effect.gen(function* () {
+      const now = yield* nowIso
+      const result = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const thread = yield* get(id)
+            if (isThreadBusy(thread.status)) return yield* new ThreadBusyError({ id })
+            const [first] = yield* sql<{ readonly id: string }>`
+              SELECT id FROM message WHERE thread_id = ${id} ORDER BY created_at, rowid LIMIT 1
+            `
+            const isEmpty = first === undefined && (thread.status === "draft" || Option.isNone(yield* findSidechat(id)))
+            const archived = isEmpty ? null : yield* archiveConversation(thread, now)
+            const next: Thread = {
+              ...thread,
+              providerSessionId: null,
+              forkedFrom: null,
+              status: thread.status === "draft" ? "draft" : "idle",
+              lastStop: resetStop(thread.lastStop),
+              settledAt: null,
+              usageLimit: null,
+              turnEndedAt: null,
+              queue: [],
+              scheduled: [],
+              updatedAt: now,
+            }
+            yield* sql`
+              UPDATE thread
+              SET provider_session_id = NULL, forked_from = NULL, status = ${next.status}, usage_limit = NULL,
+                  turn_base_tree = NULL, turn_end_tree = NULL, turn_ended_at = NULL, settled_at = NULL,
+                  work_started_at = CASE WHEN work_started_at IS NULL THEN NULL ELSE ${now} END,
+                  queue = '[]', scheduled = '[]', updated_at = ${now}, last_stop = ${encodeLastStop(next.lastStop)}
+              WHERE id = ${id}
+            `
+            const sidechat = archived === null ? null : Option.getOrNull(yield* findSidechat(archived.id))
+            return { thread: next, archived, sidechat, firstMessageId: first?.id ?? null }
+          }),
+        )
+        .pipe(
+          Effect.catchTags({
+            SqlError: (error) => Effect.fail(persistence("threads.reset")(error)),
+            SchemaError: (error) => Effect.fail(persistence("threads.reset")(error)),
+          }),
+        )
+      yield* PubSub.publish(written, result.thread)
+      return result
+    })
+
   const captureWorkingTree = (cwd: string) =>
     snapshotWorkingTree(cwd).pipe(
       Effect.provideContext(gitContext),
@@ -849,11 +1392,23 @@ const make = Effect.gen(function* () {
       Effect.asVoid,
     )
 
-  const recordTurnEnd: typeof Threads.Service.recordTurnEnd = ({ threadId, tree }) =>
-    sql`UPDATE thread SET turn_end_tree = ${tree} WHERE id = ${threadId}`.pipe(
-      Effect.mapError(persistence("threads.recordTurnEnd")),
-      Effect.asVoid,
-    )
+  const recordTurnCheckpoint: typeof Threads.Service.recordTurnCheckpoint = ({ threadId, messageId, baseTree }) =>
+    Effect.gen(function* () {
+      const now = yield* nowIso
+      yield* sql`
+        INSERT OR REPLACE INTO turn_checkpoint (message_id, thread_id, base_tree, end_tree, created_at)
+        VALUES (${messageId}, ${threadId}, ${baseTree}, NULL, ${now})
+      `
+    }).pipe(Effect.mapError(persistence("threads.recordTurnCheckpoint")), Effect.asVoid)
+
+  const recordTurnEnd: typeof Threads.Service.recordTurnEnd = ({ threadId, tree, messageId }) =>
+    Effect.gen(function* () {
+      const now = yield* nowIso
+      yield* sql`UPDATE thread SET turn_end_tree = ${tree}, turn_ended_at = ${now} WHERE id = ${threadId}`
+      if (messageId !== undefined && tree !== null) {
+        yield* sql`UPDATE turn_checkpoint SET end_tree = ${tree} WHERE message_id = ${messageId}`
+      }
+    }).pipe(Effect.mapError(persistence("threads.recordTurnEnd")), Effect.asVoid)
 
   const detachChildren = (parentId: string) =>
     Effect.gen(function* () {
@@ -895,13 +1450,17 @@ const make = Effect.gen(function* () {
         yield* removeWorktreeIfSet(thread, options)
         yield* terminals.closeThread(id)
         yield* sql`
-          UPDATE thread SET status = 'archived', usage_limit = NULL, updated_at = ${yield* nowIso} WHERE id = ${id}
+          UPDATE thread SET status = 'archived', usage_limit = NULL, updated_at = ${yield* nowIso},
+            last_stop = json_set(iif(json_extract(last_stop, '$.reason') = 'finished', json_remove(last_stop, '$.failures'), last_stop), '$.reason', NULL)
+          WHERE id = ${id}
         `.pipe(Effect.mapError(persistence("threads.archive")))
         yield* detachChildren(id)
         yield* syncChatFolder(thread, false)
         yield* scratch.remove(id)
         yield* secrets.clearUnder(threadSecretPrefix(id))
-        return Option.some(yield* get(id))
+        const archived = yield* get(id)
+        yield* PubSub.publish(written, archived)
+        return Option.some(archived)
       }),
     )
 
@@ -932,6 +1491,43 @@ const make = Effect.gen(function* () {
       ),
     )
 
+  const carrySecretsFromOtherBotChats = (thread: Thread) =>
+    Effect.gen(function* () {
+      const target = threadSecretPrefix(thread.id)
+      for (const other of yield* findOtherBotChats(thread).pipe(Effect.mapError(persistence("threads.unarchive")))) {
+        const source = threadSecretPrefix(other.id)
+        for (const name of yield* secrets.namesUnder(source)) {
+          const value = yield* secrets.get(`${source}${name}`)
+          if (Option.isSome(value)) yield* secrets.set(`${target}${name}`, value.value)
+        }
+      }
+    })
+
+  const carryPinFromCurrentBotChat = (thread: Thread) =>
+    sql`
+      UPDATE thread
+      SET pinned_at = (
+        SELECT pinned_at FROM thread
+        WHERE project_id = ${thread.projectId} AND id != ${thread.id} AND side_of IS NULL AND status != 'archived'
+        ORDER BY status = 'draft', created_at DESC LIMIT 1
+      )
+      WHERE id = ${thread.id} AND EXISTS (
+        SELECT 1 FROM thread
+        WHERE project_id = ${thread.projectId} AND id != ${thread.id} AND side_of IS NULL AND status != 'archived'
+      )
+    `.pipe(Effect.asVoid, Effect.mapError(persistence("threads.unarchive")))
+
+  const discardBotDraft = (projectId: string) =>
+    findDraft(projectId).pipe(
+      Effect.mapError(persistence("threads.unarchive")),
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.void,
+          onSome: ({ id }) => remove(id).pipe(Effect.andThen(events.publish({ type: "thread.removed", id }))),
+        }),
+      ),
+    )
+
   const archive = (id: string, options?: ArchiveOptions) =>
     Effect.gen(function* () {
       const thread = yield* get(id)
@@ -947,6 +1543,7 @@ const make = Effect.gen(function* () {
       Effect.catch((error) =>
         Effect.gen(function* () {
           yield* Effect.logWarning("could not restore an archived thread's worktree", error)
+          yield* sql`UPDATE worktree SET archived_head = NULL WHERE id = ${worktreeId}`
           const { branch } = yield* worktrees.get(worktreeId)
           yield* events.publish({ type: "worktree.setupNotice", id: worktreeId, branch, notice: "restoreFailed" })
         }),
@@ -957,7 +1554,12 @@ const make = Effect.gen(function* () {
   const unarchive = (id: string) =>
     Effect.gen(function* () {
       const thread = yield* get(id)
-      if (thread.status === "archived" && (yield* isBotChat(thread))) yield* archiveOtherBotChats(thread)
+      if (thread.status === "archived" && (yield* isBotChat(thread))) {
+        yield* carrySecretsFromOtherBotChats(thread)
+        yield* carryPinFromCurrentBotChat(thread)
+        yield* archiveOtherBotChats(thread)
+        yield* discardBotDraft(thread.projectId)
+      }
       if (thread.status === "archived" && thread.worktreeId !== null) yield* restoreWorktree(thread.worktreeId)
       yield* syncChatFolder(thread, true)
       const now = yield* nowIso
@@ -1031,19 +1633,41 @@ const make = Effect.gen(function* () {
       yield* secrets.clearUnder(threadSecretPrefix(id))
     })
 
+  const setRaceId = (id: string, raceId: string | null) =>
+    Effect.gen(function* () {
+      const current = yield* get(id)
+      const now = yield* nowIso
+      yield* sql`UPDATE thread SET race_id = ${raceId}, updated_at = ${now} WHERE id = ${id}`.pipe(
+        Effect.mapError(persistence("threads.setRaceId")),
+      )
+      const next: Thread = { ...current, raceId, updatedAt: now }
+      yield* PubSub.publish(written, next)
+      return next
+    })
+
   return Threads.of({
     list: findAll(undefined).pipe(Effect.mapError(persistence("threads.list"))),
+    sidechats: findSidechats(undefined).pipe(Effect.mapError(persistence("threads.sidechats"))),
+    listByRace: (raceId) => findByRace(raceId).pipe(Effect.mapError(persistence("threads.listByRace"))),
+    setRaceId,
     onAccount: (accountId) => findOnAccount(accountId).pipe(Effect.mapError(persistence("threads.onAccount"))),
+    projectAccount,
     get,
     create,
     update,
+    askStop,
+    stopBeforeStart,
+    liftStop,
+    forgetFailures,
     writes: Effect.map(PubSub.subscribe(written), Stream.fromSubscription),
     fork,
+    adopt,
     sidechat,
     sidechatOf: (parentId: string) => findSidechat(parentId).pipe(Effect.mapError(persistence("threads.sidechatOf"))),
     rebaseSidechat,
     started,
     draft,
+    whilePlacing,
     latestActive,
     latestActiveOrDraft,
     promoteDraft,
@@ -1051,8 +1675,11 @@ const make = Effect.gen(function* () {
     listFiles,
     changes,
     undoTurn,
+    rewind,
+    reset,
     captureWorkingTree,
     recordTurnBase,
+    recordTurnCheckpoint,
     recordTurnEnd,
     archive,
     archiveIf,
@@ -1063,9 +1690,7 @@ const make = Effect.gen(function* () {
     unsettle,
     workStartedAt,
     remove,
-    resetInterrupted: sql`
-      UPDATE thread SET status = 'interrupted', snoozed_until = NULL WHERE status IN ('running', 'awaiting_approval')
-    `.pipe(Effect.asVoid, Effect.mapError(persistence("threads.resetInterrupted"))),
+    resetInterrupted,
   })
 })
 

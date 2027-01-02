@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { describe, expect, layer } from "@effect/vitest"
+import { describe, expect, it, layer } from "@effect/vitest"
 import { NodeServices } from "@effect/platform-node"
 import { Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql"
@@ -19,6 +19,7 @@ import { Settings, layer as settingsLayer } from "../Settings.ts"
 import { Devices, devicesLayer } from "./Devices.ts"
 import type { DevicePlatformDriver } from "./platform.ts"
 import { unavailableDriver } from "./unavailable.ts"
+import { makeLimrunDriver } from "./limrun.ts"
 
 const USERS_DEVICE: DeviceId = "ios:11111111-1111-1111-1111-111111111111"
 const SECOND_DEVICE: DeviceId = "ios:33333333-3333-3333-3333-333333333333"
@@ -135,7 +136,11 @@ const ios: DevicePlatformDriver = {
 }
 
 const testLayer = devicesLayer({
-  drivers: { ios, android: unavailableDriver({ kind: "missing", tool: "androidSdk" }) },
+  drivers: {
+    ios,
+    android: unavailableDriver({ kind: "missing", tool: "androidSdk" }),
+    limrun: makeLimrunDriver(() => Promise.resolve(null)),
+  },
   uploadsDir: join(mkdtempSync(join(tmpdir(), "kk-devices-uploads-")), "uploads"),
 }).pipe(
   Layer.provideMerge(settingsLayer(mkdtempSync(join(tmpdir(), "kk-devices-settings-")))),
@@ -177,6 +182,7 @@ const threadSnapshot = (
   pinnedAt: null,
   snoozedUntil: null,
   settledAt: patch.settledAt ?? null,
+  turnEndedAt: null,
   queue: [],
   scheduled: [],
   createdBy: "user",
@@ -700,6 +706,66 @@ describe("Devices", () => {
       }),
     )
   })
+
+  it.effect("skips the 5s put-away SQLite poll when thread_device is empty", () =>
+    Effect.gen(function* () {
+      let putAwayQueries = 0
+      const baseDb = Db.layer(":memory:")
+      const countingSql = Layer.effect(
+        SqlClient.SqlClient,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          return new Proxy(sql, {
+            apply(target, thisArg, args: Parameters<SqlClient.SqlClient>) {
+              const fragments = args[0]
+              if (
+                Array.isArray(fragments) &&
+                fragments.join("").includes("LEFT JOIN thread ON thread.id = thread_device.thread_id")
+              ) {
+                putAwayQueries += 1
+              }
+              return Reflect.apply(target, thisArg, args)
+            },
+          })
+        }),
+      ).pipe(Layer.provide(baseDb))
+
+      const settingsDir = mkdtempSync(join(tmpdir(), "kk-devices-empty-poll-"))
+      const isolatedLayer = devicesLayer({
+        drivers: {
+          ios,
+          android: unavailableDriver({ kind: "missing", tool: "androidSdk" }),
+          limrun: makeLimrunDriver(() => Promise.resolve(null)),
+        },
+        uploadsDir: join(mkdtempSync(join(tmpdir(), "kk-devices-empty-uploads-")), "uploads"),
+      }).pipe(
+        Layer.provideMerge(settingsLayer(settingsDir)),
+        Layer.provideMerge(makeEventsLayer(() => {})),
+        Layer.provideMerge(countingSql),
+        Layer.provide(NodeServices.layer),
+      )
+
+      yield* Effect.gen(function* () {
+        const settings = yield* Settings
+        yield* settings.set({ experimental: { ...(yield* settings.get).experimental, devices: true } })
+        const service = yield* Devices
+        while (!service.enabled()) yield* Effect.yieldNow
+
+        yield* TestClock.adjust("20 seconds")
+        expect(putAwayQueries).toBe(0)
+
+        const { threadId } = yield* seedThread({ rootPath: "/tmp/kk-devices-empty-poll" })
+        yield* service.attach(threadId, USERS_DEVICE)
+        yield* TestClock.adjust("6 seconds")
+        expect(putAwayQueries).toBeGreaterThanOrEqual(1)
+
+        yield* service.detach(threadId, USERS_DEVICE)
+        const queriesAfterDetach = putAwayQueries
+        yield* TestClock.adjust("20 seconds")
+        expect(putAwayQueries).toBe(queriesAfterDetach)
+      }).pipe(Effect.provide(isolatedLayer))
+    }),
+  )
 })
 
 const demoAppArchive = () => {

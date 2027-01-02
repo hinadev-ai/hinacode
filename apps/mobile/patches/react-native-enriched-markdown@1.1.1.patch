@@ -123,6 +123,29 @@ index dd70713b13f9727c69825b0128c1bb1b4f36b70b..bfb3fc810b4f2890afa1cbe05b5a3207
        children: renderChildren(node)
      });
    }
+diff --git a/lib/module/web/renderers/ListRenderers.js b/lib/module/web/renderers/ListRenderers.js
+index 7718d0a9e229c68ab73ca663386638a9e0001408..fe45c5e16c41973ef2071fa2af66198461555271 100644
+--- a/lib/module/web/renderers/ListRenderers.js
++++ b/lib/module/web/renderers/ListRenderers.js
+@@ -5,6 +5,10 @@ import { extractNodeText } from "../utils.js";
+ import { listItemStyle, checkedTaskTextStyle } from "../styles.js";
+ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
+ const NESTED_LIST_TYPES = new Set(['UnorderedList', 'OrderedList']);
++function listStart(node) {
++  const start = Number(node.attributes?.start);
++  return Number.isInteger(start) ? start : undefined;
++}
+ function ListRenderer({
+   node,
+   styles,
+@@ -16,6 +20,7 @@ function ListRenderer({
+   const hasTaskChild = !isNested && node.children?.some(child => child.attributes?.isTask === 'true');
+   const resolvedStyle = isNested ? styles.listNested : hasTaskChild ? styles.listTask : styles.list;
+   return /*#__PURE__*/_jsx(ListTag, {
++    start: ListTag === 'ol' ? listStart(node) : undefined,
+     style: resolvedStyle,
+     children: renderChildren(node)
+   });
 diff --git a/postinstall.mjs b/postinstall.mjs
 index 8ae2eee851112137c62357af3324e1352a29a3e6..b4b690b6dd3885cd05b954bfdb5265d39082fad1 100644
 --- a/postinstall.mjs

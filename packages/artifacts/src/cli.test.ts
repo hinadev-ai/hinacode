@@ -18,7 +18,7 @@ test("the stdio MCP server publishes into $HINACODE_ARTIFACTS", async () => {
     new StdioClientTransport({
       command: process.execPath,
       args: [fileURLToPath(new URL("./cli.ts", import.meta.url)), "mcp"],
-      env: { ...getDefaultEnvironment(), HINACODE_ARTIFACTS: root },
+      env: { ...getDefaultEnvironment(), ELECTRON_RUN_AS_NODE: "1", HINACODE_ARTIFACTS: root },
     }),
   )
 
@@ -28,6 +28,7 @@ test("the stdio MCP server publishes into $HINACODE_ARTIFACTS", async () => {
     "list_artifacts",
     "publish_artifact",
     "publish_document",
+    "publish_sheet",
     "publish_whiteboard",
     "read_artifact",
     "read_artifact_data",

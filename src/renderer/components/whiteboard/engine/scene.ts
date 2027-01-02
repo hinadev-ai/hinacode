@@ -497,7 +497,9 @@ const completeSkeletonBatch = (
     if ((rawType === "frame" || rawType === "magicframe") && isSkeleton(raw)) {
       const children = field(raw, "children")
       if (Array.isArray(children)) {
-        const valid = children.filter((id): id is string => typeof id === "string" && restoredById.has(id))
+        const valid = children.filter(
+          (id): id is string => typeof id === "string" && id !== raw.id && restoredById.has(id),
+        )
         frameChildren.set(raw.id, valid)
         for (const childId of valid) {
           const child = restoredById.get(childId)

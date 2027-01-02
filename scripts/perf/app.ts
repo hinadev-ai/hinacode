@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process"
+import { once } from "node:events"
 import { createRequire } from "node:module"
 import { join } from "node:path"
 import { WebSocket } from "ws"
@@ -68,10 +69,22 @@ export const connect = async (port: number, deadline: number) => {
   return { send, evaluate, waitFor, close: () => ws.close() }
 }
 
-export const launch = (checkout: string, data: string, port: number, env: Record<string, string> = {}) =>
+export const launch = (
+  checkout: string,
+  data: string,
+  port: number,
+  env: Record<string, string> = {},
+  flags: ReadonlyArray<string> = [],
+) =>
   spawn(
     createRequire(join(checkout, "package.json"))("electron") as string,
-    ["--no-sandbox", "--disable-gpu", `--remote-debugging-port=${port}`, join(checkout, "out", "main", "index.js")],
+    [
+      "--no-sandbox",
+      "--disable-gpu",
+      `--remote-debugging-port=${port}`,
+      ...flags,
+      join(checkout, "out", "main", "index.js"),
+    ],
     {
       cwd: checkout,
       detached: true,
@@ -83,7 +96,7 @@ export const launch = (checkout: string, data: string, port: number, env: Record
           ),
         ),
         XDG_SESSION_TYPE: "x11",
-        DISPLAY: process.env["DISPLAY_FOR_PERF"] ?? ":99",
+        DISPLAY: process.env["DISPLAY_FOR_PERF"] ?? process.env["DISPLAY"] ?? ":99",
         HINACODE_USER_DATA: data,
         HINACODE_MOCK_AGENTS: "stream",
         HINACODE_SKIP_AGENT_UPDATES: "1",
@@ -92,20 +105,26 @@ export const launch = (checkout: string, data: string, port: number, env: Record
     },
   )
 
-const signalGroup = (pid: number, signal: NodeJS.Signals) => {
+const QUIT_TIMEOUT_MS = 12_000
+
+const killGroup = (leader: number) => {
+  if (!Number.isSafeInteger(leader) || leader <= 1) throw new Error(`refusing to signal process group ${leader}`)
   try {
-    process.kill(-pid, signal)
+    process.kill(-leader, "SIGKILL")
   } catch {
     return
   }
 }
 
+// FIXME: Electron aborts with a core dump when its GPU process dies first, so only the main process gets SIGTERM
 export const stop = async (child: ChildProcess) => {
-  if (child.pid === undefined || child.exitCode !== null) return
-  const exited = new Promise((resolve) => child.once("exit", resolve))
-  signalGroup(child.pid, "SIGTERM")
-  await Promise.race([exited, sleep(5000)])
-  signalGroup(child.pid, "SIGKILL")
+  if (child.pid === undefined) return
+  if (child.exitCode === null && child.signalCode === null) {
+    const exited = once(child, "exit", { signal: AbortSignal.timeout(QUIT_TIMEOUT_MS) }).catch(() => undefined)
+    child.kill("SIGTERM")
+    await exited
+  }
+  killGroup(child.pid)
 }
 
 export const transcriptShown = (click: string) => `(async () => {

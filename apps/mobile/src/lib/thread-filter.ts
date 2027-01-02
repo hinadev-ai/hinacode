@@ -1,4 +1,4 @@
-import type { Project, Thread, ThreadSearchHit } from "@shared/domain.ts"
+import { isProjectArchived, type Project, type Thread, type ThreadSearchHit } from "@shared/domain.ts"
 import { type EnvironmentFilter, shownEnvironmentIds } from "@shared/environmentFilter.ts"
 import { filterPickedProjects, groupProjects, type ProjectGroup } from "@shared/projectGroups.ts"
 import type { ConnectionStatus } from "./connection"
@@ -24,7 +24,7 @@ const onShown = (servers: ReadonlySet<string> | null, project: Project | undefin
 
 const shownProjects = (filter: ThreadFilter, projects: readonly Project[]): readonly Project[] =>
   filterPickedProjects(
-    projects.filter((project) => onShown(filter.servers, project)),
+    projects.filter((project) => !isProjectArchived(project) && onShown(filter.servers, project)),
     filter.projectIds,
   )
 

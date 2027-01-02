@@ -1,4 +1,5 @@
 import { type Cloud, needsYou, useCloudStateText } from "../lib/environments.ts"
+import { isSwitchedOff } from "../../shared/domain.ts"
 import { m } from "../paraglide/messages.js"
 import { CloudIcon, CloudOffIcon } from "@hinacode/icons"
 
@@ -8,7 +9,7 @@ export function CloudMark({ cloud, id, className }: { cloud: Cloud; id?: string;
     state === null
       ? m.environment_on({ environment: cloud.name })
       : m.environment_on_state({ environment: cloud.name, state })
-  const Icon = state === null ? CloudIcon : CloudOffIcon
+  const Icon = state === null || isSwitchedOff(cloud.status) ? CloudIcon : CloudOffIcon
   return (
     <span
       title={label}

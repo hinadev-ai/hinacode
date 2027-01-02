@@ -3,6 +3,7 @@ import { CheckIcon, CopyIcon, ExternalIcon, PlugIcon, TerminalIcon } from "@hina
 import { useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
+import { observeVisibleAnimation } from "../../lib/visibleAnimation.ts"
 import { startTransition, useEffect, useId, useState } from "react"
 import { RiClaudeFill, RiGrokAiFill, RiOpenaiFill } from "react-icons/ri"
 import { toast } from "sonner"
@@ -252,7 +253,11 @@ function WaitingBanner({ until }: { readonly until: string }) {
   return (
     <output className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-attention/30 bg-attention/10 px-3 py-2.5 text-sm">
       <span className="flex min-w-0 items-center gap-2">
-        <span aria-hidden className="size-2 shrink-0 animate-working-dot rounded-full bg-attention" />
+        <span
+          ref={observeVisibleAnimation}
+          aria-hidden
+          className="size-2 shrink-0 animate-working-dot rounded-full bg-attention"
+        />
         <span className="font-medium tabular-nums">
           {remaining !== null ? m.apps_waiting_countdown({ remaining }) : m.apps_waiting()}
         </span>

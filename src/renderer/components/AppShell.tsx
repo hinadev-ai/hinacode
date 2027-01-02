@@ -10,9 +10,13 @@ import { useGitHubRateLimitNotices } from "./GitHubRateLimitNotices.tsx"
 import { CommandPalette } from "./CommandPalette.tsx"
 import { ImportSessionDialog } from "./ImportSessionDialog.tsx"
 import { CloseTabsDialog } from "./sidePanel/CloseTabsDialog.tsx"
+import { ProjectSettingsDialog } from "./bots/ProjectSettingsDialog.tsx"
+import { useFileTransferNotices } from "./FileTransferNotices.tsx"
+import { SendFilesDialog } from "./SendFilesDialog.tsx"
 import { SnoozeDialog } from "./SnoozeDialog.tsx"
 import { SettingsNav } from "./settings/SettingsNav.tsx"
 import { Sidebar } from "./Sidebar.tsx"
+import { SidebarFooter } from "./SidebarFooter.tsx"
 import { ThreadSwitcher } from "./ThreadSwitcher.tsx"
 import { TitleBar } from "./TitleBar.tsx"
 import { WorkspaceTabBar } from "./WorkspaceTabBar.tsx"
@@ -38,21 +42,17 @@ export function AppShell() {
   useMouseHistoryButtons()
   useAgentUpdateNotices()
   useGitHubRateLimitNotices()
+  useFileTransferNotices({ all: true })
   useShareArtifactTheme()
   const compact = usePanelLayout() === "compact"
   const sidebarOpen = useUi((state) => state.sidebarOpen)
   const shortcutsMounted = useUi((state) => state.shortcutsOpenCount > 0)
   const sidebarButtonRef = useRef<HTMLButtonElement>(null)
-  const onSettings = useMatchRoute()({ to: "/settings" }) !== false
+  const match = useMatchRoute()
+  const onSettings = match({ to: "/settings" }) !== false
 
   const docked = !compact && sidebarOpen
-  const titleBar = (
-    <TitleBar
-      compact={compact}
-      sidebarButtonRef={sidebarButtonRef}
-      className={docked ? "border-r border-sidebar-border" : undefined}
-    />
-  )
+  const titleBar = <TitleBar compact={compact} docked={docked} sidebarButtonRef={sidebarButtonRef} />
 
   return (
     <div className="relative flex h-dvh flex-col overflow-clip text-foreground">
@@ -68,6 +68,7 @@ export function AppShell() {
           {docked && <div className="w-0 min-w-full overflow-hidden">{titleBar}</div>}
           {docked && onSettings && <SettingsNav />}
           <Sidebar compact={compact} replaced={onSettings} finalFocus={sidebarButtonRef} />
+          {docked && <SidebarFooter className="border-r" />}
         </div>
         <main
           id="main-content"
@@ -75,7 +76,7 @@ export function AppShell() {
           data-workspace-pane="content"
           className="flex min-w-0 flex-1 flex-col bg-background outline-none"
         >
-          <div hidden={compact}>
+          <div hidden={compact} className="shrink-0">
             <WorkspaceTabBar />
           </div>
           <Outlet />
@@ -89,8 +90,10 @@ export function AppShell() {
       )}
       <ThreadSwitcher />
       <SnoozeDialog />
+      <SendFilesDialog />
       <ImportSessionDialog />
       <CloseTabsDialog />
+      <ProjectSettingsDialog />
     </div>
   )
 }

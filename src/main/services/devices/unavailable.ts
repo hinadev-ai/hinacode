@@ -2,6 +2,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { PlatformSupport } from "../../../shared/device.ts"
 import { devicesLayer } from "./Devices.ts"
+import { makeLimrunDriver } from "./limrun.ts"
 import { DeviceError, type DevicePlatformDriver } from "./platform.ts"
 
 export const unavailableDriver = (support: PlatformSupport): DevicePlatformDriver => {
@@ -30,6 +31,7 @@ export const unavailableDevicesLayer = devicesLayer({
   drivers: {
     ios: unavailableDriver({ kind: "missing", tool: "xcode" }),
     android: unavailableDriver({ kind: "missing", tool: "androidSdk" }),
+    limrun: makeLimrunDriver(() => Promise.resolve(null)),
   },
   uploadsDir: join(tmpdir(), `hinacode-device-uploads-${process.pid}`),
 })

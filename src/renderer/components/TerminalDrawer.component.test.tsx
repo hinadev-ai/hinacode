@@ -59,7 +59,7 @@ test("the drawer can grow until the composer, capped at 60% of the thread region
 
   await render(
     <div className="flex h-[800px] flex-col">
-      <div className="relative flex-1 @container-size">
+      <div className="@container-size relative flex-1">
         <div data-composer-dock className="absolute inset-x-0 bottom-0 flex max-h-full flex-col">
           <form data-composer-form className="h-[150px] max-h-[60cqh] shrink-0" />
         </div>

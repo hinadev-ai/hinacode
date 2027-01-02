@@ -47,6 +47,7 @@ type Control = {
   sessions?: { list: unknown; read: unknown; turnPages: ReadonlyArray<unknown> }
   skills?: import("./protocol.ts").SkillsListResponse["data"]
   skillsFail?: boolean
+  injectFails?: boolean
   crashOn?: string
   crashMidTurn?: boolean
   noise?: boolean
@@ -54,6 +55,7 @@ type Control = {
 type Received = {
   method?: string
   params?: {
+    threadId?: string
     turnId?: string
     input?: Array<import("./protocol.ts").UserInput>
     config?: {
@@ -124,6 +126,7 @@ const input = (threadId: string, home: AccountHome | null = null): RunTurnInput 
   forkAt: null,
   home,
   mcpServer: { url: "http://127.0.0.1:1/mcp", headers: { authorization: "Bearer test" } },
+  services: [],
   instructions: AGENT_INSTRUCTIONS,
 })
 
@@ -271,7 +274,7 @@ describe("Codex auto-compact", () => {
     ),
   )
 
-  it.live("tells a loaded thread about changed instructions with a developer message", () =>
+  it.live("tells a resumed thread its folders, then only what changed, with a developer message", () =>
     withProvider(
       Effect.gen(function* () {
         const provider = yield* CodexProvider
@@ -280,27 +283,50 @@ describe("Codex auto-compact", () => {
           provider
             .runTurn({ ...input("instructions-change"), resumeSessionId: "codex-thread", instructions })
             .pipe(Stream.runDrain)
+        const told = (branch: string) => ({
+          threadId: "codex-thread",
+          items: [
+            {
+              type: "message",
+              role: "developer",
+              content: [{ type: "input_text", text: instructionsUpdate("", environment(branch)) }],
+            },
+          ],
+        })
         yield* turn(environment("main"))
         yield* turn(environment("main"))
-        expect(countOf("thread/inject_items")).toBe(0)
-
         yield* turn(environment("fix/restart"))
         yield* turn(environment("fix/restart"))
         expect(sent("thread/inject_items").map((message) => message.params)).toStrictEqual([
-          {
-            threadId: "codex-thread",
-            items: [
-              {
-                type: "message",
-                role: "developer",
-                content: [
-                  { type: "input_text", text: instructionsUpdate(environment("main"), environment("fix/restart")) },
-                ],
-              },
-            ],
-          },
+          told("main"),
+          told("fix/restart"),
         ])
         expect(countOf("thread/unsubscribe")).toBe(0)
+      }),
+    ),
+  )
+
+  it.live("tells a resumed or forked thread its folders again when the first try failed", () =>
+    withProvider(
+      Effect.gen(function* () {
+        const provider = yield* CodexProvider
+        const turn = (resumeSessionId: string, forkAt: string | null = null) =>
+          provider
+            .runTurn({ ...input("inject-retry"), resumeSessionId, forkAt, instructions: environment("main") })
+            .pipe(Stream.runDrain)
+        setControl({ injectFails: true })
+        yield* turn("codex-thread")
+        setControl({})
+        yield* turn("codex-thread")
+        yield* turn("codex-thread")
+        expect(countOf("thread/inject_items")).toBe(2)
+
+        yield* turn("codex-thread", "turn-1")
+        expect(sent("thread/inject_items").map((message) => message.params?.threadId)).toStrictEqual([
+          "codex-thread",
+          "codex-thread",
+          "codex-fork",
+        ])
       }),
     ),
   )
@@ -974,7 +1000,7 @@ describe("Codex questions", () => {
         yield* untilEvent(turn, (event) => event.type === "question_requested")
         const request = pendingQuestion(turn)
         expect(request.questions).toMatchObject([{ id: "color", allowsText: true, multiSelect: false, secret: false }])
-        yield* provider.respondQuestion(request.id, { color: ["green"] })
+        expect(yield* provider.respondQuestion(request.id, { color: ["green"] })).toBe(true)
         yield* finishesSoon(turn.fiber)
         expect(received().find((message) => message.id === 901)).toStrictEqual({
           id: 901,
@@ -999,7 +1025,7 @@ describe("Codex questions", () => {
         yield* finishesSoon(turn.fiber)
         yield* waitFor(() => received().some((message) => message.id === 901))
         expect(received().find((message) => message.id === 901)).toStrictEqual({ id: 901, result: { answers: {} } })
-        yield* provider.respondQuestion(request.id, { color: ["late"] })
+        expect(yield* provider.respondQuestion(request.id, { color: ["late"] })).toBe(false)
         setControl({})
         const next = yield* startTurn("question-thread")
         yield* finishesSoon(next.fiber)
@@ -1018,7 +1044,7 @@ describe("Codex questions", () => {
         const request = pendingQuestion(turn)
         setControl({ cancelQuestion: true })
         yield* finishesSoon(turn.fiber)
-        yield* provider.respondQuestion(request.id, { color: ["late"] })
+        expect(yield* provider.respondQuestion(request.id, { color: ["late"] })).toBe(false)
         expect(turn.events.some((event) => event.type === "question_resolved" && event.requestId === request.id)).toBe(
           true,
         )
@@ -1149,14 +1175,20 @@ describe("Codex plan limits", () => {
             { window: { kind: "minutes", minutes: 60 }, usedPercent: 40, resetsAt: null },
           ],
           readAt: expect.any(String),
+          plan: "Pro 100",
         })
 
         setControl({
-          rateLimitsResponse: { rateLimits: snapshot("codex", weekly, null), rateLimitsByLimitId: null },
+          rateLimitsResponse: {
+            rateLimits: { ...snapshot("codex", weekly, null), planType: "future_plan" },
+            rateLimitsByLimitId: null,
+          },
         })
-        expect((yield* provider.planLimits(null))?.windows).toStrictEqual([
-          { window: { kind: "weekly" }, usedPercent: 69, resetsAt: "2026-10-18T14:51:52.000Z" },
-        ])
+        expect(yield* provider.planLimits(null)).toStrictEqual({
+          windows: [{ window: { kind: "weekly" }, usedPercent: 69, resetsAt: "2026-10-18T14:51:52.000Z" }],
+          readAt: expect.any(String),
+          plan: "Future Plan",
+        })
       }),
     ),
   )

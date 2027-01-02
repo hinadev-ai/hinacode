@@ -14,6 +14,7 @@ import { useThreadConnection } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { call } from "@/lib/connection"
 import { copy } from "@/lib/copy"
+import { dimOnPress } from "@/lib/dim-on-press"
 import { errorText } from "@/lib/error-text"
 import {
   loadMissingSubagentsAtom,
@@ -228,7 +229,7 @@ function Prompt({ text }: { text: string }) {
           accessibilityRole="button"
           aria-expanded={expanded}
           onPress={() => setExpanded(!expanded)}
-          style={styles.more}
+          style={dimOnPress(styles.more)}
         >
           <Text style={[styles.moreText, { color: theme.link }]}>
             {copy(expanded ? "mobile_subagent_show_less" : "mobile_subagent_show_more")}

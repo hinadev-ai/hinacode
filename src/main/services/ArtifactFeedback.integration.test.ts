@@ -12,6 +12,7 @@ import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
+import { GrokProvider } from "../agents/grok/index.ts"
 import { AgentError, type AgentProvider } from "../agents/provider.ts"
 import { seedThread } from "../db/testing.ts"
 import { makeTestAppLayer } from "../testing.ts"
@@ -19,6 +20,7 @@ import { AgentRunner } from "./AgentRunner.ts"
 import { ArtifactFeedback } from "./ArtifactFeedback.ts"
 import { Artifacts } from "./Artifacts.ts"
 import { Attachments } from "./Attachments.ts"
+import { nowIso } from "./clock.ts"
 import { Events, PushBroadcast, WindowPush } from "./Events.ts"
 import { Messages } from "./Messages.ts"
 import { Threads } from "./Threads.ts"
@@ -76,7 +78,7 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
   },
   interrupt: () => Effect.void,
   respondApproval: () => Effect.succeed(false),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 
@@ -89,6 +91,7 @@ const providers = Layer.mergeAll(
   Layer.succeed(PiProvider, provider("pi")),
   Layer.succeed(AntigravityProvider, provider("antigravity")),
   Layer.succeed(SakanaProvider, provider("sakana")),
+  Layer.succeed(GrokProvider, provider("grok")),
 )
 
 const quietEvents = Layer.mergeAll(
@@ -350,26 +353,34 @@ vitest.live("does not deliver a comment twice when the app quit after queueing i
   }),
 )
 
-vitest.live("delivers the comments of other artifacts when one feedback.json is corrupt", () =>
-  Effect.gen(function* () {
-    const restartable = restartableApp()
-    const threadId = yield* Effect.gen(function* () {
-      const owner = yield* newThread
-      const { store } = yield* Artifacts
-      const corrupt = yield* documentOf(owner)
-      writeFileSync(join(store.root, corrupt.id, "feedback.json"), "{ truncated")
-      const healthy = yield* documentOf(owner)
-      yield* Effect.promise(() =>
-        store.comment(healthy.id, { author: { kind: "developer" }, body: "Still here?", undelivered: true }),
-      )
-      return owner
-    }).pipe(Effect.provide(restartable))
+vitest.live.each(["-forged", "-", ""])(
+  "delivers other comments when one feedback.json is corrupt, id ending: %j",
+  (ending) =>
+    Effect.gen(function* () {
+      const restartable = restartableApp()
+      const threadId = yield* Effect.gen(function* () {
+        const owner = yield* newThread
+        const { store } = yield* Artifacts
+        const corrupt = yield* documentOf(owner)
+        writeFileSync(join(store.root, corrupt.id, "feedback.json"), "{ truncated")
+        const healthy = yield* documentOf(owner)
+        yield* Effect.promise(() =>
+          store.comment(healthy.id, { author: { kind: "developer" }, body: "Still here?", undelivered: true }),
+        )
+        const file = join(store.root, healthy.id, "feedback.json")
+        const saved = JSON.parse(readFileSync(file, "utf8"))
+        saved.comments[0].messages[0].id = `user-${Date.parse(yield* nowIso)}${ending}`
+        writeFileSync(file, JSON.stringify(saved))
+        return owner
+      }).pipe(Effect.provide(restartable))
 
-    const redelivered = yield* Queue.take(delivered).pipe(
-      Effect.timeoutOption("5 seconds"),
-      Effect.provide(restartable),
-    )
+      const { redelivered, wroteAt } = yield* Effect.gen(function* () {
+        const redelivered = yield* Queue.take(delivered).pipe(Effect.timeoutOption("5 seconds"))
+        yield* untilIdle(threadId)
+        return { redelivered, wroteAt: yield* Messages.use((messages) => messages.userWroteAt(threadId)) }
+      }).pipe(Effect.provide(restartable))
 
-    expect(redelivered).toEqual(Option.some({ threadId, text: expect.stringContaining("Still here?") }))
-  }),
+      expect(redelivered).toEqual(Option.some({ threadId, text: expect.stringContaining("Still here?") }))
+      expect(wroteAt).toBeNull()
+    }),
 )

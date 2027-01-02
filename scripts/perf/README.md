@@ -188,6 +188,26 @@ script clears every PR watch and disables every routine in the copy, so no routi
 Each launch reopens the last route, so after the first run startup includes opening a thread. `PORT` picks the CDP
 port (default 9290) and `DISPLAY_FOR_PERF` the X display (default `:99`).
 
+## Measure freezes of the main process
+
+`stalls.ts` boots the whole main process from source without a window and makes the calls that have frozen it. It
+reports the longest gap between ticks of a 1 ms timer, which is how long every thread and client had to wait.
+
+```sh
+node scripts/perf/stalls.ts base     # on the base commit
+node scripts/perf/stalls.ts after    # on the change
+node scripts/perf/stalls.ts compare base after
+```
+
+Replace `node` with `ELECTRON_RUN_AS_NODE=1 pnpm exec electron` to measure the runtime of the desktop app.
+
+The first run seeds `.context/perf/stalls-profile` with 1.4 GB: 10,556 messages with the size distribution of a
+heavily used profile, one 24 MB thread, 30 large artifacts, and a folder of attachments whose thread is gone but whose
+files are still mentioned. Set `PROFILE_DIR` to put it elsewhere. Each workload runs once to warm up and `RUNS`
+(default 7) times for the result, which lands in `.context/perf/<label>-stalls.json`. No agent starts, because the
+instance runs with `HINACODE_MOCK_AGENTS=stream`. Compare medians from the same machine and a similar load, since other
+work on the machine moves the longest gap by up to 1.6 times.
+
 ## Measure many agents streaming at once
 
 `fanout.ts` copies a profile, opens its largest thread, and starts the `long-turn` simulation on the next `THREADS`
@@ -216,6 +236,49 @@ back identical through `Messages.list`.
 ```sh
 sqlite3 -readonly ~/.hinacode/hinacode.sqlite ".backup /tmp/kk-perf-real/hinacode.sqlite"
 node scripts/perf/partsMigration.ts /tmp/kk-perf-real/hinacode.sqlite
+```
+
+## Going back from an artifact
+
+`artifact-back.ts` opens an artifact of each kind and goes back, with the panel's Back button and with the mouse's
+back button. It times the first frame that shows the list and the frame where every card on screen has its preview,
+and records long tasks, the main process's event loop gaps, commits, mounted cards and RPC calls. "Previews expired"
+goes back right after a reload, which costs what a visit longer than the previews' 5 minute lifetime costs.
+
+```sh
+pnpm build
+node scripts/perf/artifact-back.ts seed . /tmp/kk-artifacts 1100         # synthetic artifacts, like a heavily used profile
+node scripts/perf/artifact-back.ts run . /tmp/kk-artifacts before-1      # ROUNDS launches, default 3
+node scripts/perf/artifact-back.ts report before-1 before-2              # pools the runs
+```
+
+## Project switching
+
+`project-switch.ts` clicks project rows and threads of other folders in the sidebar. It times the first frame with the
+new header and the frame where the transcript is complete, and records the main process's event loop gaps, long
+tasks, commits, RPC calls and queries of each switch. `STALLS` also blocks the main process for that many milliseconds
+just before the click, which shows what a switch waits for when SQLite or a process start holds that thread.
+
+```sh
+pnpm build
+node scripts/perf/project-switch.ts seed . /tmp/kk-switch                       # a 1.2 GB profile, set ARCHIVED_MB for less
+STALLS=1000 node scripts/perf/project-switch.ts run . /tmp/kk-switch before     # ROUNDS launches, default 5
+node scripts/perf/project-switch.ts report before
+```
+
+## Tab switching
+
+`tab-switch.ts` clicks workspace tabs with recent, evicted and never-opened transcripts, with each side panel view open,
+while another thread streams, from the keyboard, and with the main process blocked for a second. It times the frame
+where the tab is active, the first frame of its page, and the frame where the transcript is visible. `others` times the
+sidebar, history, side panel, settings and palette, `ROUNDS` times in one launch.
+
+```sh
+pnpm build
+node scripts/perf/tab-switch.ts seed . /tmp/kk-tabs                    # a 1.2 GB profile, set ARCHIVED_MB for less
+ONLY='^20 tabs' node scripts/perf/tab-switch.ts run . /tmp/kk-tabs before     # ROUNDS launches per scenario, default 3
+CPU_THROTTLE=4 node scripts/perf/tab-switch.ts others . /tmp/kk-tabs before
+node scripts/perf/tab-switch.ts report before
 ```
 
 ## Runtime budget

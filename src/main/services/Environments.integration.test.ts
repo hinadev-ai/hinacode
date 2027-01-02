@@ -44,6 +44,7 @@ import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
+import { GrokProvider } from "../agents/grok/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import { registerIpc } from "../ipc.ts"
@@ -53,7 +54,7 @@ import { unusedLoopbackPort } from "../remote/testing.ts"
 import { makeTestAppLayer } from "../testing.ts"
 import { Artifacts } from "./Artifacts.ts"
 import { ClientSettings } from "./ClientSettings.ts"
-import { Environments, type ForwardedCall, LocalAddresses } from "./Environments.ts"
+import { Environments, type ForwardedCall, type KeptCall, LocalAddresses } from "./Environments.ts"
 import { Events, PushBroadcast, WindowPush } from "./Events.ts"
 import { Secrets } from "./Secrets.ts"
 import { Settings } from "./Settings.ts"
@@ -76,7 +77,10 @@ const electron = vi.hoisted(() => ({
 vi.mock("electron", () => ({
   Notification: EventTarget,
   app: { getPath: () => electron.userData, focus: () => {} },
-  ipcMain: { handle: (channel: string, handler: IpcHandler) => electron.handlers.set(channel, handler) },
+  ipcMain: {
+    handle: (channel: string, handler: IpcHandler) => electron.handlers.set(channel, handler),
+    on: (channel: string, handler: IpcHandler) => electron.handlers.set(channel, handler),
+  },
   BrowserWindow: {
     getAllWindows: () => [
       {
@@ -96,6 +100,19 @@ vi.mock("electron", () => ({
   safeStorage: { isEncryptionAvailable: () => false },
 }))
 
+const localCrypto = vi.hoisted(() => ({ failure: null as Error | null }))
+
+vi.mock("../../shared/noise.ts", async (importActual) => {
+  const actual = await importActual<typeof import("../../shared/noise.ts")>()
+  return {
+    ...actual,
+    initiate: (...input: Parameters<typeof actual.initiate>) => {
+      if (localCrypto.failure !== null) throw localCrypto.failure
+      return actual.initiate(...input)
+    },
+  }
+})
+
 const appUrl = "file:///opt/hinacode/out/renderer/index.html"
 
 const provider = (id: AgentProvider["id"]): AgentProvider => ({
@@ -109,7 +126,7 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
   steer: () => Effect.succeed(true),
   interrupt: () => Effect.void,
   respondApproval: () => Effect.succeed(false),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 
@@ -122,6 +139,7 @@ const providers = Layer.mergeAll(
   Layer.succeed(PiProvider, provider("pi")),
   Layer.succeed(AntigravityProvider, provider("antigravity")),
   Layer.succeed(SakanaProvider, provider("sakana")),
+  Layer.succeed(GrokProvider, provider("grok")),
 )
 
 const makeCloudEvents = () => {
@@ -309,6 +327,19 @@ describe("desktop environments", () => {
     )
   })
 
+  test("knows the address its direct link reached, and refuses to open an editor on this machine instead", async () => {
+    await vi.waitFor(async () =>
+      expect(await desktop.runPromise(Environments.use((environments) => environments.directAddress(cloudId)))).toBe(
+        "127.0.0.1",
+      ),
+    )
+    const target = { path: cloudRepo, kind: "folder", environmentId: cloudId, opener: "cursor" } as const
+    expect(failure(await invoke("shell.openWith", target))).toStrictEqual({
+      tag: "NoSshRouteError",
+      message: "home-server",
+    })
+  })
+
   test("lists merge this desktop and the cloud, and new projects go where the call names", async () => {
     const local = result(await invoke("projects.create", { name: "here", rootPath: localRepo, setupScript: null }))
     const remote = result(
@@ -379,7 +410,7 @@ describe("desktop environments", () => {
     }
   })
 
-  test("a file staged on a cloud thread travels as bytes, and the cloud reads back only staged files", async () => {
+  test("a file staged on a cloud thread travels as bytes, and the cloud refuses other files that are not images", async () => {
     const picked = join(dir, "picked.png")
     writeFileSync(picked, "png bytes")
     const staged = result(await invoke("attachments.stage", { threadId: cloudThread, source: { path: picked } }))
@@ -387,7 +418,22 @@ describe("desktop environments", () => {
 
     const { dataUrl } = result(await invoke("attachments.read", { path: staged.path }, cloudId))
     expect(dataUrl).toBe(`data:image/png;base64,${Buffer.from("png bytes").toString("base64")}`)
-    expect(failure(await invoke("attachments.read", { path: picked }, cloudId)).tag).toBe("AttachmentError")
+    const notes = join(dir, "notes.txt")
+    writeFileSync(notes, "private")
+    expect(failure(await invoke("attachments.read", { path: notes }, cloudId)).tag).toBe("AttachmentError")
+  })
+
+  test("a sheet created or imported on a cloud thread opens on that cloud", async () => {
+    const csv = join(dir, "sales.csv")
+    writeFileSync(csv, "Month,Total\nJan,10\n")
+    const imported = result(await invoke("artifacts.importSheet", { threadId: cloudThread, source: { path: csv } }))
+    const created = result(await invoke("artifacts.createSheet", { threadId: cloudThread, title: "Plan" }))
+
+    expect([imported.environmentId, created.environmentId]).toEqual([cloudId, cloudId])
+    const { workbook } = result(await invoke("artifacts.readSheet", { id: imported.id }))
+    expect(workbook.tabs[0]?.cells["B2"]).toEqual({ input: 10 })
+    expect(result(await invoke("artifacts.readSheet", { id: created.id })).workbook.tabs).toHaveLength(1)
+    for (const { id } of [imported, created]) result(await invoke("artifacts.delete", { id }))
   })
 
   test("a device screenshot from a cloud thread is saved on the desktop for the local file manager", async () => {
@@ -479,6 +525,106 @@ describe("desktop environments", () => {
     expect(onCloud?.title).toBe("sent while offline")
   })
 
+  test("a sleeping cloud answers what it last said, also after a restart, until something wakes it", async () => {
+    const calls: ReadonlyArray<ForwardedCall> = [
+      { method: "projects.list", payload: undefined },
+      { method: "threads.transcript", payload: { threadId: cloudThread } },
+      { method: "threads.list", payload: undefined },
+    ]
+    const sleep = (isStillAtRest: () => boolean) =>
+      desktop.runPromise(Environments.use((environments) => environments.sleep(cloudId, calls, isStillAtRest)))
+    const sleeping = () => desktop.runPromise(Environments.use((environments) => environments.sleeping))
+    const transcript = result(await invoke("threads.transcript", { threadId: cloudThread }))
+
+    expect(await sleep(() => false)).toBe(false)
+    expect([...(await sleeping())]).toStrictEqual([])
+
+    electron.pushes.length = 0
+    expect(await sleep(() => true)).toBe(true)
+    expect([...(await sleeping())]).toStrictEqual([cloudId])
+    await pushedEventually(statusOf(cloudId, "stopped"))
+    expect(electron.pushes.filter(statusOf(cloudId, "offline"))).toStrictEqual([])
+    expect(result(await invoke("threads.list", undefined)).map(({ id }) => id)).toContain(cloudThread)
+    expect(result(await invoke("projects.list", undefined)).map(({ name }) => name)).toStrictEqual(["here", "there"])
+    expect(result(await invoke("threads.transcript", { threadId: cloudThread }))).toStrictEqual(transcript)
+    expect(failure(await invoke("settings.get", undefined, cloudId))).toMatchObject({
+      tag: "EnvironmentOffline",
+      message: expect.stringContaining("Send the thread a message"),
+    })
+
+    const restarted = ManagedRuntime.make(makeDesktop(join(dir, "desktop", "hinacode.sqlite")))
+    try {
+      const [owner, envelope] = await restarted.runPromise(
+        Environments.use((environments) =>
+          Effect.all([
+            Effect.sync(() => environments.owner("thread", cloudThread)),
+            environments.forward(cloudId, calls[1]!),
+          ]),
+        ),
+      )
+      expect(owner).toBe(cloudId)
+      expect(envelope).toStrictEqual({ result: expect.anything() })
+    } finally {
+      await restarted.dispose()
+    }
+
+    electron.pushes.length = 0
+    result(await invoke("environments.reconnect", { id: cloudId }))
+    await pushedEventually(statusOf(cloudId, "connected"))
+    expect([...(await sleeping())]).toStrictEqual([])
+    expect(result(await invoke("settings.get", undefined, cloudId)).textGenerationModel).toBe("cloud-model")
+    await vi.waitFor(async () =>
+      expect(
+        await desktop.runPromise(
+          Effect.flatMap(SqlClient.SqlClient, (sql) => sql`SELECT method FROM environment_answer`),
+        ),
+      ).toStrictEqual([]),
+    )
+  })
+
+  test("a sleeping cloud's artifacts still open, and one that cannot be read does not keep it awake", async () => {
+    const page = "<h1>findings</h1>"
+    const { id } = await cloud.runPromise(
+      Artifacts.use((artifacts) =>
+        Effect.promise(async () => {
+          const published = await artifacts.store.publish({
+            title: "Findings",
+            files: [{ path: "index.html", content: page }],
+          })
+          await artifacts.store.writeData(published.id, { collection: "votes", key: "a", value: { up: 1 } })
+          await artifacts.store.writeData(published.id, { collection: "notes", key: "b", value: { text: "hi" } })
+          return published
+        }),
+      ),
+    )
+    await pushedEventually((event) => event.type === "artifact.updated" && event.artifact.id === id)
+    const calls: ReadonlyArray<KeptCall> = [
+      { method: "artifacts.file", payload: { id, path: "index.html" }, optional: true },
+      { method: "artifacts.file", payload: { id, path: "gone.html" }, optional: true },
+      { method: "artifacts.readData", payload: { id }, optional: true },
+      { method: "projects.list", payload: undefined },
+      { method: "threads.list", payload: undefined },
+      { method: "artifacts.list", payload: undefined },
+    ]
+    const asked: Array<number> = []
+    const isStillAtRest = (answers: ReadonlyArray<unknown>) => asked.push(answers.length) > 0
+
+    expect(
+      await desktop.runPromise(Environments.use((environments) => environments.sleep(cloudId, calls, isStillAtRest))),
+    ).toBe(true)
+    expect(asked).toStrictEqual([3])
+    expect(result(await invoke("artifacts.file", { id, path: "index.html" })).dataUrl).toContain(
+      Buffer.from(page).toString("base64"),
+    )
+    expect(failure(await invoke("artifacts.file", { id, path: "gone.html" })).tag).toBe("EnvironmentOffline")
+    expect(result(await invoke("artifacts.readData", { id })).map(({ key }) => key)).toHaveLength(2)
+    expect(result(await invoke("artifacts.readData", { id, collection: "votes" }))).toMatchObject([{ key: "a" }])
+
+    electron.pushes.length = 0
+    result(await invoke("environments.reconnect", { id: cloudId }))
+    await pushedEventually(statusOf(cloudId, "connected"))
+  })
+
   test("moving a cloud's listener over the link it answers on still answers, and the desktop finds it again", async () => {
     const connections = () => electron.pushes.filter(statusOf(cloudId, "connected")).length
     const before = connections()
@@ -543,10 +689,10 @@ describe("desktop environments", () => {
   })
 
   test("a bot made on a cloud lives in the cloud's data dir, and its first chat opens there", async () => {
-    const bot = result(await invoke("projects.createBot", { name: "Ann", purpose: "" }, cloudId))
+    const bot = result(await invoke("projects.createBot", { name: "Ann", purpose: "", folderIds: [] }, cloudId))
     expect(bot.environmentId).toBe(cloudId)
     expect(dirname(bot.rootPath)).toBe(join(dir, "cloud", "bots"))
-    expect(existsSync(join(bot.rootPath, "SOUL.md"))).toBe(true)
+    expect(existsSync(join(bot.rootPath, "INSTRUCTIONS.md"))).toBe(true)
 
     const draft = result(await invoke("threads.draft", { projectId: bot.id }))
     expect(draft.projectId).toBe(bot.id)
@@ -1152,6 +1298,9 @@ describe("desktop environments over a flaky link", () => {
 
       const read = forward("hung-direct", { method: "projects.list", payload: undefined })
       await vi.waitFor(() => expect(relay.calls).toHaveLength(1))
+      expect(
+        await desktop.runPromise(Environments.use((environments) => environments.directAddress("hung-direct"))),
+      ).toBeNull()
       relay.send({ type: "result", id: relay.calls[0]!.id, envelope: { result: [] } })
       expect(await read).toStrictEqual({ result: [] })
     } finally {
@@ -1252,7 +1401,10 @@ describe("desktop environments over a flaky link", () => {
         environments.hook({
           pushed: (id, event) => Effect.sync(() => void pushed.push(`${id} ${event.type}`)),
           answered: (id, method) => Effect.sync(() => void answered.push(`${id} ${method}`)),
-          offlineMutation: (id) => Effect.sync(() => void offline.push(id)),
+          offlineMutation: (id, method) =>
+            method === "threads.archive"
+              ? Effect.fail({ message: "No room." })
+              : Effect.sync(() => void offline.push(id)),
         }),
       ),
     )
@@ -1270,8 +1422,43 @@ describe("desktop environments over a flaky link", () => {
       void forward("hooked", { method: "settings.get", payload: undefined })
       void forward("hooked", { method: "threads.update", payload: { id: "t1", title: "later" } })
       await vi.waitFor(() => expect(offline).toStrictEqual(["hooked"]))
+      expect(await forward("hooked", { method: "threads.archive", payload: { threadId: "t1" } })).toStrictEqual({
+        error: { tag: "EnvironmentOffline", message: "Not sent. No room." },
+      })
     } finally {
       await remove("hooked")
+    }
+  })
+
+  test("a machine with a change on its way, or one that arrives meanwhile, does not go to sleep", async () => {
+    const scripted = await pair("sleepless")
+    const sleep = () =>
+      clocked.runPromise(
+        Environments.use((environments) =>
+          environments.sleep("sleepless", [{ method: "projects.list", payload: undefined }], () => true),
+        ),
+      )
+    const answer = (id: number, value: unknown) => scripted.send({ type: "result", id, envelope: { result: value } })
+    try {
+      const rename = { method: "projects.delete", payload: { id: "p1" } } as const
+      const first = forward("sleepless", rename)
+      await vi.waitFor(() => expect(scripted.calls).toHaveLength(1))
+      expect(await sleep()).toBe(false)
+      answer(scripted.calls[0]!.id, null)
+      await first
+
+      const slept = sleep()
+      await vi.waitFor(() => expect(scripted.calls).toHaveLength(2))
+      const second = forward("sleepless", rename)
+      await vi.waitFor(() => expect(scripted.calls).toHaveLength(3))
+      answer(scripted.calls[2]!.id, null)
+      await second
+      answer(scripted.calls[1]!.id, [])
+      expect(await slept).toBe(false)
+      expect(await listed("sleepless")).toMatchObject({ status: "connected" })
+    } finally {
+      await remove("sleepless")
+      scripted.stop()
     }
   })
 
@@ -1362,6 +1549,30 @@ describe("desktop environments over a flaky link", () => {
       await expect(add(scripted.pairingUrl)).rejects.toThrow("did not accept this device")
     } finally {
       await remove("rekeyed")
+      scripted.stop()
+    }
+  })
+
+  test("a handshake this device cannot start leaves the machine offline, then connects once it can", async () => {
+    const scripted = await pair("local-failure")
+    try {
+      localCrypto.failure = new Error("Unknown cipher")
+      const handshakes = scripted.handshakes()
+      scripted.socket().terminate()
+      await pushedEventually(statusOf("local-failure", "offline"))
+      electron.pushes.length = 0
+      await clocked.runPromise(Environments.use((environments) => environments.reconnectAll))
+      await pushedEventually(statusOf("local-failure", "offline"))
+      expect(await listed("local-failure")).not.toHaveProperty("refusal")
+      expect(scripted.handshakes()).toBe(handshakes)
+      await expect(add(scripted.pairingUrl)).rejects.toThrow("could not start an encrypted connection")
+
+      localCrypto.failure = null
+      await clocked.runPromise(Environments.use((environments) => environments.reconnectAll))
+      await pushedEventually(statusOf("local-failure", "connected"))
+    } finally {
+      localCrypto.failure = null
+      await remove("local-failure")
       scripted.stop()
     }
   })

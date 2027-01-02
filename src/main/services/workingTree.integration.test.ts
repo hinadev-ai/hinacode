@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { NodeServices } from "@effect/platform-node"
@@ -75,6 +75,25 @@ describe("diffWorkingTree", () => {
         const changes = yield* diffWorkingTree(root, Effect.succeed(base))
         expect(changes.files).toStrictEqual([{ path: "first.txt", status: "added" }])
         expect(git(root, "status", "--porcelain")).toBe("?? first.txt\n")
+      }),
+    ),
+  )
+
+  it.live("sees an edit of the same size made right after the file was staged", () =>
+    withRepo((root) =>
+      Effect.gen(function* () {
+        const file = join(root, "app.ts")
+        const stagedAt = new Date("2026-01-01T00:00:00.500Z")
+        git(root, "config", "core.trustctime", "false")
+        writeFileSync(file, "v0\n")
+        utimesSync(file, stagedAt, stagedAt)
+        git(root, "add", "app.ts")
+        writeFileSync(file, "v1\n")
+        utimesSync(file, stagedAt, stagedAt)
+        utimesSync(join(root, ".git", "index"), stagedAt, stagedAt)
+
+        const tree = yield* snapshotWorkingTree(root)
+        expect(git(root, "show", `${tree}:app.ts`)).toBe("v1\n")
       }),
     ),
   )

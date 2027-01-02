@@ -7,13 +7,15 @@ import {
   createTrayController,
   formatMutedTime,
   isMuted,
-  TRAY_ICON_DATA_URL,
   type TrayActions,
   type TrayInstance,
   type TrayState,
   traySummary,
   trayTooltip,
 } from "./tray.ts"
+
+const image = { setTemplateImage: vi.fn() }
+vi.mock("electron", () => ({ nativeImage: { createFromBuffer: () => image } }))
 
 const makeActions = (): TrayActions => ({
   revealThread: vi.fn(),
@@ -35,12 +37,14 @@ const makeItem = (index: number, status: TrayThreadItem["status"]): TrayThreadIt
 })
 
 describe("tray menu builders", () => {
-  test("exports a valid 18x18 PNG data URL for the monochrome HinaCode mark", () => {
-    expect(TRAY_ICON_DATA_URL.startsWith("data:image/png;base64,")).toBe(true)
-    const png = Buffer.from(TRAY_ICON_DATA_URL.slice("data:image/png;base64,".length), "base64")
-    expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a")
-    expect(png.readUInt32BE(16)).toBe(18)
-    expect(png.readUInt32BE(20)).toBe(18)
+  test("shows a project's icon beside its thread and leaves the others without one", () => {
+    const items = [{ ...makeItem(1, "attention"), icon: "data:image/png;base64,AAAA" }, makeItem(2, "attention")]
+    const template = buildTrayTemplate(
+      { attentionCount: 2, runningCount: 0, items, locale: "en", mutedUntil: null },
+      makeActions(),
+    )
+    expect(template.find(({ label }) => label?.startsWith("Thread 1"))?.icon).toBe(image)
+    expect(template.find(({ label }) => label?.startsWith("Thread 2"))).not.toHaveProperty("icon")
   })
 
   test("formats status summary and tooltip for all states", () => {
@@ -153,7 +157,7 @@ describe("tray menu builders", () => {
     }
     const template = buildDockTemplate(state, actions)
 
-    expect(template.some((item) => item.label === "1 need attention")).toBe(true)
+    expect(template.some((item) => item.label === "1 needs attention")).toBe(true)
     expect(template.some((item) => item.label === "Thread 1 — project-1")).toBe(true)
     expect(template.some((item) => item.label === "New thread")).toBe(true)
     expect(template.some((item) => item.label === "Mute notifications for 1 hour")).toBe(true)

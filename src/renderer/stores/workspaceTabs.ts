@@ -2,6 +2,7 @@ import type { useNavigate } from "@tanstack/react-router"
 import { Option, Schema } from "effect"
 import { create } from "zustand"
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
+import { debouncedStateStorage } from "../lib/threadStorage.ts"
 import { windowEntry } from "../lib/windowEntry.ts"
 
 export const ThreadWorkspaceTab = Schema.Struct({
@@ -19,6 +20,13 @@ export const PullRequestsWorkspaceTab = Schema.Struct({
 })
 export type PullRequestsWorkspaceTab = typeof PullRequestsWorkspaceTab.Type
 
+export const ProjectsWorkspaceTab = Schema.Struct({
+  id: Schema.Literal("projects"),
+  kind: Schema.Literal("projects"),
+  pinned: Schema.Boolean,
+})
+export type ProjectsWorkspaceTab = typeof ProjectsWorkspaceTab.Type
+
 export const HomeWorkspaceTab = Schema.Struct({
   id: Schema.Literal("home"),
   kind: Schema.Literal("home"),
@@ -26,8 +34,15 @@ export const HomeWorkspaceTab = Schema.Struct({
 })
 export type HomeWorkspaceTab = typeof HomeWorkspaceTab.Type
 
-export const WorkspaceTab = Schema.Union([ThreadWorkspaceTab, PullRequestsWorkspaceTab, HomeWorkspaceTab])
+export const WorkspaceTab = Schema.Union([
+  ThreadWorkspaceTab,
+  PullRequestsWorkspaceTab,
+  ProjectsWorkspaceTab,
+  HomeWorkspaceTab,
+])
 export type WorkspaceTab = typeof WorkspaceTab.Type
+
+export type WorkspaceTabIntent = "navigate" | "foreground" | "background"
 
 export interface WorkspaceTabsData {
   readonly tabs: ReadonlyArray<WorkspaceTab>
@@ -60,6 +75,12 @@ export const pullRequestsTab = (pinned = false): PullRequestsWorkspaceTab => ({
   pinned,
 })
 
+export const projectsTab = (pinned = false): ProjectsWorkspaceTab => ({
+  id: "projects",
+  kind: "projects",
+  pinned,
+})
+
 export const homeTab = (pinned = false): HomeWorkspaceTab => ({
   id: "home",
   kind: "home",
@@ -71,7 +92,7 @@ const partitionByPinned = (tabs: ReadonlyArray<WorkspaceTab>): ReadonlyArray<Wor
   ...tabs.filter((tab) => !tab.pinned),
 ]
 
-const activeTabOf = (state: WorkspaceTabsData): WorkspaceTab | null =>
+export const activeTabOf = (state: WorkspaceTabsData): WorkspaceTab | null =>
   state.activeId === null ? null : (state.tabs.find((tab) => tab.id === state.activeId) ?? null)
 
 const appendClosed = (
@@ -88,17 +109,7 @@ const retainSplit = (tabs: ReadonlyArray<WorkspaceTab>, splitThreadId: string | 
     ? splitThreadId
     : null
 
-export const openTab = (
-  state: WorkspaceTabsData,
-  tab: WorkspaceTab,
-  options?: { readonly activate?: boolean },
-): WorkspaceTabsData => {
-  const activate = options?.activate ?? true
-  const existing = state.tabs.find((candidate) => candidate.id === tab.id)
-  if (existing !== undefined) {
-    if (!activate || state.activeId === existing.id) return state
-    return { ...state, activeId: existing.id }
-  }
+const addTab = (state: WorkspaceTabsData, tab: WorkspaceTab, activate: boolean): WorkspaceTabsData => {
   const closed = state.closed.filter((candidate) => candidate.id !== tab.id)
   const tabs = tab.pinned
     ? [
@@ -108,6 +119,32 @@ export const openTab = (
       ]
     : [...state.tabs, tab]
   return { tabs, activeId: activate ? tab.id : state.activeId, closed, splitThreadId: state.splitThreadId }
+}
+
+const replaceActiveTab = (state: WorkspaceTabsData, tab: WorkspaceTab): WorkspaceTabsData => {
+  const active = activeTabOf(state)
+  if (tab.kind !== "thread" || active?.kind !== "thread" || active.pinned) return addTab(state, tab, true)
+  const tabs = state.tabs.map((candidate) => (candidate.id === active.id ? tab : candidate))
+  return {
+    tabs,
+    activeId: tab.id,
+    closed: state.closed.filter((candidate) => candidate.id !== tab.id),
+    splitThreadId: retainSplit(tabs, state.splitThreadId),
+  }
+}
+
+export const openTab = (
+  state: WorkspaceTabsData,
+  tab: WorkspaceTab,
+  intent: WorkspaceTabIntent = "foreground",
+): WorkspaceTabsData => {
+  const existing = state.tabs.find((candidate) => candidate.id === tab.id)
+  if (existing !== undefined) {
+    if (intent === "background" || state.activeId === existing.id) return state
+    return { ...state, activeId: existing.id }
+  }
+  if (intent === "navigate") return replaceActiveTab(state, tab)
+  return addTab(state, tab, intent === "foreground")
 }
 
 export const activateTab = (state: WorkspaceTabsData, id: string): WorkspaceTabsData => {
@@ -182,7 +219,7 @@ export const reopenTab = (
 ): { readonly state: WorkspaceTabsData; readonly reopened: WorkspaceTab | null } => {
   const last = state.closed.at(-1)
   if (last === undefined) return { state, reopened: null }
-  const nextState = openTab({ ...state, closed: state.closed.slice(0, -1) }, last, { activate: true })
+  const nextState = openTab({ ...state, closed: state.closed.slice(0, -1) }, last)
   return { state: nextState, reopened: last }
 }
 
@@ -235,9 +272,22 @@ export const removeThreadTab = (
   return { state: { tabs, activeId: next?.id ?? null, closed, splitThreadId }, next, wasActive: true }
 }
 
+export const replaceThreadTab = (state: WorkspaceTabsData, from: string, to: string): WorkspaceTabsData => {
+  const fromId = threadTabId(from)
+  const leaving = state.tabs.find((tab) => tab.id === fromId)
+  if (leaving === undefined) return state
+  const toId = threadTabId(to)
+  const tabs = state.tabs
+    .filter((tab) => tab.id !== toId)
+    .map((tab) => (tab.id === fromId ? threadTab(to, leaving.pinned) : tab))
+  const activeId = state.activeId === fromId ? toId : state.activeId
+  const splitThreadId = state.splitThreadId === from ? to : retainSplit(tabs, state.splitThreadId)
+  return { ...state, tabs, activeId, splitThreadId }
+}
+
 export const openSplitTab = (state: WorkspaceTabsData, threadId: string): WorkspaceTabsData => {
   if (threadId === "") return state
-  const withTab = openTab(state, threadTab(threadId), { activate: state.activeId === null })
+  const withTab = openTab(state, threadTab(threadId), state.activeId === null ? "foreground" : "background")
   if (withTab.splitThreadId === threadId) return withTab
   return { ...withTab, splitThreadId: threadId }
 }
@@ -253,8 +303,8 @@ export const swapSplitTab = (
     return { state, nextThreadId: null }
   }
   const nextThreadId = state.splitThreadId
-  const withPrimary = openTab(state, threadTab(activeThreadId), { activate: false })
-  const withSwapped = openTab(withPrimary, threadTab(nextThreadId), { activate: true })
+  const withPrimary = openTab(state, threadTab(activeThreadId), "background")
+  const withSwapped = openTab(withPrimary, threadTab(nextThreadId))
   return { state: { ...withSwapped, splitThreadId: activeThreadId }, nextThreadId }
 }
 
@@ -274,6 +324,7 @@ export const tabAtIndex = (state: WorkspaceTabsData, index: number): WorkspaceTa
 export const tabForLocation = (pathname: string): WorkspaceTab | null => {
   if (pathname === "/" || pathname === "") return homeTab()
   if (pathname === "/pull-requests") return pullRequestsTab()
+  if (pathname === "/projects") return projectsTab()
   if (pathname.startsWith("/thread/")) {
     const raw = pathname.slice("/thread/".length).split("/")[0] ?? ""
     if (raw === "") return null
@@ -293,6 +344,10 @@ export const navigateToTab = (navigate: ReturnType<typeof useNavigate>, tab: Wor
   }
   if (tab.kind === "pull-requests") {
     void navigate({ to: "/pull-requests" })
+    return
+  }
+  if (tab.kind === "projects") {
+    void navigate({ to: "/projects" })
     return
   }
   void navigate({ to: "/thread/$threadId", params: { threadId: tab.threadId } })
@@ -338,7 +393,7 @@ export const normalizeWorkspaceTabs = (value: unknown): WorkspaceTabsData => {
 }
 
 interface WorkspaceTabsState extends WorkspaceTabsData {
-  readonly open: (tab: WorkspaceTab, options?: { readonly activate?: boolean }) => void
+  readonly open: (tab: WorkspaceTab, intent?: WorkspaceTabIntent) => void
   readonly activate: (id: string) => void
   readonly close: (id: string) => WorkspaceTab | null
   readonly closeOthers: (id: string) => WorkspaceTab | null
@@ -348,6 +403,7 @@ interface WorkspaceTabsState extends WorkspaceTabsData {
   readonly togglePin: (id: string) => void
   readonly reorder: (fromId: string, toId: string) => void
   readonly removeThread: (threadId: string) => WorkspaceTab | null
+  readonly replaceThread: (from: string, to: string) => void
   readonly openSplit: (threadId: string) => void
   readonly closeSplit: () => void
   readonly swapSplit: (activeThreadId: string) => string | null
@@ -356,6 +412,8 @@ interface WorkspaceTabsState extends WorkspaceTabsData {
 }
 
 const notStored: StateStorage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }
+const workspaceTabsStorage: StateStorage =
+  windowEntry === null && typeof localStorage !== "undefined" ? debouncedStateStorage(localStorage) : notStored
 
 const STORAGE_KEY = "hinacode.workspaceTabs"
 
@@ -370,7 +428,7 @@ export const useWorkspaceTabs = create<WorkspaceTabsState>()(
   persist(
     (set, get) => ({
       ...EMPTY_WORKSPACE_TABS,
-      open: (tab, options) => set((state) => openTab(dataOf(state), tab, options)),
+      open: (tab, intent) => set((state) => openTab(state, tab, intent)),
       activate: (id) => set((state) => activateTab(dataOf(state), id)),
       close: (id) => {
         const result = closeTab(dataOf(get()), id)
@@ -404,6 +462,7 @@ export const useWorkspaceTabs = create<WorkspaceTabsState>()(
         set(result.state)
         return result.wasActive ? result.next : null
       },
+      replaceThread: (from, to) => set((state) => replaceThreadTab(dataOf(state), from, to)),
       openSplit: (threadId) => set((state) => openSplitTab(dataOf(state), threadId)),
       closeSplit: () => set((state) => closeSplitTab(dataOf(state))),
       swapSplit: (activeThreadId) => {
@@ -417,9 +476,7 @@ export const useWorkspaceTabs = create<WorkspaceTabsState>()(
     {
       name: STORAGE_KEY,
       version: 1,
-      storage: createJSONStorage(() =>
-        windowEntry === null && typeof localStorage !== "undefined" ? localStorage : notStored,
-      ),
+      storage: createJSONStorage(() => workspaceTabsStorage),
       partialize: (state) => dataOf(state),
       migrate: () => EMPTY_WORKSPACE_TABS,
       merge: (persisted, current) => ({

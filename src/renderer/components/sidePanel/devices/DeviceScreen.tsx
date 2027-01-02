@@ -19,7 +19,7 @@ import type {
 import { m } from "../../../paraglide/messages.js"
 import { DeviceFrame } from "../../deviceFrame/DeviceFrame.tsx"
 import { AgentTouches, type ShownAgentAction } from "./AgentActivity.tsx"
-import type { DeviceSession, FrameShape } from "./deviceSession.ts"
+import type { FrameShape, ScreenSession } from "./deviceSession.ts"
 
 const fraction = (value: number) => Math.min(1, Math.max(0, value))
 
@@ -37,7 +37,7 @@ const isInstallablePath = (path: string) => /\.(app|apk)\/?$/i.test(path)
 interface DeviceScreenProps {
   readonly canvasRef: RefObject<HTMLCanvasElement | null>
   readonly onCanvas: (canvas: HTMLCanvasElement | null) => void
-  readonly sessionRef: RefObject<DeviceSession | null>
+  readonly sessionRef: RefObject<ScreenSession | null>
   readonly name: string
   readonly platform: DevicePlatform
   readonly screen: Screen

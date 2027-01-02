@@ -19,6 +19,7 @@ import {
   type IconComponent,
   KeyboardIcon,
   LinkIcon,
+  PackageIcon,
   PaletteIcon,
   PlugIcon,
   ServerIcon,
@@ -42,7 +43,7 @@ const settingsPages: ReadonlyArray<SettingsPage> = [
     scope: "app",
     label: m.settings_general,
     icon: SettingsIcon,
-    keywords: [m.settings_language, m.settings_version],
+    keywords: [m.settings_language],
   },
   {
     id: "appearance",
@@ -132,6 +133,15 @@ const settingsPages: ReadonlyArray<SettingsPage> = [
     keywords: [m.environment_relay_title, m.environment_pairing_url_label, m.settings_remote, m.remote_enable_label],
   },
   {
+    id: "sandboxes",
+    scope: "app",
+    desktopOnly: true,
+    label: m.settings_sandboxes,
+    description: m.sandboxes_description,
+    icon: PackageIcon,
+    keywords: [m.settings_boat_key_label, m.sandboxes_instabox_key_label, m.sandboxes_new_machine],
+  },
+  {
     id: "apps",
     scope: "app",
     desktopOnly: true,
@@ -150,7 +160,8 @@ const settingsPages: ReadonlyArray<SettingsPage> = [
   },
 ]
 
-const visibleSettingsPages = () => (inBrowser() ? settingsPages.filter((page) => !page.desktopOnly) : settingsPages)
+export const visibleSettingsPages = () =>
+  inBrowser() ? settingsPages.filter((page) => !page.desktopOnly) : settingsPages
 
 export const settingsPageOf = (id: string | undefined) => {
   const pages = visibleSettingsPages()
@@ -220,7 +231,7 @@ export function SettingsNav() {
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             const first = results[0]
-            if (event.key === "Enter" && first) onOpen(first.page.id)
+            if (event.key === "Enter" && !event.nativeEvent.isComposing && first) onOpen(first.page.id)
           }}
           aria-label={m.settings_search()}
           placeholder={m.settings_search()}

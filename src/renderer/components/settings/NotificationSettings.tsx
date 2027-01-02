@@ -1,5 +1,6 @@
 import { VolumeUpIcon } from "@hinacode/icons"
 import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react"
+import { detectPlatform } from "@tanstack/react-hotkeys"
 import { AsyncResult } from "effect/reactivity"
 import { type ReactNode, useEffect, useState } from "react"
 import { toast } from "sonner"
@@ -57,6 +58,7 @@ export function NotificationSettings() {
   const updateClientSettings = useAtomSet(updateClientSettingsAtom, { mode: "promise" })
   const [error, setError] = useState<string | null>(null)
   const desktop = !inBrowser()
+  const mac = desktop && detectPlatform() === "mac"
   const muted = isNotificationsMuted(notifications, now)
   const mutedUntilTime =
     muted && notifications.mutedUntil !== null
@@ -175,7 +177,7 @@ export function NotificationSettings() {
             ))}
           </div>
         </Field>
-        {desktop && (
+        {mac && (
           <ToggleField
             id="settings-notifications-dock-bounce"
             label={m.settings_notification_dock_bounce()}
@@ -187,13 +189,13 @@ export function NotificationSettings() {
         {desktop && (
           <ToggleField
             id="settings-menu-bar-icon"
-            label={m.settings_menu_bar_icon()}
-            hint={m.settings_menu_bar_icon_hint()}
+            label={mac ? m.settings_menu_bar_icon() : m.settings_tray_icon()}
+            hint={mac ? m.settings_menu_bar_icon_hint() : m.settings_tray_icon_hint()}
             checked={menuBarIcon}
             onChange={(next) => void saveClient({ menuBarIcon: next })}
           />
         )}
-        {desktop && (
+        {mac && (
           <ToggleField
             id="settings-quit-guard"
             label={m.settings_quit_guard()}

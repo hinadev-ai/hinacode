@@ -5,8 +5,17 @@ import { flush, type PendingCall, thread } from "./testing"
 const calls = vi.hoisted((): PendingCall[] => [])
 vi.mock("@/lib/connection", async () => ({ call: (await import("./testing")).fakeCall(calls) }))
 
-const { archivedThreads, draftThread, inboxThreads, matchThreads, pinnedThreads, threadBranch, threadRoot, useThreads } =
-  await import("./threads")
+const {
+  archivedThreads,
+  draftThread,
+  inboxThreads,
+  matchThreads,
+  pinnedThreads,
+  settledThreads,
+  threadBranch,
+  threadRoot,
+  useThreads,
+} = await import("./threads")
 
 const EARLY = "2026-10-16T00:00:00.000Z"
 const LATE = "2026-10-16T00:01:00.000Z"
@@ -269,4 +278,17 @@ describe("hydrate and batched branches", () => {
       unsubscribe()
     }
   })
+})
+
+it("keeps only the newest run of each routine in Settled", () => {
+  const settled = (id: string, createdBy: string, createdAt: string, status = "idle") =>
+    ({ id, createdBy, createdAt, updatedAt: createdAt, settledAt: createdAt, pinnedAt: null, status }) as unknown as Thread
+  const threads = [
+    settled("old run", "routine:a", EARLY),
+    settled("new run", "routine:a", LATE),
+    settled("other routine", "routine:b", EARLY),
+    settled("archived run", "routine:b", LATE, "archived"),
+    settled("mine", "user", EARLY),
+  ]
+  expect(new Set(settledThreads(threads).map(({ id }) => id))).toEqual(new Set(["new run", "other routine", "mine"]))
 })

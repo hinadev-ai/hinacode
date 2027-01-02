@@ -4,9 +4,10 @@ export interface QuestionDraft {
   readonly picked: Readonly<Record<string, readonly string[]>>
   readonly typed: Readonly<Record<string, string>>
   readonly step: number
+  readonly answered: boolean
 }
 
-const emptyDraft: QuestionDraft = { picked: {}, typed: {}, step: 0 }
+const emptyDraft: QuestionDraft = { picked: {}, typed: {}, step: 0, answered: false }
 
 const useStore = create<{ readonly byRequestId: Readonly<Record<string, QuestionDraft>> }>()(() => ({ byRequestId: {} }))
 

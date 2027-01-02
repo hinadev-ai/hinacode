@@ -15,7 +15,6 @@ import {
 import type { Environment, RelayAccountStatus } from "../../../shared/domain.ts"
 import type { RelayHost } from "../../../shared/relayMachines.ts"
 import { errorMessage, toastError } from "../../lib/errorMessage.ts"
-import { BoatMachineForm } from "./BoatMachineForm.tsx"
 import { RelaySignOutDialog } from "./RelaySignOutDialog.tsx"
 import {
   approvalText,
@@ -87,7 +86,6 @@ export function EnvironmentSettings() {
         </ul>
       )}
       {!inBrowser() && <AddEnvironmentForm />}
-      {!inBrowser() && <BoatMachineForm />}
     </SettingsSection>
   )
 }
@@ -368,7 +366,9 @@ function EnvironmentRow({ cloud }: { cloud: Cloud }) {
               {m.environment_pair_again()}
             </Button>
           )}
-          {(cloud.status === "offline" || cloud.status === "incompatible") && <ReconnectButton cloud={cloud} />}
+          {(cloud.status === "offline" || cloud.status === "stopped" || cloud.status === "incompatible") && (
+            <ReconnectButton cloud={cloud} />
+          )}
           <RenameEnvironmentButton cloud={cloud} />
           {!fromRelay && <RemoveEnvironmentButton cloud={cloud} />}
         </div>

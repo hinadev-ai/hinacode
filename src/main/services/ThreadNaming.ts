@@ -2,7 +2,7 @@ import { Context, Duration, Effect, Layer, Schema } from "effect"
 import type { Message, Settings as SettingsSchema, Thread } from "../../shared/domain.ts"
 import { installedBinary } from "../agents/binary.ts"
 import { AgentError } from "../agents/provider.ts"
-import { slugifyBranch } from "./branchName.ts"
+import { isPlaceholderBranch, slugifyBranch } from "./branchName.ts"
 import type { NotFoundError, PersistenceError } from "./errors.ts"
 import { Events } from "./Events.ts"
 import { Messages } from "./Messages.ts"
@@ -117,7 +117,8 @@ const make = Effect.gen(function* () {
       }
       const branch = slugifyBranch(suggestion.branch)
       if (scope === "titleAndBranch" && current.worktreeId !== null && branch !== "") {
-        yield* worktrees.renameBranch(current.worktreeId, branch)
+        const worktree = yield* worktrees.get(current.worktreeId)
+        if (isPlaceholderBranch(worktree.branch, thread)) yield* worktrees.renameBranch(worktree.id, branch)
       }
     }).pipe(Effect.catchCause((cause) => Effect.logWarning("thread naming failed", cause)))
 

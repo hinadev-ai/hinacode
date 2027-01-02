@@ -70,3 +70,56 @@ test("highlights a search match in the title", async () => {
     .toBeVisible()
   expect(document.querySelector("mark[data-find-match]")?.textContent).toBe("plan")
 })
+
+test("extracts a page summary and renders a whiteboard mini canvas from tool input", async () => {
+  const publishPage: ToolCall = {
+    type: "tool_call",
+    callId: "call-page",
+    name: "mcp__hinacode__publish_artifact",
+    input: {
+      title: "Latency Report",
+      files: [
+        {
+          path: "index.html",
+          content:
+            '<!doctype html><html><head><meta name="description" content="Regional API latency across clusters."></head><body><h1>Latency</h1></body></html>',
+        },
+      ],
+    },
+    status: "done",
+  }
+  await render(
+    <ArtifactCard
+      call={publishPage}
+      result='Published artifact page-1 version 1: "Latency Report".'
+      onOpen={() => {}}
+    />,
+  )
+  await expect
+    .element(page.getByRole("button", { name: "Open Latency Report" }))
+    .toMatchTextContent(/Regional API latency across clusters\./)
+
+  const publishBoard: ToolCall = {
+    type: "tool_call",
+    callId: "call-board",
+    name: "mcp__hinacode__publish_whiteboard",
+    input: {
+      title: "Checkout Flow",
+      elements: [
+        { id: "a", type: "rectangle", x: 0, y: 0, width: 120, height: 60 },
+        { id: "b", type: "ellipse", x: 200, y: 0, width: 120, height: 60 },
+        { id: "e", type: "arrow", x: 120, y: 30, start: { id: "a" }, end: { id: "b" } },
+      ],
+    },
+    status: "done",
+  }
+  await render(
+    <ArtifactCard
+      call={publishBoard}
+      result='Published whiteboard board-1 version 1: "Checkout Flow".'
+      onOpen={() => {}}
+    />,
+  )
+  const boardButton = page.getByRole("button", { name: "Open Checkout Flow" }).element()
+  expect(boardButton.querySelectorAll("svg rect, svg ellipse, svg line").length).toBeGreaterThanOrEqual(3)
+})

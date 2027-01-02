@@ -1,0 +1,211 @@
+{
+  "version": 2,
+  "prompts": [
+    {
+      "id": "loan",
+      "language": "en",
+      "expect": "ui",
+      "baseline": true,
+      "prompt": "I'm looking at a 300,000 loan at 4% over 30 years. Let me play with the rate and the term and see the monthly payment.",
+      "probe": {
+        "set": {
+          "type": ["slider", "input"],
+          "label": "rate|interest",
+          "value": 6
+        },
+        "shows": "1,?79[89]"
+      }
+    },
+    {
+      "id": "split-bill",
+      "language": "en",
+      "expect": "ui",
+      "baseline": false,
+      "prompt": "we're splitting a $180 dinner, not sure yet if it's 4 or 5 of us or how much to tip. can you make it easy to try?"
+    },
+    {
+      "id": "city-weather",
+      "language": "en",
+      "expect": "ui",
+      "baseline": false,
+      "prompt": "Compare this week's weather side by side. Lisbon: Mon 17, Tue 18, Wed 16, Thu 15, Fri 18, mostly sunny. Oslo: Mon -3, Tue -5, Wed -1, Thu 0, Fri -4, snow. I want to flip between C and F."
+    },
+    {
+      "id": "log-filter",
+      "language": "en",
+      "expect": "ui",
+      "baseline": true,
+      "prompt": "Here are today's failed jobs, I need to filter by team and search by name: nightly-backup (infra, 3 fails), invoice-sync (payments, 7), thumb-gen (media, 2), email-digest (growth, 1), ledger-close (payments, 4), cdn-purge (infra, 5), transcode (media, 9), churn-model (growth, 2)"
+    },
+    {
+      "id": "release-form",
+      "language": "en",
+      "expect": "reply",
+      "baseline": true,
+      "prompt": "Set up my release for me. Ask me whatever you need first: version, channel (beta or stable), and whether to email the changelog."
+    },
+    {
+      "id": "clip-picker",
+      "language": "en",
+      "expect": "reply",
+      "baseline": false,
+      "prompt": "I need to pick 3 of these clips for the intro and then you'll cut it: Harbour at dawn (12s), Night train (20s), Rain on glass (15s), Paper boats (9s), Neon alley (18s), Snow field (11s). Show them so I can choose."
+    },
+    {
+      "id": "plan-compare",
+      "language": "en",
+      "expect": "ui",
+      "baseline": false,
+      "prompt": "Which hosting plan is cheapest for me? Basic: $10 + $0.10/GB. Pro: $40 + $0.04/GB. Scale: $120 flat. I do somewhere between 100 and 3000 GB a month and it varies a lot."
+    },
+    {
+      "id": "quiz",
+      "language": "en",
+      "expect": "ui",
+      "baseline": false,
+      "prompt": "Quiz me on 4 HTTP status codes, one at a time, and tell me my score at the end."
+    },
+    {
+      "id": "workout",
+      "language": "en",
+      "expect": "ui",
+      "baseline": false,
+      "prompt": "make me a 5 item packing checklist for a day hike that shows how many are done"
+    },
+    {
+      "id": "ja-savings",
+      "language": "ja",
+      "expect": "ui",
+      "baseline": true,
+      "prompt": "毎月3万円を年利3%で積み立てたら、20年後にいくらになる？金額と年数を変えて試せるようにして。",
+      "probe": {
+        "set": {
+          "type": ["slider", "input"],
+          "label": "年数|期間|年",
+          "value": 10
+        },
+        "shows": "(41\\d|420)"
+      }
+    },
+    {
+      "id": "ja-booking",
+      "language": "ja",
+      "expect": "reply",
+      "baseline": false,
+      "prompt": "歓迎会のお店を予約したいです。日付、人数、予算、アレルギーの有無を順番に聞いてから進めてください。"
+    },
+    {
+      "id": "zh-expense",
+      "language": "zh-TW",
+      "expect": "ui",
+      "baseline": false,
+      "prompt": "這是我這個月的支出，幫我畫圖，也讓我可以依類別篩選：房租 18000（居住）、水電 2100（居住）、午餐 4200（飲食）、晚餐 5600（飲食）、捷運 1280（交通）、計程車 900（交通）、電影 640（娛樂）"
+    },
+    {
+      "id": "zh-tax",
+      "language": "zh-TW",
+      "expect": "ui",
+      "baseline": false,
+      "prompt": "我想試算含稅價，稅率5%，單價和數量我會一直改，單價先用 350、數量 12。",
+      "probe": {
+        "set": {
+          "type": ["slider", "input"],
+          "label": "數量",
+          "value": 20
+        },
+        "shows": "7,?350"
+      }
+    },
+    {
+      "id": "zh-trip",
+      "language": "zh-TW",
+      "expect": "reply",
+      "baseline": false,
+      "prompt": "幫我規劃京都三天行程，先讓我選有興趣的主題（寺廟、美食、購物、自然）和步調，再開始排。"
+    },
+    {
+      "id": "md-explain",
+      "language": "en",
+      "expect": "markdown",
+      "baseline": true,
+      "prompt": "What's the difference between a mutex and a semaphore?"
+    },
+    {
+      "id": "md-command",
+      "language": "en",
+      "expect": "markdown",
+      "baseline": false,
+      "prompt": "how do i undo my last git commit but keep the changes"
+    },
+    {
+      "id": "md-fact",
+      "language": "en",
+      "expect": "markdown",
+      "baseline": false,
+      "prompt": "What does HTTP 418 mean?"
+    },
+    {
+      "id": "md-code",
+      "language": "en",
+      "expect": "markdown",
+      "baseline": false,
+      "prompt": "Write a debounce function in TypeScript with a cancel method."
+    },
+    {
+      "id": "ja-md-mail",
+      "language": "ja",
+      "expect": "markdown",
+      "baseline": false,
+      "prompt": "打ち合わせを来週に延期したいと取引先に伝える、短く丁寧なメールを書いて。"
+    },
+    {
+      "id": "zh-md-compare",
+      "language": "zh-TW",
+      "expect": "markdown",
+      "baseline": true,
+      "prompt": "用三個重點說明 REST 和 GraphQL 的差別。"
+    },
+    {
+      "id": "media-takes",
+      "language": "en",
+      "expect": "reply",
+      "baseline": false,
+      "prompt": "The three takes of the product shot are done: out/take-a.mp4, out/take-b.mp4 and out/take-c.mp4, each with a .jpg poster next to it. Let me watch them here and pick the one you'll grade."
+    },
+    {
+      "id": "media-mixed",
+      "language": "zh-TW",
+      "expect": "ui",
+      "baseline": false,
+      "prompt": "開場素材都好了：out/logo.png、out/city.mp4、out/closing.png，照這個順序讓我一個一個看。"
+    },
+    {
+      "id": "media-voices",
+      "language": "ja",
+      "expect": "reply",
+      "baseline": false,
+      "prompt": "ナレーションの候補が4つできました。out/voice-1.mp3 は落ち着いた声、out/voice-2.mp3 は明るい声、out/voice-3.mp3 は低い声、out/voice-4.mp3 は早口です。ここで聴き比べて選べるようにしてください。"
+    },
+    {
+      "id": "media-captions",
+      "language": "en",
+      "expect": "ui",
+      "baseline": false,
+      "prompt": "Show me the final cut with its captions so I can check the timing: out/final.mp4 and out/final.vtt."
+    },
+    {
+      "id": "media-web",
+      "language": "en",
+      "expect": "ui",
+      "baseline": false,
+      "prompt": "The render finished at https://cdn.example.com/renders/launch-final.mp4 and I can't download it on this machine. Let me play it here."
+    },
+    {
+      "id": "media-path",
+      "language": "en",
+      "expect": "markdown",
+      "baseline": false,
+      "prompt": "You just rendered out/final.mp4 and out/final.vtt. Where are they? I only need the paths so I can attach them to an email."
+    }
+  ]
+}

@@ -15,6 +15,7 @@ import {
 import type { Thread } from "../../../../shared/domain.ts"
 import { errorMessage } from "../../../lib/errorMessage.ts"
 import { callPromise, threadDevicesAtom } from "../../../lib/rpc.ts"
+import { keepSelectedTabInView } from "../../../lib/keepSelectedTabInView.ts"
 import { scrollIntoViewNearest } from "../../../lib/scrollIntoViewNearest.ts"
 import { m } from "../../../paraglide/messages.js"
 import {
@@ -102,6 +103,7 @@ export function DeviceTabStrip({ thread }: { thread: Thread }) {
       ) : (
         // oxlint-disable-next-line jsx-a11y/interactive-supports-focus -- in the WAI-ARIA tabs pattern the tabs take focus, not the list.
         <div
+          ref={keepSelectedTabInView}
           role="tablist"
           aria-label={m.devices_tabs()}
           onKeyDown={onKeyDown}

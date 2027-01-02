@@ -284,7 +284,13 @@ await evaluate(`(() => {
         if (push.event?.type === "tool_call_finished" && push.event.callId === "stream-read-5") marks.toolDoneAt = performance.now()
         if (push.event?.type === "text_delta") marks.textAt ??= performance.now()
       })
-      const writing = () => [...document.querySelectorAll("main article")].at(-1)?.querySelector(".text-shimmer")?.textContent === "Writing…"
+      const writing = () => {
+        const el = [...document.querySelectorAll("main article")].at(-1)
+        return Boolean(
+          el?.querySelector("[data-reply-quote-source]")?.textContent?.trim() ||
+          el?.querySelector(".text-shimmer")?.textContent === "Writing…",
+        )
+      }
       const loop = (now) => {
         if (marks.textAt !== null && writing()) marks.paintAt = now
         if (marks.paintAt === null) requestAnimationFrame(loop)

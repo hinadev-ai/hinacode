@@ -1,4 +1,4 @@
-import { environmentName, useClouds } from "../lib/environments.ts"
+import { environmentName, useMachines } from "../lib/environments.ts"
 import type { EnvironmentId } from "../lib/rpc.ts"
 import { inBrowser } from "../lib/runtime.ts"
 import { m } from "../paraglide/messages.js"
@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 const THIS_MACHINE = ""
 
 export const useDefaultEnvironment = (): EnvironmentId => {
-  const clouds = useClouds()
+  const clouds = useMachines()
   return inBrowser() ? (clouds[0]?.id ?? null) : null
 }
 
@@ -21,7 +21,7 @@ interface WhereFieldProps {
 }
 
 export function WhereField({ editable, value, hint, onChange }: WhereFieldProps) {
-  const clouds = useClouds()
+  const clouds = useMachines()
   if (clouds.length === 0 && value === null) return null
   if (!editable)
     return (

@@ -25,12 +25,13 @@ Tried on 2026-10-30 in a browser and against the live API. The dashboard asks fo
 
 ### Data shapes
 
-Settings gain two fields. The settings store merges over defaults, so the size needs no migration. The provider gets one stamp in `services/Settings.ts`: a stored `experimental` object without `tinyVmProvider` predates boat, so the first run writes `"sbx"` into it before the store reads the file. Without the stamp, the merge would hand every existing sbx user the new `"boat"` default. A broken or missing file skips the stamp and falls back to defaults, as the store already does.
+Settings gain three fields. The settings store merges over defaults, so the size needs no migration. The provider gets one stamp in `services/Settings.ts`: a stored `experimental` object without `tinyVmProvider` predates boat, so the first run writes `"sbx"` into it before the store reads the file. Without the stamp, the merge would hand every existing sbx user the new `"boat"` default. A broken or missing file skips the stamp and falls back to defaults, as the store already does.
 
-| Field                         | Shape                                         | Default     |
-| ----------------------------- | --------------------------------------------- | ----------- |
-| `experimental.tinyVmProvider` | `"sbx" \| "boat"`                             | `"boat"`    |
-| `experimental.tinyVmBoatSize` | `"small" \| "default" \| "large" \| "xlarge"` | `"default"` |
+| Field                             | Shape                                         | Default     |
+| --------------------------------- | --------------------------------------------- | ----------- |
+| `experimental.tinyVmProvider`     | `"sbx" \| "boat"`                             | `"boat"`    |
+| `experimental.tinyVmBoatSize`     | `"small" \| "default" \| "large" \| "xlarge"` | `"default"` |
+| `experimental.tinyVmBoatSnapshot` | `string \| null`, null is boat's own image    | `null`      |
 
 The API key is a secret named `boat.apiKey` in `Secrets`, never a setting. The `BOAT_API_KEY` environment variable wins over the stored secret, mirroring `SBX_URL`/`SBX_TOKEN`. `BOAT_API_BASE` overrides the API base URL for tests and local fakes.
 
@@ -65,6 +66,8 @@ Errors keep the existing tags where the meaning matches. A 404 or a `cancelled` 
 `TinyVm` selects its client by provider at client-build time, from the settings it already subscribes to. Switching provider stops every running VM, the same as turning the feature off.
 
 Start converges. If the mapping file names a sandbox for the thread, `GET` it. Archived means resume. Running means adopt. Gone means create and rewrite the mapping. The setup script and env settings apply on create only, as on sbx. Before the setup script, start runs one internal prepare exec that installs `xdotool` and `imagemagick` when missing, because agent input and screenshots need them and the stock image may not ship them.
+
+A new VM starts from the saved snapshot in `tinyVmBoatSnapshot`. The VM panel can pick another snapshot, or none, for one start. The snapshot applies on create only, so a stopped VM resumes its own disk. A snapshot that boat does not list as ready fails the start by name, and HinaCode does not fall back to another image. `vm.host` carries the ready names. It answers `null` when the host cannot offer them: on sbx, inside a boat sandbox, on a machine with an older HinaCode, or when boat refuses the list. The picker is hidden then, unless a snapshot is already saved in settings, so it can still be cleared. The panel keeps its pickers after a failed start, so the next try can use another snapshot.
 
 Stop means boat stop, not delete. It snapshots and ends billing, and the mapping stays. This is the one behavior that differs from sbx, where stop destroys. The view copy for boat says the disk is kept. Deleting a thread's sandbox for good is future work (see Out of scope).
 

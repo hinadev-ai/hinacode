@@ -11,10 +11,10 @@ When("I press {string}", async ({ app }, keys: string) => {
 
 Then("the sidebar is hidden", async ({ app }) => {
   await expect(app.page.getByRole("button", { name: "Show sidebar" })).toBeVisible()
-  await expect(app.page.getByRole("navigation", { name: "Projects and threads" })).toBeHidden()
+  await expect(app.page.getByRole("navigation", { name: "Projects, folders and threads" })).toBeHidden()
 })
 
 Then("pressing {string} leaves the sidebar hidden", async ({ app }, keys: string) => {
   await app.page.keyboard.press(keys)
-  await expect(app.page.getByRole("navigation", { name: "Projects and threads" })).toBeHidden()
+  await expect(app.page.getByRole("navigation", { name: "Projects, folders and threads" })).toBeHidden()
 })

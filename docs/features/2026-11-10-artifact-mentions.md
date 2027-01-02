@@ -17,7 +17,7 @@ A developer looks at an artifact beside the thread and wants the agent to act on
 
 `@artifact:<id>` joins `@thread:` and `@terminal:` in `src/shared/mentions.ts`, so the composer highlighter, the message view, `remarkMentions` and the agent instructions pick it up from the same `MENTION` regex. Ids are the 12-character ids the artifact store already hands out.
 
-`read_artifact` reads only the store on the agent's machine. `mentionableArtifacts` therefore offers only artifacts whose `environmentId` matches the thread's project, and the panel hides Mention in thread for the others. Copy mention stays, because the developer may paste it into a thread on that machine.
+`mentionableArtifacts` offers only artifacts whose `environmentId` matches the thread's project, and the panel hides Mention in thread for the others. Copy mention stays, because the developer may paste it into a thread on that machine, or into one whose agent can read it from there (see [cloud threads](2026-12-22-cloud-threads.md)).
 
 Renderer: the composer reads `artifactsAtom`, which the panel already loads. `Mention.tsx` renders an artifact as a button that calls `openArtifact`, or as the raw token when the artifact is unknown.
 

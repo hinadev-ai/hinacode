@@ -18,7 +18,7 @@ When("I enlarge the minimum window to 200 percent", async ({ app }) => {
   const title = await app.page.getByRole("heading", { level: 1 }).innerText()
   await app.restart()
   await app.page
-    .getByRole("navigation", { name: "Projects and threads" })
+    .getByRole("navigation", { name: "Projects, folders and threads" })
     .getByRole("link", { name: title, exact: true })
     .click()
   const pixelRatio = await app.page.evaluate(() => devicePixelRatio)

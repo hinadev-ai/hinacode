@@ -13,7 +13,7 @@ import {
   type DeviceCheck,
   type DeviceClient,
   type Requirement,
-  devicePlatformOf,
+  deviceDriverOf,
   type Device,
   type DeviceCommand,
   type DeviceControl,
@@ -23,6 +23,7 @@ import {
   type DeviceId,
   type DeviceLocale,
   type DevicePlatform,
+  type DeviceStreamTicket,
   type InstallKind,
   type PickedDeviceElement,
   type PrepareStep,
@@ -35,6 +36,7 @@ import {
 } from "../../../shared/device.ts"
 import { Events, PushBroadcast } from "../Events.ts"
 import { Settings } from "../Settings.ts"
+import { isLimrunModel, type LimrunDriver } from "./limrun.ts"
 import type { AudioLink, DeviceLink, DevicePlatformDriver, Frame } from "./platform.ts"
 
 class DevicesError extends Schema.TaggedError<DevicesError>()("DevicesError", { message: Schema.String }) {}
@@ -70,6 +72,7 @@ export class Devices extends Context.Service<
     readonly delete: (threadId: string, deviceId: DeviceId) => Effect.Effect<void, DevicesError>
     readonly shutdown: (deviceId: DeviceId) => Effect.Effect<void, DevicesError>
     readonly frame: (input: RpcRequest<"device.frame">) => Effect.Effect<{ frame: DeviceFrame | null }, DevicesError>
+    readonly stream: (threadId: string, deviceId: DeviceId) => Effect.Effect<DeviceStreamTicket, DevicesError>
     readonly command: (input: RpcRequest<"device.command">) => Effect.Effect<void, DevicesError>
     readonly control: (
       threadId: string,
@@ -126,7 +129,7 @@ export class Devices extends Context.Service<
 >()("hinacode/Devices") {}
 
 interface DevicesOptions {
-  readonly drivers: Record<DevicePlatform, DevicePlatformDriver>
+  readonly drivers: Record<DevicePlatform, DevicePlatformDriver> & { readonly limrun: LimrunDriver }
   readonly uploadsDir: string
   readonly leaseMs?: number
 }
@@ -215,7 +218,7 @@ const make = (options: DevicesOptions) =>
     const events = yield* Events
     const broadcast = yield* PushBroadcast
     const settings = yield* Settings
-    const drivers: Record<DevicePlatform, DevicePlatformDriver> = options.drivers
+    const drivers = options.drivers
     const scope = yield* Effect.scope
     const runFork = Effect.runForkWith(yield* Effect.context<never>())
 
@@ -241,13 +244,28 @@ const make = (options: DevicesOptions) =>
 
     const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect)
 
+    let hasThreadDevices = yield* sql`SELECT 1 FROM thread_device LIMIT 1`.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.orElseSucceed(() => true),
+    )
+
+    const refreshHasThreadDevices = sql`SELECT 1 FROM thread_device LIMIT 1`.pipe(
+      Effect.map((rows) => {
+        hasThreadDevices = rows.length > 0
+      }),
+      Effect.orElseSucceed(() => undefined),
+    )
+
     const readRows = (threadId: string) =>
       run(
         sql<{
           deviceId: DeviceId
           owned: number
         }>`SELECT device_id, owned FROM thread_device WHERE thread_id = ${threadId} ORDER BY rowid`.pipe(
-          Effect.map((rows) => rows.map((row): Row => ({ deviceId: row.deviceId, owned: row.owned === 1 }))),
+          Effect.map((rows) => {
+            if (rows.length > 0) hasThreadDevices = true
+            return rows.map((row): Row => ({ deviceId: row.deviceId, owned: row.owned === 1 }))
+          }),
         ),
       )
     const readRow = async (threadId: string, deviceId: DeviceId) =>
@@ -256,14 +274,24 @@ const make = (options: DevicesOptions) =>
       run(
         sql`INSERT INTO thread_device (thread_id, device_id, owned, client_id, client_name, claimed_at)
             VALUES (${threadId}, ${row.deviceId}, ${row.owned ? 1 : 0}, ${client?.id ?? null}, ${client?.name ?? null}, ${client ? Date.now() : null})
-            ON CONFLICT (thread_id, device_id) DO NOTHING`,
+            ON CONFLICT (thread_id, device_id) DO NOTHING`.pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              hasThreadDevices = true
+            }),
+          ),
+        ),
       )
     const deleteRow = (threadId: string, deviceId: DeviceId) =>
-      run(sql`DELETE FROM thread_device WHERE thread_id = ${threadId} AND device_id = ${deviceId}`)
+      run(
+        sql`DELETE FROM thread_device WHERE thread_id = ${threadId} AND device_id = ${deviceId}`.pipe(
+          Effect.andThen(refreshHasThreadDevices),
+        ),
+      )
     const ownedRows = () =>
       run(sql<{ threadId: string; deviceId: string }>`SELECT thread_id, device_id FROM thread_device WHERE owned = 1`)
 
-    const driverOf = (deviceId: DeviceId) => drivers[devicePlatformOf(deviceId)]
+    const driverOf = (deviceId: DeviceId): DevicePlatformDriver => drivers[deviceDriverOf(deviceId)]
 
     const listOf = (threadId: string): ThreadDevices => [...(states.get(threadId)?.values() ?? [])]
     const current = (threadId: string, slot: Slot) => states.get(threadId)?.get(slot) ?? null
@@ -521,12 +549,19 @@ const make = (options: DevicesOptions) =>
       })
     }
 
-    const nameFor = async (threadId: string) => {
+    const nameFor = async (threadId: string, driver: DevicePlatformDriver) => {
       const base = `hinacode-${threadId.slice(0, 8)}`
-      const taken = new Set((await options.drivers.ios.list()).map((device) => device.name))
+      const taken = new Set((await driver.list()).map((device) => device.name))
       let name = base
       for (let count = 2; taken.has(name); count++) name = `${base}-${count}`
       return name
+    }
+
+    const creatorFor = async (model: SimulatorModelId | null) => {
+      if (model && isLimrunModel(model.deviceType)) return { driver: drivers.limrun, chosen: model }
+      if (model || (await drivers.ios.support()).kind === "ready") return { driver: drivers.ios, chosen: model }
+      const [cloud] = await drivers.limrun.models()
+      return cloud ? { driver: drivers.limrun, chosen: cloud } : { driver: drivers.ios, chosen: model }
     }
 
     const createFor = async (
@@ -537,12 +572,13 @@ const make = (options: DevicesOptions) =>
     ) => {
       const running = preparing.get(keyOf(threadId, NEW))
       if (running) return running
-      const name = await nameFor(threadId)
+      const { driver, chosen } = await creatorFor(model)
+      const name = await nameFor(threadId, driver)
       return prepare(threadId, null, name, true, async (onStep) => {
         onStep("creating")
         let created: DeviceId | null = null
         try {
-          return await options.drivers.ios.create(name, model, locale, onStep, async (deviceId) => {
+          return await driver.create(name, chosen, locale, onStep, async (deviceId) => {
             created = deviceId
             await writeRow(threadId, { deviceId, owned: true }, client)
           })
@@ -621,6 +657,10 @@ const make = (options: DevicesOptions) =>
 
     const newestFrame = async (live: Live, after: number, waitMs: number) => {
       if (live.latest && live.latest.sequence > after) return live.latest
+      void live.link.then(
+        (link) => link.requestFrame?.(),
+        () => undefined,
+      )
       await new Promise<void>((resolve) => {
         const timer = setTimeout(() => {
           live.waiters.delete(wake)
@@ -708,31 +748,35 @@ const make = (options: DevicesOptions) =>
 
     const list = () =>
       attempt(async (): Promise<DeviceHost> => {
-        const [ios, android, checks, rows, holders] = await Promise.all([
+        const [local, cloud, android, checks, rows, holders] = await Promise.all([
           drivers.ios.support(),
+          drivers.limrun.support(),
           drivers.android.support(),
           allChecks(),
           ownedRows(),
           holderRows(),
         ])
         const owners = new Map(rows.map((row) => [row.deviceId, row.threadId]))
-        const [iosDevices, androidDevices, models] = await Promise.all([
-          ios.kind === "ready" ? drivers.ios.list() : [],
+        const [iosDevices, cloudDevices, androidDevices, localModels, cloudModels] = await Promise.all([
+          local.kind === "ready" ? drivers.ios.list() : [],
+          drivers.limrun.list().catch((): ReadonlyArray<Device> => []),
           android.kind === "ready" ? drivers.android.list() : [],
-          ios.kind === "ready" ? drivers.ios.models() : [],
+          local.kind === "ready" ? drivers.ios.models() : [],
+          drivers.limrun.models(),
         ])
+        const cloudOnly = local.kind !== "ready" && cloud.kind === "ready"
         return {
-          ios,
+          ios: cloudOnly ? cloud : local,
           android,
-          checks,
-          devices: [...iosDevices, ...androidDevices]
+          checks: cloudOnly ? checks.filter((check) => requirementPlatform[check.requirement] !== "ios") : checks,
+          devices: [...iosDevices, ...cloudDevices, ...androidDevices]
             .filter((device) => !isDeleting(device.id))
             .map((device) => ({
               ...device,
               ownerThreadId: owners.get(device.id) ?? null,
               holders: holders.flatMap(({ deviceId, ...holder }) => (deviceId === device.id ? [holder] : [])),
             })),
-          models,
+          models: [...localModels, ...cloudModels],
         }
       })
 
@@ -853,7 +897,10 @@ const make = (options: DevicesOptions) =>
     const screenshot = (threadId: string, device: string | undefined, client?: DeviceClient) =>
       attempt(async () => {
         const { state, live } = await chosen(threadId, device, client)
-        const frame = live.latest ?? (await newestFrame(live, 0, 5000))
+        const pulled = (await live.link).requestFrame !== undefined
+        const frame = pulled
+          ? await newestFrame(live, live.latest?.sequence ?? 0, 5000)
+          : (live.latest ?? (await newestFrame(live, 0, 5000)))
         if (!frame) throw new DevicesError({ message: "The device has not sent a frame yet. Try again in a moment." })
         return { frame, state, screen: shownScreen(frame, state.screen) }
       })
@@ -996,18 +1043,29 @@ const make = (options: DevicesOptions) =>
     const expireSounds = Effect.map(Clock.currentTimeMillis, (now) => {
       for (const sound of sounds.values()) if (now - sound.heardAt > AUDIO_LEASE_MS) closeSound(sound)
     })
-    const releasePutAway = sql<{ threadId: string }>`
-      SELECT DISTINCT thread_device.thread_id FROM thread_device LEFT JOIN thread ON thread.id = thread_device.thread_id
-      WHERE thread_device.client_id IS NULL
-        AND (thread.id IS NULL OR thread.status = 'archived' OR thread.settled_at IS NOT NULL)
-    `.pipe(
-      Effect.flatMap((rows) => Effect.forEach(rows, (row) => releaseThread(row.threadId), { discard: true })),
-      Effect.catchCause((cause) => Effect.logWarning("device cleanup failed", cause)),
-    )
+    const releasePutAway = Effect.suspend(() => {
+      if (!hasThreadDevices) return Effect.void
+      return sql<{ threadId: string }>`
+        SELECT DISTINCT thread_device.thread_id FROM thread_device LEFT JOIN thread ON thread.id = thread_device.thread_id
+        WHERE thread_device.client_id IS NULL
+          AND (thread.id IS NULL OR thread.status = 'archived' OR thread.settled_at IS NOT NULL)
+      `.pipe(
+        Effect.flatMap((rows) =>
+          rows.length > 0
+            ? Effect.forEach(rows, (row) => releaseThread(row.threadId), { discard: true }).pipe(
+                Effect.andThen(refreshHasThreadDevices),
+              )
+            : states.size === 0
+              ? refreshHasThreadDevices
+              : Effect.void,
+        ),
+        Effect.catchCause((cause) => Effect.logWarning("device cleanup failed", cause)),
+      )
+    })
     yield* broadcast.subscribe((event) => {
       if (!enabled) return
       const threadId = putAwayThreadId(event)
-      if (threadId !== undefined) runFork(releaseThread(threadId))
+      if (threadId !== undefined && (hasThreadDevices || states.has(threadId))) runFork(releaseThread(threadId))
     })
     yield* Effect.all([expireLeases, expireSounds, releasePutAway, dropIdleUploads]).pipe(
       Effect.when(Effect.sync(() => enabled)),
@@ -1096,6 +1154,14 @@ const make = (options: DevicesOptions) =>
           live.lease = Date.now()
           await live.link
           return { frame: await newestFrame(live, input.after, FRAME_WAIT_MS) }
+        }),
+      stream: (threadId, deviceId) =>
+        attempt(async () => {
+          if (deviceDriverOf(deviceId) !== "limrun") {
+            throw new DevicesError({ message: "Only Limrun simulators stream to the browser." })
+          }
+          await ready(threadId, deviceId)
+          return drivers.limrun.stream(deviceId)
         }),
       command: (input) =>
         attempt(async () => {

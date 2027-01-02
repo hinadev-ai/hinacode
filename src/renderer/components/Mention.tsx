@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react"
-import { Link } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import { type ReactElement, use } from "react"
 import { MENTION, parseMention } from "../../shared/mentions.ts"
@@ -11,6 +10,8 @@ import { useTerminals } from "../stores/terminals.ts"
 import { useThreads } from "../stores/threads.ts"
 import { Highlighted } from "./FindHighlight.tsx"
 import { MentionThread } from "./MentionThread.ts"
+import { ThreadPeekLink } from "./ThreadPeek.tsx"
+import { KeyIcon } from "@hinacode/icons"
 
 const mentionClass = "text-syntax-token underline-offset-2 hover:underline"
 
@@ -18,9 +19,9 @@ function ThreadMention({ id, token }: { id: string; token: string }) {
   const thread = useThreads((state) => state.byId[id])
   if (thread === undefined) return <Highlighted text={token} />
   return (
-    <Link to="/thread/$threadId" params={{ threadId: thread.id }} className={mentionClass}>
+    <ThreadPeekLink thread={thread} className={mentionClass}>
       <Highlighted text={`@${thread.title}`} />
-    </Link>
+    </ThreadPeekLink>
   )
 }
 
@@ -50,9 +51,19 @@ function ArtifactMention({ id, token }: { id: string; token: string }) {
   )
 }
 
+function SecretMention({ name }: { name: string }) {
+  return (
+    <span className="inline-flex items-baseline gap-1 text-syntax-token">
+      <KeyIcon aria-hidden className="size-3.5 shrink-0 self-center" />
+      <Highlighted text={name} />
+    </span>
+  )
+}
+
 export function Mention({ token }: { token: string }) {
   const mention = parseMention(token)
   if (mention === null) return <Highlighted text={token} />
+  if (mention.kind === "secret") return <SecretMention name={mention.id} />
   if (mention.kind === "thread") return <ThreadMention id={mention.id} token={token} />
   if (mention.kind === "artifact") return <ArtifactMention id={mention.id} token={token} />
   return <TerminalMention id={mention.id} />

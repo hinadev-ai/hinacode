@@ -1,8 +1,6 @@
 import { Clock, Context, Effect, FiberMap, Layer, Option, Schedule } from "effect"
-import { SqlClient } from "effect/sql"
 import { isThreadBusy, type PullRequest, type PullRequestLink, type Thread } from "../../shared/domain.ts"
 import { AgentRunner } from "./AgentRunner.ts"
-import { asksOwner } from "./BotItems.ts"
 import { ThreadBusyError, type NotFoundError, type PersistenceError } from "./errors.ts"
 import { Events } from "./Events.ts"
 import { SourceControl } from "./SourceControl.ts"
@@ -59,7 +57,6 @@ const isOpen = (pullRequest: PullRequest) => pullRequest.status === "open" || pu
 
 const make = Effect.gen(function* () {
   const settings = yield* Settings
-  const sql = yield* SqlClient.SqlClient
   const threads = yield* Threads
   const projects = yield* Projects
   const pullRequests = yield* PullRequests
@@ -79,11 +76,7 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const tasks = yield* runner.backgroundTasks(threadId)
       const subagents = yield* runner.subagents(threadId)
-      return (
-        tasks.length > 0 ||
-        subagents.some((subagent) => subagent.status === "running") ||
-        (yield* asksOwner(sql, threadId))
-      )
+      return tasks.length > 0 || subagents.some((subagent) => subagent.status === "running")
     })
 
   const hasListeningPort = (threadId: string) =>
@@ -94,10 +87,12 @@ const make = Effect.gen(function* () {
 
   const settle = (threadId: string) =>
     Effect.gen(function* () {
-      if (isThreadBusy((yield* threads.get(threadId)).status)) return yield* new ThreadBusyError({ id: threadId })
+      const current = yield* threads.get(threadId)
+      if (isThreadBusy(current.status)) return yield* new ThreadBusyError({ id: threadId })
       const settled = yield* runner.release(
         threadId,
         stopProcesses(threadId).pipe(
+          Effect.andThen(current.worktreeId === null ? Effect.void : worktrees.runSettleScript(current.worktreeId)),
           Effect.andThen(threads.settle(threadId)),
           Effect.tap(() => scratch.removeTmp(threadId)),
         ),
@@ -108,11 +103,13 @@ const make = Effect.gen(function* () {
 
   const settleWhile = (threadId: string, isStillDue: (thread: Thread) => boolean) =>
     Effect.gen(function* () {
-      if (!isStillDue(yield* threads.get(threadId))) return
+      const current = yield* threads.get(threadId)
+      if (!isStillDue(current)) return
       const settled = Option.flatten(
         yield* runner.release(
           threadId,
           stopProcesses(threadId).pipe(
+            Effect.andThen(current.worktreeId === null ? Effect.void : worktrees.runSettleScript(current.worktreeId)),
             Effect.andThen(threads.settleIf(threadId, isStillDue)),
             Effect.tap(Option.match({ onNone: () => Effect.void, onSome: () => scratch.removeTmp(threadId) })),
           ),

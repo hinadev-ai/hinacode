@@ -20,6 +20,7 @@ import type {
 import { RpcMethods, type TranscriptPush } from "../../shared/contract.ts"
 import { persistence } from "./errors.ts"
 import { defaultSettings, type Message, type Settings as SettingsValue, type Thread } from "../../shared/domain.ts"
+import { askedBy } from "../../shared/threadLifecycle.ts"
 import { ClaudeProvider, makeClaudeHarness } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
 import { DOCUMENT_COMMAND, expandDocumentCommand } from "../agents/document.ts"
@@ -28,6 +29,7 @@ import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
+import { GrokProvider } from "../agents/grok/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import { AgentError, type AgentProvider, type SessionInput, type SteerPriority, type Wake } from "../agents/provider.ts"
 import * as Db from "../db/client.ts"
@@ -43,7 +45,9 @@ import { agentPidsOf } from "./Ports.ts"
 import * as Projects from "./Projects.ts"
 import * as PullRequests from "./PullRequests.ts"
 import { PullRequestWatcher, layer as watcherLayer } from "./PullRequestWatcher.ts"
+import { RemoteServices } from "./remoteServices/RemoteServices.ts"
 import { Secrets, layer as secretsLayer, noKeyring } from "./Secrets.ts"
+import * as ThreadSecrets from "./ThreadSecrets.ts"
 import * as Settings from "./Settings.ts"
 import * as Terminals from "./Terminals.ts"
 import * as Scratch from "./Scratch.ts"
@@ -69,25 +73,40 @@ interface Probe {
   readonly turns: Array<{ readonly provider: ProviderId; readonly input: RunTurnInput }>
   readonly nextTurn: () => Promise<void>
   readonly warms: Array<SessionInput>
+  readonly holdWarm: () => () => void
+  readonly named: Array<string>
+  readonly holdNaming: () => () => void
   readonly modelLists: Array<ProviderId>
   readonly setSettings: (patch: Partial<SettingsValue>) => Promise<void>
   readonly decisions: Array<{ readonly requestId: string; readonly decision: ApprovalDecision; readonly note?: string }>
   readonly steers: Array<{ readonly text: string; readonly priority: SteerPriority }>
+  readonly withdrawOnStop: (also?: "prompt") => void
   readonly refusals: Array<string>
   readonly failStart: () => void
-  readonly calls: Array<{ readonly provider: ProviderId; readonly call: "closeSession" | "interrupt" }>
+  readonly calls: Array<{ readonly provider: ProviderId; readonly call: "closeSession" | "interrupt" | "warm" }>
   readonly stops: Array<string>
+  readonly holdSubagentStop: () => () => void
   readonly setBackgroundTasks: (tasks: ReadonlyArray<BackgroundTask>) => void
   readonly reportSubagent: (subagent: Subagent) => void
   readonly hitLimit: () => void
   readonly transcript: Array<TranscriptPush>
-  readonly wake: (agent: ProviderId, sessionId: string, events?: ReadonlyArray<AgentEvent>) => Promise<void>
+  readonly wake: (
+    agent: ProviderId,
+    sessionId: string,
+    events?: ReadonlyArray<AgentEvent>,
+    after?: Promise<void>,
+    closing?: Promise<void>,
+    discardHold?: Promise<void>,
+  ) => Promise<void>
   readonly failClose: () => void
   readonly release: () => void
   readonly deliver: () => void
   readonly snapshot: () => void
   readonly pauseSnapshot: () => void
+  readonly pauseNextInsert: () => { readonly reached: Promise<void>; readonly resume: () => void }
   readonly pauseNextUpdate: () => { readonly reached: Promise<void>; readonly resume: () => void }
+  readonly pauseNextHistoryOf: (threadId: string) => { readonly reached: Promise<void>; readonly resume: () => void }
+  readonly pauseNextPick: () => { readonly reached: Promise<void>; readonly resume: () => void }
   readonly turnBase: () => Promise<string | null>
   readonly storedMessages: (threadId: string) => Promise<ReadonlyArray<Message>>
   readonly failNextInsert: (matches: (message: Message) => boolean) => void
@@ -159,15 +178,31 @@ const withPreparingThread = async (
   let holdInsertion = options.pauseInsertion ?? false
   let failingInsert: ((message: Message) => boolean) | undefined
   let holdSnapshot = options.pauseSnapshot ?? false
+  const historyHolds = new Map<
+    string,
+    { readonly reached: PromiseWithResolvers<void>; readonly resumed: PromiseWithResolvers<void> }
+  >()
   let updateHold:
+    | { readonly reached: PromiseWithResolvers<void>; readonly resumed: PromiseWithResolvers<void> }
+    | undefined
+  let insertHold:
+    | { readonly reached: PromiseWithResolvers<void>; readonly resumed: PromiseWithResolvers<void> }
+    | undefined
+  let pickHold:
     | { readonly reached: PromiseWithResolvers<void>; readonly resumed: PromiseWithResolvers<void> }
     | undefined
   const turns: Probe["turns"] = []
   let turnStarted = Promise.withResolvers<void>()
   const warms: Probe["warms"] = []
+  let warmHold: Promise<void> | undefined
+  const named: Probe["named"] = []
+  let namingHold: Promise<void> | undefined
+  let subagentStopHold: Promise<void> | undefined
   const modelLists: Probe["modelLists"] = []
   const decisions: Probe["decisions"] = []
   const steers: Probe["steers"] = []
+  const withdrawals: Array<Effect.Effect<void>> = []
+  let withdraws: "steers" | "prompt" | undefined
   const refusals: Probe["refusals"] = []
   const opening = new Set<string>()
   const startFailures = Effect.runSync(Queue.unbounded<void>())
@@ -192,6 +227,7 @@ const withPreparingThread = async (
     pi: wakeQueue(),
     antigravity: wakeQueue(),
     sakana: wakeQueue(),
+    grok: wakeQueue(),
   }
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
@@ -257,6 +293,12 @@ const withPreparingThread = async (
         const untilStopped = Stream.fromQueue(interruptions).pipe(
           Stream.takeUntil(({ type }) => type === "turn_failed"),
         )
+        if (input.prompt === "replies once stopped") {
+          return Stream.concat(
+            Stream.drain(untilStopped),
+            Stream.make<ReadonlyArray<AgentEvent>>({ type: "text_delta", text: "late reply" }, completed),
+          )
+        }
         if (input.prompt === "waits for Stop") return untilStopped
         if (input.prompt === "holds its start" || input.prompt === "holds its start, then fails") {
           opening.add(input.threadId)
@@ -347,6 +389,13 @@ const withPreparingThread = async (
             }),
           )
         }
+        if (input.prompt === "asks a question") {
+          const asked: AgentEvent = {
+            type: "question_requested",
+            request: { id: "question-1", threadId: input.threadId, provider: id, questions: [] },
+          }
+          return Stream.concat(Stream.make(asked), Stream.never)
+        }
         if (input.prompt === "ends silently") {
           return Stream.make({ type: "session_bound", providerSessionId: `${id}-session-${turns.length}` })
         }
@@ -381,7 +430,13 @@ const withPreparingThread = async (
           ? Stream.concat(Stream.make(approval("approval-1")), Stream.fromQueue(resolutions))
           : Stream.make(approval("approval-1"))
       }),
-    warm: (input) => Effect.sync(() => void warms.push(input)),
+    warm: (input) =>
+      Effect.gen(function* () {
+        warms.push(input)
+        if (warmHold === undefined) return
+        yield* Effect.promise(() => warmHold!)
+        calls.push({ provider: id, call: "warm" })
+      }).pipe(Effect.uninterruptible),
     wakes: Stream.fromQueue(wakes[id]),
     ...(id === "claude" && {
       subagentChanges: Stream.fromQueue(subagentChanges),
@@ -390,24 +445,48 @@ const withPreparingThread = async (
         stop: (_threadId: string, taskId: string) => Effect.sync(() => void stops.push(`task:${taskId}`)),
       },
     }),
-    stopSubagent: (_threadId, subagentId) => Effect.sync(() => void stops.push(`subagent:${subagentId}`)),
+    stopSubagent: (_threadId, subagentId) =>
+      Effect.promise(async () => {
+        stops.push(`subagent:${subagentId}`)
+        await subagentStopHold
+      }),
     closeSession: () =>
       closeFails
         ? Effect.fail(new AgentError({ provider: id, message: "The session did not leave" }))
         : Effect.sync(() => calls.push({ provider: id, call: "closeSession" })),
     ...(id !== "opencode" && {
-      steer: (threadId: string, text: string, _attachments: unknown, priority: SteerPriority) =>
+      steer: (
+        threadId: string,
+        text: string,
+        _attachments: unknown,
+        priority: SteerPriority,
+        onWithdrawn: Effect.Effect<void> = Effect.void,
+      ) =>
         Effect.sync(() => {
           if (opening.has(threadId)) {
             refusals.push(text)
             return false
           }
           steers.push({ text, priority })
+          withdrawals.push(onWithdrawn)
           return true
         }),
     }),
     interrupt: () =>
       Effect.sync(() => calls.push({ provider: id, call: "interrupt" })).pipe(
+        Effect.andThen(
+          Effect.suspend(() =>
+            Effect.forEach(
+              withdraws === undefined
+                ? []
+                : [
+                    ...withdrawals.splice(0).toReversed(),
+                    ...(withdraws === "prompt" ? [turns.at(-1)?.input.onWithdrawn ?? Effect.void] : []),
+                  ],
+              (withdraw) => withdraw,
+            ),
+          ),
+        ),
         Effect.andThen(Queue.offer(interruptions, { type: "turn_failed", message: "Interrupted" })),
       ),
     setAccessMode: () => Effect.void,
@@ -416,7 +495,7 @@ const withPreparingThread = async (
         Effect.andThen(Queue.offer(resolutions, { type: "approval_resolved", requestId })),
         Effect.as(decision === "deny" && note !== undefined),
       ),
-    respondQuestion: () => Effect.void,
+    respondQuestion: () => Effect.succeed(true),
   })
   try {
     const project = await domainRuntime.runPromise(
@@ -464,7 +543,9 @@ const withPreparingThread = async (
             Layer.succeed(PiProvider, provider("pi")),
             Layer.succeed(AntigravityProvider, provider("antigravity")),
             Layer.succeed(SakanaProvider, provider("sakana")),
-            Layer.succeed(Secrets, Context.get(context, Secrets)),
+            Layer.succeed(GrokProvider, provider("grok")),
+            ThreadSecrets.layer.pipe(Layer.provideMerge(Layer.succeed(Secrets, Context.get(context, Secrets)))),
+            Layer.mock(RemoteServices, { forAgents: Effect.succeed([]) }),
             Layer.succeed(McpCredentials, {
               connectionFor: () =>
                 Effect.succeed({ url: "http://127.0.0.1:1", headers: { authorization: "Bearer test" } }),
@@ -472,7 +553,13 @@ const withPreparingThread = async (
               listening: () => Effect.void,
             }),
             Layer.succeed(ThreadNaming, {
-              nameFromPrompt: () => Effect.void,
+              nameFromPrompt: ({ id }, prompt) =>
+                Effect.gen(function* () {
+                  named.push(prompt)
+                  if (namingHold === undefined) return
+                  yield* Effect.promise(() => namingHold!)
+                  yield* Effect.orDie(threads.update({ id, title: `Named from ${prompt}` }))
+                }),
               regenerateTitle: () => Effect.die("unused"),
             }),
             Layer.succeed(Threads.Threads, {
@@ -525,12 +612,39 @@ const withPreparingThread = async (
             ),
             Layer.succeed(Messages.Messages, {
               ...messages,
+              has: (id) =>
+                Effect.gen(function* () {
+                  const hold = pickHold
+                  pickHold = undefined
+                  if (hold !== undefined) {
+                    hold.reached.resolve()
+                    yield* Effect.promise(() => hold.resumed.promise)
+                  }
+                  return yield* messages.has(id)
+                }),
+              list: (threadId) =>
+                Effect.gen(function* () {
+                  const listed = yield* messages.list(threadId)
+                  const hold = historyHolds.get(threadId)
+                  historyHolds.delete(threadId)
+                  if (hold !== undefined) {
+                    hold.reached.resolve()
+                    yield* Effect.promise(() => hold.resumed.promise)
+                  }
+                  return listed
+                }),
               insert: (message) =>
                 Effect.gen(function* () {
                   if (holdInsertion && message.role === "user") {
                     holdInsertion = false
                     inserting.resolve()
                     yield* Effect.promise(() => inserted.promise)
+                  }
+                  const hold = insertHold
+                  insertHold = undefined
+                  if (hold !== undefined) {
+                    hold.reached.resolve()
+                    yield* Effect.promise(() => hold.resumed.promise)
                   }
                   if (failingInsert?.(message)) {
                     failingInsert = undefined
@@ -598,15 +712,34 @@ const withPreparingThread = async (
         streamed: streamed.promise,
         turns,
         warms,
+        holdWarm: () => {
+          const { promise, resolve } = Promise.withResolvers<void>()
+          warmHold = promise
+          return resolve
+        },
+        named,
+        holdNaming: () => {
+          const { promise, resolve } = Promise.withResolvers<void>()
+          namingHold = promise
+          return resolve
+        },
         modelLists,
         setSettings: (patch) =>
           domainRuntime.runPromise(Settings.Settings.use((settings) => settings.set(patch)).pipe(Effect.asVoid)),
         decisions,
         steers,
+        withdrawOnStop: (also) => {
+          withdraws = also ?? "steers"
+        },
         refusals,
         failStart: () => Queue.offerUnsafe(startFailures, undefined),
         calls,
         stops,
+        holdSubagentStop: () => {
+          const { promise, resolve } = Promise.withResolvers<void>()
+          subagentStopHold = promise
+          return resolve
+        },
         setBackgroundTasks: (tasks) => Queue.offerUnsafe(backgroundTaskChanges, { threadId: thread.id, tasks }),
         reportSubagent: (subagent) => Queue.offerUnsafe(subagentChanges, { threadId: thread.id, subagent }),
         hitLimit: () =>
@@ -615,13 +748,31 @@ const withPreparingThread = async (
             limit: { kind: "org_spend", message: "Usage exhausted", reset: null },
           }),
         transcript,
-        wake: (agent, sessionId, events) => {
+        wake: (
+          agent,
+          sessionId,
+          events,
+          after = Promise.resolve(),
+          closing = Promise.resolve(),
+          discardHold = Promise.resolve(),
+        ) => {
           const discarded = Promise.withResolvers<void>()
           Queue.offerUnsafe(wakes[agent], {
             threadId: thread.id,
             sessionId,
-            events: events === undefined ? Stream.never : Stream.fromIterable(events),
-            discard: Effect.sync(() => discarded.resolve()),
+            events:
+              events === undefined
+                ? Stream.never
+                : Stream.unwrap(
+                    Effect.as(
+                      Effect.promise(() => after),
+                      Stream.concat(
+                        Stream.fromIterable(events),
+                        Stream.drain(Stream.fromEffect(Effect.promise(() => closing))),
+                      ),
+                    ),
+                  ),
+            discard: Effect.sync(() => discarded.resolve()).pipe(Effect.andThen(Effect.promise(() => discardHold))),
           })
           return discarded.promise
         },
@@ -634,9 +785,24 @@ const withPreparingThread = async (
         pauseSnapshot: () => {
           holdSnapshot = true
         },
+        pauseNextInsert: () => {
+          const hold = { reached: Promise.withResolvers<void>(), resumed: Promise.withResolvers<void>() }
+          insertHold = hold
+          return { reached: hold.reached.promise, resume: () => hold.resumed.resolve() }
+        },
         pauseNextUpdate: () => {
           const hold = { reached: Promise.withResolvers<void>(), resumed: Promise.withResolvers<void>() }
           updateHold = hold
+          return { reached: hold.reached.promise, resume: () => hold.resumed.resolve() }
+        },
+        pauseNextPick: () => {
+          const hold = { reached: Promise.withResolvers<void>(), resumed: Promise.withResolvers<void>() }
+          pickHold = hold
+          return { reached: hold.reached.promise, resume: () => hold.resumed.resolve() }
+        },
+        pauseNextHistoryOf: (threadId) => {
+          const hold = { reached: Promise.withResolvers<void>(), resumed: Promise.withResolvers<void>() }
+          historyHolds.set(threadId, hold)
           return { reached: hold.reached.promise, resume: () => hold.resumed.resolve() }
         },
         storedMessages: (threadId) => domainRuntime.runPromise(messages.list(threadId)),
@@ -708,6 +874,71 @@ it("interrupts an unsent first message and releases its send claim", async () =>
     expect(turns).toStrictEqual([])
     expect((await Effect.runPromise(runner.transcript(thread.id))).messages).toStrictEqual([])
     expect(Exit.isSuccess(await Effect.runPromiseExit(runner.send(thread.id, "try again", [])))).toBe(true)
+  })
+})
+
+it("runs a message queued behind a send that was declined before its turn started", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, waiting, turns, release }) => {
+    let allowed = true
+    const declined = Effect.runPromise(
+      runner.steerWhen({
+        threadId: thread.id,
+        text: "declined",
+        attachments: [],
+        when: Effect.sync(() => allowed),
+      }),
+    )
+    await waiting
+    await Effect.runPromise(runner.queue(thread.id, "behind it", []))
+    allowed = false
+    release()
+    expect(await declined).toBe(false)
+    await vi.waitFor(() => expect(turns.map(({ input }) => input.prompt)).toEqual(["behind it"]))
+    expect((await Effect.runPromise(threads.get(thread.id))).queue).toEqual([])
+  })
+})
+
+it.each([
+  { claim: "starts", when: true, ran: ["claims the thread"], left: ["behind it"] },
+  { claim: "is declined", when: false, ran: ["behind it"], left: [] },
+])("a send that claims the thread while a queued message is picked, and $claim", async ({ when, ran, left }) => {
+  await withPreparingThread(async ({ runner, threads, thread, waiting, turns, release, pauseNextPick }) => {
+    let allowed = true
+    const steer = (text: string, admitted: () => boolean) =>
+      Effect.runPromise(runner.steerWhen({ threadId: thread.id, text, attachments: [], when: Effect.sync(admitted) }))
+    const declined = steer("declined", () => allowed)
+    await waiting
+    await Effect.runPromise(runner.queue(thread.id, "behind it", []))
+    const pick = pauseNextPick()
+    allowed = false
+    release()
+    await pick.reached
+    const claimed = steer("claims the thread", () => when)
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(true))
+    pick.resume()
+    expect(await declined).toBe(false)
+    expect(await claimed).toBe(when)
+    await vi.waitFor(() => expect(turns.length).toBeGreaterThan(0))
+    await Effect.runPromise(Effect.sleep("200 millis"))
+    expect(turns.map(({ input }) => input.prompt)).toEqual(ran)
+    expect((await Effect.runPromise(threads.get(thread.id))).queue.map(({ text }) => text)).toEqual(left)
+  })
+})
+
+it("keeps a message queued behind a send that the user stopped before its turn started", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, waiting, turns, release }) => {
+    const sent = Effect.runPromiseExit(runner.send(thread.id, "stopped", []))
+    await waiting
+    await Effect.runPromise(runner.queue(thread.id, "behind it", []))
+    await Effect.runPromise(runner.interrupt(thread.id))
+    release()
+    expect(Exit.isFailure(await sent)).toBe(true)
+    const { queue, lastStop } = await Effect.runPromise(threads.get(thread.id))
+    expect(queue).toMatchObject([{ text: "behind it" }])
+    expect(lastStop).toMatchObject({ askedBy: "user" })
+    expect(turns).toEqual([])
+    await Effect.runPromise(runner.send(thread.id, "go on", []))
+    expect((await Effect.runPromise(threads.get(thread.id))).lastStop?.askedBy ?? null).toBeNull()
   })
 })
 
@@ -992,7 +1223,13 @@ it("warms the session with the same input the next send runs its turn with", asy
     await vi.waitFor(() => Effect.runPromise(runner.send(thread.id, "accepted input", [])))
     await vi.waitFor(() => expect(turns).toHaveLength(2))
 
-    const { prompt: _prompt, attachments: _attachments, onOpen: _onOpen, ...sent } = turns[1]!.input
+    const {
+      prompt: _prompt,
+      attachments: _attachments,
+      onOpen: _onOpen,
+      onWithdrawn: _onWithdrawn,
+      ...sent
+    } = turns[1]!.input
     expect(warms).toStrictEqual([sent])
   })
 })
@@ -1297,6 +1534,28 @@ it("forks a side chat from the last finished turn and hands it the running one",
   )
 })
 
+it("hands a side chat the whole reply when the turn ends while its history is read", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, turns, pauseNextHistoryOf }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "replies once stopped", []))
+    await vi.waitFor(() => expect(turns).toHaveLength(1))
+    const side = await Effect.runPromise(threads.sidechat(thread.id))
+    const readingForkPoint = pauseNextHistoryOf(thread.id)
+    const sent = Effect.runPromise(runner.send(side.id, "why?", []))
+    await readingForkPoint.reached
+    const readingUnseen = pauseNextHistoryOf(thread.id)
+    readingForkPoint.resume()
+    await readingUnseen.reached
+    await Effect.runPromise(runner.interrupt(thread.id))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(false))
+    readingUnseen.resume()
+    await sent
+    await vi.waitFor(() => expect(turns).toHaveLength(2))
+
+    expect(turns[1]!.input.prompt).toContain("late reply")
+  })
+})
+
 it("hands a recovered side chat its own conversation", async () => {
   await withPreparingThread(
     async ({ runner, threads, thread, release, idle, turns }) => {
@@ -1332,7 +1591,12 @@ it("numbers each thread's transcript pushes on its own", async () => {
       await Effect.runPromise(runner.send(side.id, "accepted input", []))
       const seqsOf = (threadId: string) =>
         transcript
-          .filter((push) => (push.type === "thread.event" ? push.threadId : push.message.threadId) === threadId)
+          .filter(
+            (push) =>
+              (push.type === "thread.event" || push.type === "transcript.truncated"
+                ? push.threadId
+                : push.message.threadId) === threadId,
+          )
           .map((push) => push.seq)
       await vi.waitFor(() =>
         expect(
@@ -1451,6 +1715,437 @@ it("marks a turn that shutdown cut off as interrupted", async () => {
     await shutDown()
 
     expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("interrupted")
+  })
+})
+
+it("saves why each turn stopped, with a number that grows", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, shutDown }) => {
+    release()
+    const lastStop = async () => (await Effect.runPromise(threads.get(thread.id))).lastStop
+    const rests = async (reason: string) => vi.waitFor(async () => expect(await lastStop()).toMatchObject({ reason }))
+
+    await Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await rests("finished")
+    const finished = (await lastStop())!.seq
+
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    expect(await lastStop()).toEqual({ seq: finished, reason: null, askedBy: null })
+    await Effect.runPromise(runner.interrupt(thread.id))
+    await rests("stopped")
+    expect(await lastStop()).toMatchObject({ askedBy: "user" })
+    const stopped = (await lastStop())!.seq
+    expect(stopped).toBeGreaterThan(finished)
+
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    await shutDown()
+    expect(await lastStop()).toMatchObject({ reason: "interrupted", askedBy: null })
+    expect((await lastStop())!.seq).toBeGreaterThan(stopped)
+  })
+})
+
+it("saves a Stop before the agent is told, so a quit in between still reads as stopped", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, shutDown }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    await Effect.runPromise(threads.askStop(thread.id, "user"))
+    await shutDown()
+    expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject({
+      status: "idle",
+      lastStop: { reason: "stopped", askedBy: "user" },
+    })
+  })
+})
+
+it("gives a Stop a later number than the turn before it, also when the clock was set back", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release }) => {
+    release()
+    const lastStop = async () => (await Effect.runPromise(threads.get(thread.id))).lastStop
+    await Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await vi.waitFor(async () => expect(await lastStop()).toMatchObject({ reason: "finished" }))
+    const { seq } = (await lastStop())!
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    await Effect.runPromise(threads.askStop(thread.id, "user", seq - 60_000))
+    expect(await lastStop()).toMatchObject({ seq, askedBy: "user", askedAt: seq + 1 })
+    await Effect.runPromise(threads.askStop(thread.id, "user", seq - 50_000))
+    expect(await lastStop()).toMatchObject({ seq, askedBy: "user", askedAt: seq + 2 })
+    await Effect.runPromise(threads.update({ id: thread.id, status: "idle" }))
+    expect((await lastStop())!.seq).toBeGreaterThan(seq)
+  })
+})
+
+it("says who pressed Stop when another thread did", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    await Effect.runPromise(runner.interrupt(thread.id, "thread:boss"))
+    await vi.waitFor(async () =>
+      expect((await Effect.runPromise(threads.get(thread.id))).lastStop).toMatchObject({
+        reason: "stopped",
+        askedBy: "thread:boss",
+      }),
+    )
+  })
+})
+
+it("keeps a Stop pressed while the turn is starting", async () => {
+  await withPreparingThread(
+    async ({ runner, threads, thread, release, inserting, deliver }) => {
+      release()
+      const sending = Effect.runPromiseExit(runner.send(thread.id, "waits for Stop", []))
+      await inserting
+      const stopping = Effect.runPromise(runner.interrupt(thread.id))
+      deliver()
+      await stopping
+      await sending
+      await vi.waitFor(async () =>
+        expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject({
+          status: "idle",
+          lastStop: { reason: "stopped", askedBy: "user" },
+        }),
+      )
+    },
+    { pauseInsertion: true },
+  )
+})
+
+it("keeps the user's Stop pressed while the worktree is prepared, also over an agent's earlier one", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, waiting, turns }) => {
+    await Effect.runPromise(threads.stopBeforeStart(thread.id, "thread:boss"))
+    const sending = Effect.runPromiseExit(runner.send(thread.id, "accepted input", []))
+    await waiting
+    await Effect.runPromise(runner.interrupt(thread.id))
+    release()
+    await sending
+    expect((await Effect.runPromise(threads.get(thread.id))).lastStop).toMatchObject({ askedBy: "user" })
+    expect(turns).toEqual([])
+  })
+})
+
+it("cancels a start at once while background work is still stopping, and leaves the user's next turn alone", async () => {
+  await withPreparingThread(async (probe) => {
+    const { runner, threads, thread, release, waiting, turns, stops, reportSubagent, holdSubagentStop } = probe
+    reportSubagent(survey("running"))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.subagents(thread.id))).toHaveLength(1))
+    const letSubagentStop = holdSubagentStop()
+    const sending = Effect.runPromiseExit(runner.send(thread.id, "accepted input", []))
+    await waiting
+    const stopping = Effect.runPromise(runner.interrupt(thread.id))
+    await vi.waitFor(() => expect(stops).toHaveLength(1))
+    release()
+    await sending
+    expect(turns).toEqual([])
+    expect((await Effect.runPromise(threads.get(thread.id))).lastStop).toMatchObject({ askedBy: "user" })
+
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    letSubagentStop()
+    await stopping
+    expect(await Effect.runPromise(runner.isStopping(thread.id))).toBe(false)
+    expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject({
+      status: "running",
+      lastStop: { askedBy: null },
+    })
+  })
+})
+
+it("keeps the next message queued when Stop lands while a finished turn picks it", async () => {
+  await withPreparingThread(async (probe) => {
+    const { runner, threads, thread, release, waiting, turns, stops, reportSubagent, holdSubagentStop } = probe
+    reportSubagent(survey("running"))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.subagents(thread.id))).toHaveLength(1))
+    const letSubagentStop = holdSubagentStop()
+    const sending = Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await waiting
+    await Effect.runPromise(runner.queue(thread.id, "waits for Stop", []))
+    const pick = probe.pauseNextPick()
+    release()
+    await sending
+    await pick.reached
+    const stopping = Effect.runPromise(runner.stop(thread.id))
+    await vi.waitFor(() => expect(stops).toHaveLength(1))
+    pick.resume()
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(false))
+    letSubagentStop()
+    await stopping
+    expect(turns).toHaveLength(1)
+    expect((await Effect.runPromise(threads.get(thread.id))).queue).toMatchObject([{ text: "waits for Stop" }])
+  })
+})
+
+it("interrupts a turn the agent opens by itself while Stop still waits for background work", async () => {
+  await withPreparingThread(async (probe) => {
+    const { runner, threads, thread, release, stops, calls, reportSubagent, holdSubagentStop, hitLimit, wake } = probe
+    release()
+    await Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(false))
+    const sessionId = (await Effect.runPromise(threads.get(thread.id))).providerSessionId!
+    await Effect.runPromise(runner.send(thread.id, "needs approval, then hits its limit", []))
+    reportSubagent(survey("running"))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.subagents(thread.id))).toHaveLength(1))
+    const letSubagentStop = holdSubagentStop()
+    const stopping = Effect.runPromise(runner.interrupt(thread.id))
+    await vi.waitFor(() => expect(stops).toHaveLength(1))
+    hitLimit()
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(false))
+    void wake("claude", sessionId)
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(true))
+    letSubagentStop()
+    await stopping
+    expect(calls).toContainEqual({ provider: "claude", call: "interrupt" })
+  })
+})
+
+it("stops background work the stopped turn starts while its sub-agents are still stopping", async () => {
+  await withPreparingThread(async (probe) => {
+    const { runner, threads, thread, release, stops, calls, reportSubagent, holdSubagentStop, setBackgroundTasks } =
+      probe
+    release()
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    reportSubagent(survey("running"))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.subagents(thread.id))).toHaveLength(1))
+    const letSubagentStop = holdSubagentStop()
+    const stopping = Effect.runPromise(runner.interrupt(thread.id))
+    await vi.waitFor(() => expect(stops).toHaveLength(1))
+    const startedAt = "2026-11-03T00:00:00.000Z"
+    setBackgroundTasks([
+      { id: "monitor", kind: "other", label: "Watch the log", startedAt },
+      { id: "wakeup", kind: "wakeup", label: "Check CI", startedAt, firesAt: "2026-11-03T00:20:00.000Z" },
+    ])
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.backgroundTasks(thread.id))).toHaveLength(2))
+    letSubagentStop()
+    await stopping
+    expect(stops).toEqual(["subagent:native-1", "task:monitor"])
+    await vi.waitFor(() => expect(calls).toContainEqual({ provider: "claude", call: "closeSession" }))
+  })
+})
+
+it("stops only the background work that ran when Stop was pressed", async () => {
+  await withPreparingThread(async (probe) => {
+    const { runner, thread, release, waiting, stops, calls, reportSubagent, holdSubagentStop, setBackgroundTasks } =
+      probe
+    reportSubagent(survey("running"))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.subagents(thread.id))).toHaveLength(1))
+    const letSubagentStop = holdSubagentStop()
+    const sending = Effect.runPromiseExit(runner.send(thread.id, "accepted input", []))
+    await waiting
+    const stopping = Effect.runPromise(runner.interrupt(thread.id))
+    await vi.waitFor(() => expect(stops).toHaveLength(1))
+    release()
+    await sending
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    const startedAt = "2026-11-03T00:00:00.000Z"
+    setBackgroundTasks([
+      { id: "monitor", kind: "other", label: "Watch the log", startedAt },
+      { id: "wakeup", kind: "wakeup", label: "Check CI", startedAt, firesAt: "2026-11-03T00:20:00.000Z" },
+    ])
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.backgroundTasks(thread.id))).toHaveLength(2))
+    letSubagentStop()
+    await stopping
+    expect(stops).toEqual(["subagent:native-1"])
+    expect(calls).not.toContainEqual({ provider: "claude", call: "interrupt" })
+  })
+})
+
+it.each([
+  { outcome: "runs it afterwards", stopsAgain: false, steers: false, ran: 3 },
+  { outcome: "runs it afterwards when it was steered", stopsAgain: false, steers: true, ran: 3 },
+  { outcome: "holds it when the user presses Stop again", stopsAgain: true, steers: false, ran: 2 },
+])("a message the user writes while the agent opens a turn by itself: $outcome", async (variant) => {
+  const { stopsAgain, steers, ran } = variant
+  await withPreparingThread(async ({ runner, threads, thread, release, turns, wake, pauseNextInsert }) => {
+    release()
+    const reads = (expected: object) =>
+      vi.waitFor(async () => expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject(expected))
+    await Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await reads({ status: "idle", providerSessionId: "claude-session-1" })
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await reads({ status: "running" })
+    await Effect.runPromise(runner.interrupt(thread.id))
+    await reads({ status: "idle", lastStop: { askedBy: "user" } })
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(false))
+
+    const opening = pauseNextInsert()
+    const queued = Promise.withResolvers<void>()
+    void wake("claude", "claude-session-1", [{ type: "turn_completed" }], queued.promise)
+    await opening.reached
+    const writing = Effect.runPromise(
+      steers
+        ? runner.steer(thread.id, "accepted input", [])
+        : Effect.asVoid(runner.queue(thread.id, "accepted input", [], { fromUser: true })),
+    )
+    await Effect.runPromise(Effect.sleep("20 millis"))
+    if (stopsAgain) await Effect.runPromise(runner.interrupt(thread.id))
+    opening.resume()
+    await writing
+    await reads({ status: "running", queue: [{}] })
+    queued.resolve()
+    await reads({ status: "idle", queue: stopsAgain ? [{}] : [], lastStop: { askedBy: stopsAgain ? "user" : null } })
+    await vi.waitFor(() => expect(turns).toHaveLength(ran))
+  })
+})
+
+it("holds messages steered just before Stop, and runs each once when the user writes again", async () => {
+  await withPreparingThread(async (probe) => {
+    const { runner, threads, thread, release, turns, transcript, storedMessages, withdrawOnStop } = probe
+    release()
+    withdrawOnStop()
+    const reads = (expected: object) =>
+      vi.waitFor(async () => expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject(expected))
+    const written = async () =>
+      (await storedMessages(thread.id))
+        .filter(({ role }) => role === "user")
+        .map(({ parts }) => parts.map((part) => (part.type === "text" ? part.text : "")).join(""))
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await reads({ status: "running" })
+    await Effect.runPromise(runner.steer(thread.id, "accepted input", [], { messageId: "steered-1" }))
+    await Effect.runPromise(runner.steer(thread.id, "accepted input", [], { messageId: "steered-2" }))
+    expect(await written()).toEqual(["waits for Stop", "accepted input", "accepted input"])
+    await Effect.runPromise(runner.queue(thread.id, "accepted input", [], { messageId: "queued" }))
+    transcript.length = 0
+    await Effect.runPromise(runner.interrupt(thread.id))
+    await reads({
+      status: "idle",
+      lastStop: { reason: "stopped", askedBy: "user" },
+      queue: [{ id: "steered-1", text: "accepted input" }, { id: "steered-2" }, { id: "queued" }],
+    })
+    expect(await written()).toEqual(["waits for Stop"])
+    expect(
+      transcript.flatMap((push) =>
+        push.type === "transcript.truncated"
+          ? [push.beforeMessageId]
+          : push.type === "message.created"
+            ? [push.message.role === "user" ? push.message.id : push.message.role]
+            : [],
+      ),
+    ).toEqual(["steered-2", "assistant", "steered-1", "assistant", "assistant"])
+    expect(turns).toHaveLength(1)
+
+    await Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await reads({ status: "idle", queue: [], lastStop: { askedBy: null } })
+    await vi.waitFor(() => expect(turns).toHaveLength(5))
+    await reads({ status: "idle", queue: [] })
+    expect((await storedMessages(thread.id)).filter(({ id }) => id.startsWith("steered-"))).toHaveLength(2)
+  })
+})
+
+it("holds the turn's own prompt too when the agent had not started on it", async () => {
+  await withPreparingThread(async (probe) => {
+    const { runner, threads, thread, release, turns, storedMessages, withdrawOnStop } = probe
+    release()
+    withdrawOnStop("prompt")
+    const reads = (expected: object) =>
+      vi.waitFor(async () => expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject(expected))
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await reads({ status: "running" })
+    await Effect.runPromise(runner.steer(thread.id, "accepted input", [], { messageId: "steered-1" }))
+    await Effect.runPromise(runner.interrupt(thread.id))
+    await reads({
+      status: "idle",
+      lastStop: { reason: "stopped", askedBy: "user" },
+      queue: [{ text: "waits for Stop" }, { id: "steered-1" }],
+    })
+    expect((await storedMessages(thread.id)).filter(({ role }) => role === "user")).toEqual([])
+    expect(turns).toHaveLength(1)
+  })
+})
+
+it("keeps a message steered just before a reset in the archived conversation", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, storedMessages, withdrawOnStop }) => {
+    release()
+    withdrawOnStop()
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    await Effect.runPromise(runner.steer(thread.id, "accepted input", [], { messageId: "steered-1" }))
+    const { thread: current, archived } = await Effect.runPromise(runner.reset(thread.id))
+    expect(current.queue).toEqual([])
+    const kept = await storedMessages(archived!.id)
+    expect(kept.filter(({ role }) => role === "user")).toHaveLength(2)
+  })
+})
+
+it("holds the queue through a turn the agent opens after Stop, and lifts the Stop once the user writes", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, turns, wake, storedMessages }) => {
+    release()
+    const current = () => Effect.runPromise(threads.get(thread.id))
+    const reads = (expected: object) => vi.waitFor(async () => expect(await current()).toMatchObject(expected))
+    await Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await reads({ status: "idle", providerSessionId: "claude-session-1" })
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await reads({ status: "running" })
+    await Effect.runPromise(runner.queue(thread.id, "accepted input", []))
+    await Effect.runPromise(runner.interrupt(thread.id))
+    await reads({ status: "idle", lastStop: { reason: "stopped", askedBy: "user" } })
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(false))
+    const { seq } = (await current()).lastStop!
+    const stored = (await storedMessages(thread.id)).length
+
+    void wake("claude", "claude-session-1", [{ type: "turn_completed" }])
+    await vi.waitFor(async () => expect(await storedMessages(thread.id)).toHaveLength(stored + 1))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(false))
+    expect((await current()).lastStop!.seq).toBe(seq)
+    await reads({ status: "idle", lastStop: { reason: "stopped", askedBy: "user" }, queue: [{}] })
+    expect(turns).toHaveLength(2)
+
+    void wake("claude", "claude-session-1")
+    await reads({ status: "running", lastStop: { askedBy: "user" } })
+    await Effect.runPromise(runner.queue(thread.id, "from a peer", [], { when: Effect.succeed(true) }))
+    await reads({ status: "running", lastStop: { askedBy: "user" }, queue: [{}, { text: "from a peer" }] })
+    await Effect.runPromise(runner.queue(thread.id, "from the user", [], { fromUser: true }))
+    await reads({ status: "running", lastStop: { askedBy: null } })
+    await Effect.runPromise(runner.interrupt(thread.id))
+    await Effect.runPromise(runner.queue(thread.id, "after Stop", [], { fromUser: true }))
+    await reads({ lastStop: { askedBy: "user" } })
+  })
+})
+
+it.each([
+  { whose: "the user's", by: undefined, stoppedBy: "user" },
+  { whose: "an agent's", by: "thread:boss", stoppedBy: "thread:boss" },
+  { whose: "an agent's userAsked", by: askedBy("boss", Date.parse("2999-01-01")), stoppedBy: "user" },
+])("sends $whose scheduled message that comes due in a turn the agent opened after Stop", async ({ by, stoppedBy }) => {
+  await withPreparingThread(async ({ runner, threads, thread, release, turns, wake }) => {
+    release()
+    const reads = (expected: object) =>
+      vi.waitFor(async () => expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject(expected))
+    await Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await reads({ status: "idle", providerSessionId: "claude-session-1" })
+    await Effect.runPromise(threads.stopBeforeStart(thread.id, stoppedBy))
+    void wake("claude", "claude-session-1")
+    await reads({ status: "running", lastStop: { askedBy: stoppedBy } })
+    await Effect.runPromise(
+      runner.schedule({ threadId: thread.id, text: "accepted input", attachments: [], sendAt: overdue, by }),
+    )
+    await Effect.runPromise(runner.sendDueSchedules)
+    await reads({ scheduled: [], queue: [{ text: "accepted input" }], lastStop: { askedBy: null } })
+    expect(turns).toHaveLength(1)
+  })
+})
+
+it("does not deliver an agent's scheduled message to a thread the user stopped, until the user sends it", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, turns }) => {
+    release()
+    const schedule = (text: string, by?: string) =>
+      Effect.runPromise(runner.schedule({ threadId: thread.id, text, attachments: [], sendAt: later, by }))
+    await schedule("accepted input", "thread:boss")
+    await Effect.runPromise(threads.stopBeforeStart(thread.id, "user"))
+    const [planned] = (await Effect.runPromise(threads.get(thread.id))).scheduled
+    await Effect.runPromise(threads.update({ id: thread.id, scheduled: [{ ...planned!, sendAt: overdue }] }))
+    await Effect.runPromise(runner.sendDueSchedules)
+    await vi.waitFor(async () =>
+      expect((await Effect.runPromise(threads.get(thread.id))).scheduled).toMatchObject([
+        { failure: expect.stringContaining("the user stopped it") },
+      ]),
+    )
+    expect(turns).toEqual([])
+
+    await Effect.runPromise(runner.reschedule(thread.id, planned!.id, overdue))
+    await Effect.runPromise(runner.sendDueSchedules)
+    await vi.waitFor(() => expect(turns.map((turn) => turn.input.prompt)).toEqual(["accepted input"]))
   })
 })
 
@@ -1857,6 +2552,24 @@ it("expands the document command in a steer", async () => {
   })
 })
 
+it("lets a steer wait for the running tool instead of aborting it", async () => {
+  await withPreparingThread(async ({ runner, thread, release, streamed, steers }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "streams, then waits", []))
+    await streamed
+    await Effect.runPromise(
+      runner.steerWhen({
+        threadId: thread.id,
+        text: "after this tool",
+        attachments: [],
+        when: Effect.succeed(true),
+        priority: "next",
+      }),
+    )
+    expect(steers).toStrictEqual([{ text: "after this tool", priority: "next" }])
+  })
+})
+
 it("keeps the text streamed before a steer in the reply the steer closes", async () => {
   await withPreparingThread(async ({ runner, thread, release, streamed, transcript, steers }) => {
     release()
@@ -1917,7 +2630,10 @@ it("reads a running tool call's output only from the message that holds it", asy
     const [, calling, , reply] = messages
     const toolOutput = (messageId: string | undefined) =>
       Effect.runPromise(
-        runner.toolOutput({ threadId: thread.id, callId: "call-1", ...(messageId && { messageId }) }).pipe(Effect.exit),
+        runner.toolCall({ threadId: thread.id, callId: "call-1", ...(messageId && { messageId }) }).pipe(
+          Effect.map(({ output }) => output),
+          Effect.exit,
+        ),
       )
 
     expect(await toolOutput(calling?.id)).toStrictEqual(Exit.succeed("README.md"))
@@ -2052,6 +2768,124 @@ it("writes nothing for a queued message whose turn failed to start, and keeps it
       expect((await Effect.runPromise(threads.get(thread.id))).queue.map((message) => message.id)).toEqual(["retry-me"])
     })
     expect((await storedMessages(thread.id)).some((message) => message.id === "retry-me")).toBe(false)
+  })
+})
+
+it.each([
+  { stops: true, does: "starts nothing after Stop" },
+  { stops: false, does: "starts the next one" },
+])("$does when the user takes back the queued message that is starting", async ({ stops }) => {
+  await withPreparingThread(async ({ runner, threads, thread, release, turns, wake }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(false))
+    const ending = Promise.withResolvers<void>()
+    void wake("claude", "claude-session-1", [{ type: "turn_completed" }], ending.promise)
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    const reading = Promise.withResolvers<void>()
+    const read = Promise.withResolvers<void>()
+    const lowMemory = Effect.promise(() => {
+      reading.resolve()
+      return read.promise
+    }).pipe(Effect.as(null))
+    await Effect.runPromise(runner.queue(thread.id, "taken accepted input", [], { messageId: "taken", lowMemory }))
+    await Effect.runPromise(runner.queue(thread.id, "behind accepted input", [], { messageId: "behind" }))
+    ending.resolve()
+    await reading.promise
+    expect(await Effect.runPromise(runner.unqueue(thread.id, "taken"))).toMatchObject({ id: "taken" })
+    if (stops) await Effect.runPromise(runner.interrupt(thread.id))
+    read.resolve()
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(false))
+    await Effect.runPromise(Effect.sleep("100 millis"))
+    expect(turns.map(({ input }) => input.prompt).slice(1)).toEqual(stops ? [] : ["behind accepted input"])
+    expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject({
+      status: "idle",
+      lastStop: { askedBy: stops ? "user" : null },
+      queue: stops ? [{ id: "behind" }] : [],
+    })
+  })
+})
+
+it("stays stopped at the reset when Stop cancels a start on a limited thread, until the user asks again", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, waiting, turns }) => {
+    await Effect.runPromise(
+      threads.update({
+        id: thread.id,
+        status: "limited",
+        usageLimit: { kind: "usage", message: "limited", reset: { at: later, autoResume: true } },
+      }),
+    )
+    const sending = Effect.runPromiseExit(runner.send(thread.id, "accepted input", []))
+    await waiting
+    await Effect.runPromise(runner.interrupt(thread.id))
+    release()
+    await sending
+    expect(turns).toEqual([])
+    expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject({
+      status: "limited",
+      usageLimit: { message: "limited", reset: { at: later, autoResume: false } },
+      lastStop: { askedBy: "user" },
+    })
+    await Effect.runPromise(runner.resumeAtReset(thread.id, true))
+    expect((await Effect.runPromise(threads.get(thread.id))).usageLimit?.reset?.autoResume).toBe(true)
+  })
+})
+
+it("runs a message the user queues while a turn the agent opened after Stop is closing", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, turns, wake }) => {
+    release()
+    const reads = (expected: object) =>
+      vi.waitFor(async () => expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject(expected))
+    await Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await reads({ status: "idle", providerSessionId: "claude-session-1" })
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(false))
+    await Effect.runPromise(threads.stopBeforeStart(thread.id, "user"))
+    const ending = Promise.withResolvers<void>()
+    const closing = Promise.withResolvers<void>()
+    void wake("claude", "claude-session-1", [{ type: "turn_completed" }], ending.promise, closing.promise)
+    await reads({ status: "running" })
+    ending.resolve()
+    await reads({ status: "idle", lastStop: { reason: "stopped", askedBy: "user" } })
+    expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(true)
+    await Effect.runPromise(runner.queue(thread.id, "accepted input", [], { fromUser: true }))
+    closing.resolve()
+    await vi.waitFor(() => expect(turns).toHaveLength(2))
+    await reads({ status: "idle", queue: [], lastStop: { reason: "finished", askedBy: null } })
+  })
+})
+
+it("sends a scheduled message that came due behind a start that failed", async () => {
+  await withPreparingThread(async (probe) => {
+    const { runner, threads, thread, release, waiting, turns, failNextInsert } = probe
+    failNextInsert((message) => message.role === "assistant")
+    const sending = Effect.runPromiseExit(runner.send(thread.id, "accepted input", []))
+    await waiting
+    await Effect.runPromise(
+      runner.schedule({ threadId: thread.id, text: "planned accepted input", attachments: [], sendAt: overdue }),
+    )
+    await Effect.runPromise(runner.sendDueSchedules)
+    await vi.waitFor(async () =>
+      expect((await Effect.runPromise(threads.get(thread.id))).queue).toMatchObject([
+        { text: "planned accepted input" },
+      ]),
+    )
+    release()
+    expect(Exit.isFailure(await sending)).toBe(true)
+    await vi.waitFor(() => expect(turns.map(({ input }) => input.prompt)).toEqual(["planned accepted input"]))
+  })
+})
+
+it("hands nothing over when the history holds no message of the user", async () => {
+  await withPreparingThread(async ({ runner, thread, release, turns, withdrawOnStop, storedMessages }) => {
+    release()
+    withdrawOnStop("prompt")
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await vi.waitFor(() => expect(turns).toHaveLength(1))
+    await Effect.runPromise(runner.steer(thread.id, "accepted input", [], { messageId: "steered" }))
+    await Effect.runPromise(runner.stop(thread.id))
+    expect((await storedMessages(thread.id)).filter(({ role }) => role === "user")).toEqual([])
+    await Effect.runPromise(runner.send(thread.id, "first accepted input", []))
+    await vi.waitFor(() => expect(turns[1]?.input.prompt).toBe("first accepted input"))
   })
 })
 
@@ -2357,7 +3191,10 @@ it("fails the turn with the abort message and closes the agent process", async (
       await vi.waitFor(() => expect([...agentPidsOf(thread.id)]).toStrictEqual([]))
 
       await Effect.runPromise(runner.send(thread.id, "hello again", []))
-      await vi.waitFor(async () => expect(await lastReply()).toBe("echo: hello again"), { timeout: 15_000 })
+      await vi.waitFor(
+        async () => expect(await lastReply()).toMatch(/^echo: <hinacode-update>[\s\S]*\n\nhello again$/),
+        { timeout: 15_000 },
+      )
       expect((await Effect.runPromise(threads.get(thread.id))).providerSessionId).toBe(aborted.providerSessionId)
     },
     { claude: fakeClaudeCli },
@@ -2415,3 +3252,479 @@ it("steers a Claude turn that has not opened yet into that turn", async () => {
     { claude: claudeCli(() => steerAnswered.resolve()) },
   )
 }, 30_000)
+
+it("rewinding a forkable thread closes the session, forks from the prior turn, and emits transcript.truncated", async () => {
+  await withPreparingThread(
+    async ({ runner, threads, thread, release, idle, turns, calls, transcript, storedMessages }) => {
+      release()
+      await Effect.runPromise(runner.send(thread.id, "turn one accepted input", []))
+      await idle
+      await Effect.runPromise(runner.send(thread.id, "turn two accepted input", []))
+      await vi.waitFor(() => expect(turns).toHaveLength(2))
+      await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("idle"))
+
+      const before = await storedMessages(thread.id)
+      const secondUser = before.filter((message) => message.role === "user")[1]!
+      expect(secondUser.hasCheckpoint).toBe(true)
+
+      const rewound = await Effect.runPromise(
+        runner.rewind({ threadId: thread.id, messageId: secondUser.id, files: "keep" }),
+      )
+
+      expect(rewound.restoredPrompt).toBe("turn two accepted input")
+      expect(rewound.thread).toMatchObject({
+        providerSessionId: null,
+        forkedFrom: { sessionId: "claude-session", checkpoint: "turn-1" },
+      })
+      expect(calls).toContainEqual({ provider: "claude", call: "closeSession" })
+      expect(transcript).toContainEqual(
+        expect.objectContaining({
+          type: "transcript.truncated",
+          threadId: thread.id,
+          beforeMessageId: secondUser.id,
+        }),
+      )
+
+      await Effect.runPromise(runner.send(thread.id, "revised accepted input", []))
+      await vi.waitFor(() => expect(turns).toHaveLength(3))
+      expect(turns[2]).toMatchObject({
+        provider: "claude",
+        input: {
+          prompt: "revised accepted input",
+          resumeSessionId: "claude-session",
+          forkAt: "turn-1",
+        },
+      })
+    },
+    { forkable: true },
+  )
+})
+
+it("rewinding a provider without native fork hands off the remaining prefix on the next turn", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, idle, turns, storedMessages }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "first accepted input", []))
+    await idle
+    await Effect.runPromise(runner.send(thread.id, "second accepted input", []))
+    await vi.waitFor(() => expect(turns).toHaveLength(2))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("idle"))
+
+    const users = (await storedMessages(thread.id)).filter((message) => message.role === "user")
+    const rewound = await Effect.runPromise(
+      runner.rewind({ threadId: thread.id, messageId: users[1]!.id, files: "keep" }),
+    )
+    expect(rewound.thread).toMatchObject({ providerSessionId: null, forkedFrom: null })
+
+    await Effect.runPromise(runner.send(thread.id, "better second accepted input", []))
+    await vi.waitFor(() => expect(turns).toHaveLength(3))
+    await Effect.runPromise(runner.turnEnded(thread.id))
+    expect(turns[2]!.input.resumeSessionId).toBeNull()
+    expect(turns[2]!.input.forkAt).toBeNull()
+    expect(turns[2]!.input.prompt).toContain("<conversation_handoff>")
+    expect(turns[2]!.input.prompt).toContain("first accepted input")
+    expect(turns[2]!.input.prompt).toMatch(/<\/conversation_handoff>\n\nbetter second accepted input$/)
+
+    const firstRewound = await Effect.runPromise(
+      runner.rewind({ threadId: thread.id, messageId: users[0]!.id, files: "keep" }),
+    )
+    expect(firstRewound.restoredPrompt).toBe("first accepted input")
+    await Effect.runPromise(runner.send(thread.id, "fresh accepted input", []))
+    await vi.waitFor(() => expect(turns).toHaveLength(4))
+    expect(turns[3]!.input.prompt).toBe("fresh accepted input")
+  })
+})
+
+it("refuses file restore while another busy thread shares the same workspace, but allows chat-only rewind", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, storedMessages }) => {
+    release()
+    const first = await Effect.runPromise(
+      threads.create({
+        projectId: thread.projectId,
+        title: "first",
+        provider: "claude",
+        model: "m",
+      }),
+    )
+    await Effect.runPromise(runner.send(first.id, "turn one accepted input", []))
+    await Effect.runPromise(runner.turnEnded(first.id))
+    const firstUser = (await storedMessages(first.id)).find((message) => message.role === "user")!
+
+    const sibling = await Effect.runPromise(
+      threads.create({
+        projectId: thread.projectId,
+        title: "sibling",
+        provider: "claude",
+        model: "m",
+      }),
+    )
+    await Effect.runPromise(runner.send(sibling.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(sibling.id))).toBe(true))
+
+    const failure = await Effect.runPromise(
+      Effect.flip(runner.rewind({ threadId: first.id, messageId: firstUser.id, files: "restore" })),
+    )
+    expect(failure._tag).toBe("WorkspaceSharedError")
+
+    const chatOnly = await Effect.runPromise(
+      runner.rewind({ threadId: first.id, messageId: firstUser.id, files: "keep" }),
+    )
+    expect(chatOnly.restoredPrompt).toBe("turn one accepted input")
+    await Effect.runPromise(runner.stop(sibling.id))
+  })
+})
+
+it("races multiple models in isolated worktrees and archives losing contenders when picking a winner", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, turns }) => {
+    release()
+    const lead = await Effect.runPromise(
+      threads.create({
+        projectId: thread.projectId,
+        title: "Compare approaches",
+        provider: "claude",
+        model: "claude-opus-5-5",
+      }),
+    )
+    const participants = await Effect.runPromise(
+      runner.race({
+        threadId: lead.id,
+        prompt: "race accepted input",
+        attachments: [],
+        contenders: [{ provider: "codex", model: "gpt-6.3-astra" }],
+      }),
+    )
+
+    expect(participants).toHaveLength(2)
+    const [first, second] = participants
+    expect(first!.raceId).toBeTruthy()
+    expect(second!.raceId).toBe(first!.raceId)
+    expect(second!.provider).toBe("codex")
+    expect(second!.model).toBe("gpt-6.3-astra")
+
+    await vi.waitFor(() => expect(turns).toHaveLength(2))
+    await Effect.runPromise(runner.turnEnded(first!.id))
+    await Effect.runPromise(runner.turnEnded(second!.id))
+    const refreshedFirst = await Effect.runPromise(threads.get(first!.id))
+    const refreshedSecond = await Effect.runPromise(threads.get(second!.id))
+    expect(refreshedFirst.worktreeId).not.toBeNull()
+    expect(refreshedSecond.worktreeId).not.toBeNull()
+    expect(refreshedFirst.worktreeId).not.toBe(refreshedSecond.worktreeId)
+
+    const picked = await Effect.runPromise(runner.pickRaceWinner(second!.id))
+    expect(picked.winner.id).toBe(second!.id)
+    expect(picked.winner.raceId).toBeNull()
+    expect(picked.archived.map((retired) => retired.id)).toStrictEqual([first!.id])
+    expect((await Effect.runPromise(threads.get(first!.id))).status).toBe("archived")
+  })
+})
+
+it("reset empties an idle thread, keeps its setup and files, and archives the old conversation", async () => {
+  await withPreparingThread(
+    async ({ runner, threads, worktrees, pullRequests, thread, release, turns, calls, transcript, storedMessages }) => {
+      release()
+      const url = "https://github.com/o/repo/pull/7"
+      await Effect.runPromise(runner.send(thread.id, "old accepted input", []))
+      await Effect.runPromise(runner.turnEnded(thread.id))
+      const watched = await Effect.runPromise(pullRequests.watch(thread.id, url, ["checksFailed"]))
+      const { path } = await Effect.runPromise(worktrees.get(thread.worktreeId!))
+      writeFileSync(join(path, "uncommitted.txt"), "keep me\n")
+      await Effect.runPromise(threads.update({ id: thread.id, pinned: true }))
+      await Effect.runPromise(
+        runner.schedule({ threadId: thread.id, text: "later", attachments: [], sendAt: "2999-01-01T00:00:00.000Z" }),
+      )
+      const before = await Effect.runPromise(threads.get(thread.id))
+      const old = await storedMessages(thread.id)
+
+      const { thread: after, archived } = await Effect.runPromise(runner.reset(thread.id))
+
+      expect(after).toStrictEqual({
+        ...before,
+        providerSessionId: null,
+        lastStop: { ...before.lastStop, reason: null },
+        turnEndedAt: null,
+        scheduled: [],
+        updatedAt: after.updatedAt,
+      })
+      expect(await Effect.runPromise(threads.get(thread.id))).toStrictEqual(after)
+      expect(await storedMessages(thread.id)).toStrictEqual([])
+      expect(archived).toMatchObject({ status: "archived", title: before.title, worktreeId: before.worktreeId })
+      expect((await storedMessages(archived!.id)).map(({ id }) => id)).toStrictEqual(old.map(({ id }) => id))
+      expect(readFileSync(join(path, "uncommitted.txt"), "utf8")).toBe("keep me\n")
+      expect(await Effect.runPromise(pullRequests.list(thread.id))).toStrictEqual([watched])
+      expect(calls).toContainEqual({ provider: "claude", call: "closeSession" })
+      expect(transcript.at(-1)).toMatchObject({ type: "transcript.truncated", beforeMessageId: old[0]!.id })
+
+      await Effect.runPromise(runner.send(thread.id, "new accepted input", []))
+      await Effect.runPromise(runner.turnEnded(thread.id))
+      expect(turns.at(-1)!.input).toMatchObject({ prompt: "new accepted input", resumeSessionId: null, forkAt: null })
+    },
+  )
+})
+
+it("reset stops a running turn, drops its queue and ignores its late events", async () => {
+  await withPreparingThread(
+    async ({ runner, threads, thread, release, turns, wake, reportSubagent, transcript, storedMessages }) => {
+      release()
+      await Effect.runPromise(runner.send(thread.id, "first accepted input", []))
+      await Effect.runPromise(runner.turnEnded(thread.id))
+      const sessionId = (await Effect.runPromise(threads.get(thread.id))).providerSessionId!
+      await Effect.runPromise(runner.send(thread.id, "spawns a sub-agent, then waits for Stop", []))
+      await vi.waitFor(async () => expect(await Effect.runPromise(runner.subagents(thread.id))).toHaveLength(1))
+      await Effect.runPromise(runner.queue(thread.id, "queued accepted input", []))
+
+      await Effect.runPromise(runner.reset(thread.id))
+      const pushes = transcript.length
+
+      reportSubagent(survey("completed"))
+      reportSubagent({ ...survey("running"), id: "native-2", startedAt: "2999-01-01T00:00:00.000Z" })
+      await wake("claude", sessionId, [{ type: "text_delta", text: "late" }])
+      await vi.waitFor(async () => expect(await Effect.runPromise(runner.subagents(thread.id))).not.toHaveLength(0))
+
+      expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject({ status: "idle", queue: [] })
+      expect((await Effect.runPromise(runner.subagents(thread.id))).map(({ id }) => id)).toStrictEqual(["native-2"])
+      expect(await storedMessages(thread.id)).toStrictEqual([])
+      expect(transcript).toHaveLength(pushes)
+      expect(turns).toHaveLength(2)
+    },
+  )
+})
+
+it("reset withdraws a pending approval and cuts off an agent that ignores Stop", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "needs approval", []))
+    await vi.waitFor(async () =>
+      expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("awaiting_approval"),
+    )
+    await Effect.runPromise(runner.reset(thread.id))
+    expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject({ status: "idle" })
+    expect(await Effect.runPromise(runner.transcript(thread.id))).toMatchObject({ messages: [], approvals: [] })
+  })
+}, 20_000)
+
+it("reset drops a title still being made from the old prompt, and the next message names the thread", async () => {
+  await withPreparingThread(async ({ runner, threads, thread: { projectId }, release, named, holdNaming }) => {
+    const thread = await Effect.runPromise(
+      threads.create({ projectId, title: "New thread", provider: "claude", model: "initial-model" }),
+    )
+    const title = async () => (await Effect.runPromise(threads.get(thread.id))).title
+    const nameNow = holdNaming()
+    release()
+    await Effect.runPromise(runner.send(thread.id, "old accepted input", []))
+    await vi.waitFor(() => expect(named).toStrictEqual(["old accepted input"]))
+    await Effect.runPromise(runner.reset(thread.id))
+    nameNow()
+    await Effect.runPromise(runner.send(thread.id, "new accepted input", []))
+    await vi.waitFor(async () => expect(await title()).toBe("Named from new accepted input"))
+    expect(named).toStrictEqual(["old accepted input", "new accepted input"])
+  })
+})
+
+it("rewinding a reopened old conversation leaves the reset thread's files alone", async () => {
+  await withPreparingThread(async ({ runner, threads, worktrees, thread, release, storedMessages }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "old accepted input", []))
+    await Effect.runPromise(runner.turnEnded(thread.id))
+    const { archived } = await Effect.runPromise(runner.reset(thread.id))
+    const { path } = await Effect.runPromise(worktrees.get(thread.worktreeId!))
+    writeFileSync(join(path, "new-work.txt"), "uncommitted")
+    await Effect.runPromise(threads.unarchive(archived!.id))
+    const messageId = (await storedMessages(archived!.id))[0]!.id
+
+    const error = await Effect.runPromise(
+      Effect.flip(runner.rewind({ threadId: archived!.id, messageId, files: "restore" })),
+    )
+    expect(error._tag).toBe("WorkspaceSharedError")
+    expect(existsSync(join(path, "new-work.txt"))).toBe(true)
+  })
+})
+
+it("a conversation archived by a reset cannot restore files, and the thread's own later turns still can", async () => {
+  await withPreparingThread(async ({ runner, threads, worktrees, thread, release, storedMessages }) => {
+    release()
+    const { path } = await Effect.runPromise(worktrees.get(thread.worktreeId!))
+    await Effect.runPromise(runner.send(thread.id, "old accepted input", []))
+    await Effect.runPromise(runner.turnEnded(thread.id))
+    expect((await storedMessages(thread.id))[0]).toMatchObject({ hasCheckpoint: true })
+    const { archived } = await Effect.runPromise(runner.reset(thread.id))
+    await Effect.runPromise(runner.send(thread.id, "new accepted input", []))
+    await Effect.runPromise(runner.turnEnded(thread.id))
+    writeFileSync(join(path, "new-work.txt"), "uncommitted")
+
+    const newMessage = (await storedMessages(thread.id))[0]!
+    expect(newMessage).toMatchObject({ hasCheckpoint: true })
+    await Effect.runPromise(threads.update({ id: thread.id, status: "archived" }))
+    await Effect.runPromise(threads.unarchive(archived!.id))
+    const oldMessage = (await storedMessages(archived!.id))[0]!
+    expect(oldMessage).not.toHaveProperty("hasCheckpoint")
+    const error = await Effect.runPromise(
+      Effect.flip(runner.rewind({ threadId: archived!.id, messageId: oldMessage.id, files: "restore" })),
+    )
+    expect(error).toMatchObject({ _tag: "NotFoundError", entity: "checkpoint" })
+    expect(existsSync(join(path, "new-work.txt"))).toBe(true)
+
+    await Effect.runPromise(threads.update({ id: archived!.id, status: "archived" }))
+    await Effect.runPromise(threads.unarchive(thread.id))
+    await Effect.runPromise(runner.rewind({ threadId: thread.id, messageId: newMessage.id, files: "restore" }))
+    expect(existsSync(join(path, "new-work.txt"))).toBe(false)
+  })
+}, 20_000)
+
+it("reset withdraws a question the app itself asked, and tells the agent it was not answered", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    const asked = Effect.runPromise(
+      Effect.flip(runner.askUser(thread.id, { title: "Link a folder?", detail: "/work" })),
+    )
+    await vi.waitFor(async () =>
+      expect((await Effect.runPromise(runner.transcript(thread.id))).approvals).toHaveLength(1),
+    )
+    await Effect.runPromise(runner.reset(thread.id))
+    expect((await asked).message).toBe("The turn ended before the user answered.")
+    expect(await Effect.runPromise(runner.transcript(thread.id))).toMatchObject({ messages: [], approvals: [] })
+  })
+}, 20_000)
+
+it("reset withdraws a pending question", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "asks a question", []))
+    await vi.waitFor(async () =>
+      expect((await Effect.runPromise(runner.transcript(thread.id))).questions).toHaveLength(1),
+    )
+    await Effect.runPromise(runner.reset(thread.id))
+    expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject({ status: "idle" })
+    expect(await Effect.runPromise(runner.transcript(thread.id))).toMatchObject({ messages: [], questions: [] })
+  })
+}, 20_000)
+
+it("reset closes a session that was still warming, and a report sent meanwhile opens the new conversation", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, turns, warms, holdWarm, calls }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "old accepted input", []))
+    await Effect.runPromise(runner.turnEnded(thread.id))
+    const letWarm = holdWarm()
+    const warming = Effect.runPromise(runner.warm(thread.id))
+    await vi.waitFor(() => expect(warms).toHaveLength(1))
+
+    const reset = Effect.runPromise(runner.reset(thread.id))
+    const report = Effect.runPromise(
+      runner.steerWhen({
+        threadId: thread.id,
+        text: "worker accepted input",
+        attachments: [],
+        when: Effect.succeed(true),
+      }),
+    )
+    letWarm()
+    await Promise.all([warming, reset])
+    expect(calls.map(({ call }) => call).slice(-2)).toStrictEqual(["warm", "closeSession"])
+
+    expect(await report).toBe(true)
+    expect(turns).toHaveLength(2)
+    expect(turns[1]!.input).toMatchObject({ prompt: "worker accepted input", resumeSessionId: null })
+    expect((await Effect.runPromise(threads.get(thread.id))).id).toBe(thread.id)
+  })
+})
+
+it("a pull request watch still wakes a thread after a reset", async () => {
+  await withPreparingThread(async ({ runner, pullRequests, watcher, thread, release, turns }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "old accepted input", []))
+    await Effect.runPromise(runner.turnEnded(thread.id))
+    await Effect.runPromise(pullRequests.watch(thread.id, "https://github.com/o/repo/pull/7", ["checksFailed"]))
+    await Effect.runPromise(runner.reset(thread.id))
+    await Effect.runPromise(watcher.sweep)
+    await vi.waitFor(() => expect(turns).toHaveLength(2))
+    expect(turns[1]!.input.resumeSessionId).toBeNull()
+    expect(turns[1]!.input.prompt).not.toContain("old accepted input")
+  })
+})
+
+it("sends /reset from an agent as plain text", async () => {
+  await withPreparingThread(async ({ runner, thread, release, turns, storedMessages }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "old accepted input", []))
+    await Effect.runPromise(runner.turnEnded(thread.id))
+    await Effect.runPromise(runner.steer(thread.id, "/reset", []))
+    await vi.waitFor(() => expect(turns).toHaveLength(2))
+    expect(turns[1]!.input.prompt).toBe("/reset")
+    expect((await storedMessages(thread.id)).length).toBeGreaterThan(2)
+  })
+})
+
+it("a restart right after a reset finds an empty idle thread", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, shutDown, storedMessages }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    const { archived } = await Effect.runPromise(runner.reset(thread.id))
+    await shutDown()
+    await Effect.runPromise(threads.resetInterrupted)
+    expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject({ status: "idle", providerSessionId: null })
+    expect(await storedMessages(thread.id)).toStrictEqual([])
+    expect((await storedMessages(archived!.id)).every(({ completedAt }) => completedAt !== null)).toBe(true)
+  })
+})
+
+it("does not block send or Stop when a discarded wake interrupt never resolves, and ignores a late answer", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, wake, calls }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await Effect.runPromise(runner.turnEnded(thread.id))
+
+    const neverResolves = new Promise<void>(() => {})
+    const firstDiscardStarted = wake(
+      "claude",
+      "stale-session-1",
+      undefined,
+      Promise.resolve(),
+      Promise.resolve(),
+      neverResolves,
+    )
+    await firstDiscardStarted
+
+    const stopped = await Effect.runPromise(runner.stop(thread.id).pipe(Effect.timeoutOption("500 millis")))
+    expect(Option.isSome(stopped)).toBe(true)
+
+    const sentAfterHungDiscard = await Effect.runPromise(
+      runner.send(thread.id, "accepted input", []).pipe(Effect.timeoutOption("500 millis")),
+    )
+    expect(Option.isSome(sentAfterHungDiscard)).toBe(true)
+    await Effect.runPromise(runner.turnEnded(thread.id))
+
+    const lateAnswer = Promise.withResolvers<void>()
+    let lateDiscardFinished = false
+    const secondDiscardStarted = wake(
+      "claude",
+      "stale-session-2",
+      undefined,
+      Promise.resolve(),
+      Promise.resolve(),
+      lateAnswer.promise.then(() => {
+        lateDiscardFinished = true
+      }),
+    )
+    await secondDiscardStarted
+
+    const callsBeforeNewTurn = calls.length
+    await Effect.runPromise(runner.send(thread.id, "needs approval", []))
+    await vi.waitFor(async () =>
+      expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("awaiting_approval"),
+    )
+
+    lateAnswer.resolve()
+    await vi.waitFor(() => expect(lateDiscardFinished).toBe(true))
+    await Effect.runPromise(Effect.sleep("50 millis"))
+
+    expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(true)
+    expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("awaiting_approval")
+    expect(calls.slice(callsBeforeNewTurn).some(({ call }) => call === "interrupt")).toBe(false)
+
+    await Effect.runPromise(runner.respondApproval("approval-1", "allow"))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(true)
+    expect(calls.slice(callsBeforeNewTurn).some(({ call }) => call === "interrupt")).toBe(false)
+  })
+})

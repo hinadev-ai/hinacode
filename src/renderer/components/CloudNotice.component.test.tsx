@@ -1,4 +1,5 @@
 import { RouterProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router"
+import { Toaster } from "sonner"
 import { expect, test } from "vitest"
 import { page } from "vitest/browser"
 import { render } from "vitest-browser-react"
@@ -21,10 +22,15 @@ const studio: Environments["clouds"][number] = {
   lastSeenAt: null,
 }
 
+const { refusal: _refusal, ...paired } = studio
+const sandbox = { ...paired, name: "sandbox-7f3a", lastSeenAt: "2026-12-23T01:00:00.000Z" }
+
 const environments: Environments = {
   clouds: [
     studio,
     { ...studio, id: "machine-2", name: "lab", status: "approval", approval: { code: "K7Q-F2M", accepted: true } },
+    { ...sandbox, id: "machine-3", status: "stopped" },
+    { ...sandbox, id: "machine-4", status: "starting" },
   ],
 }
 const calls: Array<{ readonly method: string; readonly payload: unknown }> = []
@@ -32,13 +38,16 @@ const calls: Array<{ readonly method: string; readonly payload: unknown }> = []
 const bridge: HinacodeBridge = {
   rpc: async (method, payload) => {
     if (method === "environments.list") return { result: environments }
+    if (method === "environments.reconnect") {
+      return { error: { tag: "KeepError", message: "10 cloud sandboxes are running, the limit is 10." } }
+    }
     if (method === "environments.repair" || method === "environments.confirmHost") {
       calls.push({ method, payload })
       return { result: undefined } as never
     }
     if (method === "projects.list") {
       return {
-        result: ["machine-1", "machine-2"].map((environmentId, index) => ({
+        result: environments.clouds.map(({ id: environmentId }, index) => ({
           id: `project-${index + 1}`,
           name: "web",
           rootPath: "/home/studio/web",
@@ -63,11 +72,20 @@ const renderNotice = async (threadId: string) => {
     byId: {
       "thread-1": { id: "thread-1", projectId: "project-1" },
       "thread-2": { id: "thread-2", projectId: "project-2" },
+      "thread-3": { id: "thread-3", projectId: "project-3" },
+      "thread-4": { id: "thread-4", projectId: "project-4" },
     },
     drafts: {},
     sidechats: {},
   } as never)
-  const rootRoute = createRootRoute({ component: () => <CloudNotice threadId={threadId} /> })
+  const rootRoute = createRootRoute({
+    component: () => (
+      <>
+        <CloudNotice threadId={threadId} />
+        <Toaster />
+      </>
+    ),
+  })
   const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory() })
   await render(<RouterProvider router={router} />)
 }
@@ -92,4 +110,22 @@ test("a machine that accepted the code asks whether it did before anything runs 
   await expect
     .poll(() => calls)
     .toContainEqual({ method: "environments.confirmHost", payload: { id: "machine-2", accepted: true } })
+})
+
+test("a stopped sandbox is described as at rest, and a refused start says why", async () => {
+  await renderNotice("thread-3")
+
+  await expect.element(page.getByText("The sandbox is stopped. Your next message starts it again.")).toBeVisible()
+  await expect.element(page.getByText(/offline|last seen/i)).not.toBeInTheDocument()
+  await expect.element(page.getByRole("button", { name: "Reconnect" })).not.toBeInTheDocument()
+
+  await page.getByRole("button", { name: "Start", exact: true }).click()
+  await expect.element(page.getByText("10 cloud sandboxes are running, the limit is 10.")).toBeVisible()
+})
+
+test("a sandbox that starts says so instead of when it was last seen", async () => {
+  await renderNotice("thread-4")
+
+  await expect.element(page.getByText("Starting the sandbox…")).toBeVisible()
+  await expect.element(page.getByRole("button")).not.toBeInTheDocument()
 })

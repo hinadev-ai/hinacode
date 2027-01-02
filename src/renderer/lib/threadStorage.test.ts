@@ -1,5 +1,10 @@
-import { expect, test } from "@effect/vitest"
-import { threadPartitionedStorage, withForeignEntries } from "./threadStorage.ts"
+import { expect, test, vi } from "@effect/vitest"
+import {
+  debouncedStateStorage,
+  debouncedThreadPersistStorage,
+  threadPartitionedStorage,
+  withForeignEntries,
+} from "./threadStorage.ts"
 
 const KEY = "hinacode.drafts"
 
@@ -60,4 +65,126 @@ test("a window follows another window's entries and keeps its own", () => {
     b: "mine",
     c: "theirs",
   })
+})
+
+test("saving the same state again leaves storage alone", () => {
+  const { storage } = memoryStorage()
+  let writes = 0
+  const counted = { ...storage, setItem: (key: string, value: string) => (writes++, storage.setItem(key, value)) }
+  const main = threadPartitionedStorage(counted as Storage, "byThreadId", () => true)
+
+  void main.setItem(KEY, write({ a: "files" }))
+  void main.setItem(KEY, write({ a: "files" }))
+  void main.setItem(KEY, write({ a: "changes" }))
+
+  expect(writes).toBe(2)
+})
+
+test("debouncedThreadPersistStorage defers JSON.stringify until flush and merges only dirty owned keys", () => {
+  vi.useFakeTimers()
+  try {
+    const { values, storage } = memoryStorage()
+    values.set(KEY, write({ foreign: "other window", untouched: "kept" }))
+    const stringifySpy = vi.spyOn(JSON, "stringify")
+    const parseSpy = vi.spyOn(JSON, "parse")
+    const setItemSpy = vi.spyOn(storage, "setItem")
+
+    const persisted = debouncedThreadPersistStorage<{ readonly byThreadId: Readonly<Record<string, string>> }>(
+      storage,
+      "byThreadId",
+      (threadId) => threadId !== "foreign",
+      250,
+    )
+    const initial = persisted.getItem(KEY)
+    const untouchedValue = initial?.state.byThreadId["untouched"] ?? "kept"
+    stringifySpy.mockClear()
+    parseSpy.mockClear()
+    setItemSpy.mockClear()
+
+    persisted.setItem(KEY, {
+      state: { byThreadId: { foreign: "stale", untouched: untouchedValue, a: "h" } },
+      version: 0,
+    })
+    persisted.setItem(KEY, {
+      state: { byThreadId: { foreign: "stale", untouched: untouchedValue, a: "he" } },
+      version: 0,
+    })
+    persisted.setItem(KEY, {
+      state: { byThreadId: { foreign: "stale", untouched: untouchedValue, a: "hel" } },
+      version: 0,
+    })
+
+    expect(stringifySpy).not.toHaveBeenCalled()
+    expect(setItemSpy).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(250)
+
+    expect(setItemSpy).toHaveBeenCalledTimes(1)
+    expect(parseSpy).not.toHaveBeenCalled()
+    expect(JSON.parse(values.get(KEY) ?? "")).toStrictEqual({
+      state: { byThreadId: { foreign: "other window", untouched: "kept", a: "hel" } },
+      version: 0,
+    })
+
+    setItemSpy.mockClear()
+    persisted.setItem(KEY, {
+      state: { byThreadId: { foreign: "stale", untouched: untouchedValue, a: "hel" } },
+      version: 0,
+    })
+    persisted.flush()
+    expect(setItemSpy).not.toHaveBeenCalled()
+  } finally {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  }
+})
+
+test("a save that does not fit is tried again with the next one", () => {
+  const { values, storage } = memoryStorage()
+  const persisted = debouncedThreadPersistStorage<{ readonly byThreadId: Readonly<Record<string, string>> }>(
+    storage,
+    "byThreadId",
+    () => true,
+    250,
+  )
+  vi.spyOn(storage, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("Storage is full", "QuotaExceededError")
+  })
+  persisted.setItem(KEY, { state: { byThreadId: { large: "sent", other: "edited" } }, version: 0 })
+  persisted.flush()
+  expect(values.size).toBe(0)
+
+  persisted.setItem(KEY, { state: { byThreadId: { other: "edited" } }, version: 0 })
+  persisted.flush()
+  expect(JSON.parse(values.get(KEY) ?? "")).toStrictEqual({ state: { byThreadId: { other: "edited" } }, version: 0 })
+})
+
+test("debouncedStateStorage serves pending reads, coalesces writes, handles removeItem, and flushes", () => {
+  vi.useFakeTimers()
+  try {
+    const { values, storage } = memoryStorage()
+    const setItemSpy = vi.spyOn(storage, "setItem")
+    const removeItemSpy = vi.spyOn(storage, "removeItem")
+    const debounced = debouncedStateStorage(storage, 250)
+
+    void debounced.setItem("k", "v1")
+    void debounced.setItem("k", "v2")
+    expect(debounced.getItem("k")).toBe("v2")
+    expect(setItemSpy).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(250)
+    expect(setItemSpy).toHaveBeenCalledTimes(1)
+    expect(values.get("k")).toBe("v2")
+
+    void debounced.removeItem("k")
+    expect(debounced.getItem("k")).toBeNull()
+    expect(removeItemSpy).not.toHaveBeenCalled()
+
+    debounced.flush()
+    expect(removeItemSpy).toHaveBeenCalledTimes(1)
+    expect(values.has("k")).toBe(false)
+  } finally {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  }
 })

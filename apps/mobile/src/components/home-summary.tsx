@@ -1,68 +1,114 @@
-import { StyleSheet, Text, View } from "react-native"
+import type { Thread } from "@shared/domain.ts"
+import { Pressable, StyleSheet, Text, View } from "react-native"
+import { Icon } from "@/components/icon"
 import { RunningRail } from "@/components/running-rail"
 import { WaitingSection } from "@/components/waiting-ticket"
-import { useActiveSignal, useMessagesActive, useThreadsActive } from "@/hooks/use-active"
+import { BAR_TEXT_MAX_SCALE, radius } from "@/constants/theme"
+import { useActiveSignal } from "@/hooks/use-active"
 import { useNow } from "@/hooks/use-now"
-import { useThreadFilter } from "@/hooks/use-server"
-import { BAR_TEXT_MAX_SCALE } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
-import { homeSummary, threadsWithRequests } from "@/lib/home-summary"
-import { withinFilter } from "@/lib/thread-filter"
-import { listedThreads } from "@/stores/threads"
+import { answeredOnHome, doneToday, type HomeGroups } from "@/lib/home-groups"
+import { type RowSignals, rowStatus } from "@/lib/row-reason"
 
-export function HomeOverview() {
-  const signal = useActiveSignal()
-  const projects = useThreadsActive((state) => state.projects, signal)
-  const byId = useThreadsActive((state) => state.byId, signal)
-  const requesting = useMessagesActive((state) => threadsWithRequests(state.byThread), signal)
-  const filter = useThreadFilter()
-  const now = useNow(30_000, { signal })
-  const { threads } = withinFilter(filter, projects, listedThreads(byId))
-  const summary = homeSummary(threads, requesting, now)
+export function HomeOverview({
+  threads,
+  groups,
+  signals,
+  onShowWaiting,
+}: {
+  threads: readonly Thread[]
+  groups: HomeGroups
+  signals: RowSignals
+  onShowWaiting: () => void
+}) {
+  const now = useNow(30_000, { signal: useActiveSignal() })
+  const cards = groups.needsYou.flatMap((thread) => {
+    const { reason } = rowStatus(thread, signals)
+    return reason !== null && answeredOnHome(thread, signals) ? [{ thread, reason }] : []
+  })
   return (
     <>
-      <DaySummary waiting={summary.waiting.length} running={summary.running.length} done={summary.doneToday} />
-      {summary.waiting.length > 0 && <WaitingSection threads={summary.waiting} />}
-      {summary.running.length > 0 && <RunningRail threads={summary.running} />}
+      <DaySummary
+        waiting={groups.needsYou.length}
+        running={groups.running.length}
+        done={doneToday(threads, groups.needsYou, now)}
+        onShowWaiting={onShowWaiting}
+      />
+      {cards.length > 0 && <WaitingSection waiting={cards} />}
+      {groups.running.length > 0 && <RunningRail threads={groups.running} />}
     </>
   )
 }
 
-function DaySummary({ waiting, running, done }: { waiting: number; running: number; done: number }) {
+function DaySummary({
+  waiting,
+  running,
+  done,
+  onShowWaiting,
+}: {
+  waiting: number
+  running: number
+  done: number
+  onShowWaiting: () => void
+}) {
   const theme = useTheme()
-  const counts = [
-    { label: copy("mobile_home_summary_waiting"), count: waiting, color: theme.attention },
-    { label: copy("mobile_status_running"), count: running, color: theme.running },
-    { label: copy("mobile_home_summary_done"), count: done, color: theme.text },
-  ]
+  const divider = { borderLeftWidth: StyleSheet.hairlineWidth, borderColor: theme.border }
+  const waitingLabel = copy("mobile_home_summary_waiting")
   return (
-    <View
-      testID="day-summary"
-      accessible
-      accessibilityRole="summary"
-      accessibilityLabel={copy("mobile_home_summary", {
-        waiting: String(waiting),
-        running: String(running),
-        done: String(done),
-      })}
-      style={[styles.summary, { borderColor: theme.border }]}
-    >
-      {counts.map((item, index) => (
-        <View
-          key={item.label}
-          style={[
-            styles.count,
-            index === 0 ? styles.first : { borderLeftWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
-          ]}
+    <View testID="day-summary" style={[styles.summary, { borderColor: theme.border }]}>
+      {waiting > 0 ? (
+        <Pressable
+          testID="summary-waiting"
+          accessibilityRole="button"
+          accessibilityLabel={`${waitingLabel}, ${waiting}`}
+          accessibilityHint={copy("mobile_home_show_all_hint", { count: String(waiting) })}
+          onPress={onShowWaiting}
+          style={({ pressed }) => [styles.count, styles.first, pressed && { backgroundColor: theme.surface }]}
         >
-          <Text style={[styles.number, { color: item.color }]}>{item.count}</Text>
-          <Text numberOfLines={2} maxFontSizeMultiplier={BAR_TEXT_MAX_SCALE} style={[styles.label, { color: theme.textMuted }]}>
-            {item.label}
-          </Text>
+          <Count count={waiting} label={waitingLabel} color={theme.attention} leads />
+        </Pressable>
+      ) : (
+        <View accessible style={[styles.count, styles.first]}>
+          <Count count={waiting} label={waitingLabel} color={theme.textMuted} />
         </View>
-      ))}
+      )}
+      <View accessible style={[styles.count, divider]}>
+        <Count count={running} label={copy("mobile_status_running")} color={theme.textMuted} />
+      </View>
+      <View accessible style={[styles.count, divider]}>
+        <Count count={done} label={copy("mobile_home_summary_done")} color={theme.running} />
+      </View>
     </View>
+  )
+}
+
+function Count({
+  count,
+  label,
+  color,
+  leads = false,
+}: {
+  count: number
+  label: string
+  color: string
+  leads?: boolean
+}) {
+  const theme = useTheme()
+  return (
+    <>
+      <View style={styles.numberRow}>
+        <Text style={[styles.number, { color }]}>{count}</Text>
+        {leads && <Icon name="ChevronDown" size={16} color={theme.textMuted} />}
+      </View>
+      <Text
+        numberOfLines={2}
+        maxFontSizeMultiplier={BAR_TEXT_MAX_SCALE}
+        style={[styles.label, { color: theme.textMuted }]}
+      >
+        {label}
+      </Text>
+    </>
   )
 }
 
@@ -71,12 +117,13 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     marginHorizontal: 8,
     marginTop: 4,
-    paddingVertical: 14,
+    paddingVertical: 6,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  count: { flex: 1, gap: 2, paddingHorizontal: 12 },
-  first: { paddingLeft: 0 },
+  count: { flex: 1, gap: 2, paddingHorizontal: 12, paddingVertical: 6 },
+  first: { paddingLeft: 0, borderRadius: radius.md },
   number: { fontSize: 34, lineHeight: 40, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  numberRow: { flexDirection: "row", alignItems: "center", gap: 4 },
   label: { fontSize: 13 },
 })

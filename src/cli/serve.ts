@@ -73,4 +73,12 @@ const pair = Command.make("pair", {}, () =>
   Effect.flatMap(cloudData, (userData) => runDaemon("pair", (daemon) => daemon.pair(userData))),
 ).pipe(Command.withDescription("Print the pairing URLs and QR code of the cloud again, without restarting it."))
 
-export const cloudCommands = [serve, pair] as const
+const exportThreads = Command.make("export", {}, () =>
+  Effect.flatMap(cloudData, (userData) => runDaemon("export", (daemon) => daemon.exportThreads(userData))),
+).pipe(
+  Command.withDescription(
+    "Print every thread of a cloud that is not running, with its messages and the folders of its files, as one JSON array.",
+  ),
+)
+
+export const cloudCommands = [serve, pair, exportThreads] as const

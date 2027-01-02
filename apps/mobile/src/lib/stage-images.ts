@@ -1,4 +1,5 @@
 import { AGENT_IMAGE_MAX_BYTES } from "@shared/agentImages.ts"
+import { localFile } from "@shared/outbox.ts"
 import { File } from "expo-file-system"
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator"
 import { type ImagePickerAsset, launchImageLibraryAsync } from "expo-image-picker"
@@ -6,6 +7,7 @@ import { Platform } from "react-native"
 import { attachmentName, attachmentStem, base64Bytes, fitImage, type ImageFormat } from "@/lib/attachable-image"
 import { call } from "@/lib/connection"
 import { copy } from "@/lib/copy"
+import { newServerId } from "@/lib/stored-target"
 import type { DraftImage } from "@/stores/drafts"
 
 const SHRUNK_LONG_EDGE = 2048
@@ -69,6 +71,11 @@ export const imageDataUrl = async (asset: StageableImage) => {
     throw new Error(copy("mobile_composer_image_too_large", { name }))
   }
   return { dataUrl: `data:image/${format};base64,${base64}`, name }
+}
+
+export const holdImage = async (asset: StageableImage): Promise<DraftImage> => {
+  const file = await imageDataUrl(asset)
+  return { attachment: localFile(newServerId(), file), preview: asset.uri, file }
 }
 
 export const stageImage = async (threadId: string, asset: StageableImage): Promise<DraftImage> => {

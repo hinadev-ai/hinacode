@@ -1,8 +1,6 @@
 import { createHash, randomBytes } from "node:crypto"
-import { createServer, type Server } from "node:http"
-import type { AddressInfo } from "node:net"
 import { Context, Duration, Effect, Exit, Fiber, FiberHandle, Layer, Option, Schedule, Semaphore } from "effect"
-import type { ArtifactSnapshot, ShareLink } from "../../shared/artifactShare.ts"
+import type { SharedSnapshot, ShareLink } from "../../shared/artifactShare.ts"
 import type { RelayAccountStatus } from "../../shared/domain.ts"
 import type { RelayHost, RelayMachine } from "../../shared/relayMachines.ts"
 import { RemoteAccess } from "../remote/access.ts"
@@ -10,6 +8,7 @@ import { type Fetch, RelayError, relayService } from "../remote/relayService.ts"
 import { nowIso } from "./clock.ts"
 import { Environments } from "./Environments.ts"
 import type { PersistenceError } from "./errors.ts"
+import { listenForRedirect } from "./remoteServices/redirectListener.ts"
 import { Secrets } from "./Secrets.ts"
 
 const DEVICE_CREDENTIAL_SECRET = "relay.deviceCredential"
@@ -39,7 +38,7 @@ export class RelayAccount extends Context.Service<
     readonly shareLink: (artifactId: string) => Effect.Effect<ShareLink | null, RelayError | PersistenceError>
     readonly publishShare: (
       artifactId: string,
-      snapshot: ArtifactSnapshot,
+      snapshot: SharedSnapshot,
     ) => Effect.Effect<ShareLink, RelayError | PersistenceError>
     readonly stopSharing: (artifactId: string) => Effect.Effect<void, RelayError | PersistenceError>
   }
@@ -53,35 +52,10 @@ interface RelayAccountOptions {
 type SignedIn = Extract<RelayAccountStatus, { state: "signedIn" }>
 
 const listenForSignInCode = (signedInPage: URL) =>
-  Effect.gen(function* () {
-    const received = Promise.withResolvers<string>()
-    let answered = false
-    const listening = yield* Effect.acquireRelease(
-      Effect.callback<Server, RelayError>((resume) => {
-        const server = createServer((request, response) => {
-          const url = URL.parse(request.url ?? "/", "http://127.0.0.1")
-          if (url === null) return void response.writeHead(400).end()
-          const code = url.searchParams.get("code")
-          if (answered || url.pathname !== "/callback" || !code) return void response.writeHead(404).end()
-          answered = true
-          response.writeHead(302, { Location: signedInPage.href }).end(() => received.resolve(code))
-        })
-        server.once("error", (cause) =>
-          resume(Effect.fail(new RelayError({ message: `Cannot wait for the sign-in: ${cause.message}` }))),
-        )
-        server.listen(0, "127.0.0.1", () => resume(Effect.succeed(server)))
-      }),
-      (stopping) =>
-        Effect.callback<void>((resume) => {
-          stopping.close(() => resume(Effect.void))
-          stopping.closeAllConnections()
-        }),
-    )
-    return {
-      redirectUri: `http://127.0.0.1:${(listening.address() as AddressInfo).port}/callback`,
-      code: Effect.promise(() => received.promise),
-    }
-  })
+  listenForRedirect((params) => {
+    const code = params.get("code")
+    return code ? { value: code, answer: { status: 302, headers: { Location: signedInPage.href } } } : null
+  }).pipe(Effect.mapError((cause) => new RelayError({ message: `Cannot wait for the sign-in: ${cause.message}` })))
 
 const AVATAR_MAX_BYTES = 256 * 1024
 
@@ -169,7 +143,7 @@ const make = ({ serviceUrl, fetch = globalThis.fetch }: RelayAccountOptions) =>
         page.searchParams.set("code_challenge", codeChallenge)
         page.searchParams.set("name", self.name)
         yield* openUrl(page.href)
-        return yield* listener.code
+        return yield* listener.received
       }).pipe(
         Effect.timeoutOrElse({
           duration: SIGN_IN_TIMEOUT,

@@ -22,6 +22,11 @@ screen. A foreground phone receives transcript pushes only for those threads. Ev
 thread metadata and notification events for other threads. Clients that never send a watch keep the existing
 behavior, and new phones only send watch frames supported by the server.
 
+The phone asks for a history before it sends the `watch` that names the thread, because a screen learns that it has
+focus one render after it mounts. The server therefore sends a thread's pushes from the moment the phone asks for
+its history. Once a `watch` names the thread, only `watch` decides. A thread that no `watch` names stops after ten
+seconds.
+
 The phone retains cached histories when a chat loses focus. The focused chat tab owns the watch. Returning to a
 chat reloads its snapshot with the existing sequence reconciliation. An unfinished snapshot from before a gap
 is replaced too. A socket reconnect refreshes lists and the visible transcript through the existing ready path.

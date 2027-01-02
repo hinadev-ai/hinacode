@@ -1,5 +1,6 @@
-import { Option, Predicate, Schema } from "effect"
+import { identity, Option, Predicate, Schema } from "effect"
 import type { AgentEvent, ContextWindow } from "../../../shared/agent.ts"
+import type { AcpDialect } from "./dialect.ts"
 import { ToolCallFields } from "./protocol.ts"
 
 const TextChunk = Schema.Struct({
@@ -42,6 +43,7 @@ const decodeDiffContent = Schema.decodeUnknownOption(DiffContent)
 export interface ToolState {
   readonly id: string
   kind: string | null
+  name: string | null
   title: string
   status: string
   locations: ReadonlyArray<string>
@@ -73,7 +75,7 @@ const toolNames: Record<string, string> = {
 }
 
 export const toolName = (tool: ToolState) =>
-  toolNames[tool.kind ?? ""] ?? (tool.title === "" ? (tool.kind ?? "tool") : tool.title)
+  toolNames[tool.kind ?? ""] ?? tool.name ?? (tool.title === "" ? (tool.kind ?? "tool") : tool.title)
 
 export const toolInput = (tool: ToolState): unknown => {
   const input = record(tool.rawInput)
@@ -124,15 +126,23 @@ export interface UpdateMapper {
   readonly context: () => ContextWindow | undefined
 }
 
-export const makeUpdateMapper = (planIdPrefix: string): UpdateMapper => {
+export const makeUpdateMapper = (
+  planIdPrefix: string,
+  {
+    toolFields = identity,
+    planTool,
+  }: { readonly toolFields?: AcpDialect["toolFields"]; readonly planTool?: string | undefined } = {},
+): UpdateMapper => {
   const tools = new Map<string, ToolState>()
   let context: ContextWindow | undefined
   let planRevision = 0
 
-  const applyTool = (fields: typeof ToolCallUpdate.Type): ReadonlyArray<AgentEvent> => {
+  const applyTool = (sent: typeof ToolCallUpdate.Type): ReadonlyArray<AgentEvent> => {
+    const fields = { ...sent, ...toolFields(sent) }
     const tool: ToolState = tools.get(fields.toolCallId) ?? {
       id: fields.toolCallId,
       kind: null,
+      name: null,
       title: "",
       status: "pending",
       locations: [],
@@ -144,6 +154,7 @@ export const makeUpdateMapper = (planIdPrefix: string): UpdateMapper => {
     tools.set(tool.id, tool)
     if (isFinished(tool.status)) return []
     if (fields.kind != null) tool.kind = fields.kind
+    if (fields.name != null) tool.name = fields.name
     if (fields.title != null) tool.title = fields.title
     if (fields.status != null) tool.status = fields.status
     if (fields.locations != null && fields.locations.length > 0) tool.locations = fields.locations.map((l) => l.path)
@@ -151,6 +162,7 @@ export const makeUpdateMapper = (planIdPrefix: string): UpdateMapper => {
     if (fields.rawInput !== undefined && Object.keys(record(fields.rawInput)).length > 0)
       tool.rawInput = fields.rawInput
     if (fields.rawOutput !== undefined) tool.rawOutput = fields.rawOutput
+    if (planTool !== undefined && tool.name === planTool) return []
 
     const events: Array<AgentEvent> = []
     if (!tool.started && tool.status !== "pending") {

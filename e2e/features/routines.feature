@@ -28,6 +28,20 @@ Feature: Routines
     When I open run 2 from the overview
     Then the overview lists 2 runs of "standup", with run 2 open
 
+  Scenario: The card an agent leaves when it saves a routine opens the routine
+    Given the agent saved the routine "standup" in a thread "Planning"
+    When I open the thread "Planning" from the sidebar
+    Then the routine card of "standup" says it runs "Every day at 9:30 AM"
+    When I open the routine card of "standup"
+    Then the routine dialog shows "standup" with the prompt "Reply with ping only."
+    When I pause the routine in its dialog
+    Then the routine card of "standup" says it runs "Paused"
+
+  Scenario: The card a Codex agent leaves when it changes a routine follows that routine
+    Given a Codex agent changed the routine "standup" in a thread "Planning"
+    When I open the thread "Planning" from the sidebar
+    Then the routine card of "standup" says it runs "Every day at 9:30 AM"
+
   Scenario: The webhook accepts the secret as a bearer token and rejects a wrong one
     When I get a new webhook secret for "standup"
     And a delivery for "standup" with the secret as a bearer token arrives

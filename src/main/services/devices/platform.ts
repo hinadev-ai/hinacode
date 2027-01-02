@@ -21,6 +21,7 @@ export type Frame = Omit<DeviceFrame, "sequence" | "data"> & { readonly data: Bu
 export interface DeviceLink {
   readonly screen: DeviceScreen
   readonly send: (commands: ReadonlyArray<DeviceCommand>) => Promise<void>
+  readonly requestFrame?: () => void
   readonly ended: Promise<string>
   readonly close: () => Promise<void>
 }

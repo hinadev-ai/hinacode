@@ -251,6 +251,15 @@ describe("highlight", () => {
     ).toStrictEqual([{ kind: "mention", text: "@artifact:k3x9q2m7a1bz" }])
   })
 
+  test("marks every secret mention, since its name is its label", () => {
+    expect(
+      highlight("use @secret:OPENAI_API_KEY and @secret:ANY", known).filter((segment) => segment.kind !== "text"),
+    ).toStrictEqual([
+      { kind: "mention", text: "@secret:OPENAI_API_KEY" },
+      { kind: "mention", text: "@secret:ANY" },
+    ])
+  })
+
   test("leaves an unclosed backtick as text", () => {
     expect(highlight("a `b", known)).toStrictEqual([{ kind: "text", text: "a `b" }])
   })

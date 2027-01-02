@@ -295,7 +295,7 @@ function NewSimulatorMenu({
             {family && <DropdownMenuLabel>{family}</DropdownMenuLabel>}
             {members.map((model) => (
               <DropdownMenuItem
-                key={model.deviceType}
+                key={`${model.deviceType} ${model.runtime}`}
                 onClick={() => onCreate(model, locale === "" ? undefined : locale)}
               >
                 <span className="min-w-0 flex-1 truncate">{model.name}</span>

@@ -1,6 +1,7 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { AsyncResult } from "effect/reactivity"
 import { type FormEvent, useState, useTransition } from "react"
+import { LIMRUN_API_KEY_SECRET } from "../../../shared/device.ts"
 import type { KeyringBackend } from "../../../shared/domain.ts"
 import { callPromise, gitHubAuthAtom, secretStorageAtom, secretStoredAtom } from "../../lib/rpc.ts"
 import { useSettingsEnvironment } from "../../lib/environments.ts"
@@ -23,6 +24,12 @@ export function IntegrationSettings() {
           label={m.settings_linear_label()}
           placeholder={m.settings_linear_placeholder()}
           hint={m.settings_linear_hint()}
+        />
+        <SecretField
+          name={LIMRUN_API_KEY_SECRET}
+          label={m.settings_limrun_label()}
+          placeholder={m.settings_limrun_placeholder()}
+          hint={m.settings_limrun_hint()}
         />
       </SettingsGroup>
     </SettingsSection>

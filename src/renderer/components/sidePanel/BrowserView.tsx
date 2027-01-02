@@ -1,5 +1,6 @@
 import { cn } from "cn"
 import { Schema } from "effect"
+import { observeVisibleAnimation } from "../../lib/visibleAnimation.ts"
 import {
   type FormEvent,
   type KeyboardEvent,
@@ -29,7 +30,14 @@ import { selectBrowserTabs, useBrowserTabs } from "../../stores/browserTabs.ts"
 import { useUi } from "../../stores/ui.ts"
 import { Button } from "../ui/button.tsx"
 import { Input } from "../ui/input.tsx"
-import { BrowserStart, type Device, type Failure, LoadFailure, ViewportMenu } from "./BrowserChrome.tsx"
+import {
+  BrowserStart,
+  type Device,
+  type Failure,
+  LoadFailure,
+  ProfileImportMenu,
+  ViewportMenu,
+} from "./BrowserChrome.tsx"
 import { browserPanelId, browserTabId } from "./BrowserTabStrip.tsx"
 import { RemoteBrowserPage } from "./RemoteBrowserPage.tsx"
 import { ArrowLeftIcon, ArrowRightIcon, CloseIcon, CursorIcon, RefreshIcon } from "@hinacode/icons"
@@ -252,6 +260,7 @@ function BrowserPage({ threadId, tabId, initialUrl, active }: BrowserPageProps) 
             className="h-7 font-mono text-xs"
           />
         </form>
+        <ProfileImportMenu onImported={() => viewRef.current?.reload()} />
         <ViewportMenu device={device} onChange={setDevice} />
         <Button
           variant={picking ? "secondary" : "ghost"}
@@ -287,6 +296,7 @@ function BrowserPage({ threadId, tabId, initialUrl, active }: BrowserPageProps) 
         )}
         {loading && (
           <div
+            ref={observeVisibleAnimation}
             aria-hidden
             className="absolute inset-x-0 top-0 h-0.5 animate-pulse bg-primary motion-reduce:animate-none"
           />

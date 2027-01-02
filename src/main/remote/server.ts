@@ -29,7 +29,7 @@ import {
   REMOTE_PRE_READY_MAX_BYTES,
   REMOTE_PROTOCOL_VERSION,
   REMOTE_SEALED_FRAME_BYTES,
-  RemoteFeature,
+  type RemoteFeature,
 } from "../../shared/remote.ts"
 import { AppConnections } from "../apps/AppConnections.ts"
 import { dispatchHere } from "../environments/route.ts"
@@ -120,7 +120,7 @@ const forward = (port: number, request: IncomingMessage, response: ServerRespons
   pipeline(request, upstream, ignoreStreamEnd)
 }
 
-const make = Effect.gen(function* () {
+const make = Effect.fnUntraced(function* (features: ReadonlyArray<RemoteFeature>) {
   const access = yield* RemoteAccess
   const apps = yield* AppConnections
   const broadcast = yield* PushBroadcast
@@ -132,10 +132,10 @@ const make = Effect.gen(function* () {
   let current = (yield* settings.get).remote
 
   const sessions = yield* makeSessions({
-    call: (raw) => dispatchHere(raw, null),
+    call: (raw, byUser) => dispatchHere(raw, null, byUser),
     subscribe: broadcast.subscribe,
     environment: access.identity,
-    features: RemoteFeature,
+    features,
     remote: true,
   })
   const sockets = new Set<WebSocket>()
@@ -178,9 +178,10 @@ const make = Effect.gen(function* () {
         const responder = respond({ prologue: REMOTE_PROLOGUE, local: access.hostKey(), message: raw })
         const { message, channel: cipher } = responder.reply(new Uint8Array(0))
         socket.send(message)
-        const channel = socketChannel(socket, (json) => cipher.encrypt(utf8ToBytes(json)))
+        const channel = socketChannel(socket, (json) => cipher.encrypt(utf8ToBytes(json)), { sealOverheadBytes: 16 })
         phase = { step: "handshaken", cipher, channel, key: encodeKey(responder.remoteStatic) }
-      } catch {
+      } catch (error) {
+        runFork(Effect.logWarning("remote handshake failed", describeError(error)))
         close(CLOSE_HANDSHAKE_FAILED, "handshake failed")
       }
     }
@@ -259,7 +260,8 @@ const make = Effect.gen(function* () {
     const receiveSession = (session: Extract<Phase, { step: "ready" }>, raw: Buffer, isBinary: boolean) => {
       const frame = isBinary ? openFrame(session.cipher, raw) : undefined
       if (frame === undefined || frame.type === "hello" || frame.type === "approval") return malformed()
-      if (frame.type === "hub") return void (session.hub ??= peers.join((ask) => session.channel.send(ask)))
+      if (frame.type === "hub")
+        return void (session.hub ??= peers.join((ask) => session.channel.send(ask), frame.deliversFiles ?? false))
       if (frame.type === "answer") {
         const { envelope } = frame
         return session.hub?.answer(frame.id, "error" in envelope ? envelope : { result: envelope.result })
@@ -360,4 +362,4 @@ const make = Effect.gen(function* () {
   )
 })
 
-export const layer = Layer.effectDiscard(make)
+export const layer = (features: ReadonlyArray<RemoteFeature>) => Layer.effectDiscard(make(features))

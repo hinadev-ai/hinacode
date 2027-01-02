@@ -280,7 +280,7 @@ const models = async (): Promise<ReadonlyArray<SimulatorModel>> => {
 
 const truncate = (text: string, max: number) => (text.length > max ? text.slice(0, max) : text)
 
-const flattenAxe = (nodes: ReadonlyArray<unknown>, into: Array<DeviceElement> = []): Array<DeviceElement> => {
+export const flattenAxe = (nodes: ReadonlyArray<unknown>, into: Array<DeviceElement> = []): Array<DeviceElement> => {
   for (const raw of nodes) {
     const node = decodeAxeNode(raw)
     const role = node.role ?? node.type ?? ""

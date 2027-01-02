@@ -2,18 +2,23 @@ import { Context, Effect, Layer } from "effect"
 import { McpSchema, Toolkit } from "effect/ai"
 import { Devices } from "../../services/devices/Devices.ts"
 import { TinyVm } from "../../services/tinyVm/TinyVm.ts"
+import * as PendingCalls from "../pendingCalls.ts"
 import { AgentTools, agentToolsLayer } from "./agents.ts"
 import { registerArtifactTools } from "./artifacts.ts"
-import { BotItemTools, botItemToolsLayer } from "./botItems.ts"
+import { ProjectTools, projectToolsLayer } from "./projects.ts"
+import { FileTools, fileToolsLayer } from "./files.ts"
 import { DeviceTools, deviceToolsLayer } from "./devices.ts"
 import { LinearTools, linearToolsLayer } from "./linear.ts"
 import { PullRequestTools, pullRequestToolsLayer } from "./pullRequests.ts"
 import { ReviewTools, reviewToolsLayer } from "./reviewChanges.ts"
+import { ScriptTools, scriptToolsLayer } from "./runScript.ts"
+import { RoutineTools, routineToolsLayer } from "./routines.ts"
 import { SecretTools, secretToolsLayer } from "./secrets.ts"
 import { TerminalTools, terminalToolsLayer } from "./terminals.ts"
 import { ThreadTools, threadToolsLayer } from "./threads.ts"
 import { VmTools, vmToolsLayer } from "./tinyVm.ts"
 import * as McpTool from "./tool.ts"
+import { WaitCallTools, waitCallToolsLayer } from "./waitCall.ts"
 
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -23,12 +28,16 @@ export const layer = Layer.effectDiscard(
       Toolkit.merge(
         SecretTools,
         ThreadTools,
-        BotItemTools,
+        ProjectTools,
         AgentTools,
         ReviewTools,
         PullRequestTools,
         LinearTools,
         TerminalTools,
+        RoutineTools,
+        FileTools,
+        ScriptTools,
+        WaitCallTools,
       ),
     )
     yield* registerArtifactTools
@@ -46,14 +55,19 @@ export const layer = Layer.effectDiscard(
     Layer.mergeAll(
       secretToolsLayer,
       threadToolsLayer,
-      botItemToolsLayer,
+      projectToolsLayer,
       agentToolsLayer,
       reviewToolsLayer,
       pullRequestToolsLayer,
       linearToolsLayer,
       terminalToolsLayer,
+      routineToolsLayer,
       vmToolsLayer,
       deviceToolsLayer,
+      fileToolsLayer,
+      scriptToolsLayer,
+      waitCallToolsLayer,
     ),
   ),
+  Layer.provide(PendingCalls.layer),
 )

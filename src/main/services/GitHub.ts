@@ -694,6 +694,7 @@ const toCheckRun = (entry: RollupEntry): CheckRun => {
           : name,
     status: checkOutcome(entry) ?? "skipped",
     url: entry.detailsUrl || entry.targetUrl || null,
+    ...(entry.conclusion === "CANCELLED" && { cancelled: true }),
   }
 }
 
@@ -1015,6 +1016,7 @@ export class GitHub extends Context.Service<
     readonly installed: Effect.Effect<boolean>
     readonly auth: Effect.Effect<GitHubAuth, CommandError | GitHubRateLimitedError | Schema.SchemaError>
     readonly token: Effect.Effect<string, GitHubError>
+    readonly isPrivate: (repository: GitHubRepository) => Effect.Effect<boolean>
     readonly assetUrl: (id: string) => Effect.Effect<string | null, GitHubError>
     readonly run: (cwd: string, args: ReadonlyArray<string>) => Effect.Effect<string, GitHubError>
     readonly pullRequest: (
@@ -1126,6 +1128,7 @@ const MERGEABLE_RECHECKS = 5
 const DISCARD_RECHECK = "1 second"
 const DISCARD_RECHECKS = 5
 const ASSET_TIMEOUT_MS = 15_000
+const VISIBILITY_TIMEOUT_MS = 10_000
 
 const make = Effect.gen(function* () {
   const exec = makeExec(yield* ChildProcessSpawner.ChildProcessSpawner)
@@ -1591,6 +1594,17 @@ const make = Effect.gen(function* () {
     Effect.map((stdout) => stdout.trim()),
   )
 
+  const isPrivate = ({ owner, name }: GitHubRepository) =>
+    Effect.tryPromise((signal) =>
+      fetch(`https://github.com/${owner}/${name}.git/info/refs?service=git-upload-pack`, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(VISIBILITY_TIMEOUT_MS)]),
+      }),
+    ).pipe(
+      Effect.tap((response) => Effect.promise(() => response.body?.cancel() ?? Promise.resolve())),
+      Effect.map(({ status }) => status === 401 || status === 404),
+      Effect.orElseSucceed(() => false),
+    )
+
   const assetUrl = (id: string) =>
     Effect.gen(function* () {
       const authorization = `Bearer ${yield* token}`
@@ -1615,6 +1629,7 @@ const make = Effect.gen(function* () {
     installed: Effect.promise(() => findBinary("gh")).pipe(Effect.map((path) => path !== undefined)),
     auth,
     token,
+    isPrivate,
     assetUrl,
     run: gh,
     pullRequest: (raw) => Effect.map(read(raw), toPullRequest),

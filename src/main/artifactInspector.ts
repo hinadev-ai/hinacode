@@ -1,11 +1,15 @@
 import { Option, Schema } from "effect"
+import { FALLBACK_THEMES } from "../shared/artifactTheme.ts"
 import { artifactUrl } from "../shared/channels.ts"
+import { captureCoverPage } from "./artifactCover.ts"
 import { withArtifactPage } from "./artifactPage.ts"
 import {
   type ArtifactInspection,
+  type CapturePreviewPage,
   INSPECTION_VIEWPORT,
   type InspectPage,
   layerWith,
+  PREVIEW_VIEWPORT,
 } from "./services/ArtifactInspector.ts"
 
 const MAX_ERRORS = 10
@@ -91,9 +95,14 @@ const inspectPage: InspectPage = async (id, entry, theme) => {
     {
       url: `${artifactUrl(id, entry)}${query}`,
       size: INSPECTION_VIEWPORT,
-      onProblem: (message) => {
-        const problem = decodeProblem(message)
-        if (Option.isSome(problem) && errors.size < MAX_ERRORS) errors.add(errorLine(root, problemText(problem.value)))
+      prepare: async ({ debugger: devtools }) => {
+        devtools.attach("1.3")
+        devtools.on("message", (_event, method, params) => {
+          const problem = decodeProblem({ method, params })
+          if (Option.isSome(problem) && errors.size < MAX_ERRORS)
+            errors.add(errorLine(root, problemText(problem.value)))
+        })
+        await Promise.all([devtools.sendCommand("Runtime.enable"), devtools.sendCommand("Log.enable")])
       },
     },
     async (page) => {
@@ -109,4 +118,19 @@ const inspectPage: InspectPage = async (id, entry, theme) => {
   )
 }
 
-export const electronArtifactInspector = layerWith(inspectPage)
+const capturePreviewPage: CapturePreviewPage = async (id, entry, scheme, activeTheme) => {
+  const theme = activeTheme?.scheme === scheme ? activeTheme : FALLBACK_THEMES[scheme]
+  const query = `?theme=${encodeURIComponent(JSON.stringify(theme))}`
+  return withArtifactPage(
+    {
+      url: `${artifactUrl(id, entry)}${query}`,
+      size: PREVIEW_VIEWPORT,
+    },
+    async (page) => {
+      const image = await page.capturePage()
+      return { data: image.toJPEG(75), mimeType: "image/jpeg" }
+    },
+  )
+}
+
+export const electronArtifactInspector = layerWith(inspectPage, capturePreviewPage, captureCoverPage)

@@ -6,6 +6,7 @@ import { createInterface } from "node:readline"
 import { afterAll, beforeAll, describe, expect, layer } from "@effect/vitest"
 import { NodeServices } from "@effect/platform-node"
 import { Effect, Layer } from "effect"
+import { TestClock } from "effect/testing"
 import * as Db from "../db/client.ts"
 import { seedThread } from "../db/testing.ts"
 import { Ports, layer as portsLayer } from "./Ports.ts"
@@ -113,6 +114,7 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
         const worktree = yield* Effect.promise(() => mkdtemp(join(base, "worktree-")))
         yield* listenIn(root)
         const listener = yield* listenIn(worktree)
+        if (process.platform !== "linux") yield* TestClock.adjust("2 seconds")
         const { threadId } = yield* seedThread({
           rootPath: root,
           worktree: { path: worktree, baseRef: "main", status: "ready" },
@@ -125,9 +127,11 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
       Effect.gen(function* () {
         const root = yield* Effect.promise(() => mkdtemp(join(base, "repo-")))
         const first = yield* listenIn(root)
+        if (process.platform !== "linux") yield* TestClock.adjust("2 seconds")
         const { threadId } = yield* seedThread({ rootPath: root })
         expect(yield* portsOf(threadId)).toStrictEqual([first])
         const second = yield* listenIn(root)
+        if (process.platform !== "linux") yield* TestClock.adjust("2 seconds")
         expect(yield* portsOf(threadId)).toStrictEqual([first, second].toSorted((a, b) => a.port - b.port))
       }),
     )

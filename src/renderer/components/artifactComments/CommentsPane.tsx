@@ -1,3 +1,4 @@
+import type { ReactNode } from "react"
 import { ArrowLeftIcon, CloseIcon } from "@hinacode/icons"
 import { AsyncResult } from "effect/reactivity"
 import type { ArtifactComment, ArtifactFeedback } from "../../../shared/artifact.ts"
@@ -16,6 +17,7 @@ export function CommentsPane({
   focused,
   onShowAnchor,
   onClose,
+  footer,
 }: {
   threadId: string
   feedback: AsyncResult.AsyncResult<ArtifactFeedback, unknown>
@@ -24,6 +26,7 @@ export function CommentsPane({
   focused: string | null
   onShowAnchor: (comment: ArtifactComment) => void
   onClose: () => void
+  footer?: ReactNode
 }) {
   return (
     <section
@@ -73,6 +76,7 @@ export function CommentsPane({
           ))
           .orElse(() => null)}
       </ScrollArea>
+      {footer !== undefined && <div className="shrink-0 border-t border-border p-2.5">{footer}</div>}
     </section>
   )
 }

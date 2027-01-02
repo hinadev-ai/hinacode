@@ -27,17 +27,21 @@ function useCurrentBranch(projectId: string) {
 
 interface Refs {
   readonly branches: readonly string[]
+  readonly taken: readonly string[]
   readonly pullRequests: readonly OpenPullRequest[]
   readonly defaultBranch: string | null
 }
 
-const noRefs: Refs = { branches: [], pullRequests: [], defaultBranch: null }
+const noRefs: Refs = { branches: [], taken: [], pullRequests: [], defaultBranch: null }
 
 const branchesAtom = familyOf((projectId: string) =>
   Atom.make((get) => {
     if (beforeFirstHandshake(get)) return Effect.never
     return Effect.all({
       branches: request("projects.branches", { id: projectId }),
+      taken: request("projects.takenBranches", { id: projectId }).pipe(
+        Effect.orElseSucceed((): readonly string[] => []),
+      ),
       defaultBranch: request("projects.defaultBranch", { id: projectId }),
     }, { concurrency: "unbounded" })
   }),
@@ -55,7 +59,11 @@ const pullRequestsAtom = rpcFamily("projects.pullRequests")
 
 type Listed<A> = Atom.Atom<AsyncResult.AsyncResult<A, RpcError>>
 
-const closedBranchesAtom: Listed<{ readonly branches: readonly string[]; readonly defaultBranch: string }> = Atom.make(
+const closedBranchesAtom: Listed<{
+  readonly branches: readonly string[]
+  readonly taken: readonly string[]
+  readonly defaultBranch: string
+}> = Atom.make(
   AsyncResult.initial(),
 )
 const closedPullRequestsAtom: Listed<readonly OpenPullRequest[]> = Atom.make(AsyncResult.initial())
@@ -67,8 +75,8 @@ function useRefs(projectId: string, open: boolean, onError: (message: string) =>
   const pullRequests = AsyncResult.value(useAtomValue(open ? pullRequestsAtom({ id: projectId }) : closedPullRequestsAtom))
   useAtomMount<AsyncResult.AsyncResult<unknown, RpcError>>(open ? fetchOriginAtom(projectId) : closedFetchAtom)
   useAtomSubscribe(branchesSource, reportFailure(onError))
-  const { branches, defaultBranch } = Option.getOrElse(listed, () => noRefs)
-  return { branches, defaultBranch, pullRequests: Option.getOrElse(pullRequests, () => noRefs.pullRequests) }
+  const { branches, taken, defaultBranch } = Option.getOrElse(listed, () => noRefs)
+  return { branches, taken, defaultBranch, pullRequests: Option.getOrElse(pullRequests, () => noRefs.pullRequests) }
 }
 
 function filterRefs({ branches, pullRequests }: Refs, query: string) {
@@ -164,6 +172,7 @@ function WorkspaceSheetBody({
 }) {
   const refs = useRefs(thread.projectId, true, onError)
   const { pullRequests, branches } = filterRefs(refs, workspace.ref)
+  const { taken } = refs
   const setWorkspace = (next: Workspace | null) => useDrafts.getState().setWorkspace(thread.id, next)
   const pick = (ref: string) => setWorkspace({ mode: workspace.mode, ref })
 
@@ -186,7 +195,11 @@ function WorkspaceSheetBody({
         <OptionRow
           label={copy("mobile_workspace_project_root")}
           icon="Folder"
-          hint={copy("mobile_workspace_project_root_hint")}
+          hint={copy(
+            taken.includes(workspace.ref.trim())
+              ? "mobile_workspace_existing_worktree_hint"
+              : "mobile_workspace_project_root_hint",
+          )}
           selected={workspace.mode === "local"}
           onPress={() => workspace.mode !== "local" && setWorkspace(null)}
         />
@@ -224,6 +237,7 @@ function WorkspaceSheetBody({
             <OptionRow
               key={branch}
               label={branch}
+              hint={taken.includes(branch) ? copy("thread_worktree_ref_taken") : undefined}
               icon="Branch"
               monospace
               selected={workspace.ref.trim() === branch}

@@ -13,6 +13,7 @@ export const ProviderId = Schema.Literals([
   "pi",
   "antigravity",
   "sakana",
+  "grok",
 ])
 export type ProviderId = typeof ProviderId.Type
 
@@ -125,6 +126,23 @@ export const presetModels = (
   return preset.length === 0 || !picked.some((model) => model.id !== keep) ? listed : picked
 }
 
+export const shownModelIds = (listed: ReadonlyArray<string>, preset: ReadonlyArray<string>): ReadonlySet<string> => {
+  const isListed = new Set(listed)
+  const kept = preset.filter((id) => isListed.has(id))
+  return new Set(kept.length === 0 ? listed : kept)
+}
+
+export const togglePreset = (
+  listed: ReadonlyArray<string>,
+  preset: ReadonlyArray<string>,
+  id: string,
+  show: boolean,
+): ReadonlyArray<string> => {
+  const shown = shownModelIds(listed, preset)
+  const next = listed.filter((other) => (other === id ? show : shown.has(other)))
+  return next.length === listed.length ? [] : next
+}
+
 export const AgentCommand = Schema.Struct({
   trigger: Schema.Literals(["/", "$"]),
   name: Schema.String,
@@ -146,6 +164,17 @@ export const SessionScope = Schema.Struct({
 })
 export type SessionScope = typeof SessionScope.Type
 
+export const ServiceToolCall = Schema.Struct({
+  service: Schema.String,
+  host: Schema.String,
+  tool: Schema.String,
+  readOnly: Schema.Boolean,
+  nowReadOnly: Schema.Boolean,
+})
+export type ServiceToolCall = typeof ServiceToolCall.Type
+
+export const APPROVAL_SHOWN_CHARS = 20_000
+
 export const ApprovalRequest = Schema.Struct({
   id: Schema.String,
   threadId: Schema.String,
@@ -156,11 +185,17 @@ export const ApprovalRequest = Schema.Struct({
   detail: Schema.String,
   input: Schema.optional(Schema.Unknown),
   sessionScope: Schema.optional(SessionScope),
+  allowForSession: Schema.optional(Schema.Boolean),
+  userOnly: Schema.optional(Schema.Boolean),
+  serviceTool: Schema.optional(ServiceToolCall),
 })
 export type ApprovalRequest = typeof ApprovalRequest.Type
 
 export const ApprovalDecision = Schema.Literals(["allow", "allow_for_session", "deny"])
 export type ApprovalDecision = typeof ApprovalDecision.Type
+
+export const UserApprovalDecision = Schema.Literals([...ApprovalDecision.literals, "allow_always"])
+export type UserApprovalDecision = typeof UserApprovalDecision.Type
 
 const QuestionOption = Schema.Struct({ label: Schema.String, description: Schema.String })
 type QuestionOption = typeof QuestionOption.Type
@@ -357,9 +392,12 @@ export interface RunTurnInput {
   readonly forkAt: string | null
   readonly home: AccountHome | null
   readonly mcpServer: McpConnection
+  readonly services: ReadonlyArray<ServiceConnection>
   readonly instructions: string
+  readonly coordinator?: boolean | undefined
   readonly unreadablePaths: ReadonlyArray<string>
   readonly onOpen?: Effect.Effect<void>
+  readonly onWithdrawn?: Effect.Effect<void>
 }
 
 export interface McpConnection {
@@ -367,9 +405,38 @@ export interface McpConnection {
   readonly headers: { readonly authorization: string }
 }
 
+export interface ServiceConnection {
+  readonly name: string
+  readonly version: string
+  readonly connection: McpConnection
+}
+
 export const RUN_AGENT_TOOL = "run_agent"
 
 export const WAIT_AGENT_TOOL = "wait_agent"
+
+export const WAIT_CALL_TOOL = "wait_call"
+
+export const stillRunning = (tool: string, callId: string) =>
+  `${tool} is still running. Call ${WAIT_CALL_TOOL} with callId "${callId}" to keep waiting for its result. Do not call ${tool} again, and do not end your turn before it answers, because the call stops when the turn ends.`
+
+export const stillWaiting = (tool: string, callId: string) =>
+  `${tool} is waiting for the user's approval and has not run. Call ${WAIT_CALL_TOOL} with callId "${callId}" to keep waiting for the answer. Do not call ${tool} again, and do not end your turn before it answers, because the question goes away when the turn ends.`
+
+export const isStillRunning = (result: string) => /^\w+ is still running\. Call wait_call with callId "/.test(result)
+
+export const RUN_SCRIPT_TOOL = "run_script"
+
+export const RUN_SCRIPT_TIMEOUT_MINUTES = 4.5
+
+export const SEND_FILES_TOOL = "send_files"
+
+const ASKS_EVERY_TIME: ReadonlySet<string> = new Set([RUN_SCRIPT_TOOL, SEND_FILES_TOOL])
+
+export const grantsForSession = (toolName: string) => !ASKS_EVERY_TIME.has(ownToolName(toolName) ?? "")
+
+export const sessionDecision = (toolName: string, decision: ApprovalDecision): ApprovalDecision =>
+  decision === "allow_for_session" && !grantsForSession(toolName) ? "allow" : decision
 
 export const isRunAgentTool = (name: string) => ownToolName(name) === RUN_AGENT_TOOL
 
@@ -379,10 +446,13 @@ export const PUBLISH_DOCUMENT_TOOL = "publish_document"
 
 export const PUBLISH_WHITEBOARD_TOOL = "publish_whiteboard"
 
+export const PUBLISH_SHEET_TOOL = "publish_sheet"
+
 const kindOfPublishTool = new Map<string, ArtifactKind>([
   [PUBLISH_ARTIFACT_TOOL, "page"],
   [PUBLISH_DOCUMENT_TOOL, "document"],
   [PUBLISH_WHITEBOARD_TOOL, "whiteboard"],
+  [PUBLISH_SHEET_TOOL, "sheet"],
 ])
 
 export const publishedKind = (name: string) => kindOfPublishTool.get(ownToolName(name)) ?? null
@@ -393,14 +463,14 @@ export const isPublishDocumentTool = (name: string) => publishedKind(name) === "
 
 export const publishedArtifact = (result: string): { id: string; version: number } | null => {
   const [, id, version] =
-    /^Published (?:artifact|document|whiteboard) ([a-z0-9][a-z0-9-]*) version (\d+)/.exec(result) ?? []
+    /^Published (?:artifact|document|whiteboard|sheet) ([a-z0-9][a-z0-9-]*) version (\d+)/.exec(result) ?? []
   return id === undefined ? null : { id, version: Number(version) }
 }
 
 export const publishedArtifactId = (result: string) => publishedArtifact(result)?.id ?? null
 
 export const publishedTitle = (result: string) =>
-  /^Published (?:artifact|document|whiteboard) [a-z0-9][a-z0-9-]* version \d+: "(.*)"\./.exec(result)?.[1] ?? null
+  /^Published (?:artifact|document|whiteboard|sheet) [a-z0-9][a-z0-9-]* version \d+: "(.*)"\./.exec(result)?.[1] ?? null
 
 const textOfBlock = (block: unknown) =>
   typeof block === "object" && block !== null && Reflect.get(block, "type") === "text"
@@ -419,6 +489,28 @@ export const outputText = (output: unknown): string => {
       : JSON.stringify(blocks)
 }
 
+export const SHARE_FILE_TOOL = "share_file"
+
+export const isShareFileTool = (name: string) => ownToolName(name) === SHARE_FILE_TOOL
+
+export interface SharedFile {
+  readonly name: string
+  readonly bytes: number
+  readonly path: string
+}
+
+export const sharedFileResult = ({ name, bytes, path }: SharedFile) =>
+  `Shared "${name}" (${bytes} bytes). HinaCode keeps a copy at: ${path}`
+
+export const sharedFileIn = (result: string): SharedFile | null => {
+  const [, name, bytes, path] =
+    /^Shared "([^"\n]+)" \((\d+) bytes\)\. HinaCode keeps a copy at: (.+)$/m.exec(result) ?? []
+  return name === undefined || path === undefined ? null : { name, bytes: Number(bytes), path }
+}
+
+export const tooLargeToShare = (path: string, limit: string) =>
+  `${path} is larger than ${limit}, the most a shared file can be.`
+
 const CREATE_THREAD_TOOL = "create_thread"
 
 const VM_HAND_OVER_TOOL = "vm_hand_over"
@@ -428,6 +520,17 @@ export const isVmHandOverTool = (name: string) => ownToolName(name) === VM_HAND_
 export const isCreateThreadTool = (name: string) => ownToolName(name) === CREATE_THREAD_TOOL
 
 export const createdThreadId = (result: string) => /^Created thread ([\w-]+)/.exec(result)?.[1] ?? null
+
+const WRITE_PROJECT_NOTE_TOOL = "write_project_note"
+
+export const isWriteProjectNoteTool = (name: string) => ownToolName(name) === WRITE_PROJECT_NOTE_TOOL
+
+const SAVE_ROUTINE_TOOL = "save_routine"
+
+export const isSaveRoutineTool = (name: string) => ownToolName(name) === SAVE_ROUTINE_TOOL
+
+export const createdRoutineId = (result: string) =>
+  /^Created routine ".*" with id ([\w-]+)\. /s.exec(result)?.[1] ?? null
 
 export const toolArgument = (input: unknown, key: string): unknown => {
   if (!Predicate.isObject(input)) return undefined

@@ -6,6 +6,7 @@ import { useUi } from "../../stores/ui.ts"
 import { ChordKeys } from "../ChordKeys.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip.tsx"
 import { type SidePanelView, viewById } from "./views.ts"
+import { ViewStatus } from "./ViewStatus.tsx"
 
 interface ActivityBarProps {
   readonly threadId: string
@@ -84,7 +85,11 @@ function ActivityTab({ view, threadId, chord, selected, focusable, panelId }: Ac
             aria-selected={selected}
             aria-controls={selected ? panelId : undefined}
             tabIndex={focusable ? 0 : -1}
-            onClick={() => useUi.getState().toggleView(threadId, view.id, { focus: view.id === "sidechat" })}
+            onClick={() => {
+              const { showView, toggleSidePanel } = useUi.getState()
+              if (selected) toggleSidePanel()
+              else showView(threadId, view.id, { focus: view.id === "sidechat" })
+            }}
             className={cn(
               "relative flex size-9 items-center justify-center rounded-md text-muted-foreground pressable outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
               selected && "bg-muted text-foreground",
@@ -93,56 +98,12 @@ function ActivityTab({ view, threadId, chord, selected, focusable, panelId }: Ac
         }
       >
         {createElement(view.icon, { "aria-hidden": true, className: "size-[1.125rem]" })}
-        {view.badge && <ViewBadge useCount={view.badge} threadId={threadId} id={`${statusId}-badge`} />}
-        {view.dot && <ViewDot useLabel={view.dot} threadId={threadId} id={`${statusId}-dot`} />}
+        <ViewStatus view={view} threadId={threadId} id={statusId} floating />
       </TooltipTrigger>
       <TooltipContent side="left">
         {view.title()}
         {chord && <ChordKeys chord={chord} />}
       </TooltipContent>
     </Tooltip>
-  )
-}
-
-function ViewDot({
-  useLabel,
-  threadId,
-  id,
-}: {
-  useLabel: (threadId: string) => string | null
-  threadId: string
-  id: string
-}) {
-  // oxlint-disable-next-line react/rules-of-hooks -- the registry is a module constant, so each keyed dot always gets the same hook.
-  const label = useLabel(threadId)
-  if (label === null) return null
-  return (
-    <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-pr-open ring-2 ring-background">
-      <span id={id} className="sr-only">
-        {label}
-      </span>
-    </span>
-  )
-}
-
-function ViewBadge({
-  useCount,
-  threadId,
-  id,
-}: {
-  useCount: (threadId: string) => number
-  threadId: string
-  id: string
-}) {
-  // oxlint-disable-next-line react/rules-of-hooks -- the registry is a module constant, so each keyed badge always gets the same hook.
-  const count = useCount(threadId)
-  if (count === 0) return null
-  return (
-    <span className="absolute -top-0.5 -right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-working px-1 text-2xs font-medium text-background tabular-nums">
-      <span aria-hidden>{count}</span>
-      <span id={id} className="sr-only">
-        {m.agents_running_count({ count })}
-      </span>
-    </span>
   )
 }

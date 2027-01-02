@@ -67,6 +67,7 @@ const searchThreads = async (query: string, ctx: PaletteContext): Promise<Readon
 
 export const threadSearchSource: PaletteSource = {
   group: "threads",
+  usesQuery: true,
   items: (query, ctx) => {
     if (query === "") {
       lastThreads = null
@@ -96,6 +97,7 @@ const searchFiles = async (
 
 export const fileSearchSource: PaletteSource = {
   group: "files",
+  usesQuery: true,
   items: (query, ctx) => {
     if (query === "" || !ctx.threadId) {
       lastFiles = null
@@ -107,12 +109,15 @@ export const fileSearchSource: PaletteSource = {
   },
 }
 
-const matchIndexes = (text: string, pattern: RegExp | null): Array<number> =>
-  pattern === null
-    ? []
-    : [...text.matchAll(pattern)].flatMap((match) =>
-        Array.from({ length: match[0].length }, (_, offset) => match.index + offset),
-      )
+const NO_MATCHES: ReadonlyArray<number> = []
+
+const matchIndexes = (text: string, pattern: RegExp | null): ReadonlyArray<number> => {
+  if (pattern === null) return NO_MATCHES
+  const indexes = [...text.matchAll(pattern)].flatMap((match) =>
+    Array.from({ length: match[0].length }, (_, offset) => match.index + offset),
+  )
+  return indexes.length > 0 ? indexes : NO_MATCHES
+}
 
 export function rankLiteral(items: ReadonlyArray<PaletteItem>, query: string): ReadonlyArray<RankedGroup> {
   const pattern = findPattern(query)

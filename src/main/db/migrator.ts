@@ -60,6 +60,31 @@ import botProjectKind from "./migrations/0058_bot_project_kind.ts"
 import botItem from "./migrations/0059_bot_item.ts"
 import worktreeArchivedHead from "./migrations/0060_worktree_archived_head.ts"
 import sakanaProvider from "./migrations/0061_sakana_provider.ts"
+import turnCheckpoints from "./migrations/0062_turn_checkpoints.ts"
+import threadRace from "./migrations/0063_thread_race.ts"
+import sandboxMachine from "./migrations/0064_sandbox_machine.ts"
+import threadTurnEndedAt from "./migrations/0065_thread_turn_ended_at.ts"
+import botConnector from "./migrations/0066_bot_connector.ts"
+import botItemConductor from "./migrations/0067_bot_item_conductor.ts"
+import botItemRemoteTarget from "./migrations/0068_bot_item_remote_target.ts"
+import sandboxPhase from "./migrations/0069_sandbox_phase.ts"
+import grokProvider from "./migrations/0070_grok_provider.ts"
+import projectFolder from "./migrations/0071_project_folder.ts"
+import projectCoordination from "./migrations/0072_project_coordination.ts"
+import worktreeExternal from "./migrations/0073_worktree_external.ts"
+import projectIcon from "./migrations/0074_project_icon.ts"
+import projectPeerMessages from "./migrations/0077_project_peer_messages.ts"
+import threadLastStop from "./migrations/0075_thread_last_stop.ts"
+import deliveredMessage from "./migrations/0078_delivered_message.ts"
+import workerReport from "./migrations/0079_worker_report.ts"
+import sandboxGithubLogin from "./migrations/0080_sandbox_github_login.ts"
+import projectUnpause from "./migrations/0081_project_unpause.ts"
+import remoteService from "./migrations/0082_remote_service.ts"
+import remoteServiceAccount from "./migrations/0083_remote_service_account.ts"
+import perfIndexes from "./migrations/0084_perf_indexes.ts"
+import dropBotConnectors from "./migrations/0085_drop_bot_connectors.ts"
+import projectDefaultAccount from "./migrations/0086_project_default_account.ts"
+import pipelines from "./migrations/0087_pipelines.ts"
 
 const run = Migrator.make({})
 
@@ -125,6 +150,31 @@ export const runMigrations = run({
     "59_bot_item": botItem,
     "60_worktree_archived_head": worktreeArchivedHead,
     "61_sakana_provider": sakanaProvider,
+    "62_turn_checkpoints": turnCheckpoints,
+    "63_thread_race": threadRace,
+    "64_sandbox_machine": sandboxMachine,
+    "65_thread_turn_ended_at": threadTurnEndedAt,
+    "66_bot_connector": botConnector,
+    "67_bot_item_conductor": botItemConductor,
+    "68_bot_item_remote_target": botItemRemoteTarget,
+    "69_sandbox_phase": sandboxPhase,
+    "70_grok_provider": grokProvider,
+    "71_project_folder": projectFolder,
+    "72_project_coordination": projectCoordination,
+    "73_worktree_external": worktreeExternal,
+    "74_project_icon": projectIcon,
+    "75_thread_last_stop": threadLastStop,
+    "77_project_peer_messages": projectPeerMessages,
+    "78_delivered_message": deliveredMessage,
+    "79_worker_report": workerReport,
+    "80_sandbox_github_login": sandboxGithubLogin,
+    "81_project_unpause": projectUnpause,
+    "82_remote_service": remoteService,
+    "83_remote_service_account": remoteServiceAccount,
+    "84_perf_indexes": perfIndexes,
+    "85_drop_bot_connectors": dropBotConnectors,
+    "86_project_default_account": projectDefaultAccount,
+    "87_pipelines": pipelines,
   }),
 }).pipe(
   Effect.tap((ran) =>

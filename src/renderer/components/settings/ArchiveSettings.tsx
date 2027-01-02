@@ -139,7 +139,7 @@ function DaysInput({
         placeholder={m.settings_archive_never()}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
-        className="w-20 tabular-nums"
+        className="w-20"
       />
       <span className={cn("text-sm text-muted-foreground", draft === "" && "invisible")}>
         {m.settings_archive_days_unit()}

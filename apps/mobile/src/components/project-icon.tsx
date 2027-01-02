@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react"
+import type { ProjectKind } from "@shared/domain.ts"
 import { useState } from "react"
 import { Image, Platform } from "react-native"
 import { SvgXml } from "react-native-svg"
@@ -7,7 +8,9 @@ import { Atom, AsyncResult } from "effect/reactivity"
 import { Icon } from "@/components/icon"
 import { useTheme } from "@/hooks/use-theme"
 import { request, type RpcError } from "@/lib/connection"
+import { projectIcon as projectIconOf, projectKindIcon } from "@/lib/projects"
 import { beforeFirstHandshake, familyOf } from "@/lib/remote"
+import { useThreads } from "@/stores/threads"
 
 const projectIcon = familyOf((projectId: string) =>
   Atom.make((get) => {
@@ -21,11 +24,27 @@ const projectIcon = familyOf((projectId: string) =>
 const useProjectIcon = (projectId: string): string | null =>
   AsyncResult.getOrElse(useAtomValue(projectIcon(projectId)), () => null)
 
-export function ProjectIcon({ projectId, size }: { projectId: string; size: number }) {
+interface ProjectIconProps {
+  projectId: string
+  kind: ProjectKind
+  size: number
+}
+
+export function ProjectIcon(props: ProjectIconProps) {
+  return props.kind === "bot" ? <ChosenIcon {...props} /> : <RepositoryIcon {...props} />
+}
+
+function ChosenIcon({ projectId, kind, size }: ProjectIconProps) {
+  const theme = useTheme()
+  const icon = useThreads((state) => state.projects.find(({ id }) => id === projectId)?.icon)
+  return <Icon name={projectIconOf({ kind, icon })} size={size} color={theme.textMuted} />
+}
+
+function RepositoryIcon({ projectId, kind, size }: ProjectIconProps) {
   const theme = useTheme()
   const icon = useProjectIcon(projectId)
   const [failed, setFailed] = useState<string | null>(null)
-  if (icon === null || failed === icon) return <Icon name="Folder" size={size} color={theme.textMuted} />
+  if (icon === null || failed === icon) return <Icon name={projectKindIcon[kind]} size={size} color={theme.textMuted} />
   // FIXME: React Native's Image cannot draw SVG; the web's <img> can.
   const svg = Platform.OS === "web" ? null : svgMarkup(icon)
   if (svg !== null) return <SvgXml xml={svg} width={size} height={size} />

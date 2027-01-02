@@ -1,7 +1,7 @@
 import type { Artifact } from "./artifact.ts"
 import type { Project, Thread } from "./domain.ts"
 
-export type MentionKind = "thread" | "terminal" | "artifact"
+export type MentionKind = "thread" | "terminal" | "artifact" | "secret"
 
 export interface Mention {
   readonly kind: MentionKind
@@ -16,9 +16,13 @@ export const terminalMention = (terminalId: string) => mentionToken({ kind: "ter
 
 export const artifactMention = (artifactId: string) => mentionToken({ kind: "artifact", id: artifactId })
 
-export const MENTION = /@(thread|terminal|artifact):([\w-]+)/g
+export const secretMention = (name: string) => mentionToken({ kind: "secret", id: name })
 
-const WHOLE_MENTION = /^@(thread|terminal|artifact):([\w-]+)$/
+export const SECRET_NAME = /^[A-Za-z0-9][\w-]{0,63}$/
+
+export const MENTION = /@(thread|terminal|artifact|secret):([\w-]+)/g
+
+const WHOLE_MENTION = /^@(thread|terminal|artifact|secret):([\w-]+)$/
 
 export const parseMention = (token: string): Mention | null => {
   const match = WHOLE_MENTION.exec(token)

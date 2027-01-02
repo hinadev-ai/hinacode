@@ -1,16 +1,17 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from "electron"
-import { Effect, type ManagedRuntime } from "effect"
-import { EVENT_CHANNEL, RPC_CHANNEL } from "../shared/channels.ts"
-import type { PushEvent, RpcEnvelope } from "../shared/contract.ts"
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, session, shell } from "electron"
+import { Effect, type ManagedRuntime, Option, Schema } from "effect"
+import { EVENT_CHANNEL, RENDERER_STALL_CHANNEL, RPC_CHANNEL } from "../shared/channels.ts"
+import { type PushEvent, RendererStall, type RpcEnvelope } from "../shared/contract.ts"
 import type { NativeNotification, TrayThreadItem } from "../shared/domain.ts"
 import { exportArtifact } from "./artifactExport.ts"
 import { openArtifactSnapshot } from "./artifactSnapshot.ts"
 import { startFileDrag } from "./dragFile.ts"
 import { route } from "./environments/route.ts"
+import { APPLICATION_SUPPORT, importProfile, listProfiles } from "./browserProfiles.ts"
 import { askNotificationPermission, notificationPermission } from "./notificationPermission.ts"
 import type { AppServices, DesktopCalls } from "./rpc.ts"
-import { listOpeners, openWith } from "./openers.ts"
-import { externalUrl, isTrustedSender } from "./security.ts"
+import { listOpeners, openRemoteWith, openWith } from "./openers.ts"
+import { BROWSER_PARTITION, externalUrl, isTrustedSender } from "./security.ts"
 import { dispatchTouch, emulateTouch } from "./webviewTouch.ts"
 
 export const bringToFront = (window: BrowserWindow) => {
@@ -38,8 +39,9 @@ export interface DesktopHooks {
     readonly items: ReadonlyArray<TrayThreadItem>
   }) => void
   readonly showNotification?: (request: NativeNotification) => boolean
-  readonly closeNotification?: (threadId: string) => void
+  readonly closeNotification?: (threadId: string, questionId?: string) => void
   readonly testNotification?: (title: string, body: string) => boolean
+  readonly onRendererStall?: (entry: RendererStall) => void
 }
 
 const desktopCalls = (window: BrowserWindow | null, windows: SecondaryWindows, hooks?: DesktopHooks): DesktopCalls => ({
@@ -73,6 +75,13 @@ const desktopCalls = (window: BrowserWindow | null, windows: SecondaryWindows, h
     window === null
       ? Effect.void
       : Effect.tryPromise(() => dispatchTouch(window.webContents, webContentsId, touch)).pipe(Effect.ignore),
+  browserProfiles:
+    process.platform === "darwin" ? Effect.promise(() => listProfiles(APPLICATION_SUPPORT)) : Effect.succeed([]),
+  importBrowserProfile: (profile) =>
+    Effect.tryPromise({
+      try: async () => ({ cookies: await importProfile(session.fromPartition(BROWSER_PARTITION), profile) }),
+      catch: (cause) => ({ _tag: "ImportFailed", message: cause instanceof Error ? cause.message : String(cause) }),
+    }),
   reveal: (path) => Effect.sync(() => shell.showItemInFolder(path)),
   openExternal: (url) => {
     const allowed = externalUrl(url)
@@ -84,6 +93,7 @@ const desktopCalls = (window: BrowserWindow | null, windows: SecondaryWindows, h
   },
   openers: listOpeners,
   openWith,
+  openRemoteWith,
   dragFile: (path) =>
     Effect.tryPromise({
       try: async () => {
@@ -111,13 +121,15 @@ const desktopCalls = (window: BrowserWindow | null, windows: SecondaryWindows, h
   notificationPermission,
   askNotificationPermission,
   showNotification: (request) => Effect.sync(() => hooks?.showNotification?.(request) ?? false),
-  closeNotification: (threadId) => Effect.sync(() => hooks?.closeNotification?.(threadId)),
+  closeNotification: (threadId, questionId) => Effect.sync(() => hooks?.closeNotification?.(threadId, questionId)),
   testNotification: (title, body) => Effect.sync(() => hooks?.testNotification?.(title, body) ?? false),
 })
 
 const untrustedSender: RpcEnvelope<never> = {
   error: { tag: "UntrustedSender", message: "RPC is only available to the HinaCode window" },
 }
+
+const decodeRendererStall = Schema.decodeUnknownOption(RendererStall)
 
 export const registerIpc = (
   runtime: ManagedRuntime.ManagedRuntime<AppServices, unknown>,
@@ -130,6 +142,14 @@ export const registerIpc = (
       ? runtime.runPromise(route(raw, desktopCalls(BrowserWindow.fromWebContents(event.sender), windows, hooks)))
       : Promise.resolve(untrustedSender),
   )
+  if (hooks?.onRendererStall) {
+    const onRendererStall = hooks.onRendererStall
+    ipcMain.on(RENDERER_STALL_CHANNEL, (event, raw: unknown) => {
+      if (!isTrustedSender(event.senderFrame, appUrl)) return
+      const decoded = decodeRendererStall(raw)
+      if (Option.isSome(decoded)) onRendererStall(decoded.value)
+    })
+  }
 }
 
 export const sendToWindows = (encoded: typeof PushEvent.Encoded) => {

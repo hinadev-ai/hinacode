@@ -93,7 +93,7 @@ export function SchedulePicker({ value, timezone, onChange }: SchedulePickerProp
                 onChange={(event) =>
                   patch({ minute: Math.min(59, Math.max(0, Math.trunc(event.target.valueAsNumber || 0))) })
                 }
-                className="h-8 w-16 font-mono tabular-nums"
+                className="h-8 w-16 font-mono"
               />
             </>
           )}

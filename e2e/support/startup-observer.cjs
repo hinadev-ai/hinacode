@@ -1,4 +1,7 @@
+const { writeSync } = require("node:fs")
 const { app } = require("electron")
+
+app.once("quit", () => writeSync(1, "e2e: app quit\n"))
 
 globalThis.hinacodeStartupAppearance = new Promise((done, fail) => {
   app.once("browser-window-created", (_, nativeWindow) => {

@@ -82,6 +82,25 @@ export const Colors = {
 
 export type Palette = { readonly [K in keyof typeof Colors.light]: string }
 
+export const HomeStatusColors = {
+  light: { waiting: "#7d5a24", done: "#2f6b62", failed: "#96414c", merged: "#69589a" },
+  dark: { waiting: "#dcbc82", done: "#8cc0b2", failed: "#e3a0a8", merged: "#bdb0e0" },
+} as const
+
+const homePalette = (scheme: "light" | "dark"): Palette => {
+  const { waiting, done, failed, merged } = HomeStatusColors[scheme]
+  return {
+    ...Colors[scheme],
+    attention: waiting,
+    running: done,
+    danger: failed,
+    prMerged: merged,
+    prOpen: Colors[scheme].textResting,
+  }
+}
+
+export const HomeColors = { light: homePalette("light"), dark: homePalette("dark") }
+
 const toneColor = (theme: Palette): Record<IndicatorTone, string> => ({
   foreground: theme.text,
   muted: theme.textMuted,
@@ -107,6 +126,7 @@ export const ProviderColors = {
     pi: Colors.light.text,
     antigravity: Colors.light.text,
     sakana: "#d91515",
+    grok: Colors.light.text,
   },
   dark: {
     claude: "#d97757",
@@ -117,6 +137,7 @@ export const ProviderColors = {
     pi: Colors.dark.text,
     antigravity: Colors.dark.text,
     sakana: "#f03e3e",
+    grok: Colors.dark.text,
   },
 } as const
 

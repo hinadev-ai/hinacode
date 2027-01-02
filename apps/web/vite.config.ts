@@ -3,6 +3,7 @@ import tailwindcss from "@tailwindcss/vite"
 import { defineConfig, type Plugin } from "vite"
 import { lazyLocales, paraglide } from "../../vite.paraglide.ts"
 import { react } from "../../vite.react.ts"
+import { withoutUniverHyphenation, withoutUniverScrollbarReset } from "../../vite.univer.ts"
 
 const repo = resolve(import.meta.dirname, "../..")
 
@@ -40,7 +41,15 @@ export default defineConfig({
   root: import.meta.dirname,
   envDir: import.meta.dirname,
   resolve: { alias: { "@": resolve(repo, "src/renderer") } },
-  plugins: [react(), tailwindcss(), paraglide(), lazyLocales(), contentSecurityPolicy()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    paraglide(),
+    lazyLocales(),
+    withoutUniverHyphenation(),
+    withoutUniverScrollbarReset(),
+    contentSecurityPolicy(),
+  ],
   build: { outDir: resolve(import.meta.dirname, "dist"), emptyOutDir: true, target: "es2024" },
   worker: { format: "es" },
   server: { host: true, port: 4420, strictPort: true, fs: { allow: [repo] } },

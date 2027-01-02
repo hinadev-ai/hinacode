@@ -6,9 +6,8 @@ import { parseArgs } from "node:util"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import packageJson from "../package.json" with { type: "json" }
-import type { Artifact } from "./artifact.ts"
 import { handleArtifactRequest } from "./http.ts"
-import { type ArtifactStore, openArtifactStore } from "./store.ts"
+import { type ArtifactStore, type ListedArtifact, openArtifactStore } from "./store.ts"
 import { registerArtifactTools } from "./tools.ts"
 
 const USAGE = `Usage:
@@ -22,7 +21,7 @@ const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (character) => `&#
 const page = (title: string, body: string) =>
   `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title></head>${body}</html>`
 
-const listPage = (artifacts: Artifact[]) =>
+const listPage = (artifacts: ListedArtifact[]) =>
   page(
     "Artifacts",
     `<body style="font:15px/1.6 system-ui,sans-serif;max-width:720px;margin:32px auto;padding:0 16px"><h1>Artifacts</h1>${
@@ -37,7 +36,7 @@ const listPage = (artifacts: Artifact[]) =>
     }</body>`,
   )
 
-const viewPage = (artifact: Artifact) =>
+const viewPage = (artifact: ListedArtifact) =>
   page(
     artifact.title,
     `<body style="margin:0;height:100vh"><iframe sandbox="allow-scripts" src="/a/${artifact.id}/${artifact.entry.split("/").map(encodeURIComponent).join("/")}" style="display:block;border:0;width:100%;height:100%"></iframe><script>

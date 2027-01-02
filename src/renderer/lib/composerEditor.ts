@@ -11,11 +11,12 @@ import {
 import type { ReactNode } from "react"
 import type { AgentCommand } from "../../shared/agent.ts"
 import { type KnownTokens, quoteContentStart } from "../../shared/composerSyntax.ts"
-import { type Mention, type MentionKind, mentionToken } from "../../shared/mentions.ts"
+import { type Mention, type MentionKind, mentionToken, parseMention } from "../../shared/mentions.ts"
 import { chipClass, chipIconClass, chipIconShape } from "../components/CommandChip.tsx"
 import { codeRuns, highlighterFor, type Loaded } from "./codeTokens.ts"
 import { composerMarks } from "./composerMarks.ts"
 import { iconDom } from "./iconDom.ts"
+import { keyIconShape } from "@hinacode/icons"
 
 export interface MentionChip extends Mention {
   readonly label: string
@@ -117,6 +118,13 @@ const commandChip = (command: AgentCommand): Chip => ({
   label: command.label ?? command.name,
 })
 
+const mentionAt = (config: Config, token: string): MentionChip | undefined => {
+  const parsed = parseMention(token)
+  return parsed?.kind === "secret"
+    ? { ...parsed, label: parsed.id, icon: keyIconShape }
+    : config.mentionsByToken.get(token)
+}
+
 const mentionChip = (mention: MentionChip): Chip => ({
   kind: "mention",
   icon: mention.icon,
@@ -199,18 +207,33 @@ const placeholderBefore =
   "before:pointer-events-none before:float-left before:-mb-[1lh] before:h-lh before:w-full before:truncate before:text-muted-foreground before:content-[attr(data-placeholder)]"
 const placeholderAfter = "after:pointer-events-none after:text-muted-foreground after:content-[attr(data-placeholder)]"
 
-const highlighters = new Map<string, Loaded | null>()
+const MAX_UNKNOWN_LANGUAGES = 16
 
-function build(view: EditorView) {
+const highlighters = new Map<string, Loaded>()
+const unknownLanguages = new Set<string>()
+const waitingViews = new Map<string, Set<EditorView>>()
+const destroyedViews = new WeakSet<EditorView>()
+
+const markUnknownLanguage = (key: string) => {
+  unknownLanguages.delete(key)
+  unknownLanguages.add(key)
+  if (unknownLanguages.size > MAX_UNKNOWN_LANGUAGES) {
+    const oldest = unknownLanguages.values().next().value
+    if (oldest !== undefined) unknownLanguages.delete(oldest)
+  }
+}
+
+function build(view: EditorView, cachedFenceRanges: ReadonlyArray<Range<Decoration>> | null) {
   const { state } = view
   const config = state.field(configField)
   const text = state.doc.toString()
   const { main } = state.selection
   const decorations: Array<Range<Decoration>> = []
+  const fenceRanges: Array<Range<Decoration>> = cachedFenceRanges === null ? [] : [...cachedFenceRanges]
   const chips: Array<Range<Decoration>> = []
   const atomic: Array<Range<Decoration>> = []
   for (const mark of composerMarks(text, config.known, config.commands, main.empty ? main.head : null)) {
-    const mention = mark.kind === "mention" ? config.mentionsByToken.get(text.slice(mark.from, mark.to)) : undefined
+    const mention = mark.kind === "mention" ? mentionAt(config, text.slice(mark.from, mark.to)) : undefined
     if (mark.kind === "chip") {
       const chip = Decoration.replace({ widget: new ChipWidget(commandChip(mark.command)) }).range(mark.from, mark.to)
       decorations.push(chip)
@@ -247,27 +270,48 @@ function build(view: EditorView) {
       const edges = [mark.first && "rounded-t-md", mark.last && "rounded-b-md"].filter(Boolean).join(" ")
       decorations.push(Decoration.line({ class: `cm-fence-line bg-muted font-mono ${edges}` }).range(mark.from))
     } else if (mark.kind === "fenceCode") {
+      if (cachedFenceRanges !== null) continue
       const key = `${config.codeTheme ?? config.scheme}\0${mark.language}`
       const highlighter = highlighters.get(key)
       if (highlighter === undefined) {
-        void highlighterFor(config.codeTheme, config.scheme, mark.language).then((loaded) => {
-          highlighters.set(key, loaded)
-          view.dispatch({ effects: redraw.of(null) })
-        })
+        if (!unknownLanguages.has(key)) {
+          const waiting = waitingViews.get(key)
+          if (waiting !== undefined) {
+            waiting.add(view)
+          } else {
+            const views = new Set<EditorView>([view])
+            waitingViews.set(key, views)
+            void highlighterFor(config.codeTheme, config.scheme, mark.language).then((loaded) => {
+              const subscribers = waitingViews.get(key)
+              waitingViews.delete(key)
+              if (loaded === null) {
+                markUnknownLanguage(key)
+                return
+              }
+              unknownLanguages.delete(key)
+              highlighters.set(key, loaded)
+              for (const waitingView of subscribers ?? []) {
+                if (!destroyedViews.has(waitingView)) waitingView.dispatch({ effects: redraw.of(null) })
+              }
+            })
+          }
+        }
         continue
       }
-      if (highlighter === null) continue
       let offset = mark.from
       for (const run of codeRuns(highlighter, mark.code, mark.language)) {
-        if (run.color && run.text !== "")
-          decorations.push(
+        if (run.color && run.text !== "") {
+          fenceRanges.push(
             Decoration.mark({ attributes: { style: `color: ${run.color}` } }).range(offset, offset + run.text.length),
           )
+        }
         offset += run.text.length
       }
     } else if (mark.to > mark.from)
       decorations.push(Decoration.mark({ class: markClass[mark.kind] }).range(mark.from, mark.to))
   }
+
+  for (const range of fenceRanges) decorations.push(range)
 
   const lone = chips.length === 1 && chips[0]!.from === 0 && text.slice(chips[0]!.to) === " "
   const hint =
@@ -283,16 +327,23 @@ function build(view: EditorView) {
         class: text === "" ? placeholderBefore : placeholderAfter,
       }).range(0),
     )
-  return { decorations: Decoration.set(decorations, true), atomic: Decoration.set(atomic, true) }
+  return {
+    decorations: Decoration.set(decorations, true),
+    atomic: Decoration.set(atomic, true),
+    fenceRanges,
+  }
 }
 
 const marksPlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet
     atomic: DecorationSet
+    fenceRanges: ReadonlyArray<Range<Decoration>>
+    readonly view: EditorView
 
     constructor(view: EditorView) {
-      ;({ decorations: this.decorations, atomic: this.atomic } = build(view))
+      this.view = view
+      ;({ decorations: this.decorations, atomic: this.atomic, fenceRanges: this.fenceRanges } = build(view, null))
     }
 
     update(update: ViewUpdate) {
@@ -305,8 +356,24 @@ const marksPlugin = ViewPlugin.fromClass(
       const configured = update.transactions.some((transaction) =>
         transaction.effects.some((effect) => effect.is(setConfig) || effect.is(redraw)),
       )
-      if (update.docChanged || update.selectionSet || configured)
-        ({ decorations: this.decorations, atomic: this.atomic } = build(update.view))
+      if (update.docChanged || configured) {
+        ;({
+          decorations: this.decorations,
+          atomic: this.atomic,
+          fenceRanges: this.fenceRanges,
+        } = build(update.view, null))
+      } else if (update.selectionSet) {
+        ;({
+          decorations: this.decorations,
+          atomic: this.atomic,
+          fenceRanges: this.fenceRanges,
+        } = build(update.view, this.fenceRanges))
+      }
+    }
+
+    destroy() {
+      destroyedViews.add(this.view)
+      for (const views of waitingViews.values()) views.delete(this.view)
     }
   },
   {
@@ -317,7 +384,9 @@ const marksPlugin = ViewPlugin.fromClass(
       },
       compositionend: (_, view) => {
         delete view.dom.dataset.composing
-        requestAnimationFrame(() => view.dispatch({ effects: redraw.of(null) }))
+        requestAnimationFrame(() => {
+          if (!destroyedViews.has(view)) view.dispatch({ effects: redraw.of(null) })
+        })
       },
     },
     provide: (plugin) => EditorView.atomicRanges.of((view) => view.plugin(plugin)?.atomic ?? Decoration.none),
@@ -333,18 +402,23 @@ export function atomicBefore(view: EditorView, pos: number) {
 }
 
 const caretAfterQuoteMarker = EditorState.transactionFilter.of((transaction) => {
+  if (!transaction.docChanged && !transaction.selection) return transaction
   const { main } = transaction.newSelection
-  if (!main.empty || main.head !== transaction.newDoc.lineAt(main.head).from) return transaction
+  if (!main.empty) return transaction
+  const line = transaction.newDoc.lineAt(main.head)
+  if (main.head !== line.from || !line.text.startsWith("> ")) return transaction
   const contentStart = quoteContentStart(transaction.newDoc.toString(), main.head)
   return contentStart === null ? transaction : [transaction, { selection: { anchor: contentStart }, sequential: true }]
 })
 
 const leaveQuoteBackward = (view: EditorView) => {
   const { main } = view.state.selection
-  const lineStart = view.state.doc.lineAt(main.head).from
-  const atContentStart = main.empty && main.head === quoteContentStart(view.state.doc.toString(), lineStart)
-  if (!atContentStart || lineStart === 0) return false
-  view.dispatch({ selection: { anchor: lineStart - 1 }, scrollIntoView: true, userEvent: "select" })
+  if (!main.empty) return false
+  const line = view.state.doc.lineAt(main.head)
+  if (line.from === 0 || !line.text.startsWith("> ") || main.head !== line.from + 2) return false
+  const atContentStart = main.head === quoteContentStart(view.state.doc.toString(), line.from)
+  if (!atContentStart) return false
+  view.dispatch({ selection: { anchor: line.from - 1 }, scrollIntoView: true, userEvent: "select" })
   return true
 }
 

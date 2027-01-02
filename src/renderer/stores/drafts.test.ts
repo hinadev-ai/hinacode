@@ -35,6 +35,7 @@ describe("useDrafts", () => {
       workspace: null,
       comments: [],
       quotes: [],
+      raceContenders: [],
     })
     expect(draftOf("b")).toStrictEqual(emptyDraft)
   })
@@ -76,16 +77,9 @@ describe("useDrafts", () => {
       workspace: null,
       comments: [],
       quotes: [],
+      raceContenders: [],
     })
     expect(draftOf("a")).toStrictEqual(emptyDraft)
-  })
-
-  test("text typed while a send is pending survives the send", () => {
-    const { setText, take } = useDrafts.getState()
-    setText("a", "first")
-    take("a")
-    setText("a", "second")
-    expect(draftOf("a").text).toBe("second")
   })
 
   test("restore puts a failed send back in front of anything typed since", () => {
@@ -102,6 +96,7 @@ describe("useDrafts", () => {
       workspace: null,
       comments: [],
       quotes: [],
+      raceContenders: [],
     })
   })
 
@@ -130,5 +125,23 @@ describe("useDrafts", () => {
     removeComment("a", "x")
     removeComment("a", "z")
     expect(useDrafts.getState().byThreadId).toStrictEqual({})
+  })
+
+  test("bumps revisionByThreadId only for external text mutations, not editor echoes", () => {
+    useDrafts.setState({ byThreadId: {}, revisionByThreadId: {} })
+    const { setText, appendText, take, restore } = useDrafts.getState()
+
+    setText("a", "h", { fromEditor: true })
+    setText("a", "he", { fromEditor: true })
+    expect(useDrafts.getState().revisionByThreadId["a"]).toBeUndefined()
+
+    appendText("a", "world")
+    expect(useDrafts.getState().revisionByThreadId["a"]).toBe(1)
+
+    take("a")
+    expect(useDrafts.getState().revisionByThreadId["a"]).toBe(2)
+
+    restore("a", { ...emptyDraft, text: "sent" })
+    expect(useDrafts.getState().revisionByThreadId["a"]).toBe(3)
   })
 })

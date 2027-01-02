@@ -1,5 +1,6 @@
 import { create } from "zustand"
-import { routineIdOf, type Thread } from "../../shared/domain.ts"
+import { authorThreadIdOf, type Thread } from "../../shared/domain.ts"
+import { earlierRunIds, routineRuns } from "../../shared/routineRuns.ts"
 
 export interface ThreadsState {
   readonly byId: Readonly<Record<string, Thread>>
@@ -28,7 +29,10 @@ export const useThreads = create<ThreadsState>()((set) => ({
     }),
   upsert: (thread) =>
     set((state) => {
-      if (thread.sideOf !== null) return { sidechats: { ...state.sidechats, [thread.sideOf]: thread } }
+      if (thread.sideOf !== null) {
+        const others = Object.entries(state.sidechats).filter(([, sidechat]) => sidechat.id !== thread.id)
+        return { sidechats: { ...Object.fromEntries(others), [thread.sideOf]: thread } }
+      }
       return thread.status === "draft"
         ? { byId: without(state.byId, thread.id), drafts: { ...state.drafts, [thread.id]: thread } }
         : { byId: { ...state.byId, [thread.id]: thread }, drafts: without(state.drafts, thread.id) }
@@ -56,6 +60,7 @@ const inProjects = (state: Pick<ThreadsState, "byId">, projectIds: ReadonlyArray
 
 const isActive = (thread: Thread) => thread.status !== "archived"
 const isPinned = (thread: Thread) => thread.pinnedAt !== null
+export const earliestPinFirst = (a: Thread, b: Thread) => (a.pinnedAt ?? "").localeCompare(b.pinnedAt ?? "")
 const newestFirst = (a: Thread, b: Thread) => b.updatedAt.localeCompare(a.updatedAt)
 const isSnoozed = (thread: Thread, now: number) => thread.snoozedUntil !== null && Date.parse(thread.snoozedUntil) > now
 export const lastActivity = (thread: Thread) =>
@@ -76,16 +81,41 @@ export const selectProjectListThreads =
 export const selectBotChat = (botId: string) => (state: Pick<ThreadsState, "byId">) =>
   selectProjectThreads(botId)(state).toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
 
-export const selectThreadsStartedByBot = (botId: string) => (state: Pick<ThreadsState, "byId" | "sidechats">) => {
-  const creators = new Set(
-    [...Object.values(state.byId), ...Object.values(state.sidechats)]
-      .filter((thread) => thread.projectId === botId)
-      .map((thread) => `thread:${thread.id}`),
-  )
-  return Object.values(state.byId)
-    .filter((thread) => isActive(thread) && thread.projectId !== botId && creators.has(thread.createdBy))
-    .toSorted((a, b) => lastActivity(b).localeCompare(lastActivity(a)))
+export const selectProjectChat = (projectId: string) => (state: Pick<ThreadsState, "byId" | "drafts">) =>
+  selectBotChat(projectId)(state) ?? Object.values(state.drafts).find((draft) => draft.projectId === projectId)
+
+export const isProjectPinned = (chat: Thread | undefined) => chat !== undefined && isPinned(chat)
+
+export const startedByProjectId = (state: Pick<ThreadsState, "byId" | "sidechats">, thread: Thread) => {
+  const elsewhere = (projectId: string | null | undefined) =>
+    projectId === thread.projectId ? null : (projectId ?? null)
+  if (thread.ownerProjectId !== undefined) return elsewhere(thread.ownerProjectId)
+  const creatorId = authorThreadIdOf(thread)
+  if (creatorId === null) return null
+  const creator = state.byId[creatorId] ?? Object.values(state.sidechats).find((side) => side.id === creatorId)
+  return elsewhere(creator?.projectId)
 }
+
+export const isStartedByBot = (
+  state: Pick<ThreadsState, "byId" | "sidechats">,
+  botIds: ReadonlySet<string>,
+  thread: Thread,
+) => {
+  const projectId = startedByProjectId(state, thread)
+  return projectId !== null && botIds.has(projectId)
+}
+
+export const selectThreadsStartedByBot =
+  (...botIds: ReadonlyArray<string>) =>
+  (state: Pick<ThreadsState, "byId" | "sidechats">) => {
+    const ids = new Set(botIds)
+    return Object.values(state.byId)
+      .filter((thread) => isActive(thread) && isStartedByBot(state, ids, thread))
+      .toSorted((a, b) => lastActivity(b).localeCompare(lastActivity(a)))
+  }
+
+export const selectBotListThreads = (botId: string) => (state: Pick<ThreadsState, "byId" | "sidechats">) =>
+  selectThreadsStartedByBot(botId)(state).filter((thread) => !isPinned(thread) && thread.settledAt === null)
 
 export const selectInboxThreads = (now: number) => (state: Pick<ThreadsState, "byId">) =>
   Object.values(state.byId)
@@ -103,26 +133,12 @@ export const selectSnoozedThreads = (now: number) => (state: Pick<ThreadsState, 
 export const selectPinnedThreads = (state: Pick<ThreadsState, "byId">) =>
   Object.values(state.byId)
     .filter((thread) => isActive(thread) && isPinned(thread))
-    .toSorted((a, b) => (a.pinnedAt ?? "").localeCompare(b.pinnedAt ?? ""))
-
-const newestRunFirst = (a: Thread, b: Thread) => b.createdAt.localeCompare(a.createdAt)
+    .toSorted(earliestPinFirst)
 
 export const selectRoutineRuns = (routineId: string) => (state: Pick<ThreadsState, "byId">) =>
-  Object.values(state.byId)
-    .filter((thread) => routineIdOf(thread) === routineId)
-    .toSorted(newestRunFirst)
+  routineRuns(Object.values(state.byId), routineId)
 
-export const selectEarlierRunIds = (state: Pick<ThreadsState, "byId">): ReadonlySet<string> => {
-  const runs = Object.values(state.byId).filter((thread) => isActive(thread) && routineIdOf(thread) !== null)
-  return new Set(
-    [...Map.groupBy(runs, routineIdOf).values()].flatMap((sameRoutine) =>
-      sameRoutine
-        .toSorted(newestRunFirst)
-        .slice(1)
-        .map((run) => run.id),
-    ),
-  )
-}
+export const selectEarlierRunIds = (state: Pick<ThreadsState, "byId">) => earlierRunIds(Object.values(state.byId))
 
 export const selectArchivedThreads = (state: Pick<ThreadsState, "byId">) =>
   Object.values(state.byId)

@@ -14,7 +14,9 @@ const valuesBeforeTheirDefault = [
 
 const stampLegacyValues = (path: string) => {
   try {
+    // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- one-time startup migration of legacy settings file
     if (!existsSync(path)) return
+    // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- one-time startup migration of legacy settings file
     const stored: unknown = JSON.parse(readFileSync(path, "utf8"))
     if (!Predicate.isObject(stored)) return
     const missing = valuesBeforeTheirDefault.filter(({ group, key }) => {
@@ -25,7 +27,9 @@ const stampLegacyValues = (path: string) => {
     const next: Record<PropertyKey, unknown> = { ...stored }
     for (const { group, key, value } of missing) next[group] = { ...(next[group] as object), [key]: value }
     const temp = `${path}.${randomUUID()}.tmp`
+    // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- one-time startup migration of legacy settings file
     writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`)
+    // oxlint-disable-next-line hinacode/no-sync-fs-in-service -- one-time startup migration of legacy settings file
     renameSync(temp, path)
   } catch {
     return

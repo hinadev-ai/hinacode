@@ -6,6 +6,7 @@ import { Sheet, sheetStyles } from "@/components/sheet"
 import { useSideRail } from "@/hooks/use-side-rail"
 import { ThreadFilterPill, ThreadFilterSheet, useThreadFilterMenu } from "@/components/thread-filter"
 import { ConnectionBadge, IconButton } from "@/components/ui"
+import { UsageSheet } from "@/components/usage-sheet"
 import { HIT, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { useConnection } from "@/lib/connection"
@@ -34,6 +35,7 @@ export function HomeToolbar() {
   const connection = useConnection((state) => state.status)
   const menu = useThreadFilterMenu()
   const [filterOpen, setFilterOpen] = useState(false)
+  const [usageOpen, setUsageOpen] = useState(false)
   return (
     <>
       <Stack.Toolbar placement="right">
@@ -42,6 +44,11 @@ export function HomeToolbar() {
             <ConnectionBadge status={connection} />
           </Stack.Toolbar.View>
         )}
+        <Stack.Toolbar.Button
+          icon="gauge.with.dots.needle.bottom.50percent"
+          accessibilityLabel={copy("usage_title")}
+          onPress={() => setUsageOpen(true)}
+        />
         <Stack.Toolbar.Button
           accessibilityLabel={copy("mobile_home_filter_title")}
           variant={menu.narrowed ? "prominent" : "plain"}
@@ -59,6 +66,7 @@ export function HomeToolbar() {
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
       <ThreadFilterSheet menu={menu} open={filterOpen} onClose={() => setFilterOpen(false)} />
+      <UsageSheet open={usageOpen} onClose={() => setUsageOpen(false)} />
     </>
   )
 }
@@ -67,9 +75,17 @@ export function HomeHeaderButtons() {
   const theme = useTheme()
   const connection = useConnection((state) => state.status)
   const [actionsOpen, setActionsOpen] = useState(false)
+  const [usageOpen, setUsageOpen] = useState(false)
   return (
     <View style={styles.row}>
       {connection !== "connected" && <ConnectionBadge status={connection} />}
+      <IconButton
+        testID="home-usage"
+        icon="RiProgress4Line"
+        accessibilityLabel={copy("usage_title")}
+        onPress={() => setUsageOpen(true)}
+        style={[styles.more, { backgroundColor: theme.surface }]}
+      />
       <ThreadFilterPill />
       <IconButton
         testID="home-more"
@@ -79,6 +95,7 @@ export function HomeHeaderButtons() {
         style={[styles.more, { backgroundColor: theme.surface }]}
       />
       <HomeActionsSheet open={actionsOpen} onClose={() => setActionsOpen(false)} />
+      <UsageSheet open={usageOpen} onClose={() => setUsageOpen(false)} />
     </View>
   )
 }

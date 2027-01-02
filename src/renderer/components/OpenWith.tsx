@@ -1,9 +1,9 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react"
 import { AsyncResult } from "effect/reactivity"
 import { toast } from "sonner"
-import type { Opener, Thread } from "../../shared/domain.ts"
+import type { Opener, OpenTarget, Thread } from "../../shared/domain.ts"
 import { useThreadEnvironment } from "../lib/environments.ts"
-import { errorMessage } from "../lib/errorMessage.ts"
+import { errorMessage, toastError } from "../lib/errorMessage.ts"
 import { callPromise, openersAtom, updateClientSettingsAtom } from "../lib/rpc.ts"
 import { inBrowser } from "../lib/runtime.ts"
 import { useClientSettings } from "../lib/settings.ts"
@@ -22,22 +22,18 @@ import {
 } from "./ui/dropdown-menu.tsx"
 import { ChevronDownIcon, ExternalIcon, FolderOpenIcon } from "@hinacode/icons"
 
-type Target = "folder" | "file"
+const useOpeners = ({ kind, environmentId }: OpenTarget) =>
+  AsyncResult.getOrElse(useAtomValue(openersAtom), (): ReadonlyArray<Opener> => []).filter(
+    (opener) => (kind === "folder" || opener.opensFiles) && (environmentId === null || opener.opensRemote),
+  )
 
-const useOpeners = (target: Target) => {
-  const openers = AsyncResult.getOrElse(useAtomValue(openersAtom), (): ReadonlyArray<Opener> => [])
-  return target === "file" ? openers.filter((opener) => opener.opensFiles) : openers
-}
-
-const useOpenWith = () => {
-  const save = useAtomSet(updateClientSettingsAtom, { mode: "promise" })
-  return async (path: string, opener: Opener) => {
-    try {
-      await callPromise("shell.openWith", { path, opener: opener.id })
-      await save({ openWith: opener.id })
-    } catch (cause) {
-      toast.error(m.open_with_failed({ app: opener.name, message: errorMessage(cause) }))
-    }
+const openWith = async (target: OpenTarget, opener: Opener) => {
+  try {
+    await callPromise("shell.openWith", { ...target, opener: opener.id })
+    return true
+  } catch (cause) {
+    toast.error(m.open_with_failed({ app: opener.name, message: errorMessage(cause) }))
+    return false
   }
 }
 
@@ -49,28 +45,40 @@ function OpenerIcon({ opener }: { opener: Opener }) {
   )
 }
 
-function OpenerItems({ path, target }: { path: string; target: Target }) {
+function OpenerItems({ target }: { target: OpenTarget }) {
   const openers = useOpeners(target)
-  const open = useOpenWith()
+  const save = useAtomSet(updateClientSettingsAtom, { mode: "promise" })
+  const pick = async (opener: Opener) => {
+    if (await openWith(target, opener)) await save({ openWith: opener.id })
+  }
   return (
     <>
       {openers.map((opener) => (
-        <DropdownMenuItem key={opener.id} onClick={() => void open(path, opener)}>
+        <DropdownMenuItem key={opener.id} onClick={() => void pick(opener).catch(toastError)}>
           <OpenerIcon opener={opener} />
           {opener.name}
         </DropdownMenuItem>
       ))}
-      {openers.length > 0 && <DropdownMenuSeparator />}
-      <DropdownMenuItem onClick={() => void callPromise("shell.reveal", { path })}>
-        <FolderOpenIcon aria-hidden />
-        {m.panel_reveal()}
-      </DropdownMenuItem>
+      {target.environmentId === null && (
+        <>
+          {openers.length > 0 && <DropdownMenuSeparator />}
+          <DropdownMenuItem onClick={() => void callPromise("shell.reveal", { path: target.path })}>
+            <FolderOpenIcon aria-hidden />
+            {m.panel_reveal()}
+          </DropdownMenuItem>
+        </>
+      )}
     </>
   )
 }
 
-export function OpenWithSubmenu({ path, target }: { path: string; target: Target }) {
-  if (inBrowser()) return null
+const useCanOpen = (target: OpenTarget) => {
+  const openers = useOpeners(target)
+  return !inBrowser() && (target.environmentId === null || openers.length > 0)
+}
+
+export function OpenWithSubmenu({ target }: { target: OpenTarget }) {
+  if (!useCanOpen(target)) return null
   return (
     <DropdownMenuSub>
       <DropdownMenuSubTrigger>
@@ -78,7 +86,7 @@ export function OpenWithSubmenu({ path, target }: { path: string; target: Target
         {m.open_with()}
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent>
-        <OpenerItems path={path} target={target} />
+        <OpenerItems target={target} />
       </DropdownMenuSubContent>
     </DropdownMenuSub>
   )
@@ -86,16 +94,17 @@ export function OpenWithSubmenu({ path, target }: { path: string; target: Target
 
 export function ThreadOpenWith({ thread }: { thread: Thread }) {
   const root = useThreadRoot(thread)
-  const local = useThreadEnvironment(thread.id) === null && !inBrowser()
-  if (!local || root === undefined) return null
-  return <OpenWithButton path={root.path} />
+  const environmentId = useThreadEnvironment(thread.id)
+  if (root === undefined) return null
+  return <OpenWithButton target={{ path: root.path, kind: "folder", environmentId }} />
 }
 
-function OpenWithButton({ path }: { path: string }) {
-  const openers = useOpeners("folder")
-  const { openWith } = useClientSettings()
-  const open = useOpenWith()
-  const preferred = openers.find((opener) => opener.id === openWith) ?? openers[0]
+function OpenWithButton({ target }: { target: OpenTarget }) {
+  const openers = useOpeners(target)
+  const canOpen = useCanOpen(target)
+  const settings = useClientSettings()
+  const preferred = openers.find((opener) => opener.id === settings.openWith) ?? openers[0]
+  if (!canOpen) return null
 
   return (
     <div className="flex shrink-0 items-center">
@@ -105,7 +114,7 @@ function OpenWithButton({ path }: { path: string }) {
           size="icon-sm"
           aria-label={m.open_in({ app: preferred.name })}
           title={m.open_in({ app: preferred.name })}
-          action={() => open(path, preferred)}
+          action={async () => void (await openWith(target, preferred))}
         >
           <OpenerIcon opener={preferred} />
         </Button>
@@ -124,7 +133,7 @@ function OpenWithButton({ path }: { path: string }) {
           {preferred ? <ChevronDownIcon aria-hidden /> : <ExternalIcon aria-hidden />}
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48">
-          <OpenerItems path={path} target="folder" />
+          <OpenerItems target={target} />
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

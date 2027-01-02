@@ -54,6 +54,7 @@ export const learnFromAnswer = (
     case "projects.update":
       return each(result, learnProject(teach))
     case "threads.list":
+    case "threads.sidechats":
     case "threads.create":
     case "threads.draft":
     case "threads.update":
@@ -64,6 +65,9 @@ export const learnFromAnswer = (
     case "threads.regenerateTitle":
     case "threads.sidechat":
       return each(result, learnId(teach, "thread"))
+    case "threads.reset":
+      learnId(teach, "thread")(field(result, "thread"))
+      return learnId(teach, "thread")(field(result, "archived"))
     case "worktrees.list":
     case "worktrees.create":
       return each(result, learnWorktree(teach))
@@ -74,9 +78,27 @@ export const learnFromAnswer = (
     case "routines.create":
     case "routines.update":
       return each(result, learnId(teach, "routine"))
+    case "pipelines.list":
+    case "pipelines.create":
+    case "pipelines.update":
+      return each(result, learnId(teach, "pipeline"))
+    case "pipelines.run":
+    case "pipelines.runs":
+    case "pipelines.attention":
+    case "pipelines.getRun":
+    case "pipelines.decide":
+    case "pipelines.cancelRun":
+    case "pipelines.resumeRun":
+      return each(result, (item) => {
+        teach("pipelineRun", field(item, "id"))
+        teach("pipeline", field(item, "pipelineId"))
+        teach("thread", field(item, "threadId"))
+      })
     case "artifacts.list":
     case "artifacts.createDocument":
     case "artifacts.createWhiteboard":
+    case "artifacts.createSheet":
+    case "artifacts.importSheet":
       return each(result, learnId(teach, "artifact"))
     case "threads.transcript":
       for (const name of ["approvals", "questions", "secretRequests"])
@@ -105,6 +127,10 @@ export const learnFromPush = (owners: Owners, environmentId: string, event: Push
     case "routine.run":
       teach("routine", event.run.routineId)
       return teach("thread", event.run.threadId)
+    case "pipeline.run":
+      teach("pipelineRun", event.run.id)
+      teach("pipeline", event.run.pipelineId)
+      return teach("thread", event.run.threadId)
     case "artifact.updated":
       return teach("artifact", event.artifact.id)
     case "artifact.feedback":
@@ -131,6 +157,8 @@ const stampedAnswers: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "artifacts.list",
   "artifacts.createDocument",
   "artifacts.createWhiteboard",
+  "artifacts.createSheet",
+  "artifacts.importSheet",
 ])
 
 const stamp = (result: unknown, environmentId: string): unknown =>

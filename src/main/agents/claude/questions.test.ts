@@ -71,7 +71,7 @@ describe("Claude questions", () => {
       else await Effect.runPromise(state.questions.respond(request.id, {}))
       expect(await result).toStrictEqual({ behavior: "deny", message: "The user skipped these questions" })
       expect(state.events.at(-1)).toStrictEqual({ type: "question_resolved", requestId: request.id })
-      await Effect.runPromise(state.questions.respond(request.id, { "Which color?": ["late"] }))
+      expect(await Effect.runPromise(state.questions.respond(request.id, { "Which color?": ["late"] }))).toBe(false)
     }
   })
 

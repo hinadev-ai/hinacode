@@ -758,3 +758,21 @@ test("a finish for a call the history does not hold is counted, not folded", asy
   expect(ready().messages).toBe(before.messages)
   expect(ready().missedFinishes).toBe(before.missedFinishes + 1)
 })
+
+test("transcript.truncated removes the target turn and later messages and clears pending requests", async () => {
+  await loadReady(threadId, [
+    { ...assistant("first prompt"), id: "u1", role: "user" },
+    { ...assistant("first reply"), id: "a1", completedAt: "2026-10-12T00:00:01.000Z" },
+    { ...assistant("second prompt"), id: "u2", role: "user" },
+    { ...assistant("second reply"), id: "a2", completedAt: "2026-10-12T00:00:02.000Z" },
+  ])
+  store().receive(event(1, { type: "approval_requested", request: approval }))
+  expect(ready().approvals).toHaveLength(1)
+
+  store().receive({ type: "transcript.truncated", seq: 2, threadId, beforeMessageId: "u2" })
+
+  expect(ready().messages.map((message) => message.id)).toStrictEqual(["u1", "a1"])
+  expect(ready().approvals).toStrictEqual([])
+  expect(ready().questions).toStrictEqual([])
+  expect(ready().secretRequests).toStrictEqual([])
+})

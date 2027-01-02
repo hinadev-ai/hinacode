@@ -78,6 +78,7 @@ const thread: Thread = {
   sortIndex: 0,
   pinnedAt: null,
   settledAt: null,
+  turnEndedAt: null,
   snoozedUntil: null,
   queue: [],
   scheduled: [],
@@ -284,6 +285,12 @@ test("Alt+L starts the next tab without the previous tab's highlight and keeps t
   await expect.poll(highlighted).toBeUndefined()
   expect(page.getByRole("combobox", { name: "Search models" }).element()).toBe(search)
   expect(document.activeElement).toBe(search)
+})
+
+test("names the thread's account on the picker button when its agent has more than one", async () => {
+  await render(<ThreadPicker thread={thread} canSwitchAgent onError={() => {}} />)
+  const button = page.getByRole("button", { name: "Model: second, A very long account name one, Full access" })
+  await expect.element(button.getByText("A very long account name one")).toBeVisible()
 })
 
 test("an IME Enter keeps the picker open", async () => {

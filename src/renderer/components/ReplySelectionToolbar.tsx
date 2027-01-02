@@ -60,6 +60,7 @@ export function ReplySelectionToolbar({
   useEffect(() => {
     let rafId: number | null = null
     let settleId: number | null = null
+    let watchingViewport = false
 
     const cancelPending = () => {
       if (rafId !== null) {
@@ -72,13 +73,45 @@ export function ReplySelectionToolbar({
       }
     }
 
+    const onViewportMove = () => {
+      const current = window.getSelection()
+      if ((!current || current.isCollapsed) && toolbarRef.current === null) {
+        stopWatchingViewport()
+        return
+      }
+      cancelPending()
+      setSelection(null)
+      settleId = window.setTimeout(() => {
+        settleId = null
+        scheduleSync()
+      }, SETTLE_DELAY_MS)
+    }
+
+    const startWatchingViewport = () => {
+      if (watchingViewport) return
+      watchingViewport = true
+      document.addEventListener("scroll", onViewportMove, true)
+      window.addEventListener("resize", onViewportMove)
+    }
+
+    const stopWatchingViewport = () => {
+      if (!watchingViewport) return
+      watchingViewport = false
+      document.removeEventListener("scroll", onViewportMove, true)
+      window.removeEventListener("resize", onViewportMove)
+    }
+
     const syncSelection = () => {
       const viewport = viewportRef.current
       if (!viewport || draggingRef.current) {
         setSelection(null)
         return
       }
-      setSelection(readReplySelection(window.getSelection(), viewport))
+      const current = window.getSelection()
+      const next = readReplySelection(current, viewport)
+      setSelection(next)
+      if (next !== null || (current !== null && !current.isCollapsed)) startWatchingViewport()
+      else stopWatchingViewport()
     }
 
     const scheduleSync = () => {
@@ -99,28 +132,23 @@ export function ReplySelectionToolbar({
     const onPointerEnd = () => {
       if (!draggingRef.current) return
       draggingRef.current = false
+      const current = window.getSelection()
+      if (current !== null && !current.isCollapsed) startWatchingViewport()
       scheduleSync()
     }
 
     const onSelectionChange = () => {
+      const current = window.getSelection()
+      if (current !== null && !current.isCollapsed) startWatchingViewport()
+      else if (toolbarRef.current === null) stopWatchingViewport()
       if (draggingRef.current) return
       scheduleSync()
-    }
-
-    const onViewportMove = () => {
-      const current = window.getSelection()
-      if ((!current || current.isCollapsed) && toolbarRef.current === null) return
-      cancelPending()
-      setSelection(null)
-      settleId = window.setTimeout(() => {
-        settleId = null
-        scheduleSync()
-      }, SETTLE_DELAY_MS)
     }
 
     const onDismiss = () => {
       draggingRef.current = false
       cancelPending()
+      stopWatchingViewport()
       setSelection(null)
     }
 
@@ -133,23 +161,20 @@ export function ReplySelectionToolbar({
     document.addEventListener("mouseup", onPointerEnd)
     document.addEventListener("pointercancel", onPointerEnd)
     document.addEventListener("selectionchange", onSelectionChange)
-    document.addEventListener("scroll", onViewportMove, true)
     document.addEventListener("contextmenu", onDismiss)
     document.addEventListener("keydown", onKeyDown)
-    window.addEventListener("resize", onViewportMove)
     window.addEventListener("blur", onDismiss)
 
     return () => {
       cancelPending()
+      stopWatchingViewport()
       document.removeEventListener("pointerdown", onPointerDown, true)
       document.removeEventListener("pointerup", onPointerEnd)
       document.removeEventListener("mouseup", onPointerEnd)
       document.removeEventListener("pointercancel", onPointerEnd)
       document.removeEventListener("selectionchange", onSelectionChange)
-      document.removeEventListener("scroll", onViewportMove, true)
       document.removeEventListener("contextmenu", onDismiss)
       document.removeEventListener("keydown", onKeyDown)
-      window.removeEventListener("resize", onViewportMove)
       window.removeEventListener("blur", onDismiss)
     }
   }, [viewportRef])

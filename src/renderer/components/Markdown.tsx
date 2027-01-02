@@ -1,6 +1,7 @@
 import { cn } from "cn"
 import {
   createContext,
+  Fragment,
   isValidElement,
   type ComponentProps,
   type ReactNode,
@@ -12,6 +13,7 @@ import {
 import ReactMarkdown, { type Components, defaultUrlTransform, type ExtraProps } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { externalImageUrl, githubAssetUrl } from "../../shared/channels.ts"
+import { PENDING_LINK_HREF, splitStreamingBlocks, stabilizeStreamingTail } from "../../shared/streamingMarkdown.ts"
 import { useTheme } from "../lib/appearance.ts"
 import { useOpenThreadEnvironment } from "../lib/environments.ts"
 import { parseFileLink } from "../lib/fileLinks.ts"
@@ -28,23 +30,28 @@ import { remarkHeadingLevels } from "../lib/remarkHeadingLevels.ts"
 import { remarkKbd } from "../lib/remarkKbd.ts"
 import { remarkMentions } from "../lib/remarkMentions.ts"
 import { remarkPullRequests } from "../lib/remarkPullRequests.ts"
+import { rehypeFreshText } from "../lib/rehypeFreshText.ts"
 import { rehypeScopeIds } from "../lib/rehypeScopeIds.ts"
+import { MessageUiScope } from "../lib/messageUi.ts"
 import { useClientSettings } from "../lib/settings.ts"
 import { useThreadRepository } from "../lib/threadRepository.ts"
 import { ThreadFolder } from "../lib/threadRoot.ts"
+import { type Arrival, fadeInSince, NO_ARRIVALS, useArrivals } from "../lib/useArrivals.ts"
 import { m } from "../paraglide/messages.js"
 import { CopyButton } from "./CopyButton.tsx"
-import { FindPartContext, rehypeFindMarks, useFindPattern } from "./FindHighlight.tsx"
+import { FindPartContext, Highlighted, rehypeFindMarks, useFindPattern } from "./FindHighlight.tsx"
 import { HighlightedCode } from "./HighlightedCode.tsx"
 import { Mention } from "./Mention.tsx"
 import { MentionThread } from "./MentionThread.ts"
+import { MessageUi } from "./messageUi/MessageUi.tsx"
 import { type DiagramFailure, MermaidDiagram } from "./MermaidDiagram.tsx"
 import { useTranscriptFiles } from "./transcriptFiles.ts"
 import { isWebUrl, PullRequestReference, WebLink } from "./WebLink.tsx"
 import { resourceSrcSet, resourceUrl } from "../lib/resourceUrl.ts"
 
 const bareGitHubAsset = (paragraph: ExtraProps["node"]) => {
-  const [link, ...rest] = paragraph?.children ?? []
+  const [only, ...rest] = paragraph?.children ?? []
+  const link = only?.type === "element" && "dataFresh" in only.properties ? only.children[0] : only
   if (rest.length > 0 || link?.type !== "element" || link.tagName !== "a") return null
   const [text] = link.children
   const href = link.properties["href"]
@@ -52,6 +59,20 @@ const bareGitHubAsset = (paragraph: ExtraProps["node"]) => {
 }
 
 const BaseUrl = createContext<string | null>(null)
+
+const UI_LANGUAGE = "ui"
+
+const uiSourceOf = (block: string) => {
+  const opening = /^(`{3,}|~{3,})ui[ \t]*(?:\n|$)/.exec(block)
+  const fence = opening?.[1]
+  if (opening === null || fence === undefined) return null
+  const body = block.slice(opening[0].length)
+  const closing = new RegExp(`(?:^|\\n) {0,3}${fence}${fence[0]}*[ \\t]*(?:\\n|$)`).exec(body)
+  if (closing === null) return body
+  return body.slice(closing.index + closing[0].length).trim() === "" ? body.slice(0, closing.index) : null
+}
+
+const BlockPlace = createContext({ offset: 0, growing: false })
 
 const pixelSize = (value: unknown) => {
   const parsed =
@@ -139,6 +160,11 @@ function MarkdownLink({ href, children }: { href: string | undefined; children: 
   )
 }
 
+const freshRef = (props: object) => {
+  const at = "data-fresh" in props ? props["data-fresh"] : undefined
+  return typeof at === "string" ? fadeInSince(Number(at)) : undefined
+}
+
 const isShortCell = (children: ReactNode) => typeof children === "string" && children.length <= 20
 
 const components: Components = {
@@ -163,7 +189,9 @@ const components: Components = {
     />
   ),
   a: ({ node: _node, children, href, ...props }) =>
-    href === undefined || href.startsWith("#") ? (
+    href === PENDING_LINK_HREF ? (
+      <span className="underline decoration-current/40">{children}</span>
+    ) : href === undefined || href.startsWith("#") ? (
       <a {...props} href={href}>
         {children}
       </a>
@@ -179,14 +207,15 @@ const components: Components = {
       className="mr-[0.5em] translate-y-px accent-primary"
     />
   ),
-  pre: ({ children }) => {
+  pre: ({ children, node }) => {
     if (!isValidElement<{ className?: string; children?: ReactNode }>(children)) return <pre>{children}</pre>
     const language = /language-(\S+)/.exec(children.props.className ?? "")?.[1]
     const code = String(children.props.children ?? "").replace(/\n$/, "")
+    if (language === UI_LANGUAGE) return <UiFence code={code} start={node?.position?.start.offset ?? 0} />
     return language === "mermaid" ? <MermaidFigure code={code} /> : <CodeBlock language={language} code={code} />
   },
   table: ({ children }) => (
-    <div className="my-[2em] overflow-x-auto [&>table]:my-0">
+    <div className="my-[0.75em] overflow-x-auto [&>table]:my-0">
       <table>{children}</table>
     </div>
   ),
@@ -196,13 +225,25 @@ const components: Components = {
     const pullRequest = props["data-pull-request" as keyof typeof props]
     if (typeof pullRequest === "string")
       return <PullRequestReference href={pullRequest}>{props.children}</PullRequestReference>
-    return <span {...props} />
+    return <span ref={freshRef(props)} {...props} />
   },
-  td: ({ children, style }) => (
-    <td style={style} className={isShortCell(children) ? "whitespace-nowrap" : undefined}>
+  td: ({ node: _node, children, ...props }) => (
+    <td ref={freshRef(props)} {...props} className={isShortCell(children) ? "whitespace-nowrap" : undefined}>
       {children}
     </td>
   ),
+  th: ({ node: _node, ...props }) => <th ref={freshRef(props)} {...props} />,
+}
+
+const streamingTailComponents: Components = {
+  ...components,
+  pre: ({ children, node }) => {
+    if (!isValidElement<{ className?: string; children?: ReactNode }>(children)) return <pre>{children}</pre>
+    const language = /language-(\S+)/.exec(children.props.className ?? "")?.[1]
+    const code = String(children.props.children ?? "").replace(/\n$/, "")
+    if (language === UI_LANGUAGE) return <UiFence code={code} start={node?.position?.start.offset ?? 0} />
+    return <CodeBlock language={language} code={code} highlight={false} />
+  },
 }
 
 function ServiceBadgeLink({ badge }: { badge: ServiceBadge }) {
@@ -245,25 +286,33 @@ interface MarkdownSegmentsProps {
   readonly segments: ReadonlyArray<MarkdownSegment>
   readonly remarkPlugins: RemarkPlugins
   readonly rehypePlugins: RehypePlugins
+  readonly components?: Components
 }
 
-function MarkdownSegments({ segments, remarkPlugins, rehypePlugins }: MarkdownSegmentsProps) {
+function MarkdownSegments({
+  segments,
+  remarkPlugins,
+  rehypePlugins,
+  components: elements = components,
+}: MarkdownSegmentsProps) {
+  const { offset, growing } = use(BlockPlace)
   return (
     <>
       {segments.map((segment, index) =>
         segment.type === "badges" ? (
           <ServiceBadges key={index} segment={segment} />
         ) : (
-          <ReactMarkdown
-            key={index}
-            remarkPlugins={remarkPlugins}
-            rehypePlugins={rehypePlugins}
-            remarkRehypeOptions={{ clobberPrefix: "" }}
-            components={components}
-            urlTransform={keepLinkTargets}
-          >
-            {segment.text}
-          </ReactMarkdown>
+          <BlockPlace key={index} value={{ offset: offset + segment.offset, growing }}>
+            <ReactMarkdown
+              remarkPlugins={remarkPlugins}
+              rehypePlugins={rehypePlugins}
+              remarkRehypeOptions={{ clobberPrefix: "" }}
+              components={elements}
+              urlTransform={keepLinkTargets}
+            >
+              {segment.text}
+            </ReactMarkdown>
+          </BlockPlace>
         ),
       )}
     </>
@@ -298,44 +347,109 @@ function EmbeddedMarkdownSegments({
   )
 }
 
+function MarkdownBlock({
+  text,
+  remarkPlugins,
+  rehypePlugins,
+  growing,
+  offset,
+  arrivals,
+}: {
+  text: string
+  remarkPlugins: RemarkPlugins
+  rehypePlugins: NonNullable<RehypePlugins>
+  growing: boolean
+  offset: number
+  arrivals: ReadonlyArray<Arrival>
+}) {
+  const ui = use(MessageUiScope) === null ? null : uiSourceOf(text)
+  if (ui !== null) return <UiFence code={ui} start={0} />
+  const segments: ReadonlyArray<MarkdownSegment> = growing
+    ? [{ type: "markdown", text: stabilizeStreamingTail(text), offset: 0 }]
+    : segmentServiceBlocks(text)
+  const needsEmbeddedHtml =
+    !growing && segments.some((segment) => segment.type === "markdown" && mayContainEmbeddedHtml(segment.text))
+  if (needsEmbeddedHtml) {
+    return (
+      <Suspense
+        fallback={<MarkdownSegments segments={segments} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />}
+      >
+        <EmbeddedMarkdownSegments segments={segments} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />
+      </Suspense>
+    )
+  }
+  return (
+    <MarkdownSegments
+      segments={segments}
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={arrivals.length === 0 ? rehypePlugins : [...rehypePlugins, rehypeFreshText(arrivals, offset)]}
+      components={growing ? streamingTailComponents : components}
+    />
+  )
+}
+
+function useRemarkPlugins(shallowestHeading: number | undefined): RemarkPlugins {
+  const repository = useThreadRepository()
+  const inTranscript = use(MentionThread) !== null
+  return [
+    remarkGfm,
+    remarkKbd,
+    remarkUnknownTagsAsText,
+    ...(repository ? [remarkPullRequests(repository)] : []),
+    ...(inTranscript ? [remarkMentions, remarkHeadingLevels(shallowestHeading)] : []),
+  ]
+}
+
+const locateBlocks = (text: string, blocks: ReadonlyArray<string>) => {
+  let end = 0
+  return blocks.map((block) => {
+    const offset = text.indexOf(block, end)
+    end = offset + block.length
+    return { block, offset, end }
+  })
+}
+
 export function Markdown({
   text,
   baseUrl = null,
   className,
   quotable = false,
+  streaming = false,
 }: {
   text: string
   baseUrl?: string | null
   className?: string
   quotable?: boolean
+  streaming?: boolean
 }) {
+  const [streamed] = useState(streaming)
   const pattern = useFindPattern()
   const part = use(FindPartContext)
-  const rehypePlugins = [rehypeScopeIds(`${useId()}-`), ...(pattern === null ? [] : [rehypeFindMarks(pattern, part)])]
-  const repository = useThreadRepository()
-  const inTranscript = use(MentionThread) !== null
-  const remarkPlugins = [
-    remarkGfm,
-    remarkKbd,
-    remarkUnknownTagsAsText,
-    ...(repository ? [remarkPullRequests(repository)] : []),
-    ...(inTranscript ? [remarkMentions, remarkHeadingLevels] : []),
-  ]
-  const segments = segmentServiceBlocks(text)
-  const needsEmbeddedHtml = segments.some(
-    (segment) => segment.type === "markdown" && mayContainEmbeddedHtml(segment.text),
-  )
-  const plain = <MarkdownSegments segments={segments} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />
+  const scopeId = useId()
+  const rehypePlugins = [rehypeScopeIds(`${scopeId}-`), ...(pattern === null ? [] : [rehypeFindMarks(pattern, part)])]
+  const split = streamed || streaming ? splitStreamingBlocks(text) : null
+  const blocks = split === null ? [text] : [...split.settled, split.tail].filter((block) => block !== "")
+  const arrivals = useArrivals(text, split !== null)
+  const firstFresh = arrivals[0]?.offset ?? text.length
+  const remarkPlugins = useRemarkPlugins(split?.shallowestHeading)
   return (
     <BaseUrl value={baseUrl}>
       <div data-reply-quote-source={quotable ? "" : undefined} className={cn("prose-hina prose max-w-none", className)}>
-        {needsEmbeddedHtml ? (
-          <Suspense fallback={plain}>
-            <EmbeddedMarkdownSegments segments={segments} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />
-          </Suspense>
-        ) : (
-          plain
-        )}
+        {locateBlocks(text, blocks).map(({ block, offset, end }, index) => (
+          <Fragment key={index}>
+            {index > 0 && "\n"}
+            <BlockPlace value={{ offset, growing: streaming && index === blocks.length - 1 }}>
+              <MarkdownBlock
+                text={block}
+                remarkPlugins={remarkPlugins}
+                rehypePlugins={rehypePlugins}
+                growing={streaming && index === blocks.length - 1}
+                offset={offset}
+                arrivals={end > firstFresh ? arrivals : NO_ARRIVALS}
+              />
+            </BlockPlace>
+          </Fragment>
+        ))}
       </div>
     </BaseUrl>
   )
@@ -361,7 +475,7 @@ function GitHubAttachment({ src }: { src: string }) {
 
 function CodeFigure({ label, code, children }: { label?: string; code: string; children: ReactNode }) {
   return (
-    <figure className="not-prose my-4 overflow-hidden rounded-[0.25em] bg-muted">
+    <figure className="not-prose my-[0.75em] overflow-hidden rounded-[0.25em] bg-muted">
       <figcaption className="flex h-8 items-center justify-between pr-1 pl-[0.8em] select-none">
         <span className="truncate font-mono text-xs text-muted-foreground">{label}</span>
         <CopyButton value={code} label={m.markdown_copy_code()} />
@@ -371,15 +485,32 @@ function CodeFigure({ label, code, children }: { label?: string; code: string; c
   )
 }
 
-function CodeBlock({ language, code }: { language: string | undefined; code: string }) {
+function CodeBlock({
+  language,
+  code,
+  highlight = true,
+}: {
+  language: string | undefined
+  code: string
+  highlight?: boolean
+}) {
   return (
     <CodeFigure label={language} code={code}>
       <pre className="overflow-x-auto px-[0.8em] pb-[0.6em] font-mono text-[0.91em]">
-        <code>
-          <HighlightedCode code={code} language={language} />
-        </code>
+        <code>{highlight ? <HighlightedCode code={code} language={language} /> : <Highlighted text={code} />}</code>
       </pre>
     </CodeFigure>
+  )
+}
+
+function UiFence({ code, start }: { code: string; start: number }) {
+  const scope = use(MessageUiScope)
+  const { offset, growing } = use(BlockPlace)
+  const source = <CodeBlock language={UI_LANGUAGE} code={code} highlight={!growing} />
+  return scope === null ? (
+    source
+  ) : (
+    <MessageUi source={code} offset={offset + start} complete={!growing} scope={scope} fallback={source} />
   )
 }
 
