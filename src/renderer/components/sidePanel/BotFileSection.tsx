@@ -107,7 +107,7 @@ function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps)
     setSaved(null)
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!editing && returnFocus.current) editButtonRef.current?.focus()
     returnFocus.current = editing
   }, [editing])

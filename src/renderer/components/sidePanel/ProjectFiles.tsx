@@ -1,4 +1,4 @@
-import { useAtomSet } from "@effect/atom-react"
+import { useAtomSet, useAtomValue } from "@effect/atom-react"
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -23,13 +23,13 @@ import { splitDropped } from "../../lib/droppedFiles.ts"
 import { environmentName, environmentOf, useClouds } from "../../lib/environments.ts"
 import { errorMessage, toastError } from "../../lib/errorMessage.ts"
 import { useProjectArtifacts } from "../../lib/projectThreads.ts"
-import { callPromise, updateProjectAtom } from "../../lib/rpc.ts"
+import { artifactsAtom, callPromise, updateProjectAtom } from "../../lib/rpc.ts"
 import { getLocale } from "../../paraglide/runtime.js"
 import { m } from "../../paraglide/messages.js"
 import { openArtifact } from "../../stores/artifacts.ts"
 import { nameOf, parentOf } from "../../stores/explorer.ts"
 import { type Pin, pinId, selectPins, useProjectPins } from "../../stores/projectPins.ts"
-import { lastActivity, selectThread, useThreads } from "../../stores/threads.ts"
+import { selectThread, useThreads } from "../../stores/threads.ts"
 import { kindLabels } from "../ArtifactCard.tsx"
 import { ArtifactPreviewThumb } from "../ArtifactPreviewThumb.tsx"
 import { fileIcon } from "../fileIcon.ts"
@@ -42,6 +42,7 @@ import { Section } from "./Section.tsx"
 import { openFileTab } from "./surfaces.ts"
 
 const SHOWN = 30
+const noArtifacts: ReadonlyArray<Artifact> = []
 
 interface ProjectFilesProps {
   readonly bot: Project
@@ -54,7 +55,7 @@ export function ProjectFiles({ bot, host, folders }: ProjectFilesProps) {
   const linked = folders.filter(({ id }) => bot.folderIds.includes(id))
   return (
     <>
-      <PinnedItems bot={bot} host={host} folders={linked} artifacts={artifacts} />
+      <PinnedItems bot={bot} host={host} folders={linked} />
       <FileList bot={bot} host={host} folders={folders} linked={linked} artifacts={artifacts} />
     </>
   )
@@ -69,15 +70,13 @@ const fileInRoot = (path: string, roots: ReadonlyArray<string>) => {
   return root === undefined ? null : { root, path: path.slice(root.length + 1).replaceAll("\\", "/") }
 }
 
-function PinnedItems({
-  bot,
-  host,
-  folders,
-  artifacts,
-}: ProjectFilesProps & { readonly artifacts: ReadonlyArray<Artifact> }) {
+function PinnedItems({ bot, host, folders }: ProjectFilesProps) {
   const pins = useProjectPins(useShallow(selectPins(bot.id)))
   const [dragging, setDragging] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const chooseRef = useRef<HTMLButtonElement>(null)
+  const loaded = useAtomValue(artifactsAtom)
+  const artifacts = AsyncResult.getOrElse(loaded, () => noArtifacts)
   const byKey = new Map(artifacts.map((artifact) => [artifactKey(artifact), artifact]))
   const roots = [bot, ...folders].filter((each) => environmentOf(each) === null).map(({ rootPath }) => rootPath)
 
@@ -103,7 +102,10 @@ function PinnedItems({
         size="icon-xs"
         aria-label={m.project_pinned_remove({ name })}
         title={m.project_pinned_remove({ name })}
-        onClick={() => useProjectPins.getState().unpin(bot.id, pin)}
+        onClick={() => {
+          useProjectPins.getState().unpin(bot.id, pin)
+          chooseRef.current?.focus()
+        }}
       >
         <UnpinIcon aria-hidden />
       </Button>
@@ -124,7 +126,11 @@ function PinnedItems({
       )
     }
     const artifact = byKey.get(pin.key)
-    if (artifact === undefined) return null
+    if (artifact === undefined) {
+      if (!AsyncResult.isSuccess(loaded)) return null
+      const name = m.project_pinned_gone()
+      return <PinnedRow key={pinId(pin)} icon={null} name={name} title={name} remove={remove(name)} />
+    }
     return (
       <PinnedRow
         key={pinId(pin)}
@@ -145,7 +151,7 @@ function PinnedItems({
         onDragOver={(event) => {
           if (!carriesFiles(event)) return
           event.preventDefault()
-          event.dataTransfer.dropEffect = "link"
+          event.dataTransfer.dropEffect = "copy"
           setDragging(true)
         }}
         onDragLeave={(event) => {
@@ -166,7 +172,7 @@ function PinnedItems({
       >
         <PinIcon aria-hidden className="size-3.5 shrink-0" />
         <span>{m.project_pinned_drop()}</span>
-        <Button variant="ghost" size="xs" onClick={() => inputRef.current?.click()}>
+        <Button ref={chooseRef} variant="ghost" size="xs" onClick={() => inputRef.current?.click()}>
           {m.project_pinned_choose()}
         </Button>
         <input
@@ -199,20 +205,26 @@ function PinnedRow({
   icon: ReactNode
   name: string
   title: string
-  detail: string
-  onOpen: () => void
+  detail?: string
+  onOpen?: () => void
   remove: ReactNode
 }) {
   return (
     <li className="flex min-w-0 items-center gap-2 py-1">
       <span className="flex w-12.5 shrink-0 justify-center">{icon}</span>
       <span className="flex min-w-0 flex-1 flex-col items-start">
-        <button type="button" dir="auto" title={title} onClick={onOpen} className={cn(nameButton, "max-w-full")}>
-          {name}
-        </button>
-        <span dir="auto" className="max-w-full truncate text-xs text-muted-foreground">
-          {detail}
-        </span>
+        {onOpen === undefined ? (
+          <span className="text-sm text-muted-foreground">{name}</span>
+        ) : (
+          <button type="button" dir="auto" title={title} onClick={onOpen} className={cn(nameButton, "max-w-full")}>
+            {name}
+          </button>
+        )}
+        {detail !== undefined && (
+          <span dir="auto" className="max-w-full truncate text-xs text-muted-foreground">
+            {detail}
+          </span>
+        )}
       </span>
       {remove}
     </li>
@@ -248,10 +260,14 @@ const entryKey = (entry: Entry) =>
   entry.kind === "folder" ? `folder:${entry.folder.id}` : `artifact:${artifactKey(entry.artifact)}`
 
 const selectLastActivityIn = (folders: ReadonlyArray<Project>) => (state: { byId: Readonly<Record<string, Thread>> }) =>
-  folders.map((folder) =>
-    Object.values(state.byId)
-      .filter((thread) => thread.projectId === folder.id)
-      .reduce((latest, thread) => (lastActivity(thread) > latest ? thread.updatedAt : latest), folder.updatedAt),
+  folders.map(
+    (folder) =>
+      Object.values(state.byId)
+        .filter((thread) => thread.projectId === folder.id)
+        .reduce<string | null>(
+          (latest, { updatedAt }) => (latest === null || updatedAt > latest ? updatedAt : latest),
+          null,
+        ) ?? folder.updatedAt,
   )
 
 function FileList({

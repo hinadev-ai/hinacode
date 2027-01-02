@@ -2859,6 +2859,7 @@
   "project_pinned_choose": "choose a file",
   "project_pinned_refused": "Only files on this computer can be pinned.",
   "project_pinned_remove": "Unpin {name}",
+  "project_pinned_gone": "Artifact not available",
   "project_files_title": "Files",
   "project_files_name": "Name",
   "project_files_edited": "Last edited",

@@ -410,7 +410,40 @@ test("a dropped file and an artifact can be pinned, and a folder is refused with
   await expect.element(pinned.getByRole("button", { name: "Budget", exact: true })).toBeVisible()
   await pinned.getByRole("button", { name: "Unpin brief.pdf" }).click()
   await expect.element(pinned.getByRole("button", { name: "brief.pdf", exact: true })).not.toBeInTheDocument()
+  await expect.element(pinned.getByRole("button", { name: "choose a file" })).toHaveFocus()
   expect(useProjectPins.getState().byProject).toStrictEqual({ Conductor: [{ kind: "artifact", key: ":budget" }] })
+})
+
+test("a pin stays when its thread is archived, and a deleted artifact's pin can be removed", async () => {
+  artifacts = [artifact("script", { title: "Script", threadId: "archived-thread" })]
+  useProjectPins.setState({
+    byProject: {
+      Conductor: [
+        { kind: "artifact", key: ":script" },
+        { kind: "artifact", key: ":deleted" },
+      ],
+    },
+  })
+  await open(<BotContextView thread={botChat} />)
+  const pinned = stop("Pinned")
+  await expect.element(pinned.getByRole("button", { name: "Script", exact: true })).toBeVisible()
+  await pinned.getByRole("button", { name: "Unpin Artifact not available" }).click()
+  await expect.element(pinned.getByText("Artifact not available")).not.toBeInTheDocument()
+})
+
+test("a folder was last edited when its latest thread was, also while one is snoozed", async () => {
+  projects = [project("web", "folder"), { ...project("Conductor", "bot"), folderIds: ["web"] }]
+  useThreads
+    .getState()
+    .replaceAll([
+      botChat,
+      makeThread("recent", { updatedAt: "2026-12-10T00:00:00.000Z" }),
+      makeThread("asleep", { updatedAt: "2026-12-03T00:00:00.000Z", snoozedUntil: "2099-01-01T00:00:00.000Z" }),
+    ])
+  await open(<BotContextView thread={botChat} />)
+  await expect
+    .poll(() => document.querySelector("tbody time")?.getAttribute("datetime"))
+    .toBe("2026-12-10T00:00:00.000Z")
 })
 
 test("a pinned file opens in HinaCode when it is in a linked folder, and in its folder otherwise", async () => {

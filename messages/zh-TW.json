@@ -2814,6 +2814,7 @@
   "project_pinned_choose": "選擇檔案",
   "project_pinned_refused": "只能釘選這台電腦上的檔案。",
   "project_pinned_remove": "取消釘選 {name}",
+  "project_pinned_gone": "無法使用此成品",
   "project_files_title": "檔案",
   "project_files_name": "名稱",
   "project_files_edited": "上次編輯",

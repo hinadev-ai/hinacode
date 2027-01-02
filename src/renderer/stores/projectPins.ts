@@ -32,9 +32,17 @@ const notStored: StateStorage = { getItem: () => null, setItem: () => undefined,
 const debounced =
   windowRole.kind === "pullRequest" || typeof window === "undefined" ? null : debouncedStateStorage(window.localStorage)
 
-const decodePins = Schema.decodeUnknownOption(Pins)
+const decodePin = Schema.decodeUnknownOption(Pin)
 
-export const storedPins = (value: unknown): Pins => Option.getOrElse(decodePins(value), (): Pins => ({}))
+export const storedPins = (value: unknown): Pins =>
+  typeof value === "object" && value !== null
+    ? Object.fromEntries(
+        Object.entries(value).map(([projectId, pins]) => [
+          projectId,
+          Array.isArray(pins) ? pins.flatMap((pin) => Option.toArray(decodePin(pin))) : [],
+        ]),
+      )
+    : {}
 
 export const useProjectPins = create<ProjectPinsState>()(
   persist(

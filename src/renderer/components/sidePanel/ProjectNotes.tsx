@@ -43,7 +43,7 @@ export function ProjectNotes({ root, status }: { root: string; status: ThreadSta
         onOpenChange={(next, { reason, cancel }) => {
           if (next) return
           const editor = popupRef.current?.querySelector("textarea")
-          if (editor && reason !== "close-press") {
+          if (editor && (reason !== "close-press" || editor.readOnly)) {
             cancel()
             if (reason === "escape-key") editor.focus()
             return
@@ -51,7 +51,7 @@ export function ProjectNotes({ root, status }: { root: string; status: ThreadSta
           setOpen(null)
         }}
       >
-        <DialogContent ref={popupRef} className="max-w-2xl p-6">
+        <DialogContent ref={popupRef} className="max-w-2xl p-6 pt-10">
           <DialogTitle className="sr-only">{botFileTitles[shown]()}</DialogTitle>
           <BotFile key={shown} root={root} path={shown} status={status} />
         </DialogContent>

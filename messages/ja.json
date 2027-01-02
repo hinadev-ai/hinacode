@@ -2751,6 +2751,7 @@
   "project_pinned_choose": "ファイルを選択",
   "project_pinned_refused": "ピン留めできるのは、このコンピュータ上のファイルだけです。",
   "project_pinned_remove": "{name} のピン留めを外す",
+  "project_pinned_gone": "アーティファクトを表示できません",
   "project_files_title": "ファイル",
   "project_files_name": "名前",
   "project_files_edited": "最終編集",

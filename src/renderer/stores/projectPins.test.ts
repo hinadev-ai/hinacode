@@ -18,7 +18,11 @@ test("pins keep their order, and the same item is pinned once", () => {
   expect(selectPins("other")(useProjectPins.getState())).toStrictEqual([brief])
 })
 
-test("stored pins that do not decode are dropped", () => {
+test("only the stored pins that do not decode are dropped", () => {
   expect(storedPins({ studio: [script] })).toStrictEqual({ studio: [script] })
-  expect(storedPins({ studio: [{ kind: "folder" }] })).toStrictEqual({})
+  expect(storedPins({ studio: [{ kind: "folder" }, script], other: [brief] })).toStrictEqual({
+    studio: [script],
+    other: [brief],
+  })
+  expect(storedPins("junk")).toStrictEqual({})
 })
