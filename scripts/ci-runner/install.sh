@@ -50,5 +50,6 @@ cat > "$plist" <<PLIST
 </dict>
 </plist>
 PLIST
+launchctl enable "gui/$UID/$service"
 launchctl bootstrap "gui/$UID" "$plist"
 echo "Running. Log: $home/supervise.log"

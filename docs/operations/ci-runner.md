@@ -6,6 +6,8 @@ Use this to install, pause, update or remove the self-hosted runner for the Linu
 
 GitHub is the default, and was faster and more reliable when measured in January 2027. With three pushes at once, results took 25 to 37 minutes here and 7 to 15 on GitHub. `test (2/3)` also failed in 3 of 7 runs here, each time in different browser tests for sheets, documents or charts. The cause is not known. Find it before you turn the runner on.
 
+Off means both the switch below and the pause in step 3. The switch only steers this repository's own workflow, so a fork run that somebody approves could still ask for a runner that is online.
+
 ## Switch
 
 The repository variable `CI_RUNNER` decides where the jobs run. It applies to runs that start after the change.
@@ -57,11 +59,12 @@ gh api repos/hinadev-ai/hinacode/actions/permissions/fork-pr-contributor-approva
 3. Pause, after you switch to `github-hosted` and the running jobs finish.
 
    ```sh
+   launchctl disable gui/$UID/ai.hinacode.ci-runner    # stays off after the next login
    launchctl bootout gui/$UID/ai.hinacode.ci-runner
    LIMA_HOME=~/.hinacode-ci/lima limactl stop ci
    ```
 
-   Resume with `launchctl bootstrap gui/$UID ~/Library/LaunchAgents/ai.hinacode.ci-runner.plist`.
+   Resume by running `install.sh` again.
 
 4. Remove. Pause first.
 

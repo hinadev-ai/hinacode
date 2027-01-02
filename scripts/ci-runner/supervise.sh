@@ -55,7 +55,8 @@ run_one_job() {
   local ran=0
   container run "$name" <<< "${registration#* }" || ran=1
   unregister "$id"
-  container delete "$name" </dev/null && log "$name: deleted"
+  until container delete "$name" </dev/null; do sleep 30; done
+  log "$name: deleted"
   return "$ran"
 }
 

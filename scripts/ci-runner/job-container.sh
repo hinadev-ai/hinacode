@@ -60,7 +60,8 @@ case "$1" in
       --env HOME=/home/runner --env USER=runner --env LANG=C.UTF-8 --env NODE_OPTIONS=--max-old-space-size=4096 \
       --env ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/ci-runner/job-started.sh \
       -- bash -c 'read -r ACTIONS_RUNNER_INPUT_JITCONFIG; export ACTIONS_RUNNER_INPUT_JITCONFIG; exec ./run.sh </dev/null' 2>&1 |
-      awk '/Running job|completed with result|rror/ && n++ < 20 { gsub(/[^ -~]/, ""); print substr($0, 1, 200); fflush() } /Running job/ { ran = 1 } END { exit !ran }'
+      stdbuf -oL tr -cd '\n\040-\176' | stdbuf -oL fold -w 200 |
+      awk '/Running job|completed with result|rror/ && n++ < 20 { print; fflush() } /Running job/ { ran = 1 } END { exit !ran }'
     ;;
   delete)
     delete_container "$2"
