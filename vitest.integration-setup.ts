@@ -5,5 +5,7 @@ const TIMEOUT_MS = 10_000
 
 const waitFor = vi.waitFor
 
-vi.waitFor = (callback, options) =>
-  waitFor(callback, typeof options === "object" ? { timeout: TIMEOUT_MS, ...options } : (options ?? TIMEOUT_MS))
+vi.waitFor = (callback, options) => {
+  const { timeout = TIMEOUT_MS, interval } = typeof options === "number" ? { timeout: options } : (options ?? {})
+  return waitFor(callback, { timeout, interval })
+}
