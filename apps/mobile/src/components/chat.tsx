@@ -15,7 +15,7 @@ import {
   type Thread,
 } from "@shared/domain.ts"
 import { lowMemoryOf, messageText } from "@shared/turns.ts"
-import { useFocusEffect } from "expo-router"
+import { useFocusEffect, useIsFocused } from "expo-router"
 import { type ReactNode, type Ref, type RefObject, startTransition, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react"
 import {
   AccessibilityInfo,
@@ -198,22 +198,24 @@ export function Chat({
   const [sent] = useState(sentMessages)
   const busy = isThreadBusy(thread.status)
   const awaitingInput = thread.status === "awaiting_approval" || hasPending
+  const focused = useIsFocused()
+  const heard = active && focused
   const previousBusy = useRef(busy)
   const previousAwaiting = useRef(awaitingInput)
 
   useEffect(() => {
-    if (active && previousBusy.current && !busy && !awaitingInput) {
+    if (heard && previousBusy.current && !busy && !awaitingInput) {
       AccessibilityInfo.announceForAccessibility(copy("mobile_chat_reply_ready"))
     }
     previousBusy.current = busy
-  }, [active, awaitingInput, busy])
+  }, [heard, awaitingInput, busy])
 
   useEffect(() => {
-    if (active && !previousAwaiting.current && awaitingInput) {
+    if (heard && !previousAwaiting.current && awaitingInput) {
       AccessibilityInfo.announceForAccessibility(copy("mobile_chat_needs_input"))
     }
     previousAwaiting.current = awaitingInput
-  }, [active, awaitingInput])
+  }, [heard, awaitingInput])
 
   useEffect(() => {
     committedIds.current = cellIds
