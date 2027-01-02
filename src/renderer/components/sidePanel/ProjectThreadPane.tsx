@@ -153,7 +153,7 @@ function Conversation({ thread, leading, view }: { thread: Thread; leading: Reac
   )
 }
 
-function TranscriptSeen({ threadId }: { threadId: string }) {
+export function TranscriptSeen({ threadId }: { threadId: string }) {
   useMarkSeen(threadId)
   useEffect(() => useProjectPanels.getState().showTranscript(threadId), [threadId])
   useEffect(() => {

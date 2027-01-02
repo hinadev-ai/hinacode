@@ -11,6 +11,7 @@ vi.hoisted(() => {
 })
 
 const {
+  activeThreadId,
   closeThreadView,
   EMPTY_PROJECT_PANEL,
   hostOf,
@@ -25,7 +26,14 @@ const {
 const store = () => useProjectPanels.getState()
 
 beforeEach(() =>
-  useProjectPanels.setState({ panels: {}, hostId: null, focusedThreadId: null, visibleThreadId: null, agent: null }),
+  useProjectPanels.setState({
+    panels: {},
+    hostId: null,
+    focusedThreadId: null,
+    visibleThreadIds: [],
+    agent: null,
+    floating: null,
+  }),
 )
 
 describe("tabs of the open thread", () => {
@@ -50,13 +58,19 @@ describe("shortcuts", () => {
   test("go to the side that has the focus, and only there", () => {
     store().visit("project")
     store().openThread("project", "worker")
-    expect([takesPaneRequests("project", store()), takesPaneRequests("worker", store())]).toStrictEqual([false, true])
+    expect([takesPaneRequests("project", store(), false), takesPaneRequests("worker", store(), false)]).toStrictEqual([
+      false,
+      true,
+    ])
     store().focusPane(null)
-    expect([takesPaneRequests("project", store()), takesPaneRequests("worker", store())]).toStrictEqual([true, false])
+    expect([takesPaneRequests("project", store(), false), takesPaneRequests("worker", store(), false)]).toStrictEqual([
+      true,
+      false,
+    ])
   })
 
   test("reach every other thread as before", () => {
-    expect(takesPaneRequests("plain", store())).toBe(true)
+    expect(takesPaneRequests("plain", store(), false)).toBe(true)
   })
 
   test("a side that closes gives up the focus only when it still has it", () => {
@@ -91,4 +105,53 @@ test("a stored panel that does not decode is dropped", () => {
   const good = openThread(EMPTY_PROJECT_PANEL, "worker")
   expect(normalizePanels({ good, bad: { ...good, threadView: "nope" }, worse: null })).toStrictEqual({ good })
   expect(normalizePanels("junk")).toStrictEqual({})
+})
+
+describe("the floating artifact", () => {
+  const float = () => {
+    store().visit("project")
+    store().openThread("project", "beside")
+    store().float({ artifactId: "script", threadId: "film" })
+  }
+
+  test("takes shortcuts from the page under it, and gives them back", () => {
+    float()
+    expect(activeThreadId(store())).toBe("film")
+    expect([takesPaneRequests("beside", store(), false), takesPaneRequests("film", store(), true)]).toStrictEqual([
+      false,
+      true,
+    ])
+    store().closeFloating()
+    expect(activeThreadId(store())).toBe("beside")
+    expect([takesPaneRequests("beside", store(), false), takesPaneRequests("film", store(), true)]).toStrictEqual([
+      true,
+      false,
+    ])
+  })
+
+  test("keeps its thread when the artifact changes, and follows a draft that gets a new id", () => {
+    float()
+    store().switchFloating("storyboard")
+    store().replaceThread("film", "film-in-cloud")
+    expect(store().floating).toStrictEqual({ artifactId: "storyboard", threadId: "film-in-cloud" })
+  })
+
+  test("closes when a thread opens beside the project or the page is left", () => {
+    float()
+    store().openThread("project", "film")
+    expect(store().floating).toBeNull()
+    const leave = store().visit("project")
+    store().float({ artifactId: "script", threadId: "film" })
+    leave()
+    expect(store().floating).toBeNull()
+  })
+
+  test("a thread shown twice stays visible until both are gone", () => {
+    const leaveSide = store().showTranscript("film")
+    const leaveFloating = store().showTranscript("film")
+    leaveFloating()
+    expect(store().visibleThreadIds).toStrictEqual(["film"])
+    leaveSide()
+    expect(store().visibleThreadIds).toStrictEqual([])
+  })
 })

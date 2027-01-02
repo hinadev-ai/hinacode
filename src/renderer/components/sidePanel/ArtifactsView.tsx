@@ -41,6 +41,7 @@ import { cn } from "../../lib/utils.ts"
 import { m } from "../../paraglide/messages.js"
 import { getLocale } from "../../paraglide/runtime.js"
 import { useArtifacts } from "../../stores/artifacts.ts"
+import { useProjectPanels } from "../../stores/projectPanels.ts"
 import { useSeenArtifacts } from "../../stores/seenArtifacts.ts"
 import {
   ArrowLeftIcon,
@@ -96,16 +97,15 @@ const mentionInThread = (threadId: string, artifact: Artifact) => {
   toast(m.artifacts_mentioned({ title: `@${artifact.title}` }))
 }
 
-const copyMention = (artifact: Artifact) =>
+export const copyMention = (artifact: Artifact) =>
   navigator.clipboard.writeText(artifactMention(artifact.id)).then(() => toast(m.common_copied()))
 
-const useReadableByAgent = (threadId: string, artifact: Artifact | undefined) =>
+const useReadableByAgent = (threadId: string | null, artifact: Artifact | undefined) =>
   (artifact?.environmentId ?? null) === useThreadEnvironment(threadId)
 
 export function ArtifactsHeader({ thread }: { thread: Thread }) {
   const selected = useSelectedArtifact(thread.id)
   const select = useArtifacts((state) => state.select)
-  const readable = useReadableByAgent(thread.id, selected)
   if (selected === undefined) return <h2 className="truncate pl-2 text-sm font-medium">{m.panel_tab_artifacts()}</h2>
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1">
@@ -123,20 +123,29 @@ export function ArtifactsHeader({ thread }: { thread: Thread }) {
         {m.artifacts_version({ version: selected.version })}
       </span>
       <span className="flex-1" />
-      {readable && (
+      <ArtifactActions threadId={thread.id} artifact={selected} />
+    </div>
+  )
+}
+
+export function ArtifactActions({ threadId, artifact }: { threadId: string | null; artifact: Artifact }) {
+  const readable = useReadableByAgent(threadId, artifact)
+  return (
+    <>
+      {threadId !== null && readable && (
         <Button
           variant="ghost"
           size="icon-sm"
           aria-label={m.artifacts_mention()}
           title={m.artifacts_mention()}
-          action={() => mentionInThread(thread.id, selected)}
+          action={() => mentionInThread(threadId, artifact)}
         >
           <AtIcon aria-hidden />
         </Button>
       )}
-      {!inBrowser() && <ArtifactSharePopover artifact={selected} />}
-      {!inBrowser() && exportable(selected) && <ExportMenu artifact={selected} />}
-    </div>
+      {!inBrowser() && <ArtifactSharePopover artifact={artifact} />}
+      {!inBrowser() && exportable(artifact) && <ExportMenu artifact={artifact} />}
+    </>
   )
 }
 
@@ -147,7 +156,7 @@ const refreshedArtifacts = (registry: AtomRegistry.AtomRegistry) => {
 
 const focusOnMount = (element: HTMLElement | null) => element?.focus()
 
-function ArtifactTitle({ artifact }: { artifact: Artifact }) {
+export function ArtifactTitle({ artifact }: { artifact: Artifact }) {
   const registry = useContext(RegistryContext)
   const [editing, setEditing] = useState(false)
   const [refocus, setRefocus] = useState(false)
@@ -316,7 +325,8 @@ function ExportMenu({ artifact }: { artifact: Artifact }) {
 
 export function ArtifactsView({ thread }: { thread: Thread }) {
   const selected = useSelectedArtifact(thread.id)
-  const open = selected !== undefined
+  const floats = useProjectPanels((state) => selected !== undefined && state.floating?.artifactId === selected.id)
+  const open = selected !== undefined && !floats
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div inert={open} className={cn("flex min-h-0 flex-1 flex-col", open && "invisible absolute inset-0")}>
@@ -333,7 +343,7 @@ export function ArtifactsView({ thread }: { thread: Thread }) {
   )
 }
 
-function ArtifactDetail({ threadId, artifact }: { threadId: string; artifact: Artifact }) {
+export function ArtifactDetail({ threadId, artifact }: { threadId: string; artifact: Artifact }) {
   const theme = useArtifactTheme()
   const { id, version } = artifact
   useEffect(() => useSeenArtifacts.getState().see({ id, version }), [id, version])
@@ -559,7 +569,20 @@ function NewArtifactMenu({ threadId }: { threadId: string }) {
   )
 }
 
-const artifactKey = (artifact: Artifact) => `${artifact.environmentId ?? ""}:${artifact.id}`
+export function useDeleteArtifact(artifact: Artifact) {
+  const signedIn = AsyncResult.getOrElse(useAtomValue(relayAccountAtom), () => null)?.state === "signedIn"
+  return async () => {
+    try {
+      if (signedIn) await callPromise("artifactShares.stop", { artifactId: artifact.id })
+      await callPromise("artifacts.delete", { id: artifact.id }, { environment: artifact.environmentId })
+      toast(m.artifacts_deleted({ title: artifact.title }))
+    } catch (cause) {
+      toast.error(m.artifacts_delete_failed({ title: artifact.title, message: errorMessage(cause) }))
+    }
+  }
+}
+
+export const artifactKey = (artifact: Artifact) => `${artifact.environmentId ?? ""}:${artifact.id}`
 
 const ESTIMATED_CARD_HEIGHT = 300
 const CARD_GAP = 12
@@ -669,7 +692,7 @@ function ArtifactRow({
   const readable = useReadableByAgent(threadId, artifact)
   const now = useNow()
   const updated = formatRelativeTime(artifact.updatedAt, now, getLocale())
-  const signedIn = AsyncResult.getOrElse(useAtomValue(relayAccountAtom), () => null)?.state === "signedIn"
+  const remove = useDeleteArtifact(artifact)
   const previewResult = useArtifactPreview(threadId, artifact)
   const preview = AsyncResult.getOrElse(previewResult, () => null)
   const previewLoading = AsyncResult.isInitial(previewResult)
@@ -683,15 +706,6 @@ function ArtifactRow({
           ? preview.tabs.map((tab) => tab.name).join(", ") || null
           : null
 
-  const remove = async () => {
-    try {
-      if (signedIn) await callPromise("artifactShares.stop", { artifactId: artifact.id })
-      await callPromise("artifacts.delete", { id: artifact.id }, { environment: artifact.environmentId })
-      toast(m.artifacts_deleted({ title: artifact.title }))
-    } catch (cause) {
-      toast.error(m.artifacts_delete_failed({ title: artifact.title, message: errorMessage(cause) }))
-    }
-  }
   return (
     <ContextMenu>
       <ContextMenuTrigger

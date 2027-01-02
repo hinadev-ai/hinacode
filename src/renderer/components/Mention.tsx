@@ -46,7 +46,11 @@ function ArtifactMention({ id, token }: { id: string; token: string }) {
   const artifact = AsyncResult.getOrElse(artifacts, () => []).find((each) => each.id === id)
   if (threadId === null || artifact === undefined) return <Highlighted text={token} />
   return (
-    <button type="button" onClick={() => openArtifact(threadId, id)} className={mentionClass}>
+    <button
+      type="button"
+      onClick={() => openArtifact(threadId, id, artifact.threadId ?? null)}
+      className={mentionClass}
+    >
       <Highlighted text={`@${artifact.title}`} />
     </button>
   )

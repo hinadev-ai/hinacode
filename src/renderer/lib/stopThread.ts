@@ -2,7 +2,7 @@ import { isThreadBusy } from "../../shared/domain.ts"
 import { needsChoice } from "../../shared/outbox.ts"
 import { useDrafts } from "../stores/drafts.ts"
 import { outbox, useOutbox } from "../stores/outbox.ts"
-import { useProjectPanels } from "../stores/projectPanels.ts"
+import { activeThreadId, useProjectPanels } from "../stores/projectPanels.ts"
 import { useSending } from "../stores/sending.ts"
 import { useThreads } from "../stores/threads.ts"
 import { useThreadWindows } from "../stores/threadWindows.ts"
@@ -25,8 +25,10 @@ const canStop = (threadId: string) => {
 }
 
 export const threadsToStop = (routeThreadId: string | null): ReadonlyArray<string> => {
-  const { focusedThreadId, hostId } = useProjectPanels.getState()
-  if (focusedThreadId !== null) return [focusedThreadId].filter(canStop)
+  const panels = useProjectPanels.getState()
+  const { hostId } = panels
+  const active = activeThreadId(panels)
+  if (active !== null) return [active].filter(canStop)
   if (routeThreadId === null) return []
   const { splitThreadId } = useWorkspaceTabs.getState()
   const split = hostId === null && !useUi.getState().sidePanelExpanded ? splitThreadId : null

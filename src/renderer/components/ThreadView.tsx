@@ -67,6 +67,7 @@ interface ThreadViewProps {
   readonly actions?: ReactNode
   readonly overlay?: ReactNode
   readonly leading?: ReactNode
+  readonly trailing?: ReactNode
   readonly headerClassName?: string | undefined
   readonly content?: ReactNode
 }
@@ -76,6 +77,7 @@ export function ThreadHeader({
   agent,
   actions,
   leading,
+  trailing,
   headerClassName,
 }: Omit<ThreadViewProps, "overlay" | "agent" | "content"> & { readonly agent?: string | undefined }) {
   const project = useProjectOf(thread)
@@ -91,6 +93,7 @@ export function ThreadHeader({
       <div className="ms-auto flex shrink-0 items-center gap-2 empty:hidden">
         {actions}
         {project?.kind === "bot" && <ProjectSettingsButton project={project} />}
+        {trailing}
       </div>
     </header>
   )
@@ -102,6 +105,7 @@ export function ThreadView({
   actions,
   overlay,
   leading,
+  trailing,
   headerClassName,
   content = null,
 }: ThreadViewProps) {
@@ -145,6 +149,7 @@ export function ThreadView({
         agent={agent}
         actions={actions}
         leading={leading}
+        trailing={trailing}
         headerClassName={headerClassName}
       />
       {agent === undefined && <ProjectBar thread={thread} />}

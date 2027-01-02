@@ -3,7 +3,7 @@ import { createJSONStorage, persist as persistStore, type StateStorage } from "z
 import type { ChangesScope } from "../../shared/domain.ts"
 import { type EnvironmentFilter, parseEnvironmentFilter } from "../../shared/environmentFilter.ts"
 import type { FindMatch, FindRevealRequest } from "../lib/find.ts"
-import { getPanelLayout, usePanelLayout } from "../lib/panelLayout.ts"
+import { getPanelLayout, threadFitsBeside, usePanelLayout } from "../lib/panelLayout.ts"
 import type { EnvironmentId } from "../lib/rpc.ts"
 import { storedThreadEntry, threadPartitionedStorage } from "../lib/threadStorage.ts"
 import { cycleSwitcher, type ThreadSwitcher, visitRecent } from "../lib/threadSwitcher.ts"
@@ -356,6 +356,7 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     set({ collapsedPullRequestSections })
   },
   showView: (threadId, view, options) => {
+    if (useProjectPanels.getState().floating !== null) leaveFloating(threadId)
     const panels = useProjectPanels.getState()
     const hostId = hostOf(threadId, panels)
     if (hostId !== null) panels.change(hostId, (panel) => showThreadView(panel, view))
@@ -372,7 +373,8 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     const state = get()
     const panels = useProjectPanels.getState()
     const hostId = hostOf(threadId, panels)
-    if (!selectSidePanelShown(state) || shownPanelView(threadId) !== view) state.showView(threadId, view, options)
+    if (panels.floating !== null || !selectSidePanelShown(state) || shownPanelView(threadId) !== view)
+      state.showView(threadId, view, options)
     else if (hostId !== null) panels.change(hostId, (panel) => showThreadView(panel, null))
     else set(hidePanel())
   },
@@ -457,6 +459,14 @@ export const useUi = create<UiState>()(
     }),
   }),
 )
+
+const leaveFloating = (threadId: string) => {
+  const { hostId, floating, openThread, closeFloating, openPage } = useProjectPanels.getState()
+  const floats = floating?.threadId === threadId && hostId !== null && hostId !== threadId
+  if (floats && windowRole.kind === "main" && threadFitsBeside()) return openThread(hostId, threadId)
+  closeFloating()
+  if (floats) openPage?.(threadId)
+}
 
 export const reloadThreadSidePanelView = (threadId: string) => {
   const stored = storedThreadEntry(localStorage, SIDE_PANEL_VIEWS_KEY, "sidePanelViews", threadId)

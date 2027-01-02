@@ -112,7 +112,7 @@ beforeEach(async () => {
   await page.viewport(1440, 900)
   calls = []
   placing = Promise.withResolvers<void>()
-  useProjectPanels.setState({ panels: {}, hostId: null, focusedThreadId: null, visibleThreadId: null })
+  useProjectPanels.setState({ panels: {}, hostId: null, focusedThreadId: null, visibleThreadIds: [] })
   useUi.setState({ sidePanelOpen: true, sidePanelViews: {} })
   useThreads.getState().replaceAll([chat, worker, other, draft])
   useMessages.setState({

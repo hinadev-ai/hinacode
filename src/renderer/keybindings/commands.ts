@@ -207,7 +207,7 @@ const toggleWorkspaceSplit = (ctx: CommandContext) => {
 
 const showFocusedConversation = () => {
   const panels = useProjectPanels.getState()
-  if (panels.hostId !== null && panels.focusedThreadId !== null)
+  if (panels.floating === null && panels.hostId !== null && panels.focusedThreadId !== null)
     panels.change(panels.hostId, (panel) => showThreadView(panel, null))
 }
 

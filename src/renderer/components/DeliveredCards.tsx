@@ -1,8 +1,11 @@
 import { type ReactNode, use } from "react"
+import { publishedArtifact } from "../../shared/agent.ts"
 import { type Message, type MessagePart, publishesArtifact } from "../../shared/domain.ts"
 import { ownParts } from "../lib/assistantPresentation.ts"
 import { useThreadEnvironment } from "../lib/environments.ts"
+import { InFloatingPanel } from "../lib/paneThread.ts"
 import { shownVersions } from "../lib/publishedVersions.ts"
+import { useProjectPanels } from "../stores/projectPanels.ts"
 import { openArtifact } from "../stores/artifacts.ts"
 import { ArtifactCard } from "./ArtifactCard.tsx"
 import { FindPartContext } from "./FindHighlight.tsx"
@@ -16,10 +19,14 @@ export const isDelivered = (part: MessagePart) =>
 
 function DeliveredArtifact({ call, result }: { call: ToolCall; result: string | null }) {
   const { threadId } = use(PartMessage)
+  const id = result === null ? null : (publishedArtifact(result)?.id ?? null)
+  const floats = useProjectPanels((state) => id !== null && state.floating?.artifactId === id)
+  const current = use(InFloatingPanel) && floats
   return (
     <ArtifactCard
       call={call}
       result={result}
+      current={current}
       environment={useThreadEnvironment(threadId)}
       onOpen={(id) => openArtifact(threadId, id)}
     />

@@ -25,6 +25,7 @@ import { DocumentCallout } from "./DocumentCallout.tsx"
 import { documentExtensions, documentMarkdown } from "../../../shared/document/schema.ts"
 import { DocumentCodeBlock } from "./DocumentCodeBlock.tsx"
 import { DocumentImage } from "./documentImage.ts"
+import { DocumentOutline } from "./DocumentOutline.tsx"
 import { DocumentPaste } from "./documentPaste.ts"
 import "./documentEditor.css"
 import { LinkEditor, LinkHoverCard } from "./DocumentLinks.tsx"
@@ -205,6 +206,7 @@ function DocumentEditor({
   return (
     <div className="@container flex min-h-0 flex-1 flex-col transition-[opacity,translate] duration-200 ease-out starting:opacity-0 motion-safe:starting:translate-x-2">
       <div className="flex min-h-0 flex-1">
+        <DocumentOutline editor={editor} />
         <div ref={editorColumn} className={cn("flex min-w-0 flex-1 flex-col", comments.open && "@max-2xl:hidden")}>
           <DocumentToolbar editor={editor} />
           {draft === null && <SelectionMenu editor={editor} onComment={startComment} />}

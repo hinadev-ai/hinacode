@@ -75,6 +75,7 @@ function CardFrame({
   publishing,
   version,
   title,
+  current,
   onClick,
 }: {
   kind: ArtifactKind
@@ -85,6 +86,7 @@ function CardFrame({
   publishing: boolean
   version: number | null
   title: string
+  current: boolean
   onClick: () => void
 }) {
   return (
@@ -92,7 +94,8 @@ function CardFrame({
       type="button"
       onClick={onClick}
       aria-label={m.artifact_open({ title })}
-      className="group/card flex w-72 max-w-full min-w-0 items-center gap-3 rounded-xl bg-muted/50 p-2.5 text-start pressable outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+      aria-current={current || undefined}
+      className="aria-[current=true]:bg-muted aria-[current=true]:inset-ring-2 aria-[current=true]:inset-ring-ring group/card flex w-72 max-w-full min-w-0 items-center gap-3 rounded-xl bg-muted/50 p-2.5 text-start pressable outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
     >
       <ArtifactPreviewThumb
         kind={kind}
@@ -121,6 +124,7 @@ function PublishedArtifactCard({
   whiteboardBoxes,
   publishing,
   title,
+  current,
   onClick,
 }: {
   environment: EnvironmentId
@@ -131,6 +135,7 @@ function PublishedArtifactCard({
   whiteboardBoxes: ReturnType<typeof whiteboardPreview>["boxes"] | undefined
   publishing: boolean
   title: string
+  current: boolean
   onClick: () => void
 }) {
   const { scheme } = useTheme(useClientSettings().appearance.theme)
@@ -147,6 +152,7 @@ function PublishedArtifactCard({
       publishing={publishing}
       version={version}
       title={title}
+      current={current}
       onClick={onClick}
     />
   )
@@ -158,11 +164,13 @@ export function ArtifactCard({
   call,
   result,
   environment = null,
+  current = false,
   onOpen,
 }: {
   call: ToolCall
   result: string | null
   environment?: EnvironmentId
+  current?: boolean
   onOpen: (id: string | null) => void
 }) {
   const { kind, blocks, whiteboardBoxes, published, title } = cardContent(call, result)
@@ -180,6 +188,7 @@ export function ArtifactCard({
         whiteboardBoxes={whiteboardBoxes}
         publishing={publishing}
         title={title}
+        current={current}
         onClick={open}
       />
     )
@@ -195,6 +204,7 @@ export function ArtifactCard({
       publishing={publishing}
       version={published?.version ?? null}
       title={title}
+      current={current}
       onClick={open}
     />
   )

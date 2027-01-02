@@ -135,10 +135,10 @@ export const inlineQuestion = ({ questions: [question, ...rest] }: QuestionReque
 
 const isOpen = (threadId: string) =>
   router.matchRoute({ to: "/thread/$threadId", params: { threadId } }) !== false ||
-  useProjectPanels.getState().visibleThreadId === threadId
+  useProjectPanels.getState().visibleThreadIds.includes(threadId)
 
 const showsRequests = (threadId: string) =>
-  useProjectPanels.getState().composerThreadId === threadId &&
+  useProjectPanels.getState().composerThreadIds.includes(threadId) &&
   useMessages.getState().byThread[threadId]?.status === "ready"
 
 const surfaceFor = (threadId: string, alert: ThreadAlert): Surface | null => {

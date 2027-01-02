@@ -19,6 +19,17 @@ Keyboard: opening a thread moves the focus to its composer, and going back moves
 
 The count on the Threads tab is the number of threads that need the developer. A thread that starts to need them changes the count and its row. It never replaces the open thread or takes the focus.
 
+### An artifact with its thread
+
+An artifact opened on a project's page, from the Artifacts row, a thread's row, a message card or a mention, floats over the dimmed page. The artifact takes about two thirds and the thread that made it takes the rest, live and with its composer.
+
+- The header steps through the thread's artifacts, and the card of the open one is ringed in the transcript. Another card switches the artifact and keeps the thread.
+- Escape closes the innermost thing: a menu, then the focus in an editor, then the panel. A terminal keeps its Escape. Closing returns the focus to what opened the panel, and the page keeps its draft and scroll position.
+- The thread's menu opens it beside the project or as a full page. Opening one of its views, such as Changes, does the same, because the panel has no place for them.
+- In a narrow window the panel shows the artifact or the thread, one at a time, and starts with the artifact.
+- An archived thread shows its state and can be reopened. When the thread is deleted or its machine is not connected, a line says so and the artifact takes the full width.
+- On other pages an artifact still opens in the side panel.
+
 ## Design
 
 - `stores/projectPanels.ts` keeps the open thread and the open tabs of each project, by the id of its conversation, in local storage. It also holds what only matters now: the project on the page, the side that has the focus, and the thread whose transcript is on screen.
@@ -30,6 +41,10 @@ The count on the Threads tab is the number of threads that need the developer. A
 - `showView(threadId, view)` opens a tab in the project's panel when that thread is open there. Every link that shows a file, a diff or a pull request therefore works in both places without knowing where it is.
 - A stored thread is not always on screen: the panel can be hidden and the window can be too narrow. `shownBeside` in `lib/openBeside.ts` answers that, and everything that closes the thread asks it first.
 - The split needs the wide layout and 720px for the two sides. Below that, a link opens the thread as a page, and the panel over the page shows the list. The stored thread comes back when the window is wide enough.
+- The floating panel is `components/FloatingArtifactPanel.tsx`. It holds the same `ThreadView` and `ArtifactDetail` as the other places. `floating` in `stores/projectPanels.ts` names the artifact and the thread, and is not stored. While it is set, `activeThreadId` and `takesPaneRequests` send shortcuts and focus requests to the floating thread. `InFloatingPanel` tells a composer which side it is on, since the same thread can also be open under the panel.
+- Two composers can hold one thread's draft. The one under the panel reads the draft again when the panel closes, and only if the text changed.
+- The side panel does not mount an artifact that floats, so a document never has two editors.
+- A page artifact runs in its own frame, so Escape pressed inside it does not reach the panel. The close button does.
 - The workspace split and the project's panel would be two ways to show a second thread, so a project uses only its panel. **Open to the side**, the split button and **Swap split panes** open the thread in the panel when the main side is a project. Other threads keep the workspace split.
 - An archived or settled thread stays open and shows its state. A deleted one closes, and the list comes back. A thread that is open in another window says so.
 - A transcript on screen in the panel counts as seen under the same rules as a page, and its notifications are dismissed. Under Changes a finished reply stays unseen and still notifies. An approval or a question does not notify there, because it is on screen. If the thread's messages have not loaded, it does notify. A failed load shows its error and Retry in place of the message box.
@@ -45,6 +60,7 @@ The count on the Threads tab is the number of threads that need the developer. A
 ## Verification
 
 - `e2e/features/project-split.feature` covers opening from the list and from a message, an approval and Stop while the project runs, drafts, tabs, answering and stopping a thread from its changes, a restart, a narrow window, a hidden panel and swapping.
+- `e2e/features/floating-artifact.feature` covers the floating panel: switching, a running turn, Escape, the draft, scroll position and focus after closing, a narrow window and the way to the side panel.
 - `e2e/features/split-view.feature` covers the workspace split: the wheel and the scrollbar beside a composer, and thread links on each side and from a thread window.
 - `sidePanel/ProjectSidePanel.component.test.tsx` covers which side Stop acts on, queued messages after Stop, a draft that is placed while another tab is open, and the composer across tabs.
 - `stores/projectPanels.test.ts`, `lib/startThread.test.ts` and `sidePanel/BotView.component.test.tsx` cover the stored state, a draft that changes id in the panel, and the links.
