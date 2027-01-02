@@ -20,6 +20,7 @@ interface Session {
   readonly insert: (text: string) => void
   readonly onError: (message: string) => void
   microphone?: Microphone
+  finishing?: Promise<void>
 }
 
 export const useDictation = create<{ readonly current: Dictation | null }>()(() => ({ current: null }))
@@ -71,7 +72,7 @@ const prepare = async ({ threadId }: Session) => {
   }
 }
 
-export const startDictation = async (requested: Omit<Session, "microphone">) => {
+export const startDictation = async (requested: Omit<Session, "microphone" | "finishing">) => {
   if (session !== null) return
   const started: Session = { ...requested }
   const { threadId } = started
@@ -98,12 +99,16 @@ export const cancelDictation = () => {
 }
 
 export const finishDictation = async () => {
-  const finished = session
-  if (finished === null || useDictation.getState().current?.phase === "transcribing") return
-  if (finished.microphone === undefined) return cancelDictation()
+  if (session === null) return
+  if (session.microphone === undefined) return cancelDictation()
+  session.finishing ??= transcribe(session, session.microphone)
+  await session.finishing
+}
+
+const transcribe = async (finished: Session, microphone: Microphone) => {
   show({ threadId: finished.threadId, phase: "transcribing" })
   try {
-    const pcm = await finished.microphone.finish()
+    const pcm = await microphone.finish()
     const { text } = await callPromise("dictation.transcribe", { pcm })
     if (session !== finished) return
     end()
@@ -116,10 +121,13 @@ export const finishDictation = async () => {
 
 export const finishDictationOnRelease = () => {
   const pressedAt = performance.now()
+  const listening = new AbortController()
   const release = () => {
+    listening.abort()
     const { current } = useDictation.getState()
     const downloading = current?.phase === "preparing" && current.downloadPercent !== null
     if (performance.now() - pressedAt >= HOLD_MS && !downloading) void finishDictation()
   }
-  window.addEventListener("keyup", release, { once: true, capture: true })
+  window.addEventListener("keyup", release, { capture: true, signal: listening.signal })
+  window.addEventListener("blur", () => listening.abort(), { signal: listening.signal })
 }
