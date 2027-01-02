@@ -46,7 +46,7 @@ function SessionRow({ project, session, importing, onChoose }: SessionRowProps) 
     <Autocomplete.Item
       value={session}
       onClick={() => onChoose(session)}
-      className="flex cursor-default items-start gap-2.5 rounded-lg px-2.5 py-2 text-sm outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-highlighted:inset-ring data-highlighted:inset-ring-ring/50"
+      className="flex cursor-default items-start gap-2.5 rounded-lg px-2.5 py-2 text-sm outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-highlighted:inset-ring data-highlighted:inset-ring-ring"
     >
       <span className="flex h-5 shrink-0 items-center">
         <ProviderIcon provider={session.provider} />

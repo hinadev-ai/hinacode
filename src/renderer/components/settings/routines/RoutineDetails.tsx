@@ -175,7 +175,7 @@ function RunList({ runs }: { runs: ReadonlyArray<RoutineRun> }) {
   const [, startShowing] = useTransition()
   return (
     <>
-      <ul className="flex flex-col divide-y divide-foreground/8">
+      <ul className="flex flex-col divide-y divide-border">
         {runs.slice(0, shown).map((run) => (
           <RunRow key={run.id} run={run} />
         ))}

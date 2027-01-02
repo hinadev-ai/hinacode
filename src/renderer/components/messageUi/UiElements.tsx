@@ -299,7 +299,7 @@ function TableView({ element }: { element: ElementOf<"table"> }) {
       aria-label={label ?? m.message_ui_table()}
       // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scroller needs focus to scroll from the keyboard.
       tabIndex={0}
-      className="min-w-0 overflow-x-auto rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="min-w-0 overflow-x-auto rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <table aria-label={label} className="w-full text-sm">
         <TableHeader>

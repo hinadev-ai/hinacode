@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, View } from "react-native"
+import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native"
 import Animated, { useReducedMotion } from "react-native-reanimated"
 import { GlassFill, liquidGlass } from "@/components/glass"
 import { Icon } from "@/components/icon"
@@ -9,6 +9,7 @@ import { copy } from "@/lib/copy"
 import { selectionTap } from "@/lib/haptics"
 import { barTabs, type ThreadTab } from "@/lib/thread-tabs"
 
+const WRAP_PADDING = 12
 const BAR_PADDING = 4
 const TAB_WIDTH = 64
 const TAB_HEIGHT = 48
@@ -16,14 +17,19 @@ const ICON_SIZE = 24
 
 export function ThreadControlBar({
   tab,
+  inProject,
   onSelect,
 }: {
   tab: ThreadTab
+  inProject: boolean
   onSelect: (tab: ThreadTab) => void
 }) {
   const theme = useTheme()
   const reduced = useReducedMotion()
-  const index = barTabs.findIndex((item) => item.value === tab)
+  const tabs = barTabs(inProject)
+  const index = tabs.findIndex((item) => item.value === tab)
+  const room = useWindowDimensions().width - 2 * (WRAP_PADDING + BAR_PADDING)
+  const width = Math.min(TAB_WIDTH, Math.floor(room / tabs.length))
   return (
     <View style={styles.wrap}>
       <View
@@ -39,17 +45,18 @@ export function ThreadControlBar({
             style={[
               styles.thumb,
               {
+                width,
                 backgroundColor: theme.card,
                 borderColor: theme.border,
                 opacity: index === -1 ? 0 : 1,
-                transform: [{ translateX: Math.max(index, 0) * TAB_WIDTH }],
+                transform: [{ translateX: Math.max(index, 0) * width }],
                 transitionProperty: "transform",
                 transitionDuration: reduced ? 0 : duration.base,
                 transitionTimingFunction: cssEase.inOut,
               },
             ]}
           />
-          {barTabs.map((item) => {
+          {tabs.map((item) => {
             const selected = item.value === tab
             return (
               <Pressable
@@ -63,7 +70,7 @@ export function ThreadControlBar({
                   if (!selected) selectionTap()
                   onSelect(item.value)
                 }}
-                style={styles.tab}
+                style={[styles.tab, { width }]}
               >
                 <Icon name={item.icon} size={ICON_SIZE} color={selected ? theme.text : theme.textMuted} />
               </Pressable>
@@ -76,7 +83,7 @@ export function ThreadControlBar({
 }
 
 const styles = StyleSheet.create({
-  wrap: { paddingHorizontal: 12, paddingTop: 4, paddingBottom: 4, gap: 8, alignItems: "center" },
+  wrap: { paddingHorizontal: WRAP_PADDING, paddingTop: 4, paddingBottom: 4, gap: 8, alignItems: "center" },
   bar: {
     flexDirection: "row",
     alignItems: "center",
@@ -87,10 +94,9 @@ const styles = StyleSheet.create({
   glass: { overflow: "hidden" },
   solid: { borderWidth: StyleSheet.hairlineWidth, boxShadow: "0 4px 16px rgba(0, 0, 0, 0.06)" },
   tabs: { flexDirection: "row" },
-  tab: { width: TAB_WIDTH, height: TAB_HEIGHT, alignItems: "center", justifyContent: "center" },
+  tab: { height: TAB_HEIGHT, alignItems: "center", justifyContent: "center" },
   thumb: {
     position: "absolute",
-    width: TAB_WIDTH,
     height: TAB_HEIGHT,
     borderRadius: radius.full,
     borderWidth: StyleSheet.hairlineWidth,

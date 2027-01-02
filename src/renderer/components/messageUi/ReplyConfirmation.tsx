@@ -99,7 +99,7 @@ export function ReplyConfirmation({
         dir="auto"
         // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a long message needs focus to scroll from the keyboard.
         tabIndex={0}
-        className="max-h-40 scrollbar-gutter-stable overflow-y-auto rounded-sm text-sm wrap-anywhere whitespace-pre-wrap outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="max-h-40 scrollbar-gutter-stable overflow-y-auto rounded-sm text-sm wrap-anywhere whitespace-pre-wrap outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {reply.text}
       </p>

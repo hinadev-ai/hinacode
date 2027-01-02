@@ -69,7 +69,6 @@ import { GitHub, pullRequestFiles } from "./services/GitHub.ts"
 import { type RepositoryRoot, SourceControl } from "./services/SourceControl.ts"
 import { codeHostOfUrl } from "../shared/codeHost.ts"
 import { Routines } from "./services/routines/Routines.ts"
-import { Pipelines } from "./services/pipelines/Pipelines.ts"
 import { Linear } from "./services/Linear.ts"
 import { AppConnections } from "./apps/AppConnections.ts"
 import { McpCredentials } from "./mcp/index.ts"
@@ -88,6 +87,7 @@ import { PullRequestGuides } from "./services/PullRequestGuides.ts"
 import { PullRequests } from "./services/PullRequests.ts"
 import { RelayAccount } from "./services/RelayAccount.ts"
 import { MediaSources } from "./services/MediaSources.ts"
+import { RemoteServices } from "./services/remoteServices/RemoteServices.ts"
 import type { SharedFiles } from "./services/SharedFiles.ts"
 import { Search } from "./services/Search.ts"
 import { Secrets } from "./services/Secrets.ts"
@@ -137,7 +137,6 @@ export type AppServices =
   | ArtifactInspector
   | Browser
   | Routines
-  | Pipelines
   | Git
   | GitHub
   | SourceControl
@@ -152,6 +151,7 @@ export type AppServices =
   | RemoteAccess
   | Relay
   | RelayAccount
+  | RemoteServices
   | Events
   | TinyVm
   | Devices
@@ -192,7 +192,7 @@ export interface DesktopCalls {
   ) => Effect.Effect<void, HandlerError>
   readonly dragFile: (path: string) => Effect.Effect<void, HandlerError>
   readonly downloadsFolder: string
-  readonly openExternal: (url: string) => Effect.Effect<void>
+  readonly openExternal: (url: string) => Effect.Effect<void, HandlerError>
   readonly pickFolder: Effect.Effect<string | null>
   readonly pickFiles: Effect.Effect<ReadonlyArray<string>>
   readonly exportArtifact: (request: ArtifactExportRequest) => Effect.Effect<string | null, HandlerError>
@@ -657,7 +657,7 @@ const handlers: Handlers = {
     Effect.gen(function* () {
       const account = yield* RelayAccount
       const relay = yield* Relay
-      const openInBrowser = (url: string) => desktop?.openExternal(url) ?? Effect.void
+      const openInBrowser = (url: string) => Effect.ignore(desktop?.openExternal(url) ?? Effect.void)
       const status = yield* account.signIn({ openUrl: openInBrowser })
       if (status.state === "signedIn") yield* desktop?.focus ?? Effect.void
       if (status.state !== "signedIn" || (yield* relay.status).state !== "off") return status
@@ -690,6 +690,23 @@ const handlers: Handlers = {
   "appConnections.start": () => AppConnections.use((connections) => connections.start),
   "appConnections.answer": (input) => AppConnections.use((connections) => connections.answer(input)),
   "appConnections.remove": ({ id }) => AppConnections.use((connections) => connections.remove(id)),
+  "services.list": () => RemoteServices.use((services) => services.list),
+  "services.add": (input) => RemoteServices.use((services) => services.add(input)),
+  "services.signIn": ({ id }, desktop) =>
+    RemoteServices.use((services) =>
+      services.signIn({
+        id,
+        openUrl: (url) => desktop?.openExternal(url) ?? Effect.void,
+        onSignedIn: desktop?.focus ?? Effect.void,
+      }),
+    ),
+  "services.cancelSignIn": ({ id }) => RemoteServices.use((services) => services.cancelSignIn(id)),
+  "services.signOut": ({ id }) => RemoteServices.use((services) => services.signOut(id)),
+  "services.remove": ({ id }) => RemoteServices.use((services) => services.remove(id)),
+  "services.check": ({ id }) => RemoteServices.use((services) => services.check(id)),
+  "services.acceptReadOnly": ({ id, tool, digest }) =>
+    RemoteServices.use((services) => services.acceptReadOnly(id, tool, digest)),
+  "services.askAgain": ({ id, tool }) => RemoteServices.use((services) => services.askAgain(id, tool)),
   "notifications.permission": (_, desktop) => desktop?.notificationPermission ?? Effect.succeed("unknown" as const),
   "notifications.askPermission": ({ title, body }, desktop) =>
     desktop?.askNotificationPermission(title, body) ?? Effect.succeed("noAnswer" as const),
@@ -1024,18 +1041,6 @@ const handlers: Handlers = {
   "routines.runs": ({ id, limit }) => Routines.use((routines) => routines.runs(id, limit)),
   "routines.webhook": ({ id }) => Routines.use((routines) => routines.webhook(id)),
   "routines.rotateWebhookSecret": () => Routines.use((routines) => routines.rotateWebhookSecret),
-  "pipelines.list": () => Pipelines.use((pipelines) => pipelines.list),
-  "pipelines.create": (input) => Pipelines.use((pipelines) => pipelines.create(input)),
-  "pipelines.update": (input) => Pipelines.use((pipelines) => pipelines.update(input)),
-  "pipelines.delete": ({ id }) => Pipelines.use((pipelines) => pipelines.remove(id)),
-  "pipelines.run": ({ id, input }) => Pipelines.use((pipelines) => pipelines.startRun(id, input)),
-  "pipelines.runs": ({ limit }) => Pipelines.use((pipelines) => pipelines.listRuns({ limit })),
-  "pipelines.attention": () => Pipelines.use((pipelines) => pipelines.attentionRuns),
-  "pipelines.getRun": ({ id }) => Pipelines.use((pipelines) => pipelines.getRun(id)),
-  "pipelines.decide": ({ id, stageRunId, decision }) =>
-    Pipelines.use((pipelines) => pipelines.decide(id, stageRunId, decision)),
-  "pipelines.cancelRun": ({ id }) => Pipelines.use((pipelines) => pipelines.cancelRun(id)),
-  "pipelines.resumeRun": ({ id }) => Pipelines.use((pipelines) => pipelines.resumeRun(id)),
   "commands.forProject": ({ projectId, provider }) =>
     AgentRunner.use((runner) => runner.listProjectCommands(projectId, provider)),
 

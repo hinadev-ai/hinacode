@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { expect, onTestFinished, test } from "vitest"
-import { describeCellRange, describeWorkbook, mergeWorkbook } from "./sheet.ts"
+import ExcelJS from "exceljs"
+import { expect, onTestFinished, test, vi } from "vitest"
+import { describeCellRange, describeWorkbook, mergeWorkbook, parseWorkbook, workbookFile } from "./sheet.ts"
 import {
   cellDisplayText,
   diffCells,
@@ -11,6 +12,7 @@ import {
   parseAddress,
   parseCellInput,
   parseRange,
+  type SheetTab,
   type SheetWorkbook,
 } from "./sheetModel.ts"
 import { workbookFromCsv, workbookFromXlsx, workbookToCsv, workbookToXlsx } from "./sheetXlsx.ts"
@@ -347,4 +349,190 @@ test("a new sheet holds only the tabs it was given, and an invalid workbook is r
 test("describing a huge range reads only its filled cells", () => {
   const book: SheetWorkbook = { tabs: [{ id: "a", name: "A", cells: { C3: { input: 7 } } }] }
   expect(describeCellRange(book, { tab: "A", range: "A1:ZZZ999999" })).toBe("  C3: 7")
+})
+
+const sheetOf = (tab: Partial<SheetTab>): SheetWorkbook => ({
+  tabs: [{ id: "a", name: "A", cells: {}, ...tab }],
+  activeTab: "a",
+})
+
+test.each<[string, Partial<SheetTab>, Partial<SheetTab>]>([
+  ["a width far past the last column", { widths: { "3": 40, "1000000000": 80 } }, { widths: { "3": 40 } }],
+  ["a width right past the last column", { widths: { "16383": 40, "16384": 80 } }, { widths: { "16383": 40 } }],
+  ["a width by column letter", { widths: { "3": 40, A: 80 } }, { widths: { "3": 40 } }],
+  ["a height past the last row", { heights: { "1048575": 40, "1048576": 30 } }, { heights: { "1048575": 40 } }],
+  ["a hidden row past the last one", { hiddenRows: [3, 1_000_000_000] }, { hiddenRows: [3] }],
+  ["a hidden column past the last one", { hiddenColumns: [3, 16_384] }, { hiddenColumns: [3] }],
+])("refuses to write %s, and ignores it in a stored file", async (_, layout, kept) => {
+  const store = openArtifactStore(join(tempDir(), "store"))
+  await expect(store.publish({ kind: "sheet", title: "T", workbook: sheetOf(layout) })).rejects.toThrow("not valid")
+  await expect(store.publish({ kind: "sheet", title: "T", workbook: sheetOf(kept) })).resolves.toBeDefined()
+  expect(parseWorkbook(workbookFile(sheetOf(layout)))).toEqual(sheetOf(kept))
+})
+
+test("publish_sheet refuses a column width past the last column", () => {
+  const input = { title: "T", tabs: [{ name: "A", widths: { "1000000000": 80 } }] }
+  expect(artifactTools.publish_sheet.input.safeParse(input).success).toBe(false)
+})
+
+test("inserting above a layout on the last row drops it instead of refusing the change", () => {
+  const next = mergeWorkbook(sheetOf({ heights: { "1048575": 30, "4": 50 }, hiddenRows: [1_048_575] }), {
+    tabs: [{ id: "a", rows: insertRowAt2 }],
+  })
+  expect(next.tabs[0]).toMatchObject({ heights: { "5": 50 }, hiddenRows: [] })
+})
+
+const listOf = (...labels: ReadonlyArray<string>): SheetTab["cells"] =>
+  Object.fromEntries(
+    labels.flatMap((label, row) =>
+      label === ""
+        ? []
+        : [
+            [`A${row + 1}`, { input: label }],
+            [`B${row + 1}`, { input: `=C${row + 1}*2` }],
+          ],
+    ),
+  )
+const BASE_ROWS = ["Team", "Ann", "Bob", "", "Total"]
+
+test.each([
+  ["a row inserted at the top", ["New", ...BASE_ROWS], 4, 5],
+  ["a row inserted at the top, for a blank row", ["New", ...BASE_ROWS], 3, 4],
+  ["a row inserted at the top, for a row below the data", ["New", ...BASE_ROWS], 9, 10],
+  ["a row inserted right above", ["Team", "Ann", "New", "Bob", "", "Total"], 2, 3],
+  ["a blank row inserted above", ["Team", "", "Ann", "Bob", "", "Total"], 2, 3],
+  ["a row inserted below", ["Team", "Ann", "Bob", "New", "", "Total"], 1, 1],
+  ["a row inserted before a blank row", ["Team", "Ann", "Bob", "New", "", "Total"], 3, 4],
+  ["a row deleted above", ["Team", "Bob", "", "Total"], 4, 3],
+  ["rows inserted and deleted above", ["New 1", "New 2", "Team", "Bob", "", "Total"], 4, 5],
+  ["the row itself deleted", ["Team", "Bob", "", "Total"], 1, null],
+  ["a blank row filled in", ["Team", "Ann", "Bob", "Cat", "Total"], 3, 3],
+  ["a row renamed", ["Team", "Ann", "Rob", "", "Total"], 2, 2],
+  ["a row appended", [...BASE_ROWS, "Note"], 9, 9],
+  ["the last row deleted, for a blank row", ["Team", "Ann", "Bob"], 3, 3],
+  ["a row moved to the end", ["Ann", "Bob", "", "Total", "Team"], 2, 1],
+])("a pending height and hidden flag follow their row past %s", (_, rows, before, after) => {
+  const base = sheetOf({ cells: listOf(...BASE_ROWS) })
+  const remote = sheetOf({ cells: listOf(...rows) })
+  const local = sheetOf({ cells: listOf(...BASE_ROWS), heights: { [before]: 60 }, hiddenRows: [before] })
+  const merged = mergeWorkbooks(base, remote, local).tabs[0]
+  expect(merged?.heights).toEqual(after === null ? undefined : { [after]: 60 })
+  expect(merged?.hiddenRows).toEqual(after === null ? undefined : [after])
+  expect(merged?.cells).toEqual(remote.tabs[0]?.cells)
+})
+
+test("a pending row layout survives an insert that also adds a column and moves saved layout", () => {
+  const base = sheetOf({
+    cells: { A1: { input: "Team" }, A2: { input: "Ann" }, A3: { input: "Total" }, B3: { input: "=SUM(B2:B2)" } },
+    heights: { "1": 40 },
+    hiddenRows: [2],
+  })
+  const remote = mergeWorkbook(base, {
+    tabs: [
+      {
+        id: "a",
+        rows: [{ kind: "insert", at: 2 }],
+        cells: {
+          C1: { input: "Cost" },
+          A2: { input: "New" },
+          C2: { input: 1 },
+          C3: { input: 2 },
+          B4: { input: "=SUM(B2:B3)" },
+          C4: { input: 3 },
+        },
+      },
+    ],
+  })
+  const local: SheetWorkbook = { ...base, tabs: [{ ...base.tabs[0]!, heights: { "1": 70 }, hiddenRows: [] }] }
+  const merged = mergeWorkbooks(base, remote, local).tabs[0]
+  expect(merged?.heights).toEqual({ "2": 70 })
+  expect(merged?.hiddenRows).toBeUndefined()
+})
+
+test.each([
+  ["insert" as const, 3],
+  ["delete" as const, 1],
+])("a pending width and hidden flag follow their column past a column %s on its left", (kind, after) => {
+  const base = sheetOf({
+    cells: { A1: { input: "Team" }, B1: { input: "Cost" }, C1: { input: "Sum" }, C2: { input: "=B2*2" } },
+  })
+  const remote = mergeWorkbook(base, { tabs: [{ id: "a", columns: [{ kind, at: 1 }] }] })
+  const local: SheetWorkbook = { ...base, tabs: [{ ...base.tabs[0]!, widths: { "2": 200 }, hiddenColumns: [2] }] }
+  expect(mergeWorkbooks(base, remote, local).tabs[0]).toMatchObject({
+    widths: { [after]: 200 },
+    hiddenColumns: [after],
+  })
+})
+
+test("aligns long sheets quickly", () => {
+  const rows = Array.from({ length: 25_000 }, (_, row) => `Row ${row}`)
+  const base = sheetOf({ cells: listOf(...rows) })
+  const remote = sheetOf({ cells: listOf("New", ...rows.map((row, index) => (index % 50 === 0 ? `${row}!` : row))) })
+  const hiddenRows = rows.map((_, row) => row).filter((row) => row % 2 === 1)
+  const local = sheetOf({ cells: base.tabs[0]!.cells, hiddenRows })
+  expect(mergeWorkbooks(base, remote, local).tabs[0]?.hiddenRows).toEqual(hiddenRows.map((row) => row + 1))
+}, 5000)
+
+test("a pending hide follows its row when every row after the insert has a twin", () => {
+  const rows = ["Ann", "Ann", "Bob", "Bob"]
+  const base = sheetOf({ cells: listOf("Team", ...rows) })
+  const remote = sheetOf({ cells: listOf("Team", "New", ...rows) })
+  const local = sheetOf({ cells: base.tabs[0]!.cells, hiddenRows: [3, 5] })
+  expect(mergeWorkbooks(base, remote, local).tabs[0]?.hiddenRows).toEqual([4, 6])
+})
+
+test("aligns a long run of equal rows quickly", () => {
+  const rows = Array.from({ length: 8_000 }, () => "Same")
+  const base = sheetOf({ cells: listOf("Team", ...rows) })
+  const remote = sheetOf({ cells: listOf("Team", "New", ...rows) })
+  const hiddenRows = rows.map((_, row) => row + 1)
+  const local = sheetOf({ cells: base.tabs[0]!.cells, hiddenRows })
+  expect(mergeWorkbooks(base, remote, local).tabs[0]?.hiddenRows).toEqual(hiddenRows.map((row) => row + 1))
+}, 5000)
+
+test("keeps row heights, hidden blank rows and hidden columns through Excel", async () => {
+  const layout = { heights: { "1": 48 }, hiddenRows: [1, 7], widths: { "0": 140 }, hiddenColumns: [0, 3] }
+  const book = sheetOf({ cells: { A1: { input: "Team" } }, ...layout })
+  expect((await workbookFromXlsx(await workbookToXlsx(book))).tabs[0]).toMatchObject(layout)
+  const { tabs } = await workbookFromXlsx(await workbookToXlsx(book))
+  expect(tabs[0]?.widths).toEqual({ "0": 140 })
+})
+
+const xlsxOf = async (fill: (worksheet: ExcelJS.Worksheet) => void) => {
+  const book = new ExcelJS.Workbook()
+  fill(book.addWorksheet("A"))
+  return new Uint8Array(await book.xlsx.writeBuffer())
+}
+
+test("imports rows and columns thinner than a pixel", async () => {
+  const workbook = await workbookFromXlsx(
+    await xlsxOf((worksheet) => {
+      worksheet.getCell("A1").value = "Team"
+      worksheet.getRow(1).height = 0.3
+      worksheet.getColumn(2).width = 0.05
+    }),
+  )
+  expect(workbook.tabs[0]).toMatchObject({ heights: { "0": 1 }, widths: { "1": 1 } })
+  const store = openArtifactStore(join(tempDir(), "store"))
+  await expect(store.publish({ kind: "sheet", title: "T", workbook })).resolves.toMatchObject({ version: 1 })
+})
+
+test.each<[string, (worksheet: ExcelJS.Worksheet) => void, Partial<SheetTab>]>([
+  ["one cell", (worksheet) => (worksheet.getCell("A1048576").value = "End"), {}],
+  ["only a height", (worksheet) => (worksheet.getRow(1_048_576).height = 30), { heights: { "1048575": 40 } }],
+  [
+    "only a fill",
+    (worksheet) => {
+      worksheet.getCell("A1048576").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFF0000" } }
+    },
+    {},
+  ],
+])("imports a file with %s on the last row without creating the rows above", async (_, fill, layout) => {
+  const bytes = await xlsxOf(fill)
+  const prototype = Object.getPrototypeOf(new ExcelJS.Workbook().addWorksheet("A")) as ExcelJS.Worksheet
+  const getRow = vi.spyOn(prototype, "getRow")
+  onTestFinished(() => getRow.mockRestore())
+  const { tabs } = await workbookFromXlsx(bytes)
+  expect(getRow.mock.calls.length).toBeLessThan(10)
+  expect(tabs[0]).toMatchObject(layout)
 })

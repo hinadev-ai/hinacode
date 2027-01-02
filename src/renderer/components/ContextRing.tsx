@@ -75,7 +75,7 @@ export function ContextRing({ threadId, provider }: { threadId: string; provider
           max: formatTokens(context.maxTokens),
         })}
         className={cn(
-          "inline-flex size-7 items-center justify-center rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "inline-flex size-7 items-center justify-center rounded-lg outline-none @max-[22rem]/thread:hidden focus-visible:ring-2 focus-visible:ring-ring",
           fraction >= WARNING_FRACTION ? "text-attention" : "text-muted-foreground",
         )}
       >

@@ -1,6 +1,6 @@
 # ui-states
 
-Screenshots of the remote machine, device, browser, Tiny VM and pull request surfaces in every state they can be
+Screenshots of the main screens, settings, and the remote machine, device, browser, Tiny VM and pull request surfaces in every state they can be
 in, for a UI review. States that need hardware or a network (a booted simulator, an offline cloud, a failing check)
 come from fixtures, so one ordinary instance can show all of them.
 
@@ -16,12 +16,15 @@ The real renderer runs in plain Chromium with a stand-in `window.hinacode`:
 
 ```sh
 scripts/break-ui/launch.sh 9241 /tmp/kk-breakui      # once; leave it running
-export AXE_PATH=/path/to/axe-core/axe.min.js         # capture.sh runs axe on every shot
-scripts/ui-states/capture.sh it8-surfaces             # every scenario, Hina Light and Hina Dark
-scripts/ui-states/capture.sh it8-surfaces '^pr-'      # only scenarios matching a regex
+node scripts/ui-states/capture.ts it8                 # every scenario, Hina Light and Hina Dark
+node scripts/ui-states/capture.ts it8 '^pr-'          # only scenarios matching a regex
+node scripts/ui-states/capture.ts it8 '^main-' --check # exit 1 when axe finds text below 4.5:1
+THEMES=dracula,github-light node scripts/ui-states/capture.ts ports '^main-diff'
 ```
 
-Shots land in `.context/hill/<label>/<scenario>-<light|dark>.png`, with an `.axe.json` per shot and a `summary.json`.
+Shots land in `.context/hill/<label>/<scenario>-<theme>.png`, with an `.axe.json` per shot and a `summary.json`.
+axe cannot measure terminal text; `terminalScreens.component.test.tsx` covers it. Set `CHROMIUM_PATH` to use another
+Chromium, and `UI_STATES_PORT` to run two captures at once.
 To look at one state by hand, run `node scripts/ui-states/server.ts` and open
 `http://127.0.0.1:4431/?scenario=vm-floating&theme=hina-dark`.
 
@@ -35,6 +38,8 @@ Add an entry to `scenarios.ts` named `<surface>-<state>`, and put any new data i
 - `setup` gets an `App` to open a side panel view, a browser tab or a device tab, and to push events.
   `window.__uiState.push(event)` does the same from the console.
 - `path` or `entry` start on another route, such as a settings page or the pull request window.
+- `pending` adds approvals or questions to the main thread, and `mainStatus` sets its status.
+- `width` narrows the window.
 - `hover` names an element that the capture hovers instead of moving the pointer away, for hover cards.
 
 Strings may use `$MAIN` (the main thread id), `$ORIGIN` (the server), `@ago:3h` (a time that long ago) and

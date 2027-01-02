@@ -22,7 +22,6 @@ import {
 } from "effect"
 import { SqlClient } from "effect/sql"
 import { isStopped, senderMayNotStart } from "../../shared/threadLifecycle.ts"
-import { encodePipelineStageSummary, pipelineIdOf, pipelineStageRunIdOf } from "../../shared/pipeline.ts"
 import { messageText } from "../../shared/turns.ts"
 import { isPeerMessageId, parsePeerMessage, peerMessageSender } from "../../shared/peerMessage.ts"
 import { type RpcResponse, type TranscriptPush, transcriptThreadId } from "../../shared/contract.ts"
@@ -196,7 +195,6 @@ interface StartOptions {
 
 interface SendOptions extends StartOptions {
   readonly workspace?: WorkspaceChoice | undefined
-  readonly workspaceIfUnstarted?: boolean | undefined
   readonly scheduledId?: string | undefined
 }
 
@@ -330,15 +328,7 @@ export class AgentRunner extends Context.Service<
       threadId: string,
       enabled: boolean,
     ) => Effect.Effect<Thread, AgentError | PersistenceError | NotFoundError | ThreadStartedError>
-    readonly resumeLimited: (
-      threadId: string,
-      prompt: string,
-      options: { readonly messageId: string; readonly limitSeq: number | null },
-    ) => Effect.Effect<boolean, SendError>
-    readonly continueInterrupted: (
-      threadId: string,
-      options?: { readonly messageId?: string },
-    ) => Effect.Effect<void, SendError>
+    readonly continueInterrupted: (threadId: string) => Effect.Effect<void, SendError>
     readonly switchAccount: (
       threadId: string,
       accountId: string | null,
@@ -695,7 +685,6 @@ const make = Effect.gen(function* () {
     stoppedBy?: { readonly by: string; readonly at: number }
     readonly settled: Deferred.Deferred<void>
   }
-  const wakeStoppedBy = (waking: PendingWake) => waking.stoppedBy
   const wakingThreads = new Map<string, Set<PendingWake>>()
   const stoppingThreads = new Map<string, { by: string; at: number; count: number }>()
   const addWaking = (threadId: string, waking: PendingWake) => {
@@ -1035,8 +1024,6 @@ const make = Effect.gen(function* () {
     initial: Message,
     stop: Deferred.Deferred<void>,
     checkpointMessageId?: string,
-    pipelineRunId: string | null = null,
-    pipelineStageRunId: string | null = pipelineStageRunIdOf(checkpointMessageId),
   ) => {
     let turnMessages: ReadonlyArray<Message> = [initial]
     let state = initialTurnState(thread.providerSessionId)
@@ -1116,20 +1103,12 @@ const make = Effect.gen(function* () {
         case "set_status":
           return Effect.andThen(
             isThreadBusy(effect.status) ? Effect.void : Effect.andThen(Effect.uninterruptible(persist), recordTurnEnd),
-            effect.status === "limited" && pipelineRunId !== null
-              ? persistPipelineLimitedStatus(
-                  thread.id,
-                  pipelineRunId,
-                  pipelineStageRunId,
-                  effect.stop,
-                  effect.usageLimit,
-                )
-              : updateThread({
-                  id: thread.id,
-                  status: effect.status,
-                  stop: effect.stop,
-                  ...(effect.usageLimit !== undefined && { usageLimit: effect.usageLimit }),
-                }),
+            updateThread({
+              id: thread.id,
+              status: effect.status,
+              stop: effect.stop,
+              ...(effect.usageLimit !== undefined && { usageLimit: effect.usageLimit }),
+            }),
           )
         case "fail_late":
           return updateThread({ id: thread.id, stop: "failed" })
@@ -1364,17 +1343,6 @@ const make = Effect.gen(function* () {
       }
       if (state.outcome !== "completed" || (yield* Deferred.isDone(stop))) return
       if (isStopped(yield* threads.get(thread.id))) return
-      if (pipelineRunId !== null && pipelineStageRunId !== null) {
-        yield* sql`
-          UPDATE pipeline_stage_run
-          SET summary = ${encodePipelineStageSummary({ code: "agent_completed", threadId: thread.id })}
-          WHERE id = ${pipelineStageRunId}
-            AND run_id = ${pipelineRunId}
-            AND stage_kind = 'agent'
-            AND status = 'running'
-            AND summary IS NULL
-        `
-      }
       const picked = yield* nextQueued(thread.id)
       if (!Deferred.isDoneUnsafe(stop)) next = picked
     }).pipe(
@@ -1723,7 +1691,7 @@ const make = Effect.gen(function* () {
           thread = yield* threads.rebaseSidechat(threadId, parent, forkPoint)
           yield* push.publish({ type: "thread.updated", thread })
         }
-        if (options.workspace && (!options.workspaceIfUnstarted || (first && thread.worktreeId === null))) {
+        if (options.workspace) {
           const prepared = yield* threads.prepareWorkspace(threadId, options.workspace)
           thread = prepared.thread
           yield* push.publish({ type: "thread.updated", thread })
@@ -1799,12 +1767,11 @@ const make = Effect.gen(function* () {
             queuedLowMemory.delete(user.id)
             yield* publishTranscript({ type: "message.created", message: assistant })
             yield* push.publish({ type: "thread.updated", thread: running })
-            const pipelineRunId = pipelineIdOf(thread.createdBy) !== null ? yield* activePipelineRunId(thread.id) : null
             return {
               thread,
               environment,
               agentPrompt,
-              turn: makeTurn(thread, provider, cwd, home, assistant, stop, user.id, pipelineRunId),
+              turn: makeTurn(thread, provider, cwd, home, assistant, stop, user.id),
             }
           }),
         )
@@ -1996,96 +1963,17 @@ const make = Effect.gen(function* () {
       return queue(threadId, text, attachments, { messageId, when, lowMemory })
     })
 
-  const activePipelineRunId = (threadId: string) =>
-    sql<{ readonly id: string }>`
-      SELECT id FROM pipeline_run
-      WHERE thread_id = ${threadId} AND status IN ('queued', 'running', 'waiting_limit')
-      LIMIT 1
-    `.pipe(
-      Effect.map((rows) => rows[0]?.id ?? null),
-      Effect.mapError(persistence("agentRunner.activePipelineRunId")),
-    )
-
-  const hasActivePipelineRun = (threadId: string) => activePipelineRunId(threadId).pipe(Effect.map((id) => id !== null))
-
-  const persistPipelineLimitedStatus = (
-    threadId: string,
-    pipelineRunId: string,
-    pipelineStageRunId: string | null,
-    stop: Parameters<typeof threads.update>[0]["stop"],
-    usageLimit: Parameters<typeof threads.update>[0]["usageLimit"],
-  ) =>
-    Effect.gen(function* () {
-      const now = yield* nowIso
-      const updated = yield* sql
-        .withTransaction(
-          Effect.gen(function* () {
-            const rows = yield* sql<{ readonly status: string }>`
-              SELECT status FROM pipeline_run WHERE id = ${pipelineRunId}
-            `
-            const runStatus = rows[0]?.status ?? null
-            const stillActive = runStatus === "queued" || runStatus === "running" || runStatus === "waiting_limit"
-            const sanitizedLimit =
-              usageLimit == null || usageLimit.reset === null
-                ? usageLimit
-                : stillActive
-                  ? { ...usageLimit, reset: { ...usageLimit.reset, autoResume: false } }
-                  : { ...usageLimit, reset: null }
-            const nextThread = yield* threads.update({
-              id: threadId,
-              status: "limited",
-              stop,
-              ...(sanitizedLimit !== undefined && { usageLimit: sanitizedLimit }),
-            })
-            if (pipelineStageRunId !== null && (runStatus === "running" || runStatus === "waiting_limit")) {
-              yield* sql`
-                UPDATE pipeline_run
-                SET status = 'waiting_limit', updated_at = ${now}
-                WHERE id = ${pipelineRunId}
-                  AND status IN ('running', 'waiting_limit')
-                  AND EXISTS (
-                    SELECT 1 FROM pipeline_stage_run
-                    WHERE id = ${pipelineStageRunId}
-                      AND run_id = pipeline_run.id
-                      AND stage_index = pipeline_run.current_stage_index
-                      AND stage_kind = 'agent'
-                      AND status = 'running'
-                  )
-              `
-            }
-            return nextThread
-          }),
-        )
-        .pipe(Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("agentRunner.pipelineLimit")(cause))))
-      yield* push.publish({ type: "thread.updated", thread: updated })
-      return updated
-    })
-
   const resumeAtReset = (threadId: string, enabled: boolean) =>
     Effect.gen(function* () {
-      const updated = yield* sql
-        .withTransaction(
-          Effect.gen(function* () {
-            const thread = yield* threads.get(threadId)
-            const limit = thread.usageLimit
-            if (thread.status !== "limited" || limit === null || limit.reset === null) {
-              return yield* new AgentError({ provider: thread.provider, message: "This limit has no automatic reset" })
-            }
-            if (enabled && pipelineIdOf(thread.createdBy) !== null && (yield* hasActivePipelineRun(thread.id))) {
-              return yield* new AgentError({
-                provider: thread.provider,
-                message: "Active pipeline runs manage their own limit recovery",
-              })
-            }
-            return yield* threads.update({
-              id: threadId,
-              usageLimit: { ...limit, reset: { ...limit.reset, autoResume: enabled } },
-            })
-          }),
-        )
-        .pipe(Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("agentRunner.resumeAtReset")(cause))))
-      yield* push.publish({ type: "thread.updated", thread: updated })
-      return updated
+      const thread = yield* threads.get(threadId)
+      const limit = thread.usageLimit
+      if (thread.status !== "limited" || limit === null || limit.reset === null) {
+        return yield* new AgentError({ provider: thread.provider, message: "This limit has no automatic reset" })
+      }
+      return yield* updateThread({
+        id: threadId,
+        usageLimit: { ...limit, reset: { ...limit.reset, autoResume: enabled } },
+      })
     }).pipe(exclusive(threadId))
 
   const isInterrupted = (threadId: string) =>
@@ -2094,27 +1982,11 @@ const make = Effect.gen(function* () {
       Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
     )
 
-  const resumeLimited = (
-    threadId: string,
-    prompt: string,
-    options: { readonly messageId: string; readonly limitSeq: number | null },
-  ) =>
-    sendWhen(
-      threadId,
-      prompt,
-      [],
-      { messageId: options.messageId },
-      threads.get(threadId).pipe(
-        Effect.map((thread) => thread.status === "limited" && (thread.lastStop?.seq ?? null) === options.limitSeq),
-        Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
-      ),
-    )
-
-  const continueInterrupted = (threadId: string, options?: { readonly messageId?: string }) =>
+  const continueInterrupted = (threadId: string) =>
     Effect.suspend(() =>
       busyThreads.has(threadId)
         ? Effect.void
-        : sendWhen(threadId, CONTINUE_PROMPT, [], options ?? {}, isInterrupted(threadId)).pipe(Effect.asVoid),
+        : sendWhen(threadId, CONTINUE_PROMPT, [], {}, isInterrupted(threadId)).pipe(Effect.asVoid),
     )
 
   const consumeDueResume = (threadId: string, now: string) =>
@@ -2122,13 +1994,6 @@ const make = Effect.gen(function* () {
       const thread = yield* threads.get(threadId)
       const limit = thread.usageLimit
       if (busyThreads.has(thread.id) || limit?.reset == null || !resumeIsDue(thread, now)) return
-      if (pipelineIdOf(thread.createdBy) !== null && (yield* hasActivePipelineRun(thread.id))) {
-        yield* updateThread({
-          id: thread.id,
-          usageLimit: { ...limit, reset: { ...limit.reset, autoResume: false } },
-        })
-        return
-      }
       yield* updateThread({ id: thread.id, usageLimit: { ...limit, reset: { ...limit.reset, autoResume: false } } })
       return yield* lastPrompt(thread.id)
     }).pipe(exclusive(threadId))
@@ -2614,59 +2479,38 @@ const make = Effect.gen(function* () {
         while (busyThreads.has(threadId)) yield* Effect.sleep("50 millis")
         busyThreads.add(threadId)
         claimed = true
-        const prepared = yield* Effect.gen(function* () {
+        const turn = yield* Effect.gen(function* () {
           const thread = yield* threads.get(threadId)
           if (thread.status === "archived") return null
           if (thread.provider !== source.id || thread.providerSessionId !== sessionId) return null
           const home = yield* accounts.home(thread.accountId)
           const { cwd } = yield* activeWorkspace(threadId)
           const assistant = openAssistantMessage(threadId, yield* nowIso)
-          const committed = yield* sql
+          const running = yield* sql
             .withTransaction(
               Effect.gen(function* () {
-                const runId = pipelineIdOf(thread.createdBy) !== null ? yield* activePipelineRunId(thread.id) : null
-                const stageRunId =
-                  runId === null
-                    ? null
-                    : pipelineStageRunIdOf(
-                        (yield* messages.list(threadId)).findLast((message) => message.role === "user")?.id,
-                      )
                 yield* messages.insert(assistant)
-                const next = yield* threads.update({ id: threadId, status: "running", startsItself: true })
-                return { updated: next, pipelineRunId: runId, pipelineStageRunId: stageRunId }
+                return yield* threads.update({ id: threadId, status: "running", startsItself: true })
               }),
             )
             .pipe(Effect.catchTag("SqlError", (cause) => Effect.fail(persistence("agentRunner.startWake")(cause))))
           yield* publishTranscript({ type: "message.created", message: assistant })
-          yield* push.publish({ type: "thread.updated", thread: committed.updated })
-          return {
-            turn: makeTurn(
-              thread,
-              source,
-              cwd,
-              home,
-              assistant,
-              Deferred.makeUnsafe<void>(),
-              undefined,
-              committed.pipelineRunId,
-              committed.pipelineStageRunId,
-            ),
-          }
+          yield* push.publish({ type: "thread.updated", thread: running })
+          return makeTurn(thread, source, cwd, home, assistant, Deferred.makeUnsafe<void>())
         }).pipe(worktrees.exclusive, exclusive(threadId))
-        if (prepared === null) return
-        activeTurns.set(threadId, prepared.turn)
+        if (turn === null) return
+        activeTurns.set(threadId, turn)
         if (waking.isLifted)
           yield* liftStop(threadId).pipe(
             Effect.catch((error) => Effect.logWarning("could not lift a pressed Stop", threadId, error)),
           )
-        yield* FiberMap.run(turns, threadId, prepared.turn.follow(events))
+        yield* FiberMap.run(turns, threadId, turn.follow(events))
         removeWaking(threadId, waking)
         adopted = true
         yield* Deferred.succeed(waking.settled, undefined)
-        const stoppedBy = wakeStoppedBy(waking)
-        if (stoppedBy !== undefined) {
-          yield* saveStop(threadId, stoppedBy)
-          yield* prepared.turn.interrupt().pipe(Effect.ignore)
+        if (waking.stoppedBy !== undefined) {
+          yield* saveStop(threadId, waking.stoppedBy)
+          yield* turn.interrupt().pipe(Effect.ignore)
         }
       }).pipe(
         Effect.ensuring(
@@ -3005,7 +2849,6 @@ const make = Effect.gen(function* () {
     unschedule,
     sendDueSchedules,
     resumeAtReset,
-    resumeLimited,
     continueInterrupted,
     switchAccount,
     removeAccount,

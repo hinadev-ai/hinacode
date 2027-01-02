@@ -113,7 +113,7 @@ export function SheetFormulaBar({
         onBlur={() => setNameDraft(null)}
         onKeyDown={onNameKeyDown}
         aria-label={m.sheet_name_box_label()}
-        className="h-7 w-18 shrink-0 rounded-md border border-transparent bg-muted/50 px-2 text-center font-mono text-xs text-foreground tabular-nums outline-none hover:border-border focus-visible:border-ring focus-visible:bg-background focus-visible:ring-2 focus-visible:ring-ring/40"
+        className="h-7 w-18 shrink-0 rounded-md border border-transparent bg-muted/50 px-2 text-center font-mono text-xs text-foreground tabular-nums outline-none hover:border-border focus-visible:border-ring focus-visible:bg-background focus-visible:ring-2 focus-visible:ring-ring"
       />
       <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -129,7 +129,7 @@ export function SheetFormulaBar({
           onKeyDown={onFormulaKeyDown}
           aria-label={m.sheet_formula_bar_label()}
           placeholder={m.sheet_formula_bar_placeholder()}
-          className="h-7 min-w-0 flex-1 rounded-md bg-transparent px-1.5 text-xs text-foreground outline-none placeholder:text-muted-foreground/70 focus-visible:bg-muted/40"
+          className="h-7 min-w-0 flex-1 rounded-md bg-transparent px-1.5 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:bg-muted/40"
         />
       </div>
       {agentEditCount > 0 && (

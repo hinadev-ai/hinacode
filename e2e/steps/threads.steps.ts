@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test"
-import { type Names, Then, When } from "../support/fixtures.ts"
+import { Given, type Names, Then, When } from "../support/fixtures.ts"
 import { rpc } from "../support/rpc.ts"
 import { clickRowButton, sidebar, threadMenu } from "../support/ui.ts"
 
@@ -15,6 +15,15 @@ const openThread = async (page: Page) => {
   const threads = await rpc(page, "threads.list", undefined)
   return threads.find((thread) => thread.id === id)
 }
+
+Given("the last page I was on no longer exists", async ({ app }) => {
+  await app.page.evaluate(() => localStorage.setItem("hinacode.location", "/removed-page"))
+})
+
+Then("Home is open", async ({ app }) => {
+  await expect.poll(() => app.page.evaluate(() => localStorage.getItem("hinacode.location"))).toBe("/")
+  await expect(app.page.getByText("Run coding agents side by side on your local repositories.")).toBeVisible()
+})
 
 When("I start a chat from the sidebar", async ({ app }) => {
   await sidebar(app.page).getByRole("button", { name: "New chat", exact: true }).click()

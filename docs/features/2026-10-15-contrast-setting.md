@@ -2,6 +2,8 @@
 
 Date: 2026-10-15
 
+The desktop values here are superseded by `2026-12-31-contrast-redesign.md`.
+
 ## Problem
 
 The palettes fix one text contrast for everyone. Dark `foreground` sits at 15.6:1 to keep glare down, and `muted-foreground` sits just above the 4.5:1 floor so tool calls and metadata recede (see `2026-10-14-contrast-hierarchy.md`). That suits most screens, but not all of them. On a dim external monitor, in a bright room or with tired eyes, the receding tier is too faint. On a bright laptop at night, the reading tier is too sharp. Today the only fix is to switch themes.

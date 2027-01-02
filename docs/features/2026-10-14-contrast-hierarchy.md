@@ -2,6 +2,8 @@
 
 Date: 2026-10-14
 
+The desktop values here are superseded by `2026-12-31-contrast-redesign.md`.
+
 ## Problem
 
 Every piece of text in a thread used to read at the same brightness. A shell command the agent ran, its green check, and the answer the developer was waiting for all competed for the eye. In the sidebar, a thread that was still working looked exactly like one that had finished and was waiting to be read. On a dark screen the near-white text (oklch 0.985 on 0.145, 19:1) also looked harsh. macOS thickens light-on-dark glyphs unless the page opts out, and nothing in the app opted out.

@@ -32,6 +32,9 @@ type Key = Extract<
   | `routines_${string}`
   | `usage_${string}`
   | `bot_event_${string}`
+  | `project_threads_${"needs_you" | "review" | "working" | "finished" | "empty"}`
+  | "bots_title"
+  | "bot_bar_running"
   | `secret_request_${string}`
   | "secret_paste_name"
   | "secret_paste_keep"

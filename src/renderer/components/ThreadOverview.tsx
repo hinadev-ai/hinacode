@@ -271,7 +271,7 @@ function RunList({ thread, routineId }: { thread: Thread; routineId: string }) {
               params={{ threadId: run.id }}
               className={cn(
                 rowClassName,
-                "text-muted-foreground hover:bg-muted hover:text-foreground aria-[current=page]:bg-muted aria-[current=page]:text-foreground",
+                "text-muted-foreground hover:bg-muted hover:text-foreground aria-[current=page]:selected-bar aria-[current=page]:bg-muted aria-[current=page]:text-foreground",
               )}
             >
               <RunLabel run={run} />
@@ -283,7 +283,7 @@ function RunList({ thread, routineId }: { thread: Thread; routineId: string }) {
         <RowButton
           icon={ChevronDownIcon}
           onClick={() => startTransition(() => setShown(shown + RUN_PAGE))}
-          iconClassName="text-muted-foreground/70"
+          iconClassName="text-muted-foreground"
         >
           <span className="text-muted-foreground">
             {m.routines_runs_more({ count: Math.min(RUN_PAGE, runs.length - shown) })}
@@ -522,7 +522,7 @@ function PullRequests({ thread, worktree }: { thread: Thread; worktree: Worktree
         <RowButton
           icon={ChevronDownIcon}
           onClick={() => startTransition(() => setExpanded(true))}
-          iconClassName="text-muted-foreground/70"
+          iconClassName="text-muted-foreground"
         >
           <span className="text-muted-foreground">{m.overview_view_all({ count: urls.length })}</span>
         </RowButton>
@@ -831,7 +831,7 @@ function Subagents({ thread }: { thread: Thread }) {
         <RowButton
           icon={RobotIcon}
           onClick={() => useUi.getState().showView(thread.id, "agents")}
-          iconClassName="text-muted-foreground/70"
+          iconClassName="text-muted-foreground"
         >
           <span className="text-muted-foreground">{m.overview_view_all({ count: subagents.length })}</span>
         </RowButton>

@@ -189,13 +189,11 @@ export class Outbox {
   async enqueue(message: NewOutboxMessage) {
     const bytes = message.files.reduce((sum, { dataUrl }) => sum + fileBytes(dataUrl), 0)
     if (bytes > OUTBOX_MAX_FILE_BYTES) throw new OutboxFilesTooLargeError()
-    await this.options.store.add({
-      ...message,
-      id: userMessageIdAt(this.options.now(), this.options.newId()),
-      status: { type: "waiting" },
-    })
+    const id = userMessageIdAt(this.options.now(), this.options.newId())
+    await this.options.store.add({ ...message, id, status: { type: "waiting" } })
     await this.refresh().catch((cause: unknown) => console.error("Could not read waiting messages", cause))
     this.drain(message)
+    return id
   }
 
   async wake(machine?: string) {

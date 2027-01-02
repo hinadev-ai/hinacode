@@ -33,13 +33,7 @@ import {
   pickProjectGroup,
   type ProjectGroup as Group,
 } from "../../shared/projectGroups.ts"
-import {
-  activeBotProjectsAtom,
-  botIdsAtom,
-  type EnvironmentId,
-  pipelineAttentionCountAtom,
-  projectsAtom,
-} from "../lib/rpc.ts"
+import { activeBotProjectsAtom, botIdsAtom, type EnvironmentId, projectsAtom } from "../lib/rpc.ts"
 import { arrangeRows, deleteGroup, moveGroup, renameGroup, setGroupCollapsed } from "../lib/sidebarGroups.ts"
 import { useSidebarGroups } from "../lib/useSidebarGroups.ts"
 import { type ProjectOverview, projectNeedsYou, useProjectOverviews } from "../lib/projectOverviews.ts"
@@ -87,7 +81,6 @@ import {
   CloudOffIcon,
   FilterFillIcon,
   FilterIcon,
-  FlowIcon,
   FolderAddIcon,
   FolderIcon,
   type IconComponent,
@@ -220,7 +213,6 @@ export function Sidebar({
               <SidebarTabTrigger value="threads" icon={ChatIcon} label={m.sidebar_tab_threads()} />
             </TabsList>
             <ProjectsLink ref={projectsLinkRef} />
-            <PipelinesLink />
             <Link to="/settings" search={{ page: "routines" }} className={cn(sidebarTabClass, "flex items-center")}>
               <BoltIcon aria-hidden className="size-4 shrink-0" />
               <span className="truncate">{m.settings_routines()}</span>
@@ -412,24 +404,6 @@ function ProjectsLink({ ref }: { ref: RefObject<HTMLAnchorElement | null> }) {
   )
 }
 
-function PipelinesLink() {
-  const awaiting = useAtomValue(pipelineAttentionCountAtom)
-  return (
-    <Link to="/pipelines" className={cn(sidebarTabClass, "flex items-center")}>
-      <FlowIcon aria-hidden className="size-4 shrink-0" />
-      <span className="truncate">{m.pipelines_title()}</span>
-      {awaiting > 0 && (
-        <span
-          title={m.pipelines_attention_badge({ count: String(awaiting) })}
-          className="ms-auto flex shrink-0 items-center rounded-full bg-attention/15 px-1.5 py-0.5 text-[11px] font-medium text-attention tabular-nums"
-        >
-          {awaiting}
-        </span>
-      )}
-    </Link>
-  )
-}
-
 function SectionTrigger({ title, count }: { title: string; count?: number }) {
   return (
     <CollapsibleTrigger className="group/heading mx-2 flex h-7 items-center gap-0.5 rounded-md px-2.5 text-xs font-medium text-sidebar-meta outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset">
@@ -508,7 +482,7 @@ function InboxTabTrigger() {
 }
 
 const sidebarTabClass =
-  "h-8 w-full min-w-0 flex-none justify-start gap-2 rounded-md border-0 px-2.5 text-sm font-normal text-sidebar-meta outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring dark:text-sidebar-meta data-active:bg-sidebar-row-selected data-active:font-medium data-active:text-sidebar-foreground dark:data-active:text-sidebar-foreground aria-[current=page]:bg-sidebar-row-selected aria-[current=page]:font-medium aria-[current=page]:text-sidebar-foreground dark:aria-[current=page]:text-sidebar-foreground"
+  "h-8 w-full min-w-0 flex-none justify-start gap-2 rounded-md border-0 px-2.5 text-sm font-normal text-sidebar-title-read outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring dark:text-sidebar-title-read data-active:selected-bar data-active:bg-sidebar-row-selected data-active:font-medium data-active:text-sidebar-foreground dark:data-active:text-sidebar-foreground aria-[current=page]:selected-bar aria-[current=page]:bg-sidebar-row-selected aria-[current=page]:font-medium aria-[current=page]:text-sidebar-foreground dark:aria-[current=page]:text-sidebar-foreground"
 
 function SidebarTabTrigger({
   value,
@@ -524,7 +498,10 @@ function SidebarTabTrigger({
   return (
     <TabsTrigger
       value={value}
-      className={cn(sidebarTabClass, "group-has-[>a[aria-current=page]]/views:data-active:not-hover:bg-transparent")}
+      className={cn(
+        sidebarTabClass,
+        "group-has-[>a[aria-current=page]]/views:data-active:font-normal group-has-[>a[aria-current=page]]/views:data-active:not-hover:bg-transparent group-has-[>a[aria-current=page]]/views:data-active:before:hidden",
+      )}
     >
       <Icon aria-hidden />
       {label}
@@ -1250,7 +1227,7 @@ function ProjectGroup({ group, query, nested, focusAfterDelete }: ProjectGroupPr
             event.preventDefault()
             setMenuOpen(true)
           }}
-          className="group/project flex items-center gap-0.5 rounded-md hover:bg-sidebar-accent data-[menu-open=true]:bg-sidebar-accent"
+          className="group/project flex items-center gap-0.5 rounded-md hover:bg-sidebar-row-hover data-[menu-open=true]:bg-sidebar-row-hover"
         >
           <CollapsibleTrigger
             data-stale={isStale(cloud)}

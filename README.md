@@ -58,6 +58,7 @@ HinaCode is a **delightful workstation for coding agents**. It handles the work 
 - **Routines.** Run a prompt on a schedule, from a webhook, or from the CLI, in the project folder or a new worktree.
 - **Built-in MCP server.** Agents can ask you for secrets, hand work to other threads, drive a disposable VM or mobile simulators, use Linear, and chain these tools in a sandboxed script.
 - **Remote machines and your phone.** Run `npx hinacode serve` on another machine, then approve, steer, and merge from the phone app.
+- **Remote MCP services.** Add a service by URL, sign in once in the browser, and use its tools from Claude Code, magpie and Sakana threads. HinaCode keeps the sign-in and asks before a tool that is not read-only runs.
 - **Other apps.** Add your machine's URL to a chat app or agent harness that speaks remote MCP, approve it with a one-time code, then start, read, and steer threads from there.
 
 ---

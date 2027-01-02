@@ -2,6 +2,8 @@
 
 Date: 2026-11-03
 
+The desktop values here are superseded by `2026-12-31-contrast-redesign.md`.
+
 ## Problem
 
 The new mark is a coral sun with ink bars on a paper tile (`scripts/logo.ts`). The Hina Light and Hina Dark themes carry that palette, but nobody sees them unless they open Settings and pick one. A new profile follows the system appearance into the neutral gray themes with a violet accent, and the phone app ships the same zinc and violet. The icon on the Dock and home screen and the app it opens look like two products.

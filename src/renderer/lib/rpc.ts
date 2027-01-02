@@ -382,6 +382,11 @@ export const appConnectionsAtom = Atom.make((get) => {
   return call("appConnections.status", undefined)
 })
 
+export const servicesAtom = Atom.make((get) => {
+  get.addFinalizer(onPushEvent((event) => event.type === "services.changed" && get.refreshSelf()))
+  return call("services.list", undefined)
+})
+
 export const relayMachinesAtom = Atom.make(call("relayAccount.machines", undefined))
 
 const relayMachinesAction = <A>(effect: Effect.Effect<A, RpcError>) =>
@@ -1039,43 +1044,6 @@ export const routineWebhookAtom = familyOf((environment: EnvironmentId, routineI
     get.addFinalizer(onPushEvent("routines.changed", () => get.refreshSelf()))
     return call("routines.webhook", { id: routineId })
   }),
-)
-
-export const PIPELINE_RUN_HISTORY = 50
-
-export const pipelinesAtom = Atom.make((get) => {
-  get.addFinalizer(
-    onPushEvent(["pipeline.run", "pipelines.changed", "environment.status", "environments.changed"], () =>
-      get.refreshSelf(),
-    ),
-  )
-  return call("pipelines.list", undefined)
-})
-
-export const pipelineRunsAtom = Atom.make((get) => {
-  get.addFinalizer(
-    onPushEvent(["pipeline.run", "pipelines.changed", "environment.status", "environments.changed"], () =>
-      get.refreshSelf(),
-    ),
-  )
-  return call("pipelines.runs", { limit: PIPELINE_RUN_HISTORY }).pipe(
-    Effect.map((runs) => runs.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))),
-  )
-})
-
-export const pipelineAttentionRunsAtom = Atom.make((get) => {
-  get.addFinalizer(
-    onPushEvent(["pipeline.run", "pipelines.changed", "environment.status", "environments.changed"], () =>
-      get.refreshSelf(),
-    ),
-  )
-  return call("pipelines.attention", undefined).pipe(
-    Effect.map((runs) => runs.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))),
-  )
-}).pipe(Atom.keepAlive)
-
-export const pipelineAttentionCountAtom = Atom.make(
-  (get) => AsyncResult.getOrElse(get(pipelineAttentionRunsAtom), () => []).length,
 )
 
 export const projectCommandsAtom = familyOf((projectId: string, provider: ProviderId) =>

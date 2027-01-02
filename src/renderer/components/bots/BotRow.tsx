@@ -33,7 +33,7 @@ export function BotRow({ overview: { project, chat, status }, focusAfterRemoval 
         event.preventDefault()
         setMenuOpen(true)
       }}
-      className="group/project flex items-center gap-0.5 rounded-lg pe-1.5 hover:bg-sidebar-row-hover data-[current=true]:bg-sidebar-row-selected data-[menu-open=true]:bg-sidebar-row-hover"
+      className="group/project flex items-center gap-0.5 rounded-lg pe-1.5 hover:bg-sidebar-row-hover data-[current=true]:selected-bar data-[current=true]:bg-sidebar-row-selected data-[menu-open=true]:bg-sidebar-row-hover"
     >
       <Button
         variant="ghost"
