@@ -114,7 +114,9 @@ test("a thread hidden beside a floating artifact is shown and focused", () => {
     floating: { artifactId: "script", threadId: "second" },
     floatingThreadShown: false,
   })
-  onTestFinished(() => useProjectPanels.setState({ floating: null, floatingThreadShown: true }))
+  onTestFinished(() => {
+    useProjectPanels.setState({ floating: null, floatingThreadShown: true })
+  })
   expect(focusShownThread("second")).toBe(true)
   expect(useProjectPanels.getState().floatingThreadShown).toBe(true)
   expect(useUi.getState().threadFocusRequest).toEqual({ threadId: "second" })
