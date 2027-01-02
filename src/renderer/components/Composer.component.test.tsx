@@ -115,6 +115,28 @@ test("truncates a long model name instead of running under the toolbar buttons",
   expect(trigger.getBoundingClientRect().right).toBeLessThanOrEqual(actions.getBoundingClientRect().right)
 })
 
+test.each([null, "high"])("keeps the toolbar controls apart in a narrow split pane at effort %s", async (effort) => {
+  const thread = { ...threadWith("narrow", "idle"), effort }
+  useMessages.setState({
+    byThread: {
+      narrow: {
+        status: "ready",
+        messages: [{ role: "assistant", parts: [], usage: { context: { usedTokens: 142_000, maxTokens: 200_000 } } }],
+      },
+    } as unknown as ReturnType<typeof useMessages.getState>["byThread"],
+  })
+  await render(
+    <div className="[container:thread/size]" style={{ width: 246, height: 400 }}>
+      <Composer thread={thread} />
+    </div>,
+  )
+  await expect.element(page.getByRole("button", { name: "Send", exact: true })).toBeVisible()
+
+  const actions = document.querySelector("[data-slot=composer-actions]")!
+  const lock = actions.querySelector("[aria-label^='Model:'] > :last-child")!
+  expect(lock.getBoundingClientRect().right).toBeLessThanOrEqual(actions.getBoundingClientRect().right)
+})
+
 test("accepts files dropped on the toolbar, not only on the text line", async () => {
   const thread = threadWith("idle", "idle")
   await render(<Composer thread={thread} />)
