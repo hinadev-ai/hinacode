@@ -5,7 +5,7 @@ import { render } from "vitest-browser-react"
 import type { ModelInfo } from "../../../../shared/agent.ts"
 import { Schema } from "effect"
 import { type HinacodeBridge, RpcMethods } from "../../../../shared/contract.ts"
-import { defaultClientSettings, defaultSettings, type Project } from "../../../../shared/domain.ts"
+import { defaultClientSettings, defaultSettings, type Project, type Routine } from "../../../../shared/domain.ts"
 import "../../../index.css"
 import { RoutineDialog } from "./RoutineForm.tsx"
 
@@ -35,6 +35,30 @@ const models: ReadonlyArray<ModelInfo> = [
 ]
 
 const created: Array<unknown> = []
+const updated: Array<unknown> = []
+
+const saved: Routine = {
+  id: "routine-1",
+  projectId: project.id,
+  name: "Fix main CI",
+  enabled: true,
+  prompt: "Investigate",
+  provider: "claude",
+  model: "",
+  effort: null,
+  workspace: "local",
+  schedule: null,
+  webhookFilter: {
+    kind: "github",
+    events: ["workflow_run"],
+    branches: ["release,canary"],
+    workflows: ["Build, test", "Lint"],
+  },
+  nextRunAt: null,
+  lastRun: null,
+  createdAt: "1970-01-01T00:00:00.000Z",
+  updatedAt: "1970-01-01T00:00:00.000Z",
+}
 
 const bridge: HinacodeBridge = {
   rpc: async (method, payload) => {
@@ -56,8 +80,17 @@ const bridge: HinacodeBridge = {
     if (method === "routines.list") return { result: [] }
     if (method === "routines.create") {
       created.push(payload)
-      return { error: { tag: "NotStubbed", message: method } }
+      return { result: { ...saved, ...Object(payload) } }
     }
+    if (method === "routines.update") {
+      updated.push(payload)
+      return { result: { ...saved, ...Object(payload) } }
+    }
+    if (method === "routines.runs") return { result: [] }
+    if (method === "routines.webhook")
+      return {
+        result: { url: "http://127.0.0.1:48080/hooks/routines/r1", relayUrl: null, hasSecret: true, listenError: null },
+      }
     return { error: { tag: "NotStubbed", message: method } }
   },
   onEvent: () => () => {},
@@ -68,9 +101,10 @@ const bridge: HinacodeBridge = {
 Object.defineProperty(window, "hinacode", { value: bridge })
 
 test("creates a routine on the agent default model once name, schedule and prompt are filled", async () => {
+  let closed = 0
   render(
     <RegistryProvider>
-      <RoutineDialog state={{ mode: "create" }} projects={[project]} onClose={() => {}} />
+      <RoutineDialog state={{ mode: "create" }} projects={[project]} onClose={() => void closed++} />
     </RegistryProvider>,
   )
   await page.getByRole("textbox", { name: "Name" }).fill("Nightly sweep")
@@ -82,13 +116,15 @@ test("creates a routine on the agent default model once name, schedule and promp
   await submit.click()
   await expect.poll(() => created).toHaveLength(1)
   expect(created[0]).toMatchObject({ provider: "claude", model: "", webhookFilter: null })
+  await expect.poll(() => closed).toBe(1)
 })
 
 test("creates a routine with a GitHub CI failure webhook filter", async () => {
   created.length = 0
+  let closed = 0
   render(
     <RegistryProvider>
-      <RoutineDialog state={{ mode: "create" }} projects={[project]} onClose={() => {}} />
+      <RoutineDialog state={{ mode: "create" }} projects={[project]} onClose={() => void closed++} />
     </RegistryProvider>,
   )
   await page.getByRole("textbox", { name: "Name" }).fill("Fix main CI")
@@ -111,6 +147,7 @@ test("creates a routine with a GitHub CI failure webhook filter", async () => {
       branches: ["main"],
     },
   })
+  await expect.poll(() => closed).toBe(1)
 })
 
 test("drops the missing-prompt error once the prompt is typed", async () => {
@@ -126,4 +163,21 @@ test("drops the missing-prompt error once the prompt is typed", async () => {
   await page.getByRole("combobox", { name: "Prompt" }).click()
   await cdp().send("Input.insertText", { text: "Sweep the inbox" })
   await expect.element(page.getByText("Write a prompt first.")).not.toBeInTheDocument()
+})
+
+test("keeps saved filter values that contain commas when another field is edited", async () => {
+  updated.length = 0
+  render(
+    <RegistryProvider>
+      <RoutineDialog state={{ mode: "edit", routine: saved }} projects={[project]} onClose={() => {}} />
+    </RegistryProvider>,
+  )
+  await page.getByRole("textbox", { name: "Name" }).fill("Renamed")
+  await page.getByRole("textbox", { name: "Conclusions" }).fill("failure, timed_out")
+  await page.getByRole("button", { name: "Save" }).click()
+  await expect.poll(() => updated).toHaveLength(1)
+  expect(updated[0]).toMatchObject({
+    name: "Renamed",
+    webhookFilter: { ...saved.webhookFilter, conclusions: ["failure", "timed_out"] },
+  })
 })

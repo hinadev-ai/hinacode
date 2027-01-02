@@ -48,6 +48,7 @@ const isProviderId = (value: unknown): value is ProviderId => ProviderId.literal
 
 interface WebhookFilterDraft {
   readonly mode: "any" | "github"
+  readonly saved: RoutineWebhookFilter | null
   readonly events: string
   readonly actions: string
   readonly conclusions: string
@@ -57,6 +58,7 @@ interface WebhookFilterDraft {
 
 const defaultGitHubFilterDraft: WebhookFilterDraft = {
   mode: "github",
+  saved: null,
   events: "workflow_run",
   actions: "completed",
   conclusions: "failure",
@@ -69,16 +71,19 @@ const emptyFilterDraft: WebhookFilterDraft = {
   mode: "any",
 }
 
+const joinFilterValues = (values: ReadonlyArray<string> | undefined) => values?.join(", ") ?? ""
+
 const filterDraftFrom = (filter: RoutineWebhookFilter | null): WebhookFilterDraft =>
   filter === null
     ? emptyFilterDraft
     : {
         mode: "github",
-        events: filter.events.join(", "),
-        actions: filter.actions?.join(", ") ?? "",
-        conclusions: filter.conclusions?.join(", ") ?? "",
-        branches: filter.branches?.join(", ") ?? "",
-        workflows: filter.workflows?.join(", ") ?? "",
+        saved: filter,
+        events: joinFilterValues(filter.events),
+        actions: joinFilterValues(filter.actions),
+        conclusions: joinFilterValues(filter.conclusions),
+        branches: joinFilterValues(filter.branches),
+        workflows: joinFilterValues(filter.workflows),
       }
 
 const parseFilterValues = (raw: string): readonly [string, ...Array<string>] | undefined => {
@@ -89,14 +94,19 @@ const parseFilterValues = (raw: string): readonly [string, ...Array<string>] | u
   return values.length > 0 ? [values[0]!, ...values.slice(1)] : undefined
 }
 
+const filterValues = (draft: WebhookFilterDraft, field: Exclude<keyof RoutineWebhookFilter, "kind">) => {
+  const saved = draft.saved?.[field]
+  return saved !== undefined && draft[field] === joinFilterValues(saved) ? saved : parseFilterValues(draft[field])
+}
+
 const toWebhookFilter = (draft: WebhookFilterDraft): RoutineWebhookFilter | null => {
   if (draft.mode === "any") return null
-  const events = parseFilterValues(draft.events)
+  const events = filterValues(draft, "events")
   if (events === undefined) return null
-  const actions = parseFilterValues(draft.actions)
-  const conclusions = parseFilterValues(draft.conclusions)
-  const branches = parseFilterValues(draft.branches)
-  const workflows = parseFilterValues(draft.workflows)
+  const actions = filterValues(draft, "actions")
+  const conclusions = filterValues(draft, "conclusions")
+  const branches = filterValues(draft, "branches")
+  const workflows = filterValues(draft, "workflows")
   return {
     kind: "github",
     events,
