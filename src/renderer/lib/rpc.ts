@@ -229,7 +229,10 @@ export const updateProjectAtom = Atom.fn((input: RpcRequest<"projects.update">) 
 )
 
 export const settingsAtom = Atom.family((environment: EnvironmentId) =>
-  Atom.make(call("settings.get", undefined, { environment })).pipe(Atom.keepAlive),
+  Atom.make((get) => {
+    if (environment === null) get.addFinalizer(onPushEvent("settings.changed", () => get.refreshSelf()))
+    return call("settings.get", undefined, { environment })
+  }).pipe(Atom.keepAlive),
 )
 
 export const updateSettingsAtom = Atom.family((environment: EnvironmentId) =>

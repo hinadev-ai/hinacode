@@ -62,7 +62,7 @@ import { askSidechat, sidechatCommand, sidechatQuestion } from "../lib/sidechat.
 import { useDictationEnabled } from "../lib/settings.ts"
 import { useIsChat } from "../lib/useIsChat.ts"
 import { m } from "../paraglide/messages.js"
-import { finishDictation, showComposer, startDictation, useDictation } from "../stores/dictation.ts"
+import { cancelRecording, finishDictation, showComposer, startDictation, useDictation } from "../stores/dictation.ts"
 import { saveOpenEdits } from "../stores/changes.ts"
 import { type Draft, emptyDraft, flushDrafts, useDrafts } from "../stores/drafts.ts"
 import { placeDraft } from "../lib/startThread.ts"
@@ -544,6 +544,9 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     })
   }
   useDictationRequests(thread.id, dictate)
+  useEffect(() => {
+    if (!dictationEnabled) cancelRecording()
+  }, [dictationEnabled])
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()

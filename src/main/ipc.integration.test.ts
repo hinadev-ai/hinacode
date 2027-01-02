@@ -430,6 +430,10 @@ beforeAll(async () => {
     },
     {
       onRendererStall: (entry) => rendererStalls.push(entry),
+      dictation: {
+        prepare: Effect.succeed({ downloaded: false }),
+        transcribe: () => Effect.succeed({ text: "hello" }),
+      },
     },
   )
 })
@@ -599,6 +603,21 @@ describe("projects, threads and settings over rpc", () => {
         defaultWorkspaceMode,
       }),
     )
+  })
+
+  test("dictation answers only while its setting is on, and every window hears about the change", async () => {
+    const pcm = new Float32Array(1)
+    expect(failure(await invoke("dictation.prepare", undefined)).tag).toBe("DictationOff")
+    expect(failure(await invoke("dictation.transcribe", { pcm })).tag).toBe("DictationOff")
+
+    electron.pushes.length = 0
+    result(await invoke("settings.set", { experimental: { dictation: true } }))
+    expect(pushed()).toContainEqual({ type: "settings.changed" })
+    expect(result(await invoke("dictation.prepare", undefined))).toStrictEqual({ downloaded: false })
+    expect(result(await invoke("dictation.transcribe", { pcm }))).toStrictEqual({ text: "hello" })
+
+    result(await invoke("settings.set", { experimental: { dictation: false } }))
+    expect(failure(await invoke("dictation.prepare", undefined)).tag).toBe("DictationOff")
   })
 
   test("a created project is listed and can be read back", async () => {

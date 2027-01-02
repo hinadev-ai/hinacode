@@ -1670,6 +1670,7 @@ export const desktopOnlyPushes: ReadonlySet<PushEvent["type"]> = new Set<PushEve
   "environment.status",
   "appConnections.changed",
   "dictation.download",
+  "settings.changed",
   "services.changed",
 ])
 export type RpcRequest<M extends RpcMethod> = (typeof RpcMethods)[M]["request"]["Type"]
@@ -1807,6 +1808,7 @@ export const PushEvent = Schema.Union([
     action: AgentAction,
   }),
   Schema.Struct({ type: Schema.Literal("dictation.download"), percent: Schema.Number }),
+  Schema.Struct({ type: Schema.Literal("settings.changed") }),
   Schema.Struct({ type: Schema.Literal("menu.command"), command: MenuCommand }),
   Schema.Struct({ type: Schema.Literal("windows.threads"), threadIds: Schema.Array(Schema.String) }),
   Schema.Struct({

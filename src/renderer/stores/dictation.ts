@@ -101,6 +101,10 @@ export const cancelDictation = () => {
   end()
 }
 
+export const cancelRecording = () => {
+  if (session !== null && session.finishing === undefined) cancelDictation()
+}
+
 export const finishDictation = async () => {
   if (session === null) return
   if (session.microphone === undefined) return cancelDictation()

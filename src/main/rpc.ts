@@ -299,7 +299,15 @@ const closeTerminals = (threadId: string) => Terminals.use((terminals) => termin
 const startGuideForHead = (detail: PullRequestDetail) =>
   codeHostOfUrl(detail.url) === "github" ? PullRequestGuides.use((guides) => guides.ensure(detail)) : Effect.void
 
-const dictationNeedsDesktop = Effect.fail({ _tag: "DesktopOnly", message: "Dictation needs the desktop app." })
+const dictate = <A>(desktop: DesktopCalls | null, run: (calls: DictationCalls) => Effect.Effect<A, HandlerError>) =>
+  Effect.gen(function* () {
+    if (!desktop?.dictation)
+      return yield* Effect.fail({ _tag: "DesktopOnly", message: "Dictation needs the desktop app." })
+    const { experimental } = yield* Settings.use((settings) => settings.get)
+    if (!experimental.dictation)
+      return yield* Effect.fail({ _tag: "DictationOff", message: "Dictation is turned off in Settings." })
+    return yield* run(desktop.dictation)
+  })
 
 const userWrote = (threadId: string, by: string | undefined) =>
   Effect.gen(function* () {
@@ -638,15 +646,18 @@ const handlers: Handlers = {
       ? Effect.map(downloadProjectFile(root, path, desktop.downloadsFolder), (saved) => ({ path: saved }))
       : Effect.fail({ _tag: "DesktopOnly", message: "Downloads need the desktop app." }),
 
-  "dictation.prepare": (_, desktop) => desktop?.dictation?.prepare ?? dictationNeedsDesktop,
-  "dictation.transcribe": ({ pcm }, desktop) => desktop?.dictation?.transcribe(pcm) ?? dictationNeedsDesktop,
+  "dictation.prepare": (_, desktop) => dictate(desktop, ({ prepare }) => prepare),
+  "dictation.transcribe": ({ pcm }, desktop) => dictate(desktop, ({ transcribe }) => transcribe(pcm)),
 
   "shell.downloadShared": (ref, desktop) =>
     desktop
       ? Effect.map(downloadSharedFile(ref, desktop.downloadsFolder), (path) => ({ path }))
       : Effect.fail({ _tag: "DesktopOnly", message: "Downloads need the desktop app." }),
   "settings.get": () => Settings.use((settings) => settings.get),
-  "settings.set": (patch) => Settings.use((settings) => settings.set(patch)),
+  "settings.set": (patch) =>
+    Settings.use((settings) => settings.set(patch)).pipe(
+      Effect.tap(() => Events.use((events) => events.publish({ type: "settings.changed" }))),
+    ),
   "clientSettings.get": () => ClientSettings.use((settings) => settings.get),
   "clientSettings.set": (patch) => ClientSettings.use((settings) => settings.set(patch)),
   "environments.list": () => Environments.use((environments) => environments.list),
