@@ -21,7 +21,8 @@ export type PullRequestSummary = Pick<PullRequest, "status" | "checks" | "review
 
 export const SUMMARY_MAX_AGE = 60_000
 export const DETAIL_MAX_AGE = 30_000
-export const SUMMARY_READS = 4
+const READS_PER_DESKTOP_QUERY = 10
+export const SUMMARY_READS = 2 * READS_PER_DESKTOP_QUERY
 
 export type CodeView = "files" | "guide"
 
