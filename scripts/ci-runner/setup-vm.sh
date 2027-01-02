@@ -1,10 +1,10 @@
 #!/bin/bash
-# Runs as root in the outer VM. Installs Incus and the network that job VMs use. Safe to run again.
+# Runs as root in the outer VM. Installs Incus and the network that job containers use. Safe to run again.
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -qy incus qemu-system-arm qemu-efi-aarch64 btrfs-progs jq
+apt-get install -qy incus btrfs-progs jq
 
 # Incus needs this to filter bridged traffic by address.
 echo br_netfilter > /etc/modules-load.d/ci-runner.conf
@@ -35,11 +35,20 @@ incus network set jobs0 \
   security.acls.default.ingress.action=reject
 
 incus profile show job >/dev/null 2>&1 || incus profile create job </dev/null
+# Chromium's sandbox needs user namespaces, and a container cannot change this setting itself.
+echo kernel.apparmor_restrict_unprivileged_userns=0 > /etc/sysctl.d/60-ci-runner.conf
+sysctl --quiet --load /etc/sysctl.d/60-ci-runner.conf
+
 incus profile edit job <<YAML
 config:
   limits.cpu: "${JOB_CPUS:?}"
   limits.memory: ${JOB_MEMORY:?}
-  security.secureboot: "false"
+  limits.memory.swap: "false"
+  limits.processes: "10000"
+  # systemd in Ubuntu 26.04 does not start without nesting.
+  security.nesting: "true"
+  # No two containers share user ids, so a job that leaves one is nobody in the next.
+  security.idmap.isolated: "true"
 devices:
   root:
     type: disk

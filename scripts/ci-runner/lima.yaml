@@ -1,8 +1,7 @@
-# The outer VM. It runs Incus and the firewall; every CI job gets its own VM inside it.
+# The outer VM. It runs Incus and the firewall; every CI job gets its own container inside it.
 minimumLimaVersion: 2.3.0
 base: template:_images/ubuntu-26.04
 vmType: vz
-nestedVirtualization: true
 cpus: 8
 memory: 20GiB
 disk: 120GiB

@@ -192,7 +192,7 @@ jobs:
           pnpm exec playwright install chromium
           echo "HINACODE_BROWSER_EXECUTABLE_PATH=$(node -p 'require("playwright").chromium.executablePath()')" >> "$GITHUB_ENV"
       - name: Allow Chromium sandbox namespaces
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        run: '[ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 0 ] || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0'
       - name: Wait for apt
         run: until [ -s "$RUNNER_TEMP/apt.exit" ]; do sleep 1; done; cat "$RUNNER_TEMP/apt.log"; exit "$(cat "$RUNNER_TEMP/apt.exit")"
       - uses: actions/setup-go@v7

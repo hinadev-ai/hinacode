@@ -21,13 +21,13 @@ limactl list ci --format '{{.Status}}' | grep -qx Running || limactl start --tty
 
 in_vm() { limactl shell --workdir / ci sudo "$@"; }
 in_vm mkdir -p /opt/ci-runner </dev/null
-for file in setup-vm.sh job-vm.sh provision-image.sh job-started.sh; do
+for file in setup-vm.sh job-container.sh provision-image.sh job-started.sh; do
   in_vm tee "/opt/ci-runner/$file" < "$file" >/dev/null
 done
 in_vm chmod -R 0755 /opt/ci-runner </dev/null
-in_vm /opt/ci-runner/job-vm.sh delete-all </dev/null 2>/dev/null || true
+in_vm /opt/ci-runner/job-container.sh delete-all </dev/null 2>/dev/null || true
 in_vm env JOB_CPUS="$JOB_CPUS" JOB_MEMORY="$JOB_MEMORY" /opt/ci-runner/setup-vm.sh </dev/null
-in_vm /opt/ci-runner/job-vm.sh image </dev/null
+in_vm /opt/ci-runner/job-container.sh image </dev/null
 
 cat > "$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

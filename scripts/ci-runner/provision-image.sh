@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs as root inside a fresh Ubuntu VM and turns it into the job image.
+# Runs as root inside a fresh Ubuntu container and turns it into the job image.
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive

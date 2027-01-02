@@ -1,6 +1,6 @@
 #!/bin/bash
 # GitHub's runner calls this before the first step of a job. A non-zero exit fails the job, and no step runs.
-# A pull request cannot change it: it is in the VM image, and each VM runs one job.
+# A pull request cannot change it: it is in the image, and each container runs one job.
 set -euo pipefail
 
 reject() {
@@ -21,4 +21,4 @@ case "${GITHUB_EVENT_NAME:-}" in
 esac
 
 # Ends a job that GitHub's own timeout failed to end.
-sudo shutdown -P +45 >/dev/null 2>&1
+sudo systemd-run --quiet --on-active=45min systemctl poweroff

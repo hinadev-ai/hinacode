@@ -1,14 +1,14 @@
 #!/bin/bash
-# Runs as root in the outer VM and manages job VMs.
+# Runs as root in the outer VM and manages job containers.
 set -euo pipefail
 cd /opt/ci-runner
 
-wait_for_agent() {
-  for _ in $(seq 90); do
-    incus exec "$1" -- true </dev/null 2>/dev/null && return
+wait_for_network() {
+  for _ in $(seq 60); do
+    incus exec "$1" -- getent hosts github.com </dev/null >/dev/null 2>&1 && return
     sleep 1
   done
-  echo "$1 did not start" >&2
+  echo "$1 has no network" >&2
   return 1
 }
 
@@ -16,8 +16,8 @@ case "$1" in
   # Builds a new image and replaces the old one only when that worked.
   image)
     incus delete --force image-build 2>/dev/null || true
-    incus launch --quiet images:ubuntu/26.04/cloud image-build --vm --profile job </dev/null
-    wait_for_agent image-build
+    incus launch --quiet images:ubuntu/26.04/cloud image-build --profile job </dev/null
+    wait_for_network image-build
     incus file push --quiet --mode 0755 provision-image.sh image-build/root/provision.sh
     incus file push --quiet --mode 0755 --create-dirs job-started.sh image-build/opt/ci-runner/job-started.sh
     incus exec image-build -- /root/provision.sh </dev/null
@@ -33,12 +33,12 @@ case "$1" in
     [ -z "$(find image-built -mtime -7 2>/dev/null)" ]
     ;;
   start)
-    incus launch --quiet job "$2" --vm --ephemeral --profile job </dev/null
-    wait_for_agent "$2"
-    # Job results are uploads, so an upload has to work before this VM takes a job.
+    incus launch --quiet job "$2" --ephemeral --profile job </dev/null
+    wait_for_network "$2"
+    # Job results are uploads, so an upload has to work before this container takes a job.
     incus exec "$2" -- bash -c 'for _ in $(seq 20); do head -c 200000 /dev/zero | curl -s -m 10 -o /dev/null --data-binary @- https://results-receiver.actions.githubusercontent.com/ && exit; sleep 1; done; exit 1' </dev/null
     ;;
-  # Reads the one-job registration from stdin, so it is never in this VM's process list or on its disk.
+  # Reads the one-job registration from stdin, so it is never in the outer VM's process list or on its disk.
   run)
     incus exec "$2" --user "$(incus exec "$2" -- id -u runner </dev/null)" --cwd /home/runner/actions-runner \
       --env HOME=/home/runner --env USER=runner --env LANG=C.UTF-8 \
@@ -47,6 +47,10 @@ case "$1" in
     ;;
   delete)
     incus delete --force "$2" 2>/dev/null || true
+    ;;
+  # Jobs share the outer VM's kernel, so its security updates have to take effect.
+  needs-restart)
+    [ -f /run/reboot-required ] && ! pgrep -f Runner.Worker >/dev/null
     ;;
   delete-all)
     incus list --format csv --columns n | while read -r name; do incus delete --force "$name" </dev/null; done
