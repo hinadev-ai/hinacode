@@ -79,7 +79,7 @@ const handleHook = (handlers: WebhookHandlers, bodies: Semaphore.Semaphore) =>
     if (!routine.enabled) return json({ error: "routine_disabled" }, 409)
 
     const text = new TextDecoder().decode(raw)
-    const evaluated = evaluateWebhook(routine.webhookFilter, request.headers, text)
+    const evaluated = evaluateWebhook(routine.webhookFilter, request.headers, text, credential.kind === "body")
     if (evaluated.kind === "invalid") return json({ error: evaluated.error }, 400)
     if (evaluated.kind === "ignore") {
       return json(

@@ -142,7 +142,14 @@ const RUN_TRIGGERS_WITH_PROVEN_HEAD: ReadonlyArray<string | undefined> = [
   "pull_request_target",
 ]
 
-const EVENTS_OF_THE_REPOSITORY: ReadonlyArray<string> = [
+export const PULL_REQUEST_EVENTS: ReadonlyArray<string> = [
+  "pull_request",
+  "pull_request_review",
+  "pull_request_review_comment",
+  "pull_request_review_thread",
+]
+
+export const EVENTS_OF_THE_REPOSITORY: ReadonlyArray<string> = [
   "push",
   "create",
   "delete",
@@ -181,8 +188,14 @@ const originOf = (event: string, payload: Record<string, unknown>): Origin => {
   const repository = asRecord(payload["repository"])
   const fullName = stringField(repository, "full_name")
   const run = asRecord(payload["workflow_run"])
+  const isDispatch = payload["client_payload"] !== undefined
+  if (isDispatch !== (event === "repository_dispatch")) return "unproven"
 
   switch (event) {
+    case "create":
+    case "delete":
+      if (payload["ref_type"] === undefined) return "unproven"
+      break
     case "workflow_run":
     case "deployment":
     case "deployment_status":
@@ -218,10 +231,11 @@ const originOf = (event: string, payload: Record<string, unknown>): Origin => {
     }
   }
   if (asRecord(payload["issue"])?.["pull_request"] != null) return "unproven"
-  if (payload["pull_request"] !== undefined || event.startsWith("pull_request")) {
+  if (PULL_REQUEST_EVENTS.includes(event)) {
     const head = asRecord(asRecord(payload["pull_request"])?.["head"])
     return originOfHead(fullName, stringField(asRecord(head?.["repo"]), "full_name"))
   }
+  if (payload["pull_request"] !== undefined) return "unproven"
   return EVENTS_OF_THE_REPOSITORY.includes(event) && !isPullRequestRef(stringField(payload, "ref"))
     ? "repository"
     : "unproven"
@@ -320,6 +334,7 @@ const fieldsWithoutOutsideText = (event: string, payload: Record<string, unknown
         number: numberField(subject, "number"),
         state: stringField(subject, "state"),
         author: loginOf(subject?.["user"]),
+        assignee: loginOf(payload["assignee"]),
         label: stringField(part("label"), "name"),
         url: linkOf(part("comment"), subject),
       }
@@ -391,6 +406,7 @@ const fieldsWithoutOutsideText = (event: string, payload: Record<string, unknown
     draft: booleanField(pullRequest, "draft"),
     merged: booleanField(pullRequest, "merged"),
     author: loginOf(pullRequest["user"]),
+    assignee: loginOf(payload["assignee"]),
     label: stringField(part("label"), "name"),
     reviewState: stringField(part("review"), "state"),
     url: linkOf(part("comment"), part("review"), pullRequest),
@@ -536,11 +552,12 @@ export const evaluateWebhook = (
   filter: RoutineWebhookFilter | null,
   headers: Readonly<Record<string, string | undefined>>,
   body: string,
+  signedBodyOnly = true,
 ): WebhookEvaluation => {
   if (isGitHubPing(headers)) return { kind: "ignore", reason: "github_ping", pong: true }
   const event = githubEvent(headers)
   if (event !== undefined) return evaluateGitHub(filter, event, jsonBody(headers, body))
   if (filter !== null) return { kind: "ignore", reason: "event_mismatch" }
-  if (isGitHubBody(body)) return { kind: "ignore", reason: "event_missing" }
+  if (signedBodyOnly && isGitHubBody(body)) return { kind: "ignore", reason: "event_missing" }
   return { kind: "deliver", payload: body.trim() === "" ? null : body }
 }
