@@ -50,6 +50,7 @@ import { cssEase, duration, ease } from "@/constants/motion"
 import { HIT, mono, radius } from "@/constants/theme"
 import { useMentionNames } from "@/hooks/use-mention-names"
 import { useRevealedText } from "@/hooks/use-revealed-text"
+import { useScreenReader } from "@/hooks/use-screen-reader"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { dimOnPress } from "@/lib/dim-on-press"
@@ -195,6 +196,7 @@ export function Chat({
   const jumpFrame = useRef<number | null>(null)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [sent] = useState(sentMessages)
+  const screenReader = useScreenReader()
   const busy = isThreadBusy(thread.status)
   const awaitingInput = thread.status === "awaiting_approval" || hasPending
   const previousBusy = useRef(busy)
@@ -302,7 +304,7 @@ export function Chat({
   }
 
   const showSent = useEffectEvent((ids: readonly string[]) => {
-    if (!sent.appearedIn(ids)) return
+    if (!sent.appearedIn(ids) || screenReader) return
     stopJump()
     // FIXME: Android scrolls before it mounts what arrives in the same batch, then moves the list by the height of what it mounted. Scrolling a frame later, and again if a reply still pushed the list away, ends at the latest.
     jumpFrame.current = requestAnimationFrame(() => {
