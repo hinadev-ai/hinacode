@@ -2604,6 +2604,7 @@
   "mobile_project_finished": "{count} 件終了",
   "mobile_project_hidden": "サーバーの絞り込みで {count} 件を非表示",
   "mobile_project_conversations": "ほかの会話",
+  "mobile_project_no_folders": "フォルダはまだありません。デスクトップで追加すると、このプロジェクトがそこでスレッドを開始できます。",
   "mobile_home_summary_done": "今日の完了",
   "mobile_home_show_all": "すべて表示",
   "mobile_home_more_requests": "ほか {count} 件",

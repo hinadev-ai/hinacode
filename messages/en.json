@@ -2712,6 +2712,7 @@
   "mobile_project_finished": "{count} finished",
   "mobile_project_hidden": "{count} hidden by the server filter",
   "mobile_project_conversations": "Other conversations",
+  "mobile_project_no_folders": "No folders yet. Add them on the desktop so this project can start threads in them.",
   "mobile_home_summary_done": "Done today",
   "mobile_home_show_all": "Show all",
   "mobile_home_more_requests": "+{count} more",

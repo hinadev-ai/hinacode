@@ -2694,6 +2694,7 @@
   "mobile_project_finished": "{count} 个已完成",
   "mobile_project_hidden": "服务器筛选隐藏了 {count} 个",
   "mobile_project_conversations": "其他会话",
+  "mobile_project_no_folders": "还没有文件夹。在桌面端添加后，这个项目就能在其中开启对话。",
   "mobile_home_summary_done": "今天完成",
   "mobile_home_show_all": "显示全部",
   "mobile_home_more_requests": "还有 {count} 个",

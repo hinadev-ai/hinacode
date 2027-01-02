@@ -2676,6 +2676,7 @@
   "mobile_project_finished": "{count} 個已完成",
   "mobile_project_hidden": "伺服器篩選隱藏了 {count} 個",
   "mobile_project_conversations": "其他對話",
+  "mobile_project_no_folders": "還沒有資料夾。在桌面版新增後，這個專案就能在其中開啟對話串。",
   "mobile_home_summary_done": "今天完成",
   "mobile_home_show_all": "顯示全部",
   "mobile_home_more_requests": "還有 {count} 個",
