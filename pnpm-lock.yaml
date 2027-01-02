@@ -201,6 +201,7 @@ patchedDependencies:
   '@legendapp/list@3.6.0': 54cd636ccdb5344ce53277d46d6d4ef5208bb92fade738b0054adac5fd358018
   '@tiptap/core@3.32.2': e695bb961460b8c5ad4a38461eb3e1a9104fb2b7e2baf37c47190df0ace411e3
   '@tiptap/extension-table@3.32.2': d310a1d5429d15e6dfe5bc6023d0d54b59304dcb915740521c3c431b85ce812a
+  electron-updater@6.8.9: 03d4cf346c8a533825dce2a2eb1ad94f7f74ca9a257e07d46918707586910692
   marked@17.0.6: 8fa7a5164c14aa4f41e7bd8971ede0c0faf2a3a2dcf8e75245566970f4fe3802
 
 importers:
@@ -471,7 +472,7 @@ importers:
         version: 26.17.0(electron-builder-squirrel-windows@26.17.0)(supports-color@7.2.0)
       electron-updater:
         specifier: 6.8.9
-        version: 6.8.9(supports-color@7.2.0)
+        version: 6.8.9(patch_hash=03d4cf346c8a533825dce2a2eb1ad94f7f74ca9a257e07d46918707586910692)(supports-color@7.2.0)
       electron-vite:
         specifier: 5.0.0
         version: 5.0.0(supports-color@7.2.0)(vite@7.3.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.32.0)(yaml@2.9.1))
@@ -15185,7 +15186,7 @@ snapshots:
 
   electron-to-chromium@1.5.452: {}
 
-  electron-updater@6.8.9(supports-color@7.2.0):
+  electron-updater@6.8.9(patch_hash=03d4cf346c8a533825dce2a2eb1ad94f7f74ca9a257e07d46918707586910692)(supports-color@7.2.0):
     dependencies:
       builder-util-runtime: 9.7.0(supports-color@7.2.0)
       fs-extra: 10.1.0

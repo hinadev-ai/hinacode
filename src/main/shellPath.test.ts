@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
@@ -39,6 +39,43 @@ describe.skipIf(process.platform === "win32")("hydratePath", () => {
     await refreshed
     expect(env.PATH).toBe("/new/nvm/bin:/usr/bin:/bin")
     expect(readFileSync(cache, "utf8")).toBe("/new/nvm/bin:/usr/bin")
+  })
+
+  it("drops the mount folders of earlier AppImage runs and keeps every other entry in order", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kk-shell-path-"))
+    const cache = join(dir, "shell-path")
+    const mount = (name: string) => join(dir, `.mount_${name}`)
+    const launcher = (name: string) => `${mount(name)}:${mount(name)}/usr/sbin`
+    const stale = Array.from({ length: 80 }, (_, run) => launcher(`HinaCo${String(run).padStart(6, "0")}`))
+    const current = launcher("HinaCoNow123")
+    const otherApp = `${mount("EditorAbC123")}/bin`
+    mkdirSync(mount("HinaCo000000"))
+    mkdirSync(mount("EditorAbC123"))
+    writeFileSync(cache, ["/cached/bin", ...stale, "/usr/bin"].join(":"))
+    const env = {
+      APPDIR: mount("HinaCoNow123"),
+      SHELL: fakeShell(dir, ["/user/bin", ...stale, otherApp, "/usr/bin"].join(":")),
+      PATH: [current, ...stale, "/usr/bin", "/bin"].join(":"),
+    }
+
+    const { ready, refreshed } = hydratePath(env, cache)
+    await ready
+    expect(env.PATH).toBe(`/cached/bin:/usr/bin:${current}:/bin`)
+
+    await refreshed
+    expect(env.PATH).toBe(`/user/bin:${otherApp}:/usr/bin:${current}:/bin`)
+  })
+
+  it("drops a dead mount before the login shell runs, whichever AppImage left it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kk-shell-path-"))
+    const dead = join(dir, ".mount_EditorDeAd12")
+    writeFileSync(dead, "passes existsSync and cannot be opened as a folder, like a dead FUSE mount")
+    const env = { SHELL: join(dir, "missing-shell"), PATH: `${dead}:${dead}/usr/sbin:/usr/bin` }
+
+    const { refreshed } = hydratePath(env)
+    expect(env.PATH).toBe("/usr/bin")
+    await refreshed
+    expect(env.PATH).toBe("/usr/bin")
   })
 })
 

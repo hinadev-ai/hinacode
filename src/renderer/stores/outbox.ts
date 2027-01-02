@@ -10,7 +10,6 @@ import { makeOutboxStore, outboxTabs } from "../lib/outboxStore.ts"
 import { registry } from "../lib/registry.ts"
 import { callPromise, currentBranchAtom, environmentsAtom } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
-import { useDrafts } from "./drafts.ts"
 import { trackSend } from "./sending.ts"
 import { useThreads } from "./threads.ts"
 
@@ -106,18 +105,10 @@ export const loadMachines = async () => {
   await outbox.wake()
 }
 
-const clearQueuedDrafts = () => {
-  const { byThreadId, clearSent } = useDrafts.getState()
-  for (const { threadId, text } of useOutbox.getState().messages) {
-    const draft = byThreadId[threadId]
-    if (draft !== undefined && text !== "" && draft.text.trim() === text.trim()) clearSent(threadId, draft)
-  }
-}
-
 export const startOutbox = () => {
   tabs.onmessage = ({ data }) => {
     if (data === "added") outbox.wake().catch(report)
     else outbox.refresh().catch(report)
   }
-  outbox.refresh().then(clearQueuedDrafts).then(loadMachines).catch(report)
+  outbox.refresh().then(loadMachines).catch(report)
 }

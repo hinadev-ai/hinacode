@@ -27,7 +27,7 @@ const collectSourceFiles = (dir: string): Array<string> => {
 const ALLOWED_BAILOUTS: Readonly<Record<string, { readonly count: number; readonly match: string }>> = {
   "components/ActionDialog.tsx": { count: 1, match: "within a try/catch statement" },
   "components/BotDialog.tsx": { count: 1, match: "within a try/catch statement" },
-  "components/Composer.tsx": { count: 3, match: "Handle TryStatement" },
+  "components/Composer.tsx": { count: 2, match: "Handle TryStatement" },
   "components/DeleteProjectDialog.tsx": { count: 1, match: "within a try/catch statement" },
   "components/FileExplorer.tsx": { count: 1, match: "within a try/catch statement" },
   "components/MessageActions.tsx": { count: 1, match: "within a try/catch statement" },

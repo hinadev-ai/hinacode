@@ -5,9 +5,11 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import {
   addProject,
+  composer,
   endClerkSession,
   openFile,
   openMachineResources,
+  openProject,
   openSignedIn,
   sendMessage,
   sidebar,
@@ -16,7 +18,7 @@ import {
   stubClerk,
 } from "./support/app.ts"
 import { approveDevice, repoRoot } from "./support/stack.ts"
-import { expect, test } from "./support/fixtures.ts"
+import { expect, test, type WebStack } from "./support/fixtures.ts"
 
 const browserCredential = (page: Page) =>
   page.evaluate(
@@ -244,6 +246,84 @@ test("a message written while the machine is away survives a reload and arrives 
     await expect(waiting(tab)).toHaveCount(0, { timeout: 25_000 })
     await expect(transcript(tab).getByText("Written while away", { exact: true })).toHaveCount(1)
   }
+})
+
+const ownMessages = (page: Page) => page.getByRole("article", { name: "You", exact: true })
+
+const storedMessages = (web: WebStack, project: string) => {
+  const db = new DatabaseSync(join(web.machine.userData, "hinacode.sqlite"), { readOnly: true })
+  const inProject = "FROM thread t JOIN project p ON p.id = t.project_id"
+  try {
+    const queued = db.prepare(`SELECT t.queue ${inProject} WHERE p.name = ?`).all(project)
+    const sent = db
+      .prepare(`SELECT m.parts ${inProject} JOIN message m ON m.thread_id = t.id WHERE p.name = ? AND m.role = 'user'`)
+      .all(project)
+    return [
+      ...sent.flatMap(({ parts }) => JSON.parse(String(parts)) as Array<{ text: string }>),
+      ...queued.flatMap(({ queue }) => JSON.parse(String(queue)) as Array<{ text: string }>),
+    ].map(({ text }) => text)
+  } finally {
+    db.close()
+  }
+}
+
+const unsentMessages = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<number>((done, fail) => {
+        const opening = indexedDB.open("hinacode.outbox")
+        opening.onerror = () => fail(opening.error)
+        opening.onsuccess = () => {
+          const count = opening.result.transaction("messages").objectStore("messages").count()
+          count.onerror = () => fail(count.error)
+          count.onsuccess = () => {
+            opening.result.close()
+            done(count.result)
+          }
+        }
+      }),
+  )
+
+test("Enter in a Project sends the message once and empties the box", async ({ page, web, uniqueName }) => {
+  await openSignedIn(page, web)
+  const project = uniqueName("billing")
+  await openProject(page, web, project)
+  await composer(page).click()
+  await page.keyboard.type("Plan the migration")
+  await page.keyboard.press("Enter")
+  await expect(composer(page).locator(".cm-line")).toHaveText("")
+  await expect(ownMessages(page)).toHaveCount(1)
+  await expect.poll(() => unsentMessages(page)).toBe(0)
+  expect(storedMessages(web, project)).toEqual(["Plan the migration"])
+})
+
+test("text typed after Enter stays when the machine answers late", async ({ page, web, uniqueName }) => {
+  const held: Array<() => void> = []
+  let holding = false
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1/, (socket) => {
+    const server = socket.connectToServer()
+    server.onMessage((message) => {
+      if (holding) held.push(() => socket.send(message))
+      else socket.send(message)
+    })
+  })
+  await openSignedIn(page, web)
+  const project = uniqueName("billing")
+  await openProject(page, web, project)
+  await composer(page).click()
+  await page.keyboard.type("Plan the migration")
+  holding = true
+  await page.keyboard.press("Enter")
+  await expect.poll(() => storedMessages(web, project)).toEqual(["Plan the migration"])
+  await expect(ownMessages(page)).toHaveCount(0)
+  await page.keyboard.type("Then the rollback")
+  await expect(composer(page).locator(".cm-line")).toHaveText("Then the rollback")
+  holding = false
+  for (const release of held) release()
+  await expect(ownMessages(page)).toHaveCount(1)
+  await expect.poll(() => unsentMessages(page)).toBe(0)
+  expect(storedMessages(web, project)).toEqual(["Plan the migration"])
+  await expect(composer(page).locator(".cm-line")).toHaveText("Then the rollback")
 })
 
 test("a browser the relay does not list joins once its code is entered on the machine, with no question after", async ({
