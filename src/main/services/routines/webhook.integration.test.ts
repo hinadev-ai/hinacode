@@ -54,7 +54,11 @@ const open = (port: number, signature: string) => {
     request.on("error", () => resolve("closed"))
   })
   request.write(BODY.slice(0, 5))
-  return { status: Effect.promise(() => status), finish: () => request.end(BODY.slice(5)) }
+  return {
+    status: Effect.promise(() => status),
+    finish: () => request.end(BODY.slice(5)),
+    leave: () => request.destroy(),
+  }
 }
 
 const until = (done: () => boolean) => Effect.sync(done).pipe(Effect.repeat({ until: (reached) => reached }))
@@ -83,14 +87,20 @@ describe("webhook requests that are still sending their body", () => {
       yield* TestClock.adjust(BODY_TIMEOUT)
       expect(new Set(yield* Effect.all(held.map(({ status }) => status)))).toEqual(new Set(["closed"]))
 
-      const late = open(port, signature)
-      late.finish()
-      expect(yield* late.status).toBe(200)
-      expect(state.delivered).toBe(1)
+      const gone = Array.from({ length: MAX_BODIES_AT_ONCE }, () => open(port, signature))
+      yield* until(() => state.secretReads === 2 * MAX_BODIES_AT_ONCE + 1)
+      for (const { leave } of gone) leave()
+      yield* Effect.all(gone.map(({ status }) => status))
+
+      const late = Array.from({ length: MAX_BODIES_AT_ONCE }, () => open(port, signature))
+      yield* until(() => state.secretReads === 3 * MAX_BODIES_AT_ONCE + 1)
+      for (const { finish } of late) finish()
+      expect(new Set(yield* Effect.all(late.map(({ status }) => status)))).toEqual(new Set([200]))
+      expect(state.delivered).toBe(MAX_BODIES_AT_ONCE)
     }),
   )
 
-  it.effect("are refused before the body when the signature is malformed", () =>
+  it.effect("are refused before the body when a GitHub signature is malformed", () =>
     Effect.gen(function* () {
       const { port, state } = yield* serve
       expect(yield* open(port, "sha256=nope").status).toBe(401)
