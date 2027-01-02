@@ -13,6 +13,7 @@ export function useOpenSubagent(threadId: string) {
     const { hostId, floating, closeFloating } = useProjectPanels.getState()
     const fits = floating === null || (hostId !== threadId && windowRole.kind === "main" && threadFitsBeside())
     if (inPane && fits) return showInPane(threadId, callId)
+    if (floating !== null) useUi.getState().setSidePanelOverlayOpen(false)
     closeFloating({ returnFocus: false })
     void navigate({
       to: "/thread/$threadId",

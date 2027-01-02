@@ -42,7 +42,7 @@ const click = (name: string) => page.getByRole("link", { name, exact: true }).cl
 beforeEach(() => {
   useWorkspaceTabs.getState().openSplit("second")
   useUi.setState({ threadFocusRequest: null, sidePanelOverlayOpen: false, sidebarOverlayOpen: false })
-  setShownThreads({ page: "first", beside: "second", pageHasComposer: true })
+  setShownThreads({ page: "first", beside: "second", floating: null, pageHasComposer: true })
 })
 
 test("a link beside opens beside and leaves the page", async () => {
@@ -60,7 +60,7 @@ test("a link to a thread on screen focuses it", async () => {
 })
 
 test("a link beside returns the page from a sub-agent to its conversation", async () => {
-  setShownThreads({ page: "first", beside: "second", pageHasComposer: false })
+  setShownThreads({ page: "first", beside: "second", floating: null, pageHasComposer: false })
   const router = await show("/thread/first?agent=call-1", true)
   await click("first")
   await expect.poll(() => router.state.location.href).toBe("/thread/first")
@@ -68,7 +68,7 @@ test("a link beside returns the page from a sub-agent to its conversation", asyn
 })
 
 test("a link to a split that is not on screen opens as the page", async () => {
-  setShownThreads({ page: "first", beside: null, pageHasComposer: true })
+  setShownThreads({ page: "first", beside: null, floating: null, pageHasComposer: true })
   const router = await show("/thread/first", false)
   await click("second")
   await expect.poll(() => router.state.location.href).toBe("/thread/second")

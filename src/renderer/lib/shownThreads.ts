@@ -14,29 +14,30 @@ const STORAGE_KEY = "hinacode.shownThreads"
 interface ShownThreads {
   readonly page: string | null
   readonly beside: string | null
+  readonly floating: string | null
   readonly pageHasComposer: boolean
 }
 
-const NONE: ShownThreads = { page: null, beside: null, pageHasComposer: false }
+const NONE: ShownThreads = { page: null, beside: null, floating: null, pageHasComposer: false }
 let shown = NONE
 
 export const setShownThreads = (next: ShownThreads) => {
   shown = next
-  localStorage.setItem(STORAGE_KEY, JSON.stringify([next.page, next.beside].filter((id) => id !== null)))
+  localStorage.setItem(STORAGE_KEY, JSON.stringify([next.page, next.beside, next.floating].filter((id) => id !== null)))
 }
 
 export const clearShownThreads = () => setShownThreads(NONE)
 
-export function useShownThreads({ page, beside, pageHasComposer }: ShownThreads) {
+export function useShownThreads({ page, beside, floating, pageHasComposer }: ShownThreads) {
   useEffect(() => {
     if (windowRole.kind !== "main") return
-    setShownThreads({ page, beside, pageHasComposer })
+    setShownThreads({ page, beside, floating, pageHasComposer })
     window.addEventListener("pagehide", clearShownThreads)
     return () => {
       window.removeEventListener("pagehide", clearShownThreads)
       clearShownThreads()
     }
-  }, [page, beside, pageHasComposer])
+  }, [page, beside, floating, pageHasComposer])
 }
 
 const isCovered = () => {
@@ -58,7 +59,8 @@ export const revealFloatingThread = (threadId: string): boolean => {
 export const focusShownThread = (threadId: string): boolean => {
   const { hostId, focusPane, floating, closeFloating } = useProjectPanels.getState()
   if (floating?.threadId === threadId) {
-    if (revealFloatingThread(threadId)) useUi.getState().focusThread(threadId)
+    revealFloatingThread(threadId)
+    useUi.getState().focusThread(threadId)
     return true
   }
   if (floating !== null) closeFloating({ returnFocus: false })

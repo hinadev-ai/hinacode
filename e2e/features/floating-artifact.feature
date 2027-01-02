@@ -94,6 +94,7 @@ Feature: An artifact floats over the project with its thread
     And I press "ControlOrMeta+j" in the project window
     Then the floating panel is closed
     And a terminal is open beside the project
+    And that terminal has the focus
 
   Scenario: A command for a thread that is hidden in a narrow window shows it
     Given the window is narrow
@@ -101,6 +102,26 @@ Feature: An artifact floats over the project with its thread
     And I rename the thread from the command palette
     Then only the floating thread shows
     And one title field is open, in the floating panel
+
+  Scenario: The model shortcut shows the hidden thread and its models
+    Given the window is narrow
+    When I open the artifact "Storyboard" from the project's panel
+    And I press "ControlOrMeta+Alt+m" in the project window
+    Then only the floating thread shows
+    And the list of models is open
+
+  Scenario: A view opened from a narrow panel is the one on the thread's page
+    Given "Write the film" is open beside the project
+    And the window is narrow
+    When I open the artifact "Script" from the project's panel
+    And I press "ControlOrMeta+Shift+d" in the project window
+    Then the floating panel is closed
+    And the thread's page shows its changes
+
+  Scenario: An archived thread can be reopened from the panel
+    Given the thread "Write the film" is archived
+    When I open the mention of "Script" in the project
+    Then the floating thread offers to reopen it
 
   Scenario: The same artifact opens in the side panel after the thread became the page
     Given the window is narrow
@@ -124,3 +145,9 @@ Feature: An artifact floats over the project with its thread
     When I ask the agent about the open document
     And I press Escape
     Then the project has a draft about "Early notes"
+
+  Scenario: The terminal shortcut opens the project's terminal when the artifact's thread is gone
+    When I open the mention of "Early notes" in the project
+    And I press "ControlOrMeta+j" in the project window
+    Then the floating panel is closed
+    And the project's own terminal is open

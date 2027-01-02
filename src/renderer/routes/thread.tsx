@@ -72,6 +72,7 @@ export function ThreadRoute() {
   const inOtherWindow = useThreadWindows((state) => state.threadIds.has(threadId))
   const splitInOtherWindow = useThreadWindows((state) => splitThreadId !== null && state.threadIds.has(splitThreadId))
   const panelThreadId = useProjectPanels((state) => state.composerThreadId)
+  const floatingThreadId = useProjectPanels((state) => state.floating?.threadId ?? null)
   const splitContainerRef = useRef<HTMLDivElement>(null)
   const [draggingSplit, setDraggingSplit] = useState(false)
   useMarkSeen(threadId)
@@ -83,6 +84,7 @@ export function ThreadRoute() {
   useShownThreads({
     page: onScreen ? threadId : null,
     beside: onScreen ? besideId : null,
+    floating: onScreen ? floatingThreadId : null,
     pageHasComposer: agent === undefined && !expanded,
   })
 

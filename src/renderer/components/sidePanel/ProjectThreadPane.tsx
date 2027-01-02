@@ -7,7 +7,7 @@ import { PaneThread } from "../../lib/paneThread.ts"
 import { dismissThreadNotification } from "../../lib/threadNotifications.ts"
 import { useMarkSeen } from "../../lib/useMarkSeen.ts"
 import { m } from "../../paraglide/messages.js"
-import { showsComposer, useProjectPanels } from "../../stores/projectPanels.ts"
+import { isCovered, showsComposer, useProjectPanels } from "../../stores/projectPanels.ts"
 import { useThreadWindows } from "../../stores/threadWindows.ts"
 import { useUi } from "../../stores/ui.ts"
 import { FloatingTinyVm } from "../FloatingTinyVm.tsx"
@@ -154,13 +154,15 @@ function Conversation({ thread, leading, view }: { thread: Thread; leading: Reac
 }
 
 export function TranscriptSeen({ threadId }: { threadId: string }) {
+  const covered = useProjectPanels((state) => isCovered(threadId, state))
   useMarkSeen(threadId)
   useEffect(() => useProjectPanels.getState().showTranscript(threadId), [threadId])
   useEffect(() => {
+    if (covered) return undefined
     const dismiss = () => dismissThreadNotification(threadId)
     dismiss()
     window.addEventListener("focus", dismiss)
     return () => window.removeEventListener("focus", dismiss)
-  }, [threadId])
+  }, [threadId, covered])
   return null
 }

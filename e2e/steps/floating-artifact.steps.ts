@@ -1,5 +1,6 @@
 import { expect, type Page } from "@playwright/test"
 import { mkdirSync } from "node:fs"
+import { DatabaseSync } from "node:sqlite"
 import { join } from "node:path"
 import { openArtifactStore } from "../../packages/artifacts/src/store.ts"
 import type { HinacodeApp } from "../support/app.ts"
@@ -26,6 +27,20 @@ const scrollTop = (page: Page) =>
     )
     return Math.max(0, ...scrollers.map((element) => element.scrollTop))
   })
+
+const openProject = async (app: HinacodeApp) => {
+  await app.reload()
+  await app.page.setViewportSize({ width: 1440, height: 900 })
+  await app.page
+    .getByRole("navigation", { name: "Projects, folders and threads" })
+    .getByRole("link", { name: /^Projects/ })
+    .click()
+  await app.page
+    .getByRole("main")
+    .getByRole("list", { name: "Projects", exact: true })
+    .getByText(PROJECT, { exact: true })
+    .click()
+}
 
 const keptScroll = new WeakMap<HinacodeApp, number>()
 
@@ -54,8 +69,10 @@ Given(
         parts: [{ type: "text", text: `Note ${index} about the film.` }],
       })
     const store = openArtifactStore(join(app.userData, "artifacts"))
+    const made: Array<string> = []
     for (const name of [first, second]) {
       const artifact = await store.publish({ kind: "document", title: name, markdown: `# ${name}\n`, threadId })
+      made.push(`@artifact:${artifact.id}`)
       seed.message({
         ...said,
         id: `made-${name}`,
@@ -85,19 +102,14 @@ Given(
       id: "mention",
       threadId: chatId,
       role: "assistant",
-      parts: [{ type: "text", text: `The first ideas are in @artifact:${orphan.id}.` }],
+      parts: [
+        {
+          type: "text",
+          text: `The first ideas are in @artifact:${orphan.id}, and the thread made ${made.join(" and ")}.`,
+        },
+      ],
     })
-    await app.reload()
-    await app.page.setViewportSize({ width: 1440, height: 900 })
-    await app.page
-      .getByRole("navigation", { name: "Projects, folders and threads" })
-      .getByRole("link", { name: /^Projects/ })
-      .click()
-    await app.page
-      .getByRole("main")
-      .getByRole("list", { name: "Projects", exact: true })
-      .getByText(PROJECT, { exact: true })
-      .click()
+    await openProject(app)
     await expect(tile(app.page, second)).toBeVisible()
   },
 )
@@ -333,4 +345,38 @@ When("I open the card {string} on the thread's page", async ({ activityApp: app 
 
 Then("the side panel shows the document {string}", async ({ activityApp: app }, title: string) => {
   await expect(sidePanel(app.page).getByRole("heading", { level: 1, name: title })).toBeVisible()
+})
+
+Given("the thread {string} is archived", async ({ activityApp: app }, title: string) => {
+  const db = new DatabaseSync(app.dbPath)
+  db.prepare("UPDATE thread SET status = 'archived' WHERE title = ?").run(title)
+  db.close()
+  await openProject(app)
+})
+
+Then("the floating thread offers to reopen it", async ({ activityApp: app }) => {
+  await expect(
+    thread(app.page)
+      .getByRole("button", { name: /^Reopen/ })
+      .first(),
+  ).toBeVisible()
+})
+
+Then("that terminal has the focus", async ({ activityApp: app }) => {
+  await expect.poll(() => app.page.evaluate(() => document.activeElement?.closest(".wterm") !== null)).toBe(true)
+})
+
+Then("the list of models is open", async ({ activityApp: app }) => {
+  await expect(app.page.getByRole("dialog").getByRole("combobox").or(app.page.getByRole("menu")).first()).toBeVisible()
+})
+
+Then("the thread's page shows its changes", async ({ activityApp: app }) => {
+  const views = app.page.getByRole("tablist", { name: "Thread views", exact: true })
+  await expect(views.getByRole("tab", { name: "Changes", exact: true })).toHaveAttribute("aria-selected", "true")
+  await expect(app.page.locator("h1", { hasText: "Write the film" })).toBeVisible()
+})
+
+Then("the project's own terminal is open", async ({ activityApp: app }) => {
+  await expect(conversation(app.page).locator(".wterm")).toBeVisible()
+  await expect(beside(app.page)).toHaveCount(0)
 })
