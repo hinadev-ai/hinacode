@@ -98,6 +98,7 @@ const bridge: HinacodeBridge = {
           connections: [],
         },
       }
+    if (method === "services.list") return { result: [] }
     if (method === "relayAccount.status") return { result: { state: "signedOut" } }
     if (method === "updates.status") return { result: { current: "1.0.0", state: { type: "idle" } } }
     if (method === "updates.check") return { result: undefined }

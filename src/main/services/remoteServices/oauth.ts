@@ -139,6 +139,8 @@ const withTokens = (authorization: Authorization, tokens: OAuthTokens): Authoriz
   refused: false,
 })
 
+export type OpenUrl = (url: string) => Effect.Effect<void, { readonly message: string }>
+
 export const signIn = ({
   service,
   challenge,
@@ -148,7 +150,7 @@ export const signIn = ({
   readonly service: URL
   readonly challenge: Response
   readonly guardedFetch: FetchLike
-  readonly openUrl: (url: string) => Effect.Effect<void>
+  readonly openUrl: OpenUrl
 }) =>
   Effect.gen(function* () {
     const fetchFn = withTimeout(guardedFetch)
@@ -189,7 +191,9 @@ export const signIn = ({
         }),
       () => "unsupported",
     )
-    yield* openUrl(authorizationUrl.href)
+    yield* openUrl(authorizationUrl.href).pipe(
+      Effect.mapError(() => new RemoteServiceError({ problem: "browserNotOpened" })),
+    )
     const redirected = yield* listener.received.pipe(
       Effect.timeoutOrElse({
         duration: SIGN_IN_TIMEOUT,

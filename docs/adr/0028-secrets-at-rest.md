@@ -10,6 +10,8 @@ HinaCode stores API keys, relay credentials, host keys, and `request_secret` val
 - `hinacode serve` stores plaintext in `hinacode.sqlite` without a sidecar key file, prints a warning on startup, and shows the warning in Settings.
 - `request_secret` values stay in `Secrets` and are never written to a file. A command gets them as environment variables through a launcher whose token works only while a turn of that thread runs. A value that starts with `op://` is stored as the reference and read with the 1Password CLI for each command. See [secrets as a command](../features/2026-12-25-secret-command.md). Providers receive `unreadablePaths` rules for the database, browser profiles, and other threads' scratch folders where supported. See [secret storage hardening](../features/2026-11-25-secret-storage-hardening.md).
 
+- The sign-in of a [remote MCP service](../features/2026-12-27-remote-mcp-services.md) is one `Secrets` entry named `service.<id>`. Only the gateway in the main process reads it. It never reaches an agent, the renderer or another machine.
+
 ### Invariants
 
 - **No unbounded plaintext secret cache.** Read secrets from `Secrets` on use and drop them. The only exceptions are transport credentials verified on every request, namely remote keys, per-thread MCP tokens, and the app OAuth signing key, which stay in memory only.

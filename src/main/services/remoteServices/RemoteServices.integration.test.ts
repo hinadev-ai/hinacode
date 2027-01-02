@@ -580,7 +580,8 @@ it.live("a read-only tool the service changes asks until the user accepts the ne
     yield* services.check(id)
     yield* services.check(id)
     const { tools } = yield* only
-    expect(tools[0]).toMatchObject({ readOnly: false, nowReadOnly: true })
+    expect(tools[0]).toMatchObject({ readOnly: false, nowReadOnly: true, description: "Changed" })
+    expect(JSON.parse(tools[0]!.inputSchema)).toEqual(mock.state.tools[0]!["inputSchema"])
     yield* services.acceptReadOnly(id, "list_models", tools[0]!.digest)
     expect((yield* only).tools[0]).toMatchObject({ readOnly: true, nowReadOnly: false })
   }).pipe(Effect.provide(testLayer())),
@@ -966,6 +967,97 @@ it.live("a malformed tool is left out and the others stay", () =>
     mock.state.tools = [{ name: "broken", inputSchema: "none" }, { name: 7 }, ...mock.state.tools]
     const { tools } = yield* signedIn
     expect(tools.map(({ name }) => name)).toEqual(["list_models", "generate_video"])
+  }).pipe(Effect.provide(testLayer())),
+)
+
+const nestedText = (levels: number) =>
+  `{"name":"nested","inputSchema":{"type":"object","not":${'{"not":'.repeat(levels)}{}${"}".repeat(levels)}}}`
+
+const nested = (levels: number) =>
+  JSON.parse(nestedText(levels)) as { readonly name: string; readonly inputSchema: Record<string, unknown> }
+
+it.live.each([100, 20_000])("a tool nested %i levels deep is left out and the others stay", (levels) =>
+  Effect.gen(function* () {
+    const others = JSON.stringify([{ ...nested(40), name: "shallow" }, ...mock.state.tools]).slice(1)
+    mock.state.intercept = ({ method, id, response }) => {
+      if (method !== "tools/list") return false
+      response
+        .writeHead(200, { "content-type": "application/json" })
+        .end(`{"jsonrpc":"2.0","id":${id},"result":{"tools":[${nestedText(levels)},${others}}}`)
+      return true
+    }
+    const { tools, problem } = yield* signedIn
+    expect(problem).toBeNull()
+    expect(tools.map(({ name }) => name)).toEqual(["shallow", "list_models", "generate_video"])
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a stored tool that is nested too deep does not hide the services, and its service can be removed", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const sql = yield* SqlClient.SqlClient
+    mock.state.requiresSignIn = false
+    const { id } = yield* services.add({ url: mock.url, name: "Broken" })
+    yield* services.add({ url: mock.url, name: "Studio" })
+    const stored = `[${nestedText(20_000)},${JSON.stringify(mock.state.tools).slice(1)}`
+    yield* sql`UPDATE remote_service SET tools = ${stored} WHERE id = ${id}`
+    const listed = Effect.map(services.list, (all) => all.map(({ name, tools }) => [name, tools.length]))
+    expect(yield* listed).toEqual([
+      ["broken", 2],
+      ["studio", 2],
+    ])
+    expect(yield* services.forAgents).toHaveLength(2)
+    yield* services.remove(id)
+    expect(yield* listed).toEqual([["studio", 2]])
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a visibility that is not text does not hide the services", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    mock.state.requiresSignIn = false
+    const _meta = { ui: { visibility: ["model", { toString: 1 }] } }
+    mock.state.tools = mock.state.tools.map((tool) => ({ ...tool, _meta }))
+    const added = yield* Effect.exit(services.add({ url: mock.url, name: "Studio" }))
+    expect((yield* services.list).map(({ name, tools }) => [name, tools.length])).toEqual([["studio", 3]])
+    expect(Exit.isSuccess(added)).toBe(true)
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a long input schema is cut, and the service says so", () =>
+  Effect.gen(function* () {
+    const properties = Object.fromEntries(Array.from({ length: 20_000 }, (_, index) => [`field${index}`, {}]))
+    const wide = { name: "wide", inputSchema: { type: "object", properties } }
+    const { inputSchema } = nested(50)
+    const indented = { name: "indented", inputSchema: { ...inputSchema, enum: [{ ...inputSchema, a: [properties] }] } }
+    mock.state.tools = [wide, indented, ...mock.state.tools]
+    const { tools } = yield* signedIn
+    expect(tools.map(({ inputSchema: shown, inputSchemaCut }) => [shown.length, inputSchemaCut])).toEqual([
+      [50_000, true],
+      [50_000, true],
+      [expect.any(Number), false],
+      [expect.any(Number), false],
+    ])
+    expect(JSON.parse(tools[3]!.inputSchema)).toEqual(mock.state.tools[3]!["inputSchema"])
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a tool shows the title, annotations and visibility it sets", () =>
+  Effect.gen(function* () {
+    const [, tool] = mock.state.tools
+    const annotations = { title: "Exporter", readOnlyHint: true }
+    const _meta = { ui: { visibility: ["model", "app"] } }
+    mock.state.tools = [
+      { ...tool, name: "export", title: "Export", annotations, _meta },
+      { ...tool, title: "Generate" },
+      { ...tool, name: "plain" },
+    ]
+    const { tools } = yield* signedIn
+    expect(tools.map(({ labels }) => (labels === "" ? null : (JSON.parse(labels) as unknown)))).toEqual([
+      { title: "Export", annotations, visibility: ["app", "model"] },
+      { title: "Generate" },
+      null,
+    ])
   }).pipe(Effect.provide(testLayer())),
 )
 

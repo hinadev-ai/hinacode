@@ -28,26 +28,45 @@ const shownProjects = (filter: ThreadFilter, projects: readonly Project[]): read
     filter.projectIds,
   )
 
+type ProjectPlaces = ReadonlyMap<string, Project>
+
+function threadsShown(
+  { servers }: ThreadFilter,
+  projects: readonly Project[],
+  shown: readonly Project[],
+  places: ProjectPlaces,
+) {
+  const ids = new Set(shown.map(({ id }) => id))
+  const reachable = new Set(projects.filter((project) => onShown(servers, project)).map(({ id }) => id))
+  return (threadId: string, projectId: string) => {
+    const project = places.get(threadId)
+    if (project !== undefined && isProjectArchived(project)) return false
+    return ids.has(projectId) || (project !== undefined && ids.has(project.id) && reachable.has(projectId))
+  }
+}
+
 export function withinFilter(
   filter: ThreadFilter,
   projects: readonly Project[],
   threads: readonly Thread[],
+  places: ProjectPlaces = new Map(),
 ): { readonly projects: readonly Project[]; readonly threads: readonly Thread[] } {
   const shown = shownProjects(filter, projects)
   if (shown.length === projects.length) return { projects, threads }
-  const ids = new Set(shown.map((project) => project.id))
-  return { projects: shown, threads: threads.filter((thread) => ids.has(thread.projectId)) }
+  const shows = threadsShown(filter, projects, shown, places)
+  return { projects: shown, threads: threads.filter(({ id, projectId }) => shows(id, projectId)) }
 }
 
 export function hitsWithinFilter(
   filter: ThreadFilter,
   projects: readonly Project[],
   hits: readonly ThreadSearchHit[],
+  places: ProjectPlaces = new Map(),
 ): readonly ThreadSearchHit[] {
   const shown = shownProjects(filter, projects)
   if (shown.length === projects.length) return hits
-  const ids = new Set(shown.map((project) => project.id))
-  return hits.filter((hit) => ids.has(hit.projectId))
+  const shows = threadsShown(filter, projects, shown, places)
+  return hits.filter(({ threadId, projectId }) => shows(threadId, projectId))
 }
 
 export const projectChoices = (servers: ReadonlySet<string> | null, projects: readonly Project[]) =>

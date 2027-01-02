@@ -1,6 +1,6 @@
 import { Option, Schema } from "effect"
 import { toast } from "sonner"
-import type { Locale } from "../../shared/domain.ts"
+import { type Locale, RemoteServiceProblem } from "../../shared/domain.ts"
 import {
   PipelineActionError,
   type PipelineRunStatus,
@@ -91,6 +91,29 @@ const formatPipelineErrorDetail = (detail: string, options?: MessageOptions): st
   return Option.isSome(parsed) ? formatPipelineActionError(parsed.value, options?.locale) : detail
 }
 
+const problemMessages: Readonly<Record<RemoteServiceProblem, (options?: MessageOptions) => string>> = {
+  invalidUrl: (options) => m.services_problem_invalid_url({}, options),
+  insecureUrl: (options) => m.services_problem_insecure_url({}, options),
+  blockedAddress: (options) => m.services_problem_blocked_address({}, options),
+  notMcp: (options) => m.services_problem_not_mcp({}, options),
+  unreachable: (options) => m.services_problem_unreachable({}, options),
+  needsSignIn: (options) => m.services_problem_needs_sign_in({}, options),
+  rejected: (options) => m.services_problem_rejected({}, options),
+  denied: (options) => m.services_problem_denied({}, options),
+  timedOut: (options) => m.services_problem_timed_out({}, options),
+  untrusted: (options) => m.services_problem_untrusted({}, options),
+  unsupported: (options) => m.services_problem_unsupported({}, options),
+  signInFailed: (options) => m.services_problem_sign_in_failed({}, options),
+  tooLarge: (options) => m.services_problem_too_large({}, options),
+  secretInUrl: (options) => m.services_problem_secret_in_url({}, options),
+  browserNotOpened: (options) => m.services_problem_browser_not_opened({}, options),
+}
+
+export const serviceProblemMessage = (problem: RemoteServiceProblem, options?: MessageOptions) =>
+  problemMessages[problem](options)
+
+const isServiceProblem = Schema.is(RemoteServiceProblem)
+
 const byTag: Readonly<Record<string, (detail: string, options?: MessageOptions) => string>> = {
   NotFoundError: (_detail, options) => m.error_not_found({}, options),
   AccountInUseError: (_detail, options) => m.error_account_in_use({}, options),
@@ -134,6 +157,8 @@ const byTag: Readonly<Record<string, (detail: string, options?: MessageOptions) 
   GitHubLoginUnreadableError: (_detail, options) => m.error_github_login_unreadable({}, options),
   InstaboxRepositoryUnreadableError: (_detail, options) => m.error_instabox_repository_unreadable({}, options),
   MachineStoppedError: (name, options) => m.error_machine_stopped({ name }, options),
+  RemoteServiceError: (problem, options) =>
+    isServiceProblem(problem) ? serviceProblemMessage(problem, options) : problem,
   PipelineError: (detail, options) => formatPipelineErrorDetail(detail, options),
   Defect: (detail, options) => m.error_unexpected({ detail }, options),
 }
