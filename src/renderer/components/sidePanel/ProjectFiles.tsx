@@ -205,7 +205,7 @@ function PinnedRow({
 }) {
   return (
     <li className="flex min-w-0 items-center gap-2 py-1">
-      <span className="flex w-10 shrink-0 justify-center">{icon}</span>
+      <span className="flex w-12.5 shrink-0 justify-center">{icon}</span>
       <span className="flex min-w-0 flex-1 flex-col items-start">
         <button type="button" dir="auto" title={title} onClick={onOpen} className={cn(nameButton, "max-w-full")}>
           {name}
@@ -222,12 +222,14 @@ function PinnedRow({
 function ArtifactThumb({ hostId, artifact }: { hostId: string; artifact: Artifact }) {
   const preview = useArtifactPreview(hostId, artifact)
   return (
-    <ArtifactPreviewThumb
-      kind={artifactKindOf(artifact)}
-      variant="compact"
-      preview={AsyncResult.getOrElse(preview, () => null)}
-      loading={AsyncResult.isInitial(preview)}
-    />
+    <span className="flex [zoom:0.5]">
+      <ArtifactPreviewThumb
+        kind={artifactKindOf(artifact)}
+        variant="compact"
+        preview={AsyncResult.getOrElse(preview, () => null)}
+        loading={AsyncResult.isInitial(preview)}
+      />
+    </span>
   )
 }
 
@@ -405,7 +407,7 @@ function FileRow({
     <tr className="border-b border-border last:border-0">
       <th scope="row" aria-label={label} className="py-2 pe-2 text-start font-normal">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="flex w-10 shrink-0 justify-center">{icon}</span>
+          <span className="flex w-12.5 shrink-0 justify-center">{icon}</span>
           <div className="flex min-w-0 flex-1 flex-col items-start">
             <span className="flex max-w-full min-w-0">{name}</span>
             <span className="flex max-w-full min-w-0 items-center gap-1 text-xs text-muted-foreground">{detail}</span>
