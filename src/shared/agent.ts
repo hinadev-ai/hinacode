@@ -85,7 +85,7 @@ const loginArguments = { claude: ["auth", "login"], codex: ["login"] } satisfies
   ReadonlyArray<string>
 >
 
-const shellQuote = (value: string) => (/^[\w./~-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`)
+export const shellQuote = (value: string) => (/^[\w./~-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`)
 
 export const loginCommand = (provider: AccountProviderId, home: AccountHome | null) =>
   [

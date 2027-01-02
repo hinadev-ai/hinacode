@@ -23,6 +23,7 @@ import {
   DIRECT_CHECK_INTERVAL_MS,
   DIRECT_CHECK_TIMEOUT_MS,
   dialPlan,
+  hostWouldDropFilter,
   type PairingTarget,
   parsePairingUrl,
   REMOTE_PROTOCOL_VERSION,
@@ -450,7 +451,7 @@ const probeHosts = (pairing: PairingTarget, credentials: Credentials) =>
 interface Live {
   readonly link: Link
   readonly viaRelay: boolean
-  readonly dedupesCalls: boolean
+  readonly features: ReadonlySet<string>
 }
 
 interface Pending {
@@ -528,7 +529,7 @@ const keptUnder = (method: RpcMethod, payload: unknown): { payload: unknown; pic
 }
 
 const send = (live: Live, call: Pending) => {
-  const key = live.dedupesCalls ? call.key : undefined
+  const key = live.features.has("call-keys") ? call.key : undefined
   call.sent = true
   call.sentWithoutDedupe = call.key !== undefined && key === undefined
   const frame: ClientFrame = {
@@ -630,6 +631,11 @@ const make = Effect.gen(function* () {
     cloud.outbox.delete(call.id)
     call.answer(envelope)
   }
+
+  const dispatch = (cloud: Cloud, live: Live, call: Pending) =>
+    hostWouldDropFilter(live.features, call)
+      ? settle(cloud, call, versionMismatch(cloud.environment.name))
+      : send(live, call)
 
   const expire = (cloud: Cloud, call: Pending) => {
     const { name } = cloud.environment
@@ -761,7 +767,7 @@ const make = Effect.gen(function* () {
         connectedAt = now()
         cloud.protocol = null
         learnRelay(cloud, frame.relay ?? (viaRelay ? cloud.environment.relay : null))
-        const live: Live = { link, viaRelay, dedupesCalls: frame.features?.includes("call-keys") ?? false }
+        const live: Live = { link, viaRelay, features: new Set(frame.features) }
         cloud.live = live
         cloud.power = null
         if (cloud.hasKeptAnswers) runFork(dropKeptAnswers(cloud))
@@ -769,7 +775,7 @@ const make = Effect.gen(function* () {
         for (const call of cloud.outbox.values()) {
           pauseOfflineTimer(call)
           if (call.priorOfflineMs >= OFFLINE_LIMIT_MS) expire(cloud, call)
-          else send(live, call)
+          else dispatch(cloud, live, call)
         }
         runFork(setStatus(cloud, "connected"))
       }
@@ -1298,7 +1304,7 @@ const make = Effect.gen(function* () {
         }
         cloud.outbox.set(call.id, call)
         if (call.key !== undefined) cloud.mutationsSent++
-        if (cloud.live !== null) send(cloud.live, call)
+        if (cloud.live !== null) dispatch(cloud, cloud.live, call)
         else {
           runFork(call.key === undefined ? startWaiting(cloud, call) : wakeFor(cloud, call))
         }

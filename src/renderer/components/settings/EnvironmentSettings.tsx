@@ -123,6 +123,7 @@ function RelaySignInForm() {
           {pending ? m.environment_relay_signing_in() : m.environment_relay_sign_in()}
         </Button>
       </div>
+      {!inBrowser() && <p className="text-sm text-muted-foreground">{m.relay_exposes_routines()}</p>}
       {error && <FieldError>{error}</FieldError>}
     </section>
   )

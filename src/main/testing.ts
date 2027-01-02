@@ -60,6 +60,8 @@ import * as Bots from "./services/Bots.ts"
 import * as Projects from "./services/Projects.ts"
 import * as PullRequestGuides from "./services/PullRequestGuides.ts"
 import * as RelayAccount from "./services/RelayAccount.ts"
+import * as RoutinesModule from "./services/routines/Routines.ts"
+import * as Scheduler from "./services/Scheduler.ts"
 import * as RemoteServices from "./services/remoteServices/RemoteServices.ts"
 import * as Scratch from "./services/Scratch.ts"
 import * as Search from "./services/Search.ts"
@@ -75,7 +77,7 @@ import { unavailableDevicesLayer } from "./services/devices/unavailable.ts"
 import { unsupported, Updates } from "./services/Updates.ts"
 import * as Worktrees from "./services/Worktrees.ts"
 
-const routinesStub = Layer.succeed(Routines, {} as typeof Routines.Service)
+const routinesStub = Layer.succeed(Routines, { webhookTarget: () => null } as unknown as typeof Routines.Service)
 const updatesStub = Layer.succeed(Updates, unsupported("0.0.0"))
 
 interface TestAppOptions {
@@ -93,11 +95,18 @@ interface TestAppOptions {
   readonly events?: Layer.Layer<Events | PushBroadcast | WindowPush>
   readonly relay?: Relay.RelayOptions
   readonly machines?: Layer.Layer<Environments.Environments>
+  readonly realRoutines?: boolean
 }
 
 export const makeTestAppLayer = (
   dbPath: string,
-  { providers, events = makeEventsLayer(sendToWindows), relay: relayOptions = {}, machines }: TestAppOptions,
+  {
+    providers,
+    events = makeEventsLayer(sendToWindows),
+    relay: relayOptions = {},
+    realRoutines = false,
+    machines,
+  }: TestAppOptions,
 ) => {
   const store = Layer.mergeAll(
     Threads.layer.pipe(
@@ -195,12 +204,16 @@ export const makeTestAppLayer = (
       ),
     ),
   )
+  const placement = Placement.layer.pipe(Layer.provide(Layer.mergeAll(agents, sandboxes)))
+  const routines = realRoutines
+    ? RoutinesModule.layer.pipe(Layer.provide(Layer.mergeAll(agents, placement, Scheduler.layer)))
+    : routinesStub
   const base = Layer.mergeAll(
     agents,
     sandboxes,
-    Placement.layer.pipe(Layer.provide(Layer.mergeAll(agents, sandboxes))),
+    placement,
     transfer,
-    routinesStub,
+    routines,
     updatesStub,
     logins,
     imports,

@@ -964,6 +964,31 @@ describe("desktop environments over a flaky link", () => {
     scripted.stop()
   })
 
+  test("a filtered routine is saved only on a host that keeps the filter", async () => {
+    const webhookFilter = { kind: "github", events: ["workflow_run"] }
+    const older = await pair("filter-older")
+    const refused = { error: { tag: "EnvironmentVersionMismatch", message: "filter-older" } }
+    for (const method of ["routines.create", "routines.update"] as const) {
+      expect(await forward("filter-older", { method, payload: { id: "r", webhookFilter } })).toStrictEqual(refused)
+    }
+    older.socket().terminate()
+    await pushedEventually(statusOf("filter-older", "offline"))
+    const queued = forward("filter-older", { method: "routines.update", payload: { id: "r", webhookFilter } })
+    await reconnectUntil(() => expect(older.connections()).toBeGreaterThan(1))
+    expect(await queued).toStrictEqual(refused)
+    expect(older.calls).toStrictEqual([])
+    void forward("filter-older", { method: "routines.update", payload: { id: "r", webhookFilter: null } })
+    await vi.waitFor(() => expect(older.calls).toHaveLength(1))
+    await remove("filter-older")
+    older.stop()
+
+    const current = await pair("filter-current", { features: ["call-keys", "routine-webhook-filter"] })
+    void forward("filter-current", { method: "routines.update", payload: { id: "r", webhookFilter } })
+    await vi.waitFor(() => expect(current.calls).toHaveLength(1))
+    await remove("filter-current")
+    current.stop()
+  })
+
   test("an ask that arrives before ready is never answered", async () => {
     const scripted = await pair("asks-early", { features: ["heartbeat", "call-keys", "asks"] })
     scripted.holdReady()

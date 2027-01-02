@@ -157,6 +157,7 @@ export const browserCommand = (
 export const linkInstructions = (url: string) =>
   [
     "Link this machine to your HinaCode account.",
+    "Routines with a webhook secret can then be reached from the internet by signed requests.",
     "Open this URL in any browser, on this machine or another:",
     "",
     `  ${url}`,

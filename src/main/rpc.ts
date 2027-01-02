@@ -1040,7 +1040,7 @@ const handlers: Handlers = {
   "routines.run": ({ id }) => Routines.use((routines) => routines.run(id, "manual", null)),
   "routines.runs": ({ id, limit }) => Routines.use((routines) => routines.runs(id, limit)),
   "routines.webhook": ({ id }) => Routines.use((routines) => routines.webhook(id)),
-  "routines.rotateWebhookSecret": () => Routines.use((routines) => routines.rotateWebhookSecret),
+  "routines.rotateWebhookSecret": ({ id }) => Routines.use((routines) => routines.rotateWebhookSecret(id)),
   "commands.forProject": ({ projectId, provider }) =>
     AgentRunner.use((runner) => runner.listProjectCommands(projectId, provider)),
 
