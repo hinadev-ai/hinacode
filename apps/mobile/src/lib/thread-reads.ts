@@ -1,7 +1,7 @@
 import { isThreadBusy } from "@shared/domain.ts"
 import { changesSteps } from "@shared/threadSteps.ts"
-import { Effect } from "effect"
-import { Atom } from "effect/reactivity"
+import { Effect, Option } from "effect"
+import { AsyncResult, Atom } from "effect/reactivity"
 import { useThreads } from "@/stores/threads"
 import { onEvent, request } from "./connection"
 import { beforeFirstHandshake, familyOf } from "./remote"
@@ -17,7 +17,13 @@ const isBusy = (threadId: string) => {
 export const threadSteps = familyOf((threadId: string, server: string | null) =>
   Atom.make((get) => {
     if (beforeFirstHandshake(get)) return Effect.never
-    const timer = setInterval(() => isBusy(threadId) && get.refreshSelf(), STEPS_INTERVAL_MS)
+    const timer = setInterval(() => {
+      const answered = Option.exists(
+        get.self<AsyncResult.AsyncResult<unknown, unknown>>(),
+        (last) => AsyncResult.isSuccess(last) && !last.waiting,
+      )
+      if (answered && isBusy(threadId)) get.refreshSelf()
+    }, STEPS_INTERVAL_MS)
     get.addFinalizer(() => clearInterval(timer))
     get.addFinalizer(
       onEvent((event) => {
