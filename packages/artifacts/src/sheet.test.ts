@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { expect, onTestFinished, test } from "vitest"
+import ExcelJS from "exceljs"
+import { expect, onTestFinished, test, vi } from "vitest"
 import { describeCellRange, describeWorkbook, mergeWorkbook, parseWorkbook, workbookFile } from "./sheet.ts"
 import {
   cellDisplayText,
@@ -470,3 +471,50 @@ test("aligns long sheets quickly", () => {
   const local = sheetOf({ cells: base.tabs[0]!.cells, hiddenRows })
   expect(mergeWorkbooks(base, remote, local).tabs[0]?.hiddenRows).toEqual(hiddenRows.map((row) => row + 1))
 }, 5000)
+
+test("keeps row heights, hidden blank rows and hidden columns through Excel", async () => {
+  const layout = { heights: { "1": 48 }, hiddenRows: [1, 7], widths: { "0": 140 }, hiddenColumns: [0, 3] }
+  const book = sheetOf({ cells: { A1: { input: "Team" } }, ...layout })
+  expect((await workbookFromXlsx(await workbookToXlsx(book))).tabs[0]).toMatchObject(layout)
+  const { tabs } = await workbookFromXlsx(await workbookToXlsx(book))
+  expect(tabs[0]?.widths).toEqual({ "0": 140 })
+})
+
+const xlsxOf = async (fill: (worksheet: ExcelJS.Worksheet) => void) => {
+  const book = new ExcelJS.Workbook()
+  fill(book.addWorksheet("A"))
+  return new Uint8Array(await book.xlsx.writeBuffer())
+}
+
+test("imports rows and columns thinner than a pixel", async () => {
+  const workbook = await workbookFromXlsx(
+    await xlsxOf((worksheet) => {
+      worksheet.getCell("A1").value = "Team"
+      worksheet.getRow(1).height = 0.3
+      worksheet.getColumn(2).width = 0.05
+    }),
+  )
+  expect(workbook.tabs[0]).toMatchObject({ heights: { "0": 1 }, widths: { "1": 1 } })
+  const store = openArtifactStore(join(tempDir(), "store"))
+  await expect(store.publish({ kind: "sheet", title: "T", workbook })).resolves.toMatchObject({ version: 1 })
+})
+
+test.each<[string, (worksheet: ExcelJS.Worksheet) => void, Partial<SheetTab>]>([
+  ["one cell", (worksheet) => (worksheet.getCell("A1048576").value = "End"), {}],
+  ["only a height", (worksheet) => (worksheet.getRow(1_048_576).height = 30), { heights: { "1048575": 40 } }],
+  [
+    "only a fill",
+    (worksheet) => {
+      worksheet.getCell("A1048576").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFF0000" } }
+    },
+    {},
+  ],
+])("imports a file with %s on the last row without creating the rows above", async (_, fill, layout) => {
+  const bytes = await xlsxOf(fill)
+  const prototype = Object.getPrototypeOf(new ExcelJS.Workbook().addWorksheet("A")) as ExcelJS.Worksheet
+  const getRow = vi.spyOn(prototype, "getRow")
+  onTestFinished(() => getRow.mockRestore())
+  const { tabs } = await workbookFromXlsx(bytes)
+  expect(getRow.mock.calls.length).toBeLessThan(10)
+  expect(tabs[0]).toMatchObject(layout)
+})

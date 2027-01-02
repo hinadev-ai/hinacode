@@ -5,6 +5,7 @@ import {
   EMPTY_WORKBOOK,
   formatAddress,
   isFormula,
+  keepLayoutInRange,
   parseAddress,
   parseCellInput,
   serialFromDate,
@@ -99,8 +100,8 @@ export const workbookToXlsx = async (workbook: SheetWorkbook): Promise<Uint8Arra
     }
     for (const [row, px] of Object.entries(tab.heights ?? {}))
       worksheet.getRow(Number(row) + 1).height = px * POINTS_PER_PIXEL
-    for (const index of tab.hiddenRows ?? []) {
-      const row = worksheet.getRow(index + 1)
+    for (const hiddenRow of tab.hiddenRows ?? []) {
+      const row = worksheet.getRow(hiddenRow + 1)
       row.hidden = true
       // FIXME: ExcelJS leaves out rows that have no height and no cells, even hidden ones
       row.getCell(1)
@@ -196,15 +197,16 @@ export const workbookFromXlsx = async (bytes: Uint8Array): Promise<SheetWorkbook
     })
     const widths: Record<string, number> = {}
     worksheet.columns?.forEach((column, index) => {
+      if (column.hidden && !column.isCustomWidth) return
       if (typeof column.width === "number" && Number.isFinite(column.width) && column.width > 0) {
-        widths[String(index)] = Math.round(column.width * 7)
+        widths[String(index)] = Math.max(1, Math.round(column.width * 7))
       }
     })
     const heights: Record<string, number> = {}
     const hiddenRows: number[] = []
-    worksheet.eachRow({ includeEmpty: true }, (row, number) => {
-      if (row.height > 0) heights[String(number - 1)] = Math.round(row.height / POINTS_PER_PIXEL)
-      if (row.hidden) hiddenRows.push(number - 1)
+    worksheet.findRows(1, worksheet.rowCount)?.forEach((row) => {
+      if (row.height > 0) heights[String(row.number - 1)] = Math.max(1, Math.round(row.height / POINTS_PER_PIXEL))
+      if (row.hidden) hiddenRows.push(row.number - 1)
     })
     const hiddenColumns = (worksheet.columns ?? []).flatMap((column, index) => (column.hidden ? [index] : []))
     const firstView = worksheet.views?.[0]
@@ -216,7 +218,7 @@ export const workbookFromXlsx = async (bytes: Uint8Array): Promise<SheetWorkbook
       firstView !== undefined && "xSplit" in firstView && typeof firstView.xSplit === "number" && firstView.xSplit > 0
         ? firstView.xSplit
         : undefined
-    tabs.push({
+    const tab: SheetTab = {
       id,
       name: worksheet.name || `Sheet ${tabs.length + 1}`,
       ...(frozenRows === undefined ? {} : { frozenRows }),
@@ -226,7 +228,8 @@ export const workbookFromXlsx = async (bytes: Uint8Array): Promise<SheetWorkbook
       ...(hiddenRows.length > 0 ? { hiddenRows } : {}),
       ...(hiddenColumns.length > 0 ? { hiddenColumns } : {}),
       cells,
-    })
+    }
+    tabs.push(keepLayoutInRange(tab))
   }
 
   if (tabs.length === 0) return EMPTY_WORKBOOK
