@@ -412,6 +412,7 @@ export const commands = [
       if (!ctx.fromPalette) finishDictationOnRelease()
     },
     experiment: "dictation",
+    desktopOnly: true,
   },
   {
     id: "composer.model",

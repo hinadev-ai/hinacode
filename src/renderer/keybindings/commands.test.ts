@@ -1,11 +1,11 @@
 import { describe, expect, test } from "@effect/vitest"
 import { beforeEach, vi } from "vitest"
-import type { Project, Thread } from "../../shared/domain.ts"
+import { defaultSettings, type Project, type Thread } from "../../shared/domain.ts"
 import { allEnvironments } from "../../shared/environmentFilter.ts"
 import type { Cloud } from "../lib/environments.ts"
 import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
-import { type CommandContext, commands, conflictsOf, resolveKeymap, whenHolds } from "./commands.ts"
+import { type CommandContext, commands, conflictsOf, isCommandAvailable, resolveKeymap, whenHolds } from "./commands.ts"
 
 vi.hoisted(() => {
   const values = new Map<string, string>()
@@ -40,6 +40,18 @@ describe("conflictsOf", () => {
   test("unbound commands conflict with nothing", () => {
     const keymap = resolveKeymap({ "thread.new": "", "project.add": "" })
     expect(conflictsOf(keymap, "thread.new")).toStrictEqual([])
+  })
+})
+
+describe("isCommandAvailable", () => {
+  test("dictation is listed in the desktop app and not in a browser, which has no speech engine", () => {
+    const dictate = commands.find(({ id }) => id === "composer.dictate")!
+    const experimental = { ...defaultSettings.experimental, dictation: true }
+    vi.stubGlobal("window", { hinacode: { runtime: { kind: "desktop" } } })
+    expect(isCommandAvailable(dictate, experimental)).toBe(true)
+    vi.stubGlobal("window", { hinacode: { runtime: { kind: "web" } } })
+    expect(isCommandAvailable(dictate, experimental)).toBe(false)
+    vi.stubGlobal("window", undefined)
   })
 })
 
