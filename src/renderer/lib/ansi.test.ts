@@ -42,6 +42,14 @@ describe("ansiSegments", () => {
     expect(ansiSegments("\x1b[38;2;10;20;30mx")).toEqual([{ text: "x", style: { color: "rgb(10, 20, 30)" } }])
   })
 
+  test("forgets truecolor after a reset", () => {
+    expect(ansiSegments("\x1b[38;2;1;2;3;48;2;40;40;40mRGB\x1b[0m\x1b[31mred\x1b[30;42mPASS")).toEqual([
+      { text: "RGB", style: { color: "rgb(1, 2, 3)", backgroundColor: "rgb(40, 40, 40)" } },
+      { text: "red", style: { color: "var(--term-color-1)" } },
+      { text: "PASS", style: { color: "contrast-color(var(--term-color-2))", backgroundColor: "var(--term-color-2)" } },
+    ])
+  })
+
   test("drops cursor and screen control codes", () => {
     const text = ansiSegments("\x1b[?25l│\n\x1b[1G\x1b[J◇ done\x1b[?25h")
     expect(text.map((segment) => segment.text).join("")).toBe("│\n◇ done")

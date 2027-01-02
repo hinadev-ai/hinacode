@@ -10,7 +10,7 @@ const names = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "wh
 const classes = [...names.map((name) => `ansi-${name}`), ...names.map((name) => `ansi-bright-${name}`)]
 
 const color = (name: string | null, truecolor: string | null): string | undefined => {
-  if (truecolor !== null) return `rgb(${truecolor})`
+  if (name === "ansi-truecolor") return `rgb(${truecolor})`
   const index = classes.indexOf(name ?? "")
   return index === -1 ? undefined : `var(--term-color-${index})`
 }
@@ -26,7 +26,7 @@ export function ansiSegments(text: string): Array<AnsiSegment> {
     if (decorations.includes("hidden")) return []
     const backgroundColor = color(entry.bg, entry.bg_truecolor)
     const isPlainBlack = entry.fg === "ansi-black" && backgroundColor === undefined
-    const isLabel = backgroundColor !== undefined && entry.bg_truecolor === null
+    const isLabel = classes.includes(entry.bg ?? "")
     const style: CSSProperties = {
       color:
         (isPlainBlack ? undefined : color(entry.fg, entry.fg_truecolor)) ??
