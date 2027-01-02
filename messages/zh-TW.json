@@ -741,6 +741,7 @@
   "error_fs_access": "無法讀取這個資料夾，它可能已被移動或刪除。",
   "error_folder_missing": "資料夾已被移動或刪除。",
   "error_dictation_model": "無法下載語音辨識模型。{detail}",
+  "error_dictation_engine": "無法啟動語音辨識引擎。{detail}",
   "error_dictation": "無法將錄音轉成文字。{detail}",
   "error_branch_taken": "這個討論串的工作樹已不存在，它的分支目前在另一個資料夾中簽出。請在該分支開始新的討論串，或將那個資料夾切換到其他分支。",
   "error_worktree_unreachable": "這個分支的工作樹已鎖定，或位於未連接的磁碟上。請重新連接磁碟或解除鎖定，或選擇其他分支。",

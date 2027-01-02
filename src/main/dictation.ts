@@ -1,32 +1,21 @@
 import { createHash } from "node:crypto"
-import { createWriteStream, existsSync } from "node:fs"
-import { mkdir, rename, rm } from "node:fs/promises"
+import { createReadStream, createWriteStream } from "node:fs"
+import { mkdir, rename, rm, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { pipeline } from "node:stream/promises"
 import { Effect } from "effect"
 import { MessageChannelMain, net, systemPreferences, utilityProcess, type UtilityProcess } from "electron"
+import { MODEL_FILES, MODEL_URL } from "./dictationModel.ts"
 import { keepWindowsOpen } from "./pendingSaves.ts"
 import type { DictationCalls, HandlerError } from "./rpc.ts"
 import type { TranscribeReply } from "./dictationWorker.ts"
 // oxlint-disable-next-line import/default -- electron-vite resolves ?modulePath to the built file's path
 import workerPath from "./dictationWorker.ts?modulePath"
 
-const MODEL_URL =
-  "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07"
-const MODEL_FILES = [
-  {
-    name: "tokens.txt",
-    bytes: 315_894,
-    sha256: "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
-  },
-  {
-    name: "model.int8.onnx",
-    bytes: 239_233_841,
-    sha256: "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
-  },
-]
 const MODEL_BYTES = MODEL_FILES.reduce((total, file) => total + file.bytes, 0)
 const STALLED_MS = 30_000
+const LOAD_TIMEOUT_MS = 60_000
+const TRANSCRIBE_TIMEOUT_MS = 60_000
 const UNLOAD_AFTER_IDLE_MS = 10 * 60_000
 
 const failure =
@@ -68,6 +57,39 @@ const downloadFile = async (
   }
 }
 
+const isInstalled = async (folder: string, { name, bytes }: (typeof MODEL_FILES)[number]) => {
+  const found = await stat(join(folder, name)).catch(() => null)
+  return found?.size === bytes
+}
+
+const sha256Of = async (path: string) => {
+  const hash = createHash("sha256")
+  await pipeline(createReadStream(path), hash)
+  return hash.digest("hex")
+}
+
+const removeDamagedFiles = async (folder: string) => {
+  for (const { name, sha256 } of MODEL_FILES) {
+    const path = join(folder, name)
+    if ((await sha256Of(path).catch(() => null)) !== sha256) await rm(path, { force: true })
+  }
+}
+
+const within = async <A>(limitMs: number, work: Promise<A>, message: string) => {
+  const late = Promise.withResolvers<never>()
+  const timer = setTimeout(() => late.reject(new Error(message)), limitMs)
+  try {
+    return await Promise.race([work, late.promise])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+interface Engine {
+  readonly worker: UtilityProcess
+  readonly loaded: Promise<void>
+}
+
 const downloadModel = async (folder: string, onPercent: (percent: number) => void) => {
   await mkdir(folder, { recursive: true })
   let received = 0
@@ -80,55 +102,84 @@ const downloadModel = async (folder: string, onPercent: (percent: number) => voi
     onPercent(percent)
   }
   for (const file of MODEL_FILES) {
-    const target = join(folder, file.name)
-    if (existsSync(target)) count(file.bytes)
-    else await downloadFile(file, target, count)
+    if (await isInstalled(folder, file)) count(file.bytes)
+    else await downloadFile(file, join(folder, file.name), count)
   }
 }
+
+const ask = (worker: UtilityProcess, pcm: Float32Array) =>
+  new Promise<string>((resolve, reject) => {
+    const { port1, port2 } = new MessageChannelMain()
+    port1.once("message", ({ data }) => {
+      const reply = data as TranscribeReply
+      if ("text" in reply) resolve(reply.text)
+      else reject(new Error(reply.error))
+      port1.close()
+    })
+    port1.once("close", () => reject(new Error("The speech engine stopped.")))
+    port1.start()
+    worker.postMessage(pcm, [port2])
+  })
 
 export const makeDictation = (dataDir: string, onDownload: (percent: number) => void): DictationCalls => {
   const folder = join(dataDir, "speech", "sense-voice-2024-07-17")
   let downloading: Promise<void> | null = null
-  let engine: UtilityProcess | null = null
+  let engine: Engine | null = null
   let unload: NodeJS.Timeout | undefined
 
-  const runningEngine = () => {
+  const startEngine = (): Engine => {
+    const worker = utilityProcess.fork(workerPath, [folder], { serviceName: "HinaCode Dictation" })
+    const loaded = new Promise<void>((resolve, reject) => {
+      worker.once("message", () => {
+        worker.once("exit", () => {
+          if (engine?.worker === worker) engine = null
+        })
+        resolve()
+      })
+      worker.once("exit", () => reject(new Error("The speech engine stopped.")))
+    })
+    return { worker, loaded: within(LOAD_TIMEOUT_MS, loaded, "The speech engine did not start.") }
+  }
+
+  const discard = async (failed: Engine) => {
+    failed.worker.kill()
+    await removeDamagedFiles(folder)
+    if (engine === failed) engine = null
+  }
+
+  const loadedEngine = async () => {
     clearTimeout(unload)
-    unload = setTimeout(() => engine?.kill(), UNLOAD_AFTER_IDLE_MS)
-    if (engine !== null) return engine
-    const started = utilityProcess.fork(workerPath, [folder], { serviceName: "HinaCode Dictation" })
-    started.once("exit", () => {
-      if (engine === started) engine = null
-    })
-    engine = started
-    return started
-  }
-
-  const prepare = async () => {
-    const installed = MODEL_FILES.every((file) => existsSync(join(folder, file.name)))
-    if (!installed) {
-      downloading ??= downloadModel(folder, onDownload).finally(() => {
-        downloading = null
-      })
-      await downloading
+    unload = setTimeout(() => engine?.worker.kill(), UNLOAD_AFTER_IDLE_MS)
+    engine ??= startEngine()
+    const used = engine
+    try {
+      await used.loaded
+    } catch (cause) {
+      await discard(used)
+      throw cause
     }
-    runningEngine()
-    return { downloaded: !installed }
+    return used
   }
 
-  const transcribe = (pcm: Float32Array) =>
-    new Promise<string>((resolve, reject) => {
-      const { port1, port2 } = new MessageChannelMain()
-      port1.once("message", ({ data }) => {
-        const reply = data as TranscribeReply
-        if ("text" in reply) resolve(reply.text)
-        else reject(new Error(reply.error))
-        port1.close()
-      })
-      port1.once("close", () => reject(new Error("The speech engine stopped.")))
-      port1.start()
-      runningEngine().postMessage(pcm, [port2])
+  const install = async () => {
+    const installed = await Promise.all(MODEL_FILES.map((file) => isInstalled(folder, file)))
+    if (installed.every(Boolean)) return { downloaded: false }
+    downloading ??= downloadModel(folder, onDownload).finally(() => {
+      downloading = null
     })
+    await downloading
+    return { downloaded: true }
+  }
+
+  const transcribe = async (pcm: Float32Array) => {
+    const used = await loadedEngine()
+    try {
+      return await within(TRANSCRIBE_TIMEOUT_MS, ask(used.worker, pcm), "The speech engine did not answer.")
+    } catch (cause) {
+      await discard(used)
+      throw cause
+    }
+  }
 
   const askForMicrophone =
     process.platform === "darwin"
@@ -137,7 +188,8 @@ export const makeDictation = (dataDir: string, onDownload: (percent: number) => 
 
   return {
     prepare: Effect.gen(function* () {
-      const prepared = yield* Effect.tryPromise({ try: prepare, catch: failure("DictationModelError") })
+      const prepared = yield* Effect.tryPromise({ try: install, catch: failure("DictationModelError") })
+      yield* Effect.tryPromise({ try: loadedEngine, catch: failure("DictationEngineError") })
       if (!prepared.downloaded && !(yield* askForMicrophone))
         return yield* Effect.fail(failure("MicrophoneDeniedError")("Microphone access is off."))
       return prepared

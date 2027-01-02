@@ -741,6 +741,7 @@
   "error_fs_access": "Could not read this folder. It may have been moved or deleted.",
   "error_folder_missing": "The folder was moved or deleted.",
   "error_dictation_model": "Could not download the speech model. {detail}",
+  "error_dictation_engine": "Could not start the speech engine. {detail}",
   "error_dictation": "Could not turn the recording into text. {detail}",
   "error_branch_taken": "This thread's worktree is missing, and its branch is now checked out in another folder. Start a new thread on that branch, or switch that folder to another branch.",
   "error_worktree_unreachable": "This branch's worktree is locked or on a drive that is not connected. Reconnect or unlock it, or pick another branch.",

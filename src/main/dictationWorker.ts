@@ -49,3 +49,4 @@ const answer = (pcm: Float32Array): TranscribeReply => {
 }
 
 process.parentPort.on("message", ({ data, ports: [reply] }) => reply?.postMessage(answer(data as Float32Array)))
+process.parentPort.postMessage("ready")

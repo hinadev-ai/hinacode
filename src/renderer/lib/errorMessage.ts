@@ -137,6 +137,7 @@ const byTag: Readonly<Record<string, (detail: string, options?: MessageOptions) 
   PipelineError: (detail, options) => formatPipelineErrorDetail(detail, options),
   MicrophoneDeniedError: (_detail, options) => m.dictation_microphone_denied({}, options),
   DictationModelError: (detail, options) => m.error_dictation_model({ detail }, options),
+  DictationEngineError: (detail, options) => m.error_dictation_engine({ detail }, options),
   DictationError: (detail, options) => m.error_dictation({ detail }, options),
   Defect: (detail, options) => m.error_unexpected({ detail }, options),
 }
