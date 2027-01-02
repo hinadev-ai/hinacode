@@ -47,7 +47,7 @@
     inset-inline-start: 0;
     width: 3px;
     border-radius: 9999px;
-    background: var(--primary);
+    background: var(--selected-mark);
     pointer-events: none;
   }
 }
@@ -270,8 +270,7 @@
   --color-syntax-token: var(--syntax-token);
   --color-syntax-token-tint: var(--syntax-token-tint);
   /* Find matches tint the text background with the accent; the current one is stronger and outlined. */
-  --color-find-match: color-mix(in oklab, var(--syntax-token) 22%, transparent);
-  --color-find-match-current: color-mix(in oklab, var(--syntax-token) 45%, transparent);
+  --color-find-match: color-mix(in oklab, var(--syntax-token) 18%, transparent);
   --color-find-match-ring: var(--syntax-token);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
@@ -476,7 +475,8 @@
   --destructive-tint: color-mix(in oklab, var(--destructive) 10%, var(--background));
   --success-tint: color-mix(in oklab, var(--success) 10%, var(--background));
   --syntax-token-tint: color-mix(in oklab, var(--syntax-token) 10%, var(--background));
-  --primary-hover: color-mix(in oklab, var(--primary), var(--foreground) 16%);
+  --primary-hover: color-mix(in oklab, var(--primary), var(--background) 16%);
+  --selected-mark: color-mix(in oklab, var(--primary), var(--contrast-ink) 20%);
   --popover-foreground: var(--foreground);
   --secondary-foreground: var(--foreground);
   --accent-foreground: var(--foreground);
@@ -514,6 +514,7 @@
  */
 
 [data-theme]:not([data-theme="light"]) {
+  --primary-hover: color-mix(in oklab, var(--primary), var(--contrast-ink) 24%);
   --syntax-token: color-mix(in oklab, var(--primary), var(--contrast-ink) 20%);
   /* The send button turns the primary's hue by +45° and -35°. */
   --send-a: var(--primary);
@@ -1327,11 +1328,6 @@
   padding: 4px 12px;
   border-radius: 0;
   box-shadow: none;
-}
-
-.terminal-screen.wterm .term-row > span[style*="opacity"] {
-  color: var(--muted-foreground);
-  opacity: 1 !important;
 }
 
 /* Command output in the transcript (`AnsiText`) shares the terminal's colors. */

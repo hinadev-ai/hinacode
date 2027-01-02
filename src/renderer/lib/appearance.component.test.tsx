@@ -17,7 +17,10 @@ const THEMES = (Object.keys(themes) as Array<ThemeId>).filter((theme) => theme !
 const SURFACES = ["background", "sidebar", "popover", "muted"] as const
 const ROWS = ["sidebar", "sidebar-row-hover", "sidebar-row-selected"] as const
 
-const ANSI_TEXT_COLORS = Array.from({ length: 15 }, (_, index) => `term-color-${index + 1}`)
+const ANSI_COLORS = Array.from({ length: 16 }, (_, index) => `term-color-${index}`)
+const ANSI_TEXT_COLORS = ANSI_COLORS.slice(1)
+
+const FIND_MATCH = "color-mix(in oklab, var(--syntax-token) 18%, var(--background))"
 
 const on = (inks: ReadonlyArray<string>, surfaces: ReadonlyArray<string>): ReadonlyArray<Pair> =>
   inks.flatMap((ink) => surfaces.map((surface) => [ink, surface] as const))
@@ -41,6 +44,9 @@ const TEXT = [
   ...on(["pr-open", "pr-merged"], ["background"]),
   ...on(["syntax-token"], [...SURFACES, "syntax-token-tint"]),
   ...on(ANSI_TEXT_COLORS, ["background"]),
+  ...ANSI_COLORS.map((label) => [`contrast-color(var(--${label}))`, label] as const),
+  ["background", "syntax-token"],
+  ["foreground", FIND_MATCH],
 ] satisfies ReadonlyArray<Pair>
 
 const diffLine = (theme: ThemeId, change: "addition" | "deletion") =>
@@ -53,6 +59,7 @@ const codeSurfaces = (theme: ThemeId) => [
   diffLine(theme, "deletion"),
   "diffs-bg-addition-emphasis-override",
   "diffs-bg-deletion-emphasis-override",
+  FIND_MATCH,
 ]
 
 const EDGES_AND_MARKS = [
@@ -60,12 +67,15 @@ const EDGES_AND_MARKS = [
   ...on(["primary", "working", "pr-open", "pr-merged"], ["background", "sidebar"]),
 ] satisfies ReadonlyArray<Pair>
 
+const SELECTED_MARKS = on(["selected-mark"], ["sidebar-row-selected", "muted"])
+
 const SEPARATION = [
   ...on(["border"], SURFACES).map((pair) => [pair, 1.3] as const),
   [["sidebar-row-hover", "sidebar"], 1.08],
   [["sidebar-row-selected", "sidebar-row-hover"], 1.12],
   [["sidebar-row-selected", "sidebar"], 1.25],
   [["accent", "popover"], 1.15],
+  [["primary-hover", "primary"], 1.1],
 ] satisfies ReadonlyArray<readonly [Pair, number]>
 
 afterEach(() => {
@@ -122,7 +132,7 @@ describe.each(THEMES)("theme %s", (theme) => {
     expect([
       ...below(PRIMARY_TEXT, 7),
       ...below(TEXT, 4.5),
-      ...below(EDGES_AND_MARKS, 3),
+      ...below([...EDGES_AND_MARKS, ...SELECTED_MARKS], 3),
       ...SEPARATION.flatMap(([pair, minimum]) => below([pair], minimum)),
     ]).toStrictEqual([])
   })
@@ -137,7 +147,7 @@ describe.each(THEMES)("theme %s", (theme) => {
 
   test.each([-100, 100])("keeps text readable at contrast %i", (contrast) => {
     apply(theme, contrast)
-    expect(below([...PRIMARY_TEXT, ...TEXT], 4.5)).toStrictEqual([])
+    expect([...below([...PRIMARY_TEXT, ...TEXT], 4.5), ...below(SELECTED_MARKS, 3)]).toStrictEqual([])
   })
 
   test("hands artifacts a theme they accept", () => {

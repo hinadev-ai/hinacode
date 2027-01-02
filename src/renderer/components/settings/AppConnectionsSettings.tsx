@@ -211,7 +211,7 @@ function ConnectSection({
                 type="button"
                 aria-pressed={selected === app.id}
                 onClick={() => startTransition(() => setSelected(app.id))}
-                className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-background/80 px-2.5 py-2 text-left text-sm font-medium pressable outline-none hover:bg-background focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-primary aria-pressed:bg-background aria-pressed:ring-1 aria-pressed:ring-primary/25"
+                className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-background/80 px-2.5 py-2 text-left text-sm font-medium pressable outline-none hover:bg-background focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-primary aria-pressed:bg-background"
               >
                 <CatalogAppMark id={app.id} />
                 <span className="min-w-0 truncate" title={app.name}>
@@ -224,7 +224,7 @@ function ConnectSection({
             type="button"
             aria-pressed={selected === "other"}
             onClick={() => startTransition(() => setSelected("other"))}
-            className="flex items-center gap-2 rounded-lg border border-border bg-background/80 px-2.5 py-2 text-left text-sm pressable outline-none hover:bg-background focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-primary aria-pressed:bg-background aria-pressed:ring-1 aria-pressed:ring-primary/25"
+            className="flex items-center gap-2 rounded-lg border border-border bg-background/80 px-2.5 py-2 text-left text-sm pressable outline-none hover:bg-background focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-primary aria-pressed:bg-background"
           >
             <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
               <PlugIcon aria-hidden className="size-4" />
