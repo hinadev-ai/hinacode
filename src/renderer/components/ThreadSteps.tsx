@@ -27,9 +27,10 @@ export function StepDots({ steps, live }: { steps: ReadonlyArray<ThreadTodo>; li
   const done = steps.filter(isDone).length
   const shown = Math.min(steps.length, MAX_DOTS)
   const solid = Math.floor((done * shown) / steps.length)
+  const progress = m.project_threads_progress({ done, total: steps.length })
   return (
-    <span data-slot="step-dots" className="inline-flex shrink-0 items-center gap-1">
-      <span className="sr-only">{m.project_threads_progress({ done, total: steps.length })}</span>
+    <span data-slot="step-dots" title={progress} className="ms-1 inline-flex shrink-0 items-center gap-1">
+      <span className="sr-only">{progress}</span>
       {Array.from({ length: shown }, (_, index) => {
         const current = live && index === solid
         return (
@@ -38,7 +39,7 @@ export function StepDots({ steps, live }: { steps: ReadonlyArray<ThreadTodo>; li
             ref={current ? observeVisibleAnimation : undefined}
             aria-hidden
             className={cn(
-              "size-1 rounded-full transition-colors duration-200 ease-out motion-reduce:transition-none",
+              "size-1.5 rounded-full transition-colors duration-200 ease-out motion-reduce:transition-none",
               index < solid
                 ? "bg-foreground"
                 : current

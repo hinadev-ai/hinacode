@@ -34,6 +34,20 @@ const stopLabels: Record<WorkerStop, () => string> = {
   interrupted: m.bot_event_worker_interrupted,
 }
 
+const stopCounts: ReadonlyArray<readonly [WorkerStop, (inputs: { count: number }) => string]> = [
+  ["waiting", m.thread_line_waiting],
+  ["failed", m.thread_line_failed],
+  ["interrupted", m.thread_line_interrupted],
+  ["limited", m.thread_line_limited],
+]
+
+const unfinished = (events: ReadonlyArray<WorkerEvent>) =>
+  stopCounts
+    .map(([stop, label]) => ({ count: events.filter((event) => event.stop === stop).length, label }))
+    .filter(({ count }) => count > 0)
+    .map(({ count, label }) => label({ count }))
+    .join(" · ")
+
 const stopWords = ({ stop, words }: WorkerEvent) => (stop === null ? words : stopLabels[stop]())
 
 function ThreadTitle({
@@ -124,6 +138,7 @@ export function ThreadReports({ workers, reportedAt }: { workers: ReadonlyArray<
   const [open, setOpen] = useState(false)
   const latest = [...new Map(workers.map((event) => [event.threadId, event])).values()]
   const [only] = latest
+  const trouble = unfinished(latest)
   if (only !== undefined && latest.length === 1)
     return (
       <ReportLine>
@@ -137,7 +152,8 @@ export function ThreadReports({ workers, reportedAt }: { workers: ReadonlyArray<
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger className={cn(target, "group/trigger flex items-center gap-2")}>
           {bubble}
-          <span className="truncate">{m.thread_line_reports({ count: latest.length })}</span>
+          <span className="shrink-0">{m.thread_line_reports({ count: latest.length })}</span>
+          {trouble !== "" && <span className="truncate text-xs">{trouble}</span>}
           <ChevronRightIcon
             aria-hidden
             className="size-3.5 shrink-0 transition-[rotate] duration-150 ease-out group-data-popup-open/trigger:rotate-90 motion-reduce:transition-none"

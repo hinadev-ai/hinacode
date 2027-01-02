@@ -4217,6 +4217,10 @@
   "thread_lines_contacted": "此回复中的对话",
   "thread_line_starting": "正在启动",
   "thread_line_unavailable": "不可用的对话",
+  "thread_line_interrupted": "{count} 个已中断",
+  "thread_line_failed": "{count} 个失败",
+  "thread_line_limited": "{count} 个已达用量上限",
+  "thread_line_waiting": "{count} 个等待你回复",
   "thread_line_reports": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

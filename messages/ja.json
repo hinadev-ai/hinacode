@@ -4090,6 +4090,10 @@
   "thread_lines_contacted": "この返信のスレッド",
   "thread_line_starting": "開始中",
   "thread_line_unavailable": "利用できないスレッド",
+  "thread_line_interrupted": "{count} 件が中断",
+  "thread_line_failed": "{count} 件が失敗",
+  "thread_line_limited": "{count} 件が使用量上限に到達",
+  "thread_line_waiting": "{count} 件が回答待ち",
   "thread_line_reports": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

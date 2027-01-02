@@ -4153,6 +4153,10 @@
   "thread_lines_contacted": "此回覆中的對話串",
   "thread_line_starting": "正在啟動",
   "thread_line_unavailable": "無法使用的對話串",
+  "thread_line_interrupted": "{count} 個已中斷",
+  "thread_line_failed": "{count} 個失敗",
+  "thread_line_limited": "{count} 個已達用量上限",
+  "thread_line_waiting": "{count} 個等待你回覆",
   "thread_line_reports": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

@@ -306,8 +306,8 @@ test("renders worker updates and peer messages as quiet rows", async () => {
 
   const updates = page.getByRole("article", { name: "Worker update" })
   await expect.element(updates.first()).toHaveTextContent("Fix auth")
-  await expect.element(updates.nth(1)).toHaveTextContent("2 threads")
-  await page.getByRole("button", { name: "2 threads" }).click()
+  await expect.element(updates.nth(1)).toMatchTextContent(/2 threads.*1 failed · 1 interrupted/)
+  await page.getByRole("button", { name: "2 threads 1 failed · 1 interrupted" }).click()
   const reported = page.getByRole("list", { name: "Worker update" })
   await expect.element(reported).toMatchTextContent(/Add tests.*was interrupted.*Write docs.*failed.*boat-2/)
   await expect.element(page.getByRole("article", { name: "From Billing & Payments" })).toBeVisible()

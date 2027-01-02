@@ -4289,6 +4289,10 @@
   "thread_lines_contacted": "Threads in this reply",
   "thread_line_starting": "starting",
   "thread_line_unavailable": "Unavailable thread",
+  "thread_line_interrupted": "{count} interrupted",
+  "thread_line_failed": "{count} failed",
+  "thread_line_limited": "{count} at the usage limit",
+  "thread_line_waiting": "{count} waiting for your answer",
   "thread_line_reports": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
