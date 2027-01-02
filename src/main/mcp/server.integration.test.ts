@@ -4979,6 +4979,60 @@ layer(testLayer)("remote services", (it) => {
       }),
     ),
   )
+  for (const answer of ["allow", "allow_always"] as const) {
+    it.effect(`${answer} does not count when a stale list cannot be refreshed`, () =>
+      withService(({ name, mock, callFrom: callService }) =>
+        Effect.gen(function* () {
+          const services = yield* RemoteServices
+          const caller = yield* threadWith("full")
+          const call = yield* Effect.forkChild(callService(caller, "generate_video"))
+          const card = yield* askedOn(caller)
+          yield* TestClock.adjust("61 seconds")
+          mock.state.intercept = ({ method, response }) => {
+            if (method !== "tools/list") return false
+            response.writeHead(503).end()
+            return true
+          }
+          yield* answerAs(card.id, answer)
+          const refused = yield* Fiber.join(call)
+          expect(refused.isError).toBe(true)
+          expect(refused.text).toContain("could not check whether the tool changed")
+          expect(mock.state.calls).toEqual([])
+          const { tools } = Option.getOrThrow(yield* services.forAgent(name))
+          expect(tools[1]).toMatchObject({ alwaysAllowed: false })
+
+          mock.state.intercept = undefined
+          const again = yield* Effect.forkChild(callService(caller, "generate_video"))
+          yield* answerAs((yield* askedOn(caller)).id, answer)
+          expect((yield* Fiber.join(again)).isError).toBe(false)
+          expect(mock.state.calls).toHaveLength(1)
+          yield* interruptTurn(caller)
+        }),
+      ),
+    )
+  }
+
+  it.effect("an answer given within a minute of the last list needs no new one", () =>
+    withService(({ mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        const call = yield* Effect.forkChild(callService(caller, "generate_video"))
+        const card = yield* askedOn(caller)
+        const { lists } = mock.state
+        mock.state.intercept = ({ method, response }) => {
+          if (method !== "tools/list") return false
+          response.writeHead(503).end()
+          return true
+        }
+        yield* TestClock.adjust("30 seconds")
+        yield* answerAs(card.id, "allow")
+        expect((yield* Fiber.join(call)).isError).toBe(false)
+        expect(mock.state.lists).toBe(lists)
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
+
 
   const signInTo = (id: string, mock: MockService) =>
     Effect.gen(function* () {
