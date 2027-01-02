@@ -117,18 +117,36 @@ const originOfCheck = (
   return heads.every((id) => id === repositoryId) ? "repository" : "fork"
 }
 
+const RUN_TRIGGERS_WITH_PROVEN_HEAD: ReadonlyArray<string | undefined> = [
+  "push",
+  "schedule",
+  "workflow_dispatch",
+  "repository_dispatch",
+  "release",
+  "pull_request",
+  "pull_request_target",
+]
+
+const originOfRun = (repository: string | undefined, run: Record<string, unknown> | null): Origin => {
+  const origin = originOfHead(repository, stringField(asRecord(run?.["head_repository"]), "full_name"))
+  if (origin !== "repository") return origin
+  const proven =
+    RUN_TRIGGERS_WITH_PROVEN_HEAD.includes(stringField(run, "event")) &&
+    !stringField(run, "head_branch")?.startsWith("refs/pull/")
+  return proven ? "repository" : "unproven"
+}
+
 const originOf = (event: string, payload: Record<string, unknown>): Origin => {
   const repository = asRecord(payload["repository"])
   const fullName = stringField(repository, "full_name")
-  const originOfRun = () =>
-    originOfHead(fullName, stringField(asRecord(asRecord(payload["workflow_run"])?.["head_repository"]), "full_name"))
+  const run = asRecord(payload["workflow_run"])
 
   switch (event) {
     case "workflow_run":
     case "deployment":
     case "deployment_status":
     case "deployment_review":
-      return originOfRun()
+      return originOfRun(fullName, run)
     case "check_suite":
       return Option.match(decodeCheckSuite(payload["check_suite"]), {
         onNone: () => "unproven",
@@ -144,6 +162,7 @@ const originOf = (event: string, payload: Record<string, unknown>): Origin => {
       return Array.isArray(payload["branches"]) && payload["branches"].length > 0 ? "repository" : "unproven"
     case "workflow_job":
     case "deployment_protection_rule":
+    case "merge_group":
       return "unproven"
     case "fork":
       return "fork"
@@ -154,7 +173,7 @@ const originOf = (event: string, payload: Record<string, unknown>): Origin => {
     }
   }
   if (asRecord(payload["issue"])?.["pull_request"] != null) return "unproven"
-  if (payload["workflow_run"] !== undefined) return originOfRun()
+  if (payload["workflow_run"] !== undefined) return originOfRun(fullName, run)
   if (payload["pull_request"] !== undefined || event.startsWith("pull_request")) {
     const head = asRecord(asRecord(payload["pull_request"])?.["head"])
     return originOfHead(fullName, stringField(asRecord(head?.["repo"]), "full_name"))
@@ -183,13 +202,13 @@ const pullRequestSummaries = (
   }))
 }
 
-const withoutOutsideText = (repositoryId: unknown, value: unknown): unknown => {
+const withoutOutsideText = (repositoryId: unknown, value: unknown, inRun = false): unknown => {
   if (Array.isArray(value)) return value.map((item) => withoutOutsideText(repositoryId, item))
   const record = asRecord(value)
   if (record === null) return value
   return Object.fromEntries(
     Object.entries(record)
-      .filter(([key]) => key !== "display_title")
+      .filter(([key]) => key !== "display_title" && !(inRun && key === "name"))
       .map(([key, field]) => [
         key,
         withoutOutsideText(
@@ -197,6 +216,7 @@ const withoutOutsideText = (repositoryId: unknown, value: unknown): unknown => {
           key === "pull_requests" && Array.isArray(field)
             ? field.filter((pullRequest) => isOwnPullRequest(repositoryId, pullRequest))
             : field,
+          key === "workflow_run",
         ),
       ]),
   )
@@ -221,7 +241,7 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
     const decoded = decodeWorkflowRun(payload["workflow_run"])
     if (Option.isNone(decoded)) return null
     const run = decoded.value
-    const workflow = run.name ?? workflowNameFrom(payload)
+    const workflow = workflowNameFrom(payload)
     return {
       action,
       conclusion: run.conclusion,

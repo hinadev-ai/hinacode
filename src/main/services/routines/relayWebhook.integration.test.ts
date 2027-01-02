@@ -445,7 +445,9 @@ describe("relay routine webhook forwarding", () => {
       const payload = JSON.stringify({
         action: "completed",
         repository: { full_name: "hinadev-ai/hinacode" },
+        workflow: { name: "CI" },
         workflow_run: {
+          event: "push",
           id: 9001,
           name: "CI",
           run_number: 120,

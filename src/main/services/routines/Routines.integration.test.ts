@@ -706,7 +706,9 @@ describe("routine webhook", () => {
           {
             action: "completed",
             repository: { full_name: "hinadev-ai/hinacode" },
+            workflow: { name: "CI" },
             workflow_run: {
+              event: "push",
               id: 1,
               name: "CI",
               conclusion: "success",
@@ -724,7 +726,9 @@ describe("routine webhook", () => {
           {
             action: "completed",
             repository: { full_name: "hinadev-ai/hinacode" },
+            workflow: { name: "CI" },
             workflow_run: {
+              event: "push",
               id: 2,
               name: "CI",
               conclusion: "failure",
@@ -741,7 +745,9 @@ describe("routine webhook", () => {
         const mainFailure = {
           action: "completed",
           repository: { full_name: "hinadev-ai/hinacode", forks_url: "https://api.github.com/noise" },
+          workflow: { name: "CI" },
           workflow_run: {
+            event: "push",
             id: 3,
             name: "CI",
             run_number: 77,
@@ -769,7 +775,9 @@ describe("routine webhook", () => {
           payload: JSON.stringify({
             action: "completed",
             repository: { full_name: "hinadev-ai/hinacode" },
+            workflow: { name: "CI" },
             workflow_run: {
+              event: "push",
               id: 4,
               name: "Build & test + lint",
               conclusion: "failure",
