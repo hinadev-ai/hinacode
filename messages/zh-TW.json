@@ -4152,7 +4152,7 @@
   "bot_event_peer_unknown": "其他專案",
   "thread_lines_contacted": "此回覆中的對話串",
   "thread_line_starting": "正在啟動",
-  "thread_line_gone": "已不存在的對話串",
+  "thread_line_unavailable": "無法使用的對話串",
   "thread_line_reports": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

@@ -54,7 +54,10 @@ function CardText({
   const type = typeOf(fileName)
   return (
     <>
-      <span className="grid h-10 min-w-10 shrink-0 place-items-center rounded-lg bg-foreground/5 px-1.5 text-xs font-medium text-muted-foreground">
+      <span
+        id={detailId && `${detailId}-type`}
+        className="grid h-10 min-w-10 shrink-0 place-items-center rounded-lg bg-foreground/5 px-1.5 text-xs font-medium text-muted-foreground"
+      >
         {type ?? <FileIcon aria-hidden className="size-5" />}
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
@@ -132,7 +135,7 @@ export function SharedFileCard({
       type="button"
       data-slot="shared-file"
       aria-label={m.shared_file_download({ name })}
-      aria-describedby={detailId}
+      aria-describedby={`${detailId}-type ${detailId}`}
       aria-disabled={downloading || undefined}
       aria-busy={downloading || undefined}
       onClick={download}

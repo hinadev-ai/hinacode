@@ -25,13 +25,18 @@ interface ThreadPeekLinkProps {
   readonly thread: Thread
   readonly className: string
   readonly label?: string
+  readonly onClick?: () => void
   readonly children: ReactNode
 }
 
-export function ThreadPeekLink({ thread, className, label, children }: ThreadPeekLinkProps) {
+export function ThreadPeekLink({ thread, className, label, onClick, children }: ThreadPeekLinkProps) {
   return (
     <HoverCard>
-      <HoverCardTrigger delay={300} render={<ThreadLink thread={thread} aria-label={label} />} className={className}>
+      <HoverCardTrigger
+        delay={300}
+        render={<ThreadLink thread={thread} aria-label={label} onClick={onClick} />}
+        className={className}
+      >
         {children}
       </HoverCardTrigger>
       <HoverCardContent align="start" className="w-80 p-3">

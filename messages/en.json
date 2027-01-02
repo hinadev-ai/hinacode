@@ -4288,7 +4288,7 @@
   "bot_event_peer_unknown": "another project",
   "thread_lines_contacted": "Threads in this reply",
   "thread_line_starting": "starting",
-  "thread_line_gone": "A thread that no longer exists",
+  "thread_line_unavailable": "Unavailable thread",
   "thread_line_reports": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

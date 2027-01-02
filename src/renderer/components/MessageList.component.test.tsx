@@ -362,6 +362,7 @@ test("counts a run of messages from the project conversation under its last bubb
         <MessageList
           messages={[
             { ...sent("Draft the script"), id: "project-msg-1" },
+            { ...sent("", "assistant"), id: "blank", parts: [] },
             { ...sent("Keep it short"), id: "project-msg-2" },
             sent("On it", "assistant"),
             { ...sent("I typed this"), id: "user-1" },

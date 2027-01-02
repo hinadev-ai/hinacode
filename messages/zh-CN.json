@@ -4216,7 +4216,7 @@
   "bot_event_peer_unknown": "其他项目",
   "thread_lines_contacted": "此回复中的对话",
   "thread_line_starting": "正在启动",
-  "thread_line_gone": "已不存在的对话",
+  "thread_line_unavailable": "不可用的对话",
   "thread_line_reports": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

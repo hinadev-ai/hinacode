@@ -1,8 +1,9 @@
 import { type ReactNode, use } from "react"
-import { outputText, publishedArtifactId } from "../../shared/agent.ts"
+import { outputText } from "../../shared/agent.ts"
 import { type Message, type MessagePart, publishesArtifact } from "../../shared/domain.ts"
-import { type IndexedMessagePart, ownParts } from "../lib/assistantPresentation.ts"
+import { ownParts } from "../lib/assistantPresentation.ts"
 import { useThreadEnvironment } from "../lib/environments.ts"
+import { replacedVersions } from "../lib/publishedVersions.ts"
 import { openArtifact } from "../stores/artifacts.ts"
 import { ArtifactCard } from "./ArtifactCard.tsx"
 import { FindPartContext } from "./FindHighlight.tsx"
@@ -15,20 +16,6 @@ export const isDelivered = (part: MessagePart) =>
   sharedFileOf(part) !== null || (part.type === "tool_call" && publishesArtifact(part))
 
 const resultOf = (call: ToolCall) => (call.output === undefined ? null : outputText(call.output))
-
-const artifactIdOf = (part: MessagePart) => {
-  if (part.type !== "tool_call" || !publishesArtifact(part)) return null
-  const result = resultOf(part)
-  return result === null ? null : publishedArtifactId(result)
-}
-
-const withoutReplacedVersions = (parts: ReadonlyArray<IndexedMessagePart>) => {
-  const latest = new Map(parts.map((item) => [artifactIdOf(item.part), item.index]))
-  return parts.filter(({ part, index }) => {
-    const id = artifactIdOf(part)
-    return id === null || latest.get(id) === index
-  })
-}
 
 function DeliveredArtifact({ call }: { call: ToolCall }) {
   const { threadId } = use(PartMessage)
@@ -51,8 +38,9 @@ function cardOf(message: Message, part: MessagePart): ReactNode {
 }
 
 export function DeliveredCards({ message }: { message: Message }) {
-  const cards = withoutReplacedVersions(ownParts(message)).flatMap(({ part, index }) => {
-    const card = cardOf(message, part)
+  const replaced = replacedVersions(message.parts)
+  const cards = ownParts(message).flatMap(({ part, index }) => {
+    const card = replaced.has(part) ? null : cardOf(message, part)
     return card === null ? [] : [{ card, index }]
   })
   if (cards.length === 0) return null

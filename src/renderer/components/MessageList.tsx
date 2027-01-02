@@ -403,7 +403,8 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
   if (!streaming && parts.length === 0) return null
   const last = parts.at(-1)
   const writingIndex = streaming && last?.part.type === "text" && last.part.text.trim() !== "" ? last.index : undefined
-  const blocks = (fold === null ? transcriptBlocks(message) : fold.visible).filter(
+  const allBlocks = fold === null ? transcriptBlocks(message) : fold.visible
+  const blocks = allBlocks.filter(
     (block) => block.type === "activity" || !(isDelivered(block.part) || startsThread(block.part)),
   )
   return (
@@ -435,6 +436,7 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
           streaming={streaming}
           showElapsedTime={showElapsedTime}
           writingIndex={writingIndex}
+          cardFollows={allBlocks.at(-1) !== blocks.at(-1)}
         />
       </PartMessage>
       {streaming && parts.length === 0 && (
@@ -509,12 +511,14 @@ function AssistantParts({
   streaming,
   showElapsedTime,
   writingIndex,
+  cardFollows = false,
 }: {
   message: Message
   blocks: ReadonlyArray<TranscriptBlock>
   streaming: boolean
   showElapsedTime: boolean
   writingIndex?: number
+  cardFollows?: boolean
 }) {
   const interactive = useSettings(useThreadEnvironment(message.threadId)).experimental.messageUi
   const { waitingOnUser } = use(TranscriptContext)
@@ -528,7 +532,7 @@ function AssistantParts({
           messageId={message.id}
           parts={block.parts}
           streaming={streaming}
-          trailing={position === blocks.length - 1 && writingIndex === undefined}
+          trailing={position === blocks.length - 1 && writingIndex === undefined && !cardFollows}
           waitingOnUser={waitingOnUser && latest}
           startedAt={message.createdAt}
           showElapsedTime={showElapsedTime}

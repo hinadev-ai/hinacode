@@ -4089,7 +4089,7 @@
   "bot_event_peer_unknown": "別のプロジェクト",
   "thread_lines_contacted": "この返信のスレッド",
   "thread_line_starting": "開始中",
-  "thread_line_gone": "存在しないスレッド",
+  "thread_line_unavailable": "利用できないスレッド",
   "thread_line_reports": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
