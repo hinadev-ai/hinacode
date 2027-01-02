@@ -94,6 +94,7 @@ const bridge: HinacodeBridge = {
 Object.defineProperty(window, "hinacode", { value: bridge })
 
 beforeEach(() => {
+  toast.dismiss()
   stored = defaultSettings
   sent = []
   guideSent = []
@@ -168,6 +169,7 @@ test("offers a dismissed CLI update next to the models it may add", async () => 
 
   await expect.element(models.getByText("Opus 5.6", { exact: true })).toBeVisible()
   await expect.element(models.getByText(/v2\.1\.358 is available/)).not.toBeInTheDocument()
+  await expect.element(page.getByText("Claude Code updated to v2.1.358")).toBeVisible()
 })
 
 test("follows the CLI path to the models and version of another binary", async () => {
