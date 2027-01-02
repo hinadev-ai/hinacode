@@ -464,7 +464,10 @@ export const leaveFloating = (threadId: string) => {
   const { hostId, floating, openThread, closeFloating, openPage } = useProjectPanels.getState()
   if (floating === null) return
   const floats = floating.threadId === threadId && hostId !== null && hostId !== threadId
-  if (floats && windowRole.kind === "main" && threadFitsBeside()) return openThread(hostId, threadId)
+  if (floats && windowRole.kind === "main" && threadFitsBeside()) {
+    openThread(hostId, threadId)
+    return useUi.getState().showView(hostId, "bot")
+  }
   closeFloating({ returnFocus: false })
   if (floats) openPage?.(threadId)
 }

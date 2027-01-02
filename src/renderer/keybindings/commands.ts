@@ -9,6 +9,7 @@ import type { Cloud } from "../lib/environments.ts"
 import { closeWindow } from "../lib/pendingSaves.ts"
 import { registry } from "../lib/registry.ts"
 import { openToSide, shownBeside, splitWith, toggleBeside } from "../lib/openBeside.ts"
+import { revealFloatingThread } from "../lib/shownThreads.ts"
 import { openThreadWindow } from "../lib/threadWindow.ts"
 import { inBrowser } from "../lib/runtime.ts"
 import {
@@ -208,7 +209,8 @@ const toggleWorkspaceSplit = (ctx: CommandContext) => {
 
 const showFocusedConversation = () => {
   const panels = useProjectPanels.getState()
-  if (panels.floating === null && panels.hostId !== null && panels.focusedThreadId !== null)
+  if (panels.floating !== null) return void revealFloatingThread(panels.floating.threadId ?? "")
+  if (panels.hostId !== null && panels.focusedThreadId !== null)
     panels.change(panels.hostId, (panel) => showThreadView(panel, null))
 }
 
@@ -395,7 +397,9 @@ export const commands = [
     defaultKeys: "mod+l",
     title: m.command_composer_focus,
     run: (ctx) => {
-      if (ctx.threadId !== null && !showsComposer(shownPanelView(ctx.threadId))) showFocusedConversation()
+      const { floating } = useProjectPanels.getState()
+      if (floating !== null || (ctx.threadId !== null && !showsComposer(shownPanelView(ctx.threadId))))
+        showFocusedConversation()
       useUi.getState().requestComposerFocus()
     },
     when: "!terminalFocus",
@@ -802,8 +806,10 @@ export const commands = [
     title: m.command_terminal_toggle,
     run: (ctx) => {
       if (!ctx.threadId) return
+      const wasCovered = useProjectPanels.getState().floating !== null
       leaveFloating(ctx.threadId)
       const open = useTerminals.getState().byThreadId[ctx.threadId]?.open ?? false
+      if (wasCovered && open) return
       void useTerminals.getState().toggle(ctx.threadId)
       if (open) useUi.getState().requestComposerFocus()
     },

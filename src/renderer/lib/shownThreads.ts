@@ -1,4 +1,5 @@
 import { useEffect } from "react"
+import { flushSync } from "react-dom"
 import { useProjectPanels } from "../stores/projectPanels.ts"
 import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
@@ -47,9 +48,19 @@ const isCovered = () => {
 const dialogHasFocus = () =>
   document.activeElement?.closest('[data-base-ui-portal]:has([role="dialog"], [role="alertdialog"])') != null
 
+export const revealFloatingThread = (threadId: string): boolean => {
+  const { floating, floatingThreadShown, showFloatingThread } = useProjectPanels.getState()
+  if (floating?.threadId !== threadId || floatingThreadShown) return false
+  flushSync(() => showFloatingThread(true))
+  return true
+}
+
 export const focusShownThread = (threadId: string): boolean => {
   const { hostId, focusPane, floating, closeFloating } = useProjectPanels.getState()
-  if (floating?.threadId === threadId) return true
+  if (floating?.threadId === threadId) {
+    if (revealFloatingThread(threadId)) useUi.getState().focusThread(threadId)
+    return true
+  }
   if (floating !== null) closeFloating({ returnFocus: false })
   const onPage = threadId === shown.page && shown.pageHasComposer
   if ((!onPage && threadId !== shown.beside) || isCovered()) return false

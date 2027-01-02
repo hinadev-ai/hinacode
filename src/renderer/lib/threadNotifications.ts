@@ -140,7 +140,7 @@ const isOpen = (threadId: string) =>
 
 const showsRequests = (threadId: string) =>
   !isCovered(threadId, useProjectPanels.getState()) &&
-  useProjectPanels.getState().composerThreadIds.includes(threadId) &&
+  useProjectPanels.getState().composerThreadId === threadId &&
   useMessages.getState().byThread[threadId]?.status === "ready"
 
 const surfaceFor = (threadId: string, alert: ThreadAlert): Surface | null => {

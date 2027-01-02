@@ -1,10 +1,11 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router"
-import { beforeEach, expect, test } from "vitest"
+import { beforeEach, expect, onTestFinished, test } from "vitest"
 import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import type { Thread } from "../../shared/domain.ts"
 import { InSplitPane } from "../lib/paneThread.ts"
 import { focusShownThread, setShownThreads } from "../lib/shownThreads.ts"
+import { useProjectPanels } from "../stores/projectPanels.ts"
 import { useUi } from "../stores/ui.ts"
 import { useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { ThreadLink } from "./ThreadLink.tsx"
@@ -105,6 +106,17 @@ test("a thread on screen does not take the focus from an open dialog", async () 
   expect(useUi.getState().threadFocusRequest).toBeNull()
   await screen.unmount()
   expect(focusShownThread("second")).toBe(true)
+  expect(useUi.getState().threadFocusRequest).toEqual({ threadId: "second" })
+})
+
+test("a thread hidden beside a floating artifact is shown and focused", () => {
+  useProjectPanels.setState({
+    floating: { artifactId: "script", threadId: "second" },
+    floatingThreadShown: false,
+  })
+  onTestFinished(() => useProjectPanels.setState({ floating: null, floatingThreadShown: true }))
+  expect(focusShownThread("second")).toBe(true)
+  expect(useProjectPanels.getState().floatingThreadShown).toBe(true)
   expect(useUi.getState().threadFocusRequest).toEqual({ threadId: "second" })
 })
 

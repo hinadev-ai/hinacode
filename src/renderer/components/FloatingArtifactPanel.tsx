@@ -14,7 +14,7 @@ import {
 } from "@hinacode/icons"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
-import { type ReactNode, Suspense, useEffect, useRef, useState } from "react"
+import { type ReactNode, Suspense, useEffect, useRef } from "react"
 import type { Artifact } from "../../shared/artifact.ts"
 import type { Thread } from "../../shared/domain.ts"
 import { toast } from "sonner"
@@ -79,6 +79,7 @@ export function FloatingArtifactPanel({ hostId }: { hostId: string }) {
   const floating = useProjectPanels((state) => state.floating)
   const shown = useProjectPanels((state) => state.floating ?? state.lastFloating)
   const wide = usePanelLayout() === "wide"
+  useEffect(() => useProjectPanels.getState().showFloatingThread(wide), [wide])
   const popupRef = useRef<HTMLDivElement>(null)
   const onOpenChange: DialogPrimitive.Root.Props["onOpenChange"] = (_open, { reason, event, cancel }) => {
     if (reason !== "escape-key") return close()
@@ -123,9 +124,8 @@ function PanelContent({ hostId, floating }: { hostId: string; floating: Floating
   const artifact = artifacts.find(({ id }) => id === artifactId)
   const thread = useThreads((state) => (threadId === null ? undefined : selectOpenableThread(threadId)(state)))
   const wide = usePanelLayout() === "wide"
-  const [wanted, setWanted] = useState<{ readonly shown: boolean; readonly over: FloatingArtifact } | null>(null)
-  const showThread = (shown: boolean) => setWanted({ shown, over: floating })
-  const threadWanted = wide ? (wanted?.shown ?? true) : wanted?.over === floating && wanted.shown
+  const threadWanted = useProjectPanels((state) => state.floatingThreadShown)
+  const showThread = useProjectPanels((state) => state.showFloatingThread)
   const threadShown = threadWanted && thread !== undefined
   const siblings =
     threadId === null ? noArtifacts : artifacts.filter((each) => each.threadId === threadId).toSorted(inOrder)
@@ -374,7 +374,6 @@ function FloatingThread({
     <PaneThread value={thread.id}>
       <section aria-label={thread.title} data-floating-thread className="flex min-h-0 min-w-0 flex-1 flex-col">
         <TranscriptSeen threadId={thread.id} />
-        <ComposerShown threadId={thread.id} />
         <ThreadView
           thread={thread}
           leading={leading}
@@ -384,11 +383,6 @@ function FloatingThread({
       </section>
     </PaneThread>
   )
-}
-
-function ComposerShown({ threadId }: { threadId: string }) {
-  useEffect(() => useProjectPanels.getState().showComposer(threadId), [threadId])
-  return null
 }
 
 function OpenElsewhere({ thread }: { thread: Thread }) {

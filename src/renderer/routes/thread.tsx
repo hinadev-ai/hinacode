@@ -34,7 +34,10 @@ const besideTrafficLights = windowRole.kind === "thread" && detectPlatform() ===
 
 function useVisit(threadId: string, isProject: boolean) {
   const navigate = useNavigate()
-  const openPage = useEffectEvent((id: string) => void navigate({ to: "/thread/$threadId", params: { threadId: id } }))
+  const openPage = useEffectEvent((id: string) => {
+    useUi.getState().setSidePanelOverlayOpen(false)
+    void navigate({ to: "/thread/$threadId", params: { threadId: id } })
+  })
   useEffect(() => useUi.getState().visitThread(threadId), [threadId])
   useEffect(
     () => (isProject ? useProjectPanels.getState().visit(threadId, (id) => openPage(id)) : undefined),
@@ -68,7 +71,7 @@ export function ThreadRoute() {
   }
   const inOtherWindow = useThreadWindows((state) => state.threadIds.has(threadId))
   const splitInOtherWindow = useThreadWindows((state) => splitThreadId !== null && state.threadIds.has(splitThreadId))
-  const panelThreadId = useProjectPanels((state) => state.composerThreadIds.at(-1) ?? null)
+  const panelThreadId = useProjectPanels((state) => state.composerThreadId)
   const splitContainerRef = useRef<HTMLDivElement>(null)
   const [draggingSplit, setDraggingSplit] = useState(false)
   useMarkSeen(threadId)

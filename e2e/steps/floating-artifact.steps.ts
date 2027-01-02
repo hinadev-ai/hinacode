@@ -15,7 +15,8 @@ const beside = (page: Page) => sidePanel(page).locator("[data-thread-pane]")
 const thread = (page: Page) => floating(page).locator("[data-floating-thread]")
 const message = (page: Page) => thread(page).getByRole("combobox", { name: "Message", exact: true })
 const projectMessage = (page: Page) => conversation(page).locator("[data-composer-form] [contenteditable=true]")
-const tile = (page: Page, title: string) => sidePanel(page).locator("button", { hasText: title })
+const tile = (page: Page, title: string) =>
+  sidePanel(page).locator("button", { hasText: title }).filter({ visible: true })
 
 const scrollTop = (page: Page) =>
   conversation(page).evaluate((region) => {
@@ -303,4 +304,33 @@ Then(
 
 Then("the project has a draft about {string}", async ({ activityApp: app }, title: string) => {
   await expect(projectMessage(app.page)).toContainText(title)
+})
+
+Given("the project's panel shows all artifacts", async ({ activityApp: app }) => {
+  await sidePanel(app.page).getByRole("button", { name: "Open a tab", exact: true }).click()
+  await app.page.getByRole("menuitem", { name: "Artifacts" }).click()
+  await expect(sidePanel(app.page).getByRole("tab", { name: "Artifacts" })).toHaveAttribute("aria-selected", "true")
+})
+
+When("I open the floating thread as a full page", async ({ activityApp: app }) => {
+  await thread(app.page)
+    .getByRole("button", { name: /elsewhere$/ })
+    .click()
+  await app.page.getByRole("menuitem", { name: "Open as full page", exact: true }).click()
+  await expect(floating(app.page)).toHaveCount(0)
+})
+
+Then("no side panel covers the page", async ({ activityApp: app }) => {
+  await expect(sidePanel(app.page)).toHaveCount(0)
+})
+
+When("I open the card {string} on the thread's page", async ({ activityApp: app }, title: string) => {
+  await app.page
+    .getByRole("main")
+    .getByRole("button", { name: `Open ${title}`, exact: true })
+    .click()
+})
+
+Then("the side panel shows the document {string}", async ({ activityApp: app }, title: string) => {
+  await expect(sidePanel(app.page).getByRole("heading", { level: 1, name: title })).toBeVisible()
 })

@@ -79,6 +79,38 @@ Feature: An artifact floats over the project with its thread
     Then the floating panel is closed
     And a terminal is open beside the project
 
+  Scenario: The terminal shortcut shows the thread when the side panel was on another tab
+    Given the project's panel shows all artifacts
+    When I open the artifact "Storyboard" from the project's panel
+    And I press "ControlOrMeta+j" in the project window
+    Then the floating panel is closed
+    And a terminal is open beside the project
+
+  Scenario: The terminal shortcut keeps a terminal that was open under the panel
+    Given "Write the film" is open beside the project
+    And I press "ControlOrMeta+j" in the project window
+    And a terminal is open beside the project
+    When I open the card "Script" beside the project
+    And I press "ControlOrMeta+j" in the project window
+    Then the floating panel is closed
+    And a terminal is open beside the project
+
+  Scenario: A command for a thread that is hidden in a narrow window shows it
+    Given the window is narrow
+    When I open the artifact "Storyboard" from the project's panel
+    And I rename the thread from the command palette
+    Then only the floating thread shows
+    And one title field is open, in the floating panel
+
+  Scenario: The same artifact opens in the side panel after the thread became the page
+    Given the window is narrow
+    When I open the artifact "Storyboard" from the project's panel
+    And I show the thread
+    And I open the floating thread as a full page
+    Then no side panel covers the page
+    When I open the card "Storyboard" on the thread's page
+    Then the side panel shows the document "Storyboard"
+
   Scenario: Deleting the open artifact shows the next one, and the last one closes the panel
     When I open the artifact "Storyboard" from the project's panel
     And I delete the open artifact

@@ -10,6 +10,9 @@ vi.hoisted(() => {
   vi.stubGlobal("window", { location: { search: "" }, localStorage: globalThis.localStorage })
 })
 
+const panelLayout = vi.hoisted(() => ({ current: "wide" }))
+vi.mock("../lib/panelLayout.ts", () => ({ getPanelLayout: () => panelLayout.current }))
+
 const {
   activeThreadId,
   closeThreadView,
@@ -27,7 +30,8 @@ const {
 
 const store = () => useProjectPanels.getState()
 
-beforeEach(() =>
+beforeEach(() => {
+  panelLayout.current = "wide"
   useProjectPanels.setState({
     panels: {},
     hostId: null,
@@ -35,8 +39,9 @@ beforeEach(() =>
     visibleThreadIds: [],
     agent: null,
     floating: null,
-  }),
-)
+    lastFloating: null,
+  })
+})
 
 describe("tabs of the open thread", () => {
   const withChanges = showThreadView(openThread(EMPTY_PROJECT_PANEL, "a"), "changes")
@@ -155,7 +160,29 @@ describe("the floating artifact", () => {
     const leave = store().visit("project")
     store().float({ artifactId: "script", threadId: "film" })
     leave()
-    expect(store().floating).toBeNull()
+    expect([store().floating, store().lastFloating]).toStrictEqual([null, null])
+  })
+
+  test("its thread counts as hidden until a narrow window shows it", () => {
+    panelLayout.current = "compact"
+    const leave = store().showTranscript("film")
+    float()
+    expect([isCovered("film", store()), showsTranscript("film", store())]).toStrictEqual([true, false])
+    store().showFloatingThread(true)
+    expect([isCovered("film", store()), showsTranscript("film", store())]).toStrictEqual([false, true])
+    store().switchFloating("storyboard")
+    expect(isCovered("film", store())).toBe(true)
+    leave()
+  })
+
+  test("a wide window keeps the thread hidden or shown when the artifact changes", () => {
+    float()
+    store().showFloatingThread(false)
+    store().switchFloating("storyboard")
+    expect(store().floatingThreadShown).toBe(false)
+    store().closeFloating()
+    float()
+    expect(store().floatingThreadShown).toBe(true)
   })
 
   test("a thread shown twice stays visible until both are gone", () => {
