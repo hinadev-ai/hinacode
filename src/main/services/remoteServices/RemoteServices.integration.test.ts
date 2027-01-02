@@ -970,14 +970,22 @@ it.live("a malformed tool is left out and the others stay", () =>
   }).pipe(Effect.provide(testLayer())),
 )
 
-const nested = (levels: number) => {
-  const schema = `${'{"not":'.repeat(levels)}{}${"}".repeat(levels)}`
-  return { name: "nested", inputSchema: { type: "object", not: JSON.parse(schema) as unknown } }
-}
+const nestedText = (levels: number) =>
+  `{"name":"nested","inputSchema":{"type":"object","not":${'{"not":'.repeat(levels)}{}${"}".repeat(levels)}}}`
+
+const nested = (levels: number) =>
+  JSON.parse(nestedText(levels)) as { readonly name: string; readonly inputSchema: Record<string, unknown> }
 
 it.live.each([100, 20_000])("a tool nested %i levels deep is left out and the others stay", (levels) =>
   Effect.gen(function* () {
-    mock.state.tools = [nested(levels), { ...nested(40), name: "shallow" }, ...mock.state.tools]
+    const others = JSON.stringify([{ ...nested(40), name: "shallow" }, ...mock.state.tools]).slice(1)
+    mock.state.intercept = ({ method, id, response }) => {
+      if (method !== "tools/list") return false
+      response
+        .writeHead(200, { "content-type": "application/json" })
+        .end(`{"jsonrpc":"2.0","id":${id},"result":{"tools":[${nestedText(levels)},${others}}}`)
+      return true
+    }
     const { tools, problem } = yield* signedIn
     expect(problem).toBeNull()
     expect(tools.map(({ name }) => name)).toEqual(["shallow", "list_models", "generate_video"])
@@ -991,7 +999,7 @@ it.live("a stored tool that is nested too deep does not hide the services, and i
     mock.state.requiresSignIn = false
     const { id } = yield* services.add({ url: mock.url, name: "Broken" })
     yield* services.add({ url: mock.url, name: "Studio" })
-    const stored = JSON.stringify([nested(20_000), ...mock.state.tools])
+    const stored = `[${nestedText(20_000)},${JSON.stringify(mock.state.tools).slice(1)}`
     yield* sql`UPDATE remote_service SET tools = ${stored} WHERE id = ${id}`
     const listed = Effect.map(services.list, (all) => all.map(({ name, tools }) => [name, tools.length]))
     expect(yield* listed).toEqual([
