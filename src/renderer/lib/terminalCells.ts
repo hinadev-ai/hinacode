@@ -6,7 +6,7 @@ import type { TerminalColors } from "./terminalColors.ts"
 type Cell = ReturnType<GhosttyCore["getCell"]>
 type TerminalColorOverrides = ReturnType<GhosttyCore["getColorOverrides"]>
 
-const MINIMUM_CONTRAST = 4.5
+const LABEL_CONTRAST = 7
 const FLAG_DIM = 0x02
 const FLAG_REVERSE = 0x20
 
@@ -18,7 +18,7 @@ const readableOn = (ground: number, text: number): number => {
   const key = `${text}/${ground}`
   const known = readablePairs.get(key)
   if (known !== undefined) return known
-  const color = Number.parseInt(readableColor(toHex(text), toHex(ground), MINIMUM_CONTRAST).slice(1), 16)
+  const color = Number.parseInt(readableColor(toHex(text), toHex(ground), LABEL_CONTRAST).slice(1), 16)
   readablePairs.set(key, color)
   return color
 }
@@ -62,13 +62,23 @@ const correctCell = (
 
 export const withReadableCells = (core: GhosttyCore, theme: () => TerminalColors): GhosttyCore => {
   const getColorOverrides = core.getColorOverrides.bind(core)
+  const isDirtyRow = core.isDirtyRow.bind(core)
+  const clearDirty = core.clearDirty.bind(core)
   const getCell = core.getCell.bind(core)
   const getScrollbackCell = core.getScrollbackCell.bind(core)
   let colors = effectiveColors(theme(), {})
+  let repaint = false
   core.getColorOverrides = () => {
     const overrides = getColorOverrides()
-    colors = effectiveColors(theme(), overrides)
+    const next = effectiveColors(theme(), overrides)
+    repaint ||= next.foreground !== colors.foreground || next.background !== colors.background
+    colors = next
     return overrides
+  }
+  core.isDirtyRow = (row) => repaint || isDirtyRow(row)
+  core.clearDirty = () => {
+    repaint = false
+    clearDirty()
   }
   core.getCell = (row, col) => correctCell(getCell(row, col), colors)
   core.getScrollbackCell = (offset, col) => correctCell(getScrollbackCell(offset, col), colors)

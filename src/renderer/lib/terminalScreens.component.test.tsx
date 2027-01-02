@@ -172,18 +172,23 @@ test("paints a readable label in the terminal", async () => {
   container.remove()
 })
 
-test("keeps plain black on a page color the program set", async () => {
+test("repaints plain black when a program sets and resets the page color", async () => {
   const container = document.createElement("div")
   container.style.cssText = "width: 640px; height: 320px; display: flex"
   document.body.append(container)
   document.documentElement.classList.add("dark")
   const detach = attachTerminal("terminal-own-page", container)
-  writeTerminal("terminal-own-page", "\x1b]10;#000000\x07\x1b]11;#ffffff\x07\x1b[30mplain\x1b[0m\r\n")
+  writeTerminal("terminal-own-page", "\x1b[30mplain\x1b[0m\r\n")
   const plain = () => {
     const span = [...container.querySelectorAll("span")].find(({ textContent }) => textContent.includes("plain"))
     return span && getComputedStyle(span).color
   }
+  const lifted = rgb(terminalColors().foreground)
+  await expect.poll(plain).toBe(lifted)
+  writeTerminal("terminal-own-page", "\x1b]10;#000000\x07\x1b]11;#ffffff\x07")
   await expect.poll(plain).toBe(rgb(terminalColors().palette[0]!))
+  writeTerminal("terminal-own-page", "\x1b]110\x07\x1b]111\x07")
+  await expect.poll(plain).toBe(lifted)
   document.documentElement.classList.remove("dark")
   detach()
   container.remove()
