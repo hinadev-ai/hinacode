@@ -190,13 +190,24 @@ export function ProjectThreadRow({
   const cloud = useCloud(environment)
   const links = usePullRequests((store) => store.byThreadId[thread.id]) ?? noLinks
   const settled = group === "settled"
+  const mark = <ThreadMark row={row} />
 
   return (
     <li className="group/row relative flex min-w-0 gap-2.5">
       <span className="flex w-3.5 shrink-0 flex-col items-center">
-        <span className="flex h-8 shrink-0 items-center">
-          <ThreadMark row={row} />
-        </span>
+        {group === "finished" ? (
+          <ThreadLink
+            thread={thread}
+            aria-hidden
+            tabIndex={-1}
+            title={m.project_threads_idle()}
+            className="relative z-1 flex h-8 shrink-0 items-center"
+          >
+            {mark}
+          </ThreadLink>
+        ) : (
+          <span className="flex h-8 shrink-0 items-center">{mark}</span>
+        )}
         {artifact !== undefined && (
           <span
             aria-hidden

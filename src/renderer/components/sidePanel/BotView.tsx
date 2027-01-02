@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react"
-import { FilterFillIcon, FilterIcon, SearchIcon } from "@hinacode/icons"
+import { CloseIcon, FilterFillIcon, FilterIcon, SearchIcon } from "@hinacode/icons"
 import { AsyncResult } from "effect/reactivity"
-import { useId, useState } from "react"
+import { startTransition, useId, useRef, useState } from "react"
 import type { Artifact } from "../../../shared/artifact.ts"
 import type { Thread } from "../../../shared/domain.ts"
 import type { ProjectGroup, RowState } from "../../../shared/threadStatus.ts"
@@ -57,6 +57,15 @@ export function BotView({ thread: host }: { thread: Thread }) {
   const linksByThread = usePullRequests((store) => store.byThreadId)
   const [query, setQuery] = useState("")
   const [active, setActive] = useState<ReadonlySet<Filter>>(new Set())
+  const searchRef = useRef<HTMLInputElement>(null)
+  const clearSearch = () => {
+    startTransition(() => setQuery(""))
+    searchRef.current?.focus()
+  }
+  const clearAll = () => {
+    startTransition(() => setActive(new Set()))
+    clearSearch()
+  }
 
   const grouped = groups.map(({ id, title }) => ({
     id,
@@ -93,21 +102,41 @@ export function BotView({ thread: host }: { thread: Thread }) {
             className="pointer-events-none absolute inset-y-0 start-2.5 my-auto size-3.5 text-muted-foreground"
           />
           <Input
+            ref={searchRef}
             type="search"
             aria-label={m.project_threads_search()}
             placeholder={m.project_threads_search()}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            className="ps-8"
+            className="px-8 [&::-webkit-search-cancel-button]:hidden"
           />
+          {query !== "" && (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={m.search_clear()}
+              title={m.search_clear()}
+              onClick={clearSearch}
+              className="absolute inset-y-0 end-1 my-auto text-muted-foreground"
+            >
+              <CloseIcon aria-hidden />
+            </Button>
+          )}
         </div>
         <FilterMenu active={active} onChange={setActive} />
       </div>
       <ProjectArtifacts hostId={host.id} artifacts={shownArtifacts} />
       {shown.length === 0 && (shownArtifacts.length === 0 || active.size > 0 || !narrowed) && (
-        <p className="text-sm text-muted-foreground">
-          {hasThreads || narrowed ? m.project_threads_no_match() : m.project_threads_empty()}
-        </p>
+        <div className="flex flex-col items-start gap-2">
+          <p className="text-sm text-muted-foreground">
+            {hasThreads || narrowed ? m.project_threads_no_match() : m.project_threads_empty()}
+          </p>
+          {narrowed && (
+            <Button variant="outline" size="xs" onClick={clearAll}>
+              {active.size > 0 ? m.pr_page_clear_filters() : m.search_clear()}
+            </Button>
+          )}
+        </div>
       )}
       {shown.map(({ id, title, rows }) => (
         <ThreadGroup

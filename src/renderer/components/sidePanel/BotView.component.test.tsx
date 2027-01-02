@@ -200,7 +200,8 @@ const bridge: HinacodeBridge = {
 }
 Object.defineProperty(window, "hinacode", { value: bridge })
 
-beforeEach(() => {
+beforeEach(async () => {
+  await page.viewport(1280, 900)
   calls = []
   artifacts = []
   useSeenArtifacts.setState({ since: at, versions: {} })
@@ -438,6 +439,41 @@ test("search and filters narrow the threads, and say when nothing is left", asyn
   await expect.element(page.getByRole("link", { name: "Drop v1 metrics", includeHidden: true })).not.toBeInTheDocument()
   await page.getByRole("menuitemcheckbox", { name: "With artifacts" }).click()
   await expect.element(page.getByText("No matching threads")).toBeInTheDocument()
+})
+
+test("the search and the filters can be cleared, and the focus stays in the search", async () => {
+  await open(<BotView thread={botChat} />)
+  const search = page.getByRole("searchbox")
+  const clear = page.getByRole("button", { name: "Clear search" })
+  const audit = page.getByRole("link", { name: "Audit exports" })
+
+  await expect.element(clear).not.toBeInTheDocument()
+  await search.fill("Build")
+  await expect.element(audit).not.toBeInTheDocument()
+  await clear.click()
+  await expect.element(search).toHaveValue("")
+  await expect.element(search).toHaveFocus()
+  await expect.element(audit).toBeVisible()
+
+  await page.getByRole("button", { name: "Filter project threads" }).click()
+  await page.getByRole("menuitemcheckbox", { name: "With artifacts" }).click()
+  await userEvent.keyboard("{Escape}")
+  await search.fill("nothing like this")
+  await expect.element(page.getByText("No matching threads")).toBeVisible()
+  await page.getByRole("button", { name: "Clear filters" }).click()
+  await expect.element(search).toHaveValue("")
+  await expect.element(search).toHaveFocus()
+  await expect.element(audit).toBeVisible()
+})
+
+test("the circle of an idle thread says so on hover, and still opens the thread", async () => {
+  const router = await open(<BotView thread={botChat} />)
+  const circle = page.getByTitle("Idle")
+  await expect.element(circle).toBeVisible()
+  const { x, y, width, height } = circle.element().getBoundingClientRect()
+  expect(document.elementFromPoint(x + width / 2, y + height / 2)?.closest("[title]")).toBe(circle.element())
+  await circle.click()
+  await expect.poll(() => router.state.location.pathname).toBe("/thread/worker-finished")
 })
 
 test("a project has no Files, Source control or Side chat tab, and falls back to Threads", async () => {
