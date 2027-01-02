@@ -469,7 +469,7 @@ export function ThreadPicker({
         <ProviderIcon provider={thread.provider} />
         <span className="min-w-0 truncate text-foreground">{selected.label}</span>
         {accountName !== undefined && <span className="max-w-32 min-w-0 truncate">{accountName}</span>}
-        {effort !== null && <span className="shrink-0">{effortLabel(effort)}</span>}
+        {effort !== null && <span className="shrink-0 @max-xs/thread:hidden">{effortLabel(effort)}</span>}
         {thread.fastMode && <BoltIcon aria-hidden className="shrink-0" />}
         {thread.accessMode === "full" && <AccessIcon aria-hidden className="shrink-0 text-destructive" />}
       </PopoverTrigger>
