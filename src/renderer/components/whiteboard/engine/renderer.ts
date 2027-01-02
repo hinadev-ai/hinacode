@@ -13,6 +13,7 @@ import { wrapTextLines } from "./scene.ts"
 import {
   type ArrowElement,
   type Arrowhead,
+  baseArrowhead,
   type BinaryFiles,
   type BoardElement,
   type Bounds,
@@ -23,6 +24,7 @@ import {
   resolveFontStack,
   type ShapeElement,
   type TextElement,
+  type UnsupportedElement,
 } from "./types.ts"
 
 const generator = rough.generator()
@@ -169,11 +171,25 @@ export const buildLinearPathString = (points: readonly Point[], curved: boolean,
 export const arrowheadGeometry = (
   tip: Point,
   from: Point,
-  type: Arrowhead,
+  head: Arrowhead,
   strokeWidth: number,
 ): { readonly path: string; readonly filled: boolean } => {
   const angle = Math.atan2(tip[1] - from[1], tip[0] - from[0])
   const size = 12 + strokeWidth * 2.5
+  const type = baseArrowhead(head)
+  const filled = !head.endsWith("_outline")
+
+  if (type === "crowfoot_one" || type === "crowfoot_many" || type === "crowfoot_one_or_many") {
+    const half = size * 0.5
+    const backX = tip[0] - size * Math.cos(angle)
+    const backY = tip[1] - size * Math.sin(angle)
+    const sideX = half * Math.cos(angle + Math.PI / 2)
+    const sideY = half * Math.sin(angle + Math.PI / 2)
+    const one = `M ${backX + sideX} ${backY + sideY} L ${backX - sideX} ${backY - sideY}`
+    const many = `M ${tip[0] + sideX} ${tip[1] + sideY} L ${backX} ${backY} L ${tip[0] - sideX} ${tip[1] - sideY}`
+    const path = type === "crowfoot_one" ? one : type === "crowfoot_many" ? many : `${many} ${one}`
+    return { path, filled: false }
+  }
 
   if (type === "bar") {
     const half = size * 0.55
@@ -190,7 +206,7 @@ export const arrowheadGeometry = (
     const cy = tip[1] - r * 0.4 * Math.sin(angle)
     return {
       path: `M ${cx - r} ${cy} A ${r} ${r} 0 1 0 ${cx + r} ${cy} A ${r} ${r} 0 1 0 ${cx - r} ${cy} Z`,
-      filled: true,
+      filled,
     }
   }
 
@@ -207,7 +223,7 @@ export const arrowheadGeometry = (
     const rightY = midY - half * Math.sin(angle + Math.PI / 2)
     return {
       path: `M ${tip[0]} ${tip[1]} L ${leftX} ${leftY} L ${backX} ${backY} L ${rightX} ${rightY} Z`,
-      filled: true,
+      filled,
     }
   }
 
@@ -219,7 +235,7 @@ export const arrowheadGeometry = (
   if (type === "triangle") {
     return {
       path: `M ${ax} ${ay} L ${tip[0]} ${tip[1]} L ${bx} ${by} Z`,
-      filled: true,
+      filled,
     }
   }
   return {
@@ -470,6 +486,8 @@ const drawTextOnCanvas = (
   }
 }
 
+export const unsupportedLabel = (element: UnsupportedElement) => element.link ?? element.savedType ?? ""
+
 export type RenderOverlays = {
   readonly marquee?: Bounds | null
   readonly bindingTargetId?: string | null
@@ -614,7 +632,14 @@ export const drawElementOnCanvas = (
         ctx.scale(element.scale[0], element.scale[1])
         ctx.translate(-box.width / 2, -box.height / 2)
       }
-      ctx.drawImage(img, 0, 0, box.width, box.height)
+      const { crop } = element
+      if (crop) {
+        const sx = img.naturalWidth / crop.naturalWidth
+        const sy = img.naturalHeight / crop.naturalHeight
+        ctx.drawImage(img, crop.x * sx, crop.y * sy, crop.width * sx, crop.height * sy, 0, 0, box.width, box.height)
+      } else {
+        ctx.drawImage(img, 0, 0, box.width, box.height)
+      }
       ctx.restore()
     } else {
       ctx.fillStyle = darkMode ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)"
@@ -623,6 +648,17 @@ export const drawElementOnCanvas = (
       ctx.fillRect(0, 0, box.width, box.height)
       ctx.strokeRect(0, 0, box.width, box.height)
     }
+  } else if (element.type === "unsupported") {
+    ctx.strokeStyle = adaptColorForDarkMode(element.strokeColor, darkMode)
+    ctx.fillStyle = ctx.strokeStyle
+    ctx.lineWidth = 1
+    ctx.setLineDash([6, 4])
+    ctx.strokeRect(0, 0, box.width, box.height)
+    ctx.setLineDash([])
+    ctx.font = `13px ${resolveFontStack(2)}`
+    ctx.textBaseline = "middle"
+    ctx.textAlign = "center"
+    ctx.fillText(unsupportedLabel(element), box.width / 2, box.height / 2, box.width)
   }
 
   ctx.restore()

@@ -1,5 +1,9 @@
 import { Schema } from "effect"
-import { type CanvasAppState, resolveFontStack, WHITEBOARD_FONT } from "./engine/types.ts"
+import { EXCALIDRAW_SCENE } from "./engine/fixtures/excalidrawScene.ts"
+import { exportToSvg } from "./engine/export.ts"
+import { mergeScene } from "./engine/scene.ts"
+import { EMPTY_SNAPSHOT } from "./whiteboardScene.ts"
+import { type BinaryFiles, type CanvasAppState, resolveFontStack, WHITEBOARD_FONT } from "./engine/types.ts"
 import { currentWhiteboardApi } from "./WhiteboardView.tsx"
 import { beforeEach, expect, test, vi } from "vitest"
 import { cdp, page, userEvent } from "vitest/browser"
@@ -525,4 +529,46 @@ test("supports toolbar tools, inline text editing, style panel, undo/redo, grid 
   await expect
     .poll(() => sceneOnCanvas().find((el) => el.type === "text" && el.containerId === rect.id))
     .toMatchObject({ text: "Checkout" })
+})
+
+test("saving an edit keeps everything else an Excalidraw board holds", async () => {
+  stored = { version: 1, revision: 1, scene: EXCALIDRAW_SCENE }
+  await render(
+    <div style={{ width: 800, height: 600, display: "flex", flexDirection: "column" }}>
+      <ArtifactsView thread={thread} />
+    </div>,
+  )
+  await expect.poll(() => editor()?.state.width ?? 0, { timeout: 15_000 }).toBeGreaterThan(0)
+  await userEvent.click(page.elementLocator(document.querySelector("canvas[data-whiteboard-canvas]")!), {
+    position: { x: 5, y: 5 },
+  })
+  editor()?.setState({ selectedElementIds: { loose: true } })
+  await userEvent.keyboard("{ArrowRight}")
+
+  await expect.poll(() => saves.length, { timeout: 3000 }).toBe(1)
+  expect(saves[0]?.scene).toEqual({
+    elements: EXCALIDRAW_SCENE.elements.map((element) =>
+      element.id === "loose"
+        ? {
+            ...element,
+            x: -399,
+            version: 8,
+            versionNonce: expect.any(Number) as unknown,
+            updated: expect.any(Number) as unknown,
+          }
+        : element,
+    ),
+    files: EXCALIDRAW_SCENE.files,
+  })
+})
+
+test("a cropped image exports only its cropped part", () => {
+  const svg = exportToSvg({
+    elements: mergeScene(EMPTY_SNAPSHOT, EXCALIDRAW_SCENE.elements).elements.filter(({ id }) => id === "photo"),
+    files: EXCALIDRAW_SCENE.files as BinaryFiles,
+    darkMode: false,
+  })
+  const image = svg.querySelector("image")!
+  expect(image.parentElement?.getAttribute("viewBox")).toBe("1 0 2 2")
+  expect([image.getAttribute("width"), image.getAttribute("height")]).toEqual(["4", "2"])
 })

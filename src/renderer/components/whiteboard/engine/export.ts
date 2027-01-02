@@ -10,6 +10,7 @@ import {
   freedrawSvgPath,
   roundedRectPath,
   strokeDashForStyle,
+  unsupportedLabel,
 } from "./renderer.ts"
 import { wrapTextLines } from "./scene.ts"
 import {
@@ -325,17 +326,47 @@ export const exportToSvg = (options: ExportOptions): SVGSVGElement => {
     } else if (element.type === "image" && element.fileId !== null) {
       const file = files[element.fileId]
       if (file !== undefined) {
-        inner.append(
+        const { crop } = element
+        const view = svgEl("svg", {
+          width: box.width,
+          height: box.height,
+          viewBox: crop ? `${crop.x} ${crop.y} ${crop.width} ${crop.height}` : `0 0 ${box.width} ${box.height}`,
+          preserveAspectRatio: "none",
+        })
+        view.append(
           svgEl("image", {
             x: 0,
             y: 0,
-            width: box.width,
-            height: box.height,
+            width: crop ? crop.naturalWidth : box.width,
+            height: crop ? crop.naturalHeight : box.height,
             href: file.dataURL,
             preserveAspectRatio: "none",
           }),
         )
+        inner.append(view)
       }
+    } else if (element.type === "unsupported") {
+      const color = adaptColorForDarkMode(element.strokeColor, darkMode)
+      const label = svgEl("text", {
+        x: box.width / 2,
+        y: box.height / 2,
+        fill: color,
+        "font-size": 13,
+        "font-family": resolveFontStack(2),
+        "text-anchor": "middle",
+        "dominant-baseline": "middle",
+      })
+      label.textContent = unsupportedLabel(element)
+      inner.append(
+        svgEl("rect", {
+          width: box.width,
+          height: box.height,
+          fill: "none",
+          stroke: color,
+          "stroke-dasharray": "6 4",
+        }),
+        label,
+      )
     }
 
     wrapper.append(inner)

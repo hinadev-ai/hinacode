@@ -272,7 +272,7 @@ export const hitTestElement = (point: Point, element: BoardElement, zoom: number
     return inOuter && !inInner
   }
 
-  if (element.type === "text" || element.type === "image") {
+  if (element.type === "text" || element.type === "image" || element.type === "unsupported") {
     const box = getElementLocalBox(element)
     const center: Point = [box.x + box.width / 2, box.y + box.height / 2]
     const local = unrotatePoint(point, center, element.angle)

@@ -3,9 +3,21 @@ export const FONT_SANS = 2
 export const FONT_MONO = 3
 export const WHITEBOARD_FONT = FONT_SANS
 
-export type FillStyle = "solid" | "hachure" | "cross-hatch"
+export type FillStyle = "solid" | "hachure" | "cross-hatch" | "zigzag"
 export type StrokeStyle = "solid" | "dashed" | "dotted"
-export type Arrowhead = "arrow" | "bar" | "dot" | "triangle" | "diamond"
+export type Arrowhead =
+  | "arrow"
+  | "bar"
+  | "dot"
+  | "circle"
+  | "circle_outline"
+  | "triangle"
+  | "triangle_outline"
+  | "diamond"
+  | "diamond_outline"
+  | "crowfoot_one"
+  | "crowfoot_many"
+  | "crowfoot_one_or_many"
 export type ArrowRouting = "straight" | "curved" | "elbow"
 export type TextAlign = "left" | "center" | "right"
 export type VerticalAlign = "top" | "middle" | "bottom"
@@ -107,13 +119,22 @@ export type TextElement = BaseBoardElement & {
 export type FrameElement = BaseBoardElement & {
   readonly type: "frame"
   readonly name: string | null
+  readonly savedType?: string
 }
+
+export type ImageCrop = Bounds & { readonly naturalWidth: number; readonly naturalHeight: number }
 
 export type ImageElement = BaseBoardElement & {
   readonly type: "image"
   readonly fileId: string | null
   readonly status: "pending" | "saved" | "error"
   readonly scale: readonly [number, number]
+  readonly crop?: ImageCrop | null
+}
+
+export type UnsupportedElement = BaseBoardElement & {
+  readonly type: "unsupported"
+  readonly savedType: string | undefined
 }
 
 export type ShapeElement = RectangleElement | DiamondElement | EllipseElement
@@ -129,6 +150,7 @@ export type BoardElement =
   | TextElement
   | FrameElement
   | ImageElement
+  | UnsupportedElement
 
 export type BinaryFileData = {
   readonly id: string
@@ -258,6 +280,20 @@ export const DEFAULT_STYLE: ElementStyleDefaults = {
 
 export const isShapeElement = (element: BoardElement): element is ShapeElement =>
   element.type === "rectangle" || element.type === "diamond" || element.type === "ellipse"
+
+export const baseArrowhead = (type: Arrowhead) => {
+  switch (type) {
+    case "circle":
+    case "circle_outline":
+      return "dot"
+    case "triangle_outline":
+      return "triangle"
+    case "diamond_outline":
+      return "diamond"
+    default:
+      return type
+  }
+}
 
 export const isLinearElement = (element: BoardElement): element is LinearElement =>
   element.type === "arrow" || element.type === "line"

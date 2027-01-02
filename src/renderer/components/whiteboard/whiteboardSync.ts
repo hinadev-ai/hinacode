@@ -1,7 +1,7 @@
 import type { WhiteboardContent, WhiteboardScene } from "../../../shared/artifact.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { callPromise, type EnvironmentId } from "../../lib/rpc.ts"
-import { hashElementsVersion, mergeScene } from "./engine/scene.ts"
+import { hashElementsVersion, mergeScene, savedElement } from "./engine/scene.ts"
 import type { BinaryFileData, BinaryFiles, BoardElement, CanvasAppState, WhiteboardApi } from "./engine/types.ts"
 import { EMPTY_SNAPSHOT, savedSnapshot, type Snapshot } from "./whiteboardScene.ts"
 
@@ -126,7 +126,11 @@ export function createWhiteboardSync(options: {
         onStatus({ type: "saving" })
         const outcome = await callPromise(
           "artifacts.saveWhiteboard",
-          { id, baseRevision: base, scene: { elements, files: filesUsedBy(elements, current.files) } },
+          {
+            id,
+            baseRevision: base,
+            scene: { elements: elements.map(savedElement), files: filesUsedBy(elements, current.files) },
+          },
           { environment },
         ).catch((cause: unknown) => ({ type: "failed" as const, message: errorMessage(cause) }))
         switch (outcome.type) {

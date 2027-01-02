@@ -173,18 +173,31 @@ const rec = (obj: object, key: string): Record<string, unknown> | undefined => {
 }
 
 const parseFillStyle = (value: unknown): FillStyle =>
-  value === "hachure" || value === "cross-hatch" || value === "solid" ? value : DEFAULT_STYLE.fillStyle
+  value === "hachure" || value === "cross-hatch" || value === "solid" || value === "zigzag"
+    ? value
+    : DEFAULT_STYLE.fillStyle
 
 const parseStrokeStyle = (value: unknown): StrokeStyle =>
   value === "dashed" || value === "dotted" || value === "solid" ? value : DEFAULT_STYLE.strokeStyle
 
-const parseArrowhead = (value: unknown): Arrowhead | null => {
-  if (value === null) return null
-  if (value === "arrow" || value === "bar" || value === "dot" || value === "triangle" || value === "diamond") {
-    return value
-  }
-  return null
-}
+const ARROWHEADS: ReadonlySet<unknown> = new Set<Arrowhead>([
+  "arrow",
+  "bar",
+  "dot",
+  "circle",
+  "circle_outline",
+  "triangle",
+  "triangle_outline",
+  "diamond",
+  "diamond_outline",
+  "crowfoot_one",
+  "crowfoot_many",
+  "crowfoot_one_or_many",
+])
+
+const isArrowhead = (value: unknown): value is Arrowhead => ARROWHEADS.has(value)
+
+const parseArrowhead = (value: unknown): Arrowhead | null => (isArrowhead(value) ? value : null)
 
 const parseTextAlign = (value: unknown, fallback: TextAlign): TextAlign =>
   value === "left" || value === "center" || value === "right" ? value : fallback
@@ -196,22 +209,27 @@ const parseRoundness = (raw: object, defaultRound: boolean): Roundness => {
   const value = field(raw, "roundness")
   if (value === null) return null
   if (typeof value === "object" && value !== null && typeof (value as Record<string, unknown>)["type"] === "number") {
-    const r = value as { type: number; value?: number }
-    return typeof r.value === "number" ? { type: r.type, value: r.value } : { type: r.type }
+    return value as Roundness
   }
   return defaultRound ? { type: 3 } : null
 }
 
-const parsePoints = (raw: object, fallbackWidth: number, fallbackHeight: number): Point[] => {
+const pointsOf = (raw: object): Point[] => {
   const value = field(raw, "points")
-  if (Array.isArray(value)) {
-    const pts = value.flatMap((entry): Point[] =>
-      Array.isArray(entry) && typeof entry[0] === "number" && typeof entry[1] === "number"
-        ? [[entry[0], entry[1]]]
-        : [],
-    )
+  return Array.isArray(value)
+    ? value.flatMap((entry): Point[] =>
+        Array.isArray(entry) && typeof entry[0] === "number" && typeof entry[1] === "number"
+          ? [[entry[0], entry[1]]]
+          : [],
+      )
+    : []
+}
+
+const parsePoints = (raw: object, fallbackWidth: number, fallbackHeight: number): Point[] => {
+  const pts = pointsOf(raw)
+  if (pts.length > 0) {
     if (pts.length >= 2) return pts
-    if (pts.length === 1) return [pts[0]!, pts[0]!]
+    return [pts[0]!, pts[0]!]
   }
   return [
     [0, 0],
@@ -224,30 +242,15 @@ const parseBinding = (raw: object, key: "startBinding" | "endBinding"): PointBin
   if (value === undefined) return null
   const elementId = str(value, "elementId")
   if (elementId === undefined || elementId === "") return null
-  const fixedRaw = value["fixedPoint"]
-  const fixedPoint: Point | null =
-    Array.isArray(fixedRaw) && typeof fixedRaw[0] === "number" && typeof fixedRaw[1] === "number"
-      ? [fixedRaw[0], fixedRaw[1]]
-      : null
-  return {
-    elementId,
-    focus: num(value, "focus") ?? 0,
-    gap: num(value, "gap") ?? 4,
-    ...(fixedPoint === null ? {} : { fixedPoint }),
-  }
+  return { ...value, elementId, focus: num(value, "focus") ?? 0, gap: num(value, "gap") ?? 4 }
 }
 
 const parseBoundElements = (raw: object): BoundElementRef[] | null => {
   const value = field(raw, "boundElements")
   if (!Array.isArray(value)) return null
-  const refs = value.flatMap((item): BoundElementRef[] => {
-    if (typeof item !== "object" || item === null) return []
-    const id = str(item, "id")
-    const type = str(item, "type")
-    if (id !== undefined && (type === "text" || type === "arrow")) return [{ id, type }]
-    return []
-  })
-  return refs.length === 0 ? null : refs
+  return value.filter(
+    (item): item is BoundElementRef => typeof item === "object" && item !== null && str(item, "id") !== undefined,
+  )
 }
 
 const parseGroupIds = (raw: object): string[] => {
@@ -335,7 +338,7 @@ const createBoundLabelElement = (container: BoardElement, labelRaw: Record<strin
   return positionBoundText(textElement, container)
 }
 
-export const restoreElement = (raw: WhiteboardElement): BoardElement | null => {
+const readElement = (raw: WhiteboardElement): BoardElement => {
   const rawType = str(raw, "type")
   if (rawType === "rectangle" || rawType === "diamond" || rawType === "ellipse") {
     const base = baseProps(raw, rawType !== "ellipse")
@@ -418,19 +421,19 @@ export const restoreElement = (raw: WhiteboardElement): BoardElement | null => {
         type: "arrow",
         ...(bool(raw, "elbowed") ? { elbowed: true } : {}),
       }
-      return normalizeLinearPoints(element)
+      return atFirstPoint(element, skeleton)
     }
     const element: LineElement = {
       ...common,
       type: "line",
       ...(bool(raw, "polygon") ? { polygon: true } : {}),
     }
-    return normalizeLinearPoints(element)
+    return atFirstPoint(element, skeleton)
   }
 
   if (rawType === "freedraw") {
     const base = baseProps(raw, false)
-    const points = parsePoints(raw, 0, 0)
+    const points = pointsOf(raw)
     const rawPressures = field(raw, "pressures")
     const pressures = Array.isArray(rawPressures) ? rawPressures.filter((p): p is number => typeof p === "number") : []
     const element: FreedrawElement = {
@@ -451,6 +454,7 @@ export const restoreElement = (raw: WhiteboardElement): BoardElement | null => {
       width: num(raw, "width") ?? 320,
       height: num(raw, "height") ?? 240,
       name: str(raw, "name") ?? null,
+      ...(rawType === "magicframe" ? { savedType: rawType } : {}),
     }
     return element
   }
@@ -463,7 +467,7 @@ export const restoreElement = (raw: WhiteboardElement): BoardElement | null => {
         ? [rawScale[0], rawScale[1]]
         : [1, 1]
     const rawStatus = str(raw, "status")
-    const status = rawStatus === "saved" || rawStatus === "error" ? rawStatus : "saved"
+    const status = rawStatus === "pending" || rawStatus === "error" ? rawStatus : "saved"
     const element: ImageElement = {
       ...base,
       type: "image",
@@ -476,7 +480,27 @@ export const restoreElement = (raw: WhiteboardElement): BoardElement | null => {
     return element
   }
 
-  return null
+  return { ...baseProps(raw, false), type: "unsupported", savedType: rawType }
+}
+
+const atFirstPoint = <E extends ArrowElement | LineElement>(element: E, skeleton: boolean): E => {
+  const [x, y] = element.points[0]!
+  return skeleton || x !== 0 || y !== 0 ? normalizeLinearPoints(element) : element
+}
+
+const SKELETON_FIELDS = ["label", "start", "end", "children"]
+
+export const restoreElement = (raw: WhiteboardElement): BoardElement => {
+  const kept = isSkeleton(raw)
+    ? Object.fromEntries(Object.entries(raw).filter(([key]) => !SKELETON_FIELDS.includes(key)))
+    : raw
+  return { ...kept, ...readElement(raw) }
+}
+
+export const savedElement = (element: BoardElement): WhiteboardElement => {
+  if (element.type !== "unsupported" && !(element.type === "frame" && element.savedType !== undefined)) return element
+  const { savedType, ...rest } = element
+  return { ...rest, type: savedType }
 }
 
 const completeSkeletonBatch = (
@@ -487,8 +511,7 @@ const completeSkeletonBatch = (
   const rawById = new Map<string, WhiteboardElement>()
   for (const raw of remote) {
     rawById.set(raw.id, raw)
-    const restored = restoreElement(raw)
-    if (restored !== null) restoredById.set(raw.id, restored)
+    restoredById.set(raw.id, restoreElement(raw))
   }
 
   const frameChildren = new Map<string, string[]>()
@@ -577,8 +600,12 @@ const completeSkeletonBatch = (
     }
   }
 
-  const stabilized = stableLabelIds(output)
-  const linked = linkBoundArrows(stabilized)
+  const isNew = (element: BoardElement) =>
+    replaced.has(element.type === "text" && element.containerId !== null ? element.containerId : element.id)
+  const stabilized = stableLabelIds(output.filter(isNew))[Symbol.iterator]()
+  const linked = linkBoundArrows(
+    output.map((element) => (isNew(element) ? (stabilized.next().value ?? element) : element)),
+  )
 
   const byId = new Map(linked.map((el) => [el.id, el]))
   return linked.map((el) => {

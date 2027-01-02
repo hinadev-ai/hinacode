@@ -25,6 +25,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/
 import type { AlignMode, DistributeAxis, LayerDirection } from "./engine/geometry.ts"
 import {
   type Arrowhead,
+  baseArrowhead,
   type ArrowRouting,
   type BoardElement,
   type ElementStyleDefaults,
@@ -478,7 +479,7 @@ export function WhiteboardStylePanel({
               <div className="grid grid-cols-2 gap-1.5">
                 <select
                   aria-label={m.whiteboard_style_arrowhead_start()}
-                  value={startArrowhead ?? ""}
+                  value={startArrowhead === null ? "" : baseArrowhead(startArrowhead)}
                   onChange={(event) =>
                     onUpdateStyle({
                       startArrowhead: (event.target.value === "" ? null : event.target.value) as Arrowhead | null,
@@ -494,7 +495,7 @@ export function WhiteboardStylePanel({
                 </select>
                 <select
                   aria-label={m.whiteboard_style_arrowhead_end()}
-                  value={endArrowhead ?? ""}
+                  value={endArrowhead === null ? "" : baseArrowhead(endArrowhead)}
                   onChange={(event) =>
                     onUpdateStyle({
                       endArrowhead: (event.target.value === "" ? null : event.target.value) as Arrowhead | null,
