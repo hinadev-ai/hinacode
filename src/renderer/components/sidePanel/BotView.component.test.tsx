@@ -412,6 +412,9 @@ test("the arrows move along a long row of artifacts and leave at its ends", asyn
   const previous = page.getByRole("button", { name: "Earlier in the row" })
   await expect.element(next).toBeVisible()
   await expect.element(previous).toHaveAttribute("aria-disabled", "true")
+  const hidden = previous.element().getBoundingClientRect()
+  const below = document.elementFromPoint(hidden.x + hidden.width / 2, hidden.y + hidden.height / 2)
+  expect(below?.closest("li")).toBeTruthy()
   await next.click()
   await expect.element(previous).toHaveAttribute("aria-disabled", "false")
   page.getByRole("button", { name: /a-7/ }).element().scrollIntoView({ behavior: "instant", inline: "end" })
@@ -420,7 +423,7 @@ test("the arrows move along a long row of artifacts and leave at its ends", asyn
 })
 
 test("search and filters narrow the threads, and say when nothing is left", async () => {
-  useUnseen.setState({ byThreadId: { "worker-finished": "completed" } })
+  useUnseen.setState({ byThreadId: { "worker-finished": "completed", "worker-settled": "completed" } })
   await open(<BotView thread={botChat} />)
 
   await page.getByRole("searchbox").fill("metrics")
@@ -432,6 +435,7 @@ test("search and filters narrow the threads, and say when nothing is left", asyn
   await page.getByRole("menuitemcheckbox", { name: "Unread" }).click()
   await expect.element(page.getByRole("link", { name: "Audit exports", includeHidden: true })).toBeInTheDocument()
   await expect.element(page.getByRole("link", { name: "Build API", includeHidden: true })).not.toBeInTheDocument()
+  await expect.element(page.getByRole("link", { name: "Drop v1 metrics", includeHidden: true })).not.toBeInTheDocument()
   await page.getByRole("menuitemcheckbox", { name: "With artifacts" }).click()
   await expect.element(page.getByText("No matching threads")).toBeInTheDocument()
 })

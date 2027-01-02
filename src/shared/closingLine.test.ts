@@ -14,6 +14,11 @@ test("passes over code, tables and rules at the end", () => {
   expect(of("Run this:\n\n```sh\npnpm dev\n```")).toBe("Run this:")
   expect(of("Before\n\n```\n```\n\nShall I merge it?")).toBe("Shall I merge it?")
   expect(of("1. Run this:\n\n    ```sh\n    pnpm dev\n    ```")).toBe("Run this:")
+  expect(of("- ```sh\n  pnpm dev\n  ```\n\nShall I merge it?")).toBe("Shall I merge it?")
+  expect(of("Run this:\n\n- [ ] ```sh\n  pnpm dev\n  ```")).toBe("Run this:")
+  expect(of("It said:\n\n> ```sh\n> pnpm dev\n> ```")).toBe("It said:")
+  expect(of("It said:\n\n>```sh\n>pnpm dev\n>```")).toBe("It said:")
+  expect(of("```pnpm dev``` starts it.")).toBe("pnpm dev starts it.")
   expect(of("Results\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n---")).toBe("Results")
 })
 

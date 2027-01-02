@@ -134,7 +134,7 @@ function StripArrow({ direction, atEnd, onClick }: { direction: 1 | -1; atEnd: b
       className={cn(
         "absolute top-10 -translate-y-1/2 rounded-full bg-background shadow-sm dark:bg-background",
         direction === 1 ? "end-0" : "start-0",
-        atEnd && "pointer-events-none opacity-0 focus-visible:opacity-50",
+        atEnd && "cursor-default opacity-0 not-hover:pointer-events-none focus-visible:opacity-50",
       )}
     >
       {direction === 1 ? <ChevronRightIcon aria-hidden /> : <ChevronLeftIcon aria-hidden />}
