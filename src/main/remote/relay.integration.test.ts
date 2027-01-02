@@ -320,7 +320,7 @@ describe("Relay", () => {
           yield* TestClock.adjust("1 second")
           yield* until((status) => status.state === "connected")
           expect(Number(cloudflared.read("pid"))).not.toBe(first)
-          expect(isAlive(first)).toBe(false)
+          yield* Effect.promise(() => vi.waitFor(() => expect(isAlive(first)).toBe(false)))
         }),
       )
     }).pipe(Effect.provide(base)),
