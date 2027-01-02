@@ -3,7 +3,7 @@ import type { AgentCommand } from "../../shared/agent.ts"
 import { SkillIcon, skillIconShape, SlashIcon, slashIconShape } from "@hinacode/icons"
 
 export const chipClass =
-  "inline-flex items-baseline gap-1 rounded-md bg-syntax-token/12 px-1.5 font-medium whitespace-nowrap text-syntax-token"
+  "inline-flex items-baseline gap-1 rounded-md bg-syntax-token-tint px-1.5 font-medium whitespace-nowrap text-syntax-token"
 export const chipIconClass = "size-3.5 shrink-0 self-center"
 
 export const chipIcon = (command: Pick<AgentCommand, "builtin">) =>

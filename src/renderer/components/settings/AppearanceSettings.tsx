@@ -119,7 +119,7 @@ function ThemePreview({ id }: { id: ThemeId }) {
   return (
     <ThemeScope
       id={id}
-      className="flex h-20 overflow-hidden rounded-lg border border-border bg-background ring-offset-2 ring-offset-background transition-shadow duration-150 ease-out group-hover/theme:ring-2 group-hover/theme:ring-ring/40 peer-checked:ring-2 peer-checked:ring-ring peer-focus-visible:ring-2 peer-focus-visible:ring-ring"
+      className="flex h-20 overflow-hidden rounded-lg border border-border bg-background ring-offset-2 ring-offset-background transition-shadow duration-150 ease-out group-hover/theme:border-input peer-checked:ring-2 peer-checked:ring-ring peer-focus-visible:ring-2 peer-focus-visible:ring-ring"
     >
       <div className="flex w-1/3 flex-col gap-1.5 border-r border-border bg-sidebar p-2">
         <span className="h-1.5 w-3/4 rounded-full bg-muted-foreground/60" />

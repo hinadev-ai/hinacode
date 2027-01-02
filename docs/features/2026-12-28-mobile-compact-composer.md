@@ -21,6 +21,7 @@ The composer in a thread is two rows tall even when nobody is typing. While a de
 - **`cover` and `uncover` wrap a sheet or picker.** Between them, losing the keyboard or focus does not close the composer. `refocus` does the same for the pasted secrets card, which hands focus back to the input.
 - **Focus on a toolbar button counts as focus in the composer**, so Tab on a hardware keyboard reaches the model chip.
 - **The editor never unmounts or changes width.** Either would drop an IME composition or re-wrap the text. The closed composer hides the editor and shows a one-line label in the same place, and a clip around both animates its height. Screen readers get a Message button instead of the hidden editor.
+- **Full access shows in both states.** It is a warning, so it cannot wait for the composer to open. The icon has its own place beside Send instead of one inside the model chip, so it does not move or fade while the composer opens. Tapping it opens the thread settings, as the chip does.
 - **It stays open when something needs a row**: attached images, pasted secrets waiting for a name, and the start options of a thread that has not started.
 - **The tab bar below it is as tall as the closed composer.** It was 38 high with 32 high tabs, under the 44 pt and 48 dp that Apple and Google ask for. Its tabs are now 64 by 48 with 24 icons. That takes back 18 of the roughly 50 the closed composer frees, so a thread at rest shows about 30 more of the transcript than before both changes.
 
@@ -30,7 +31,8 @@ The transcript's spacer and the Jump to latest pill read the dock's height from 
 | ------------------------------ | ---------------------------------- |
 | +                              | Same place                         |
 | Send, Stop, Steer, Queue       | Same place                         |
-| Model, effort, access          | One tap away, in the open composer |
+| Full access                    | Same place, only when it is on     |
+| Model, effort, other access    | One tap away, in the open composer |
 | Mention and command list       | Hidden until the composer opens    |
 | Images, secrets, start options | The composer stays open            |
 | Error text, queue, outbox      | Same place, outside the pill       |

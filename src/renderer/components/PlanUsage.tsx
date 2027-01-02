@@ -178,8 +178,10 @@ function UsageEnvironmentView({
                 aria-pressed={active}
                 onClick={() => onSelectEnvironment(env.id)}
                 className={cn(
-                  "shrink-0 rounded-md px-2 py-1 text-xs font-medium transition-colors",
-                  active ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                  "shrink-0 rounded-md px-2 py-1 text-xs font-medium",
+                  active
+                    ? "selected-bar bg-muted text-foreground"
+                    : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
                 )}
               >
                 {env.label}
@@ -192,7 +194,7 @@ function UsageEnvironmentView({
         {refreshError !== null && (
           <div
             role="alert"
-            className="mb-2.5 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            className="mb-2.5 rounded-lg border border-destructive/30 bg-destructive-tint px-3 py-2 text-xs text-destructive"
           >
             {m.usage_failed({ message: refreshError })}
           </div>
@@ -419,7 +421,7 @@ function UsageWindowRow({ window, now, locale }: { window: LimitWindow; now: num
 
   return (
     <div className="flex items-center gap-2.5 text-xs">
-      <span className="min-w-0 flex-1 truncate text-foreground/85" title={label}>
+      <span className="min-w-0 flex-1 truncate text-foreground" title={label}>
         {label}
       </span>
       {countdown !== null && (

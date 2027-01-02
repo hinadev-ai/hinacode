@@ -1,5 +1,6 @@
 import type { PushEvent, RpcFailure, RpcMethod, RpcResponseEncoded } from "../../src/shared/contract.ts"
-import type { ExperimentalSettings } from "../../src/shared/domain.ts"
+import type { ExperimentalSettings, ThreadStatus } from "../../src/shared/domain.ts"
+import type { Outcome } from "../../src/shared/threadStatus.ts"
 import {
   attachedDevice,
   clouds,
@@ -17,6 +18,7 @@ import {
   runningVm,
   vmHost,
 } from "./fixtures.ts"
+import { mainScreens } from "./mainScreens.ts"
 
 export type Reply<M extends RpcMethod> =
   | { readonly result: RpcResponseEncoded<M> }
@@ -36,7 +38,13 @@ export type PushEventEncoded = typeof PushEvent.Encoded
 
 export interface App {
   readonly thread: string
-  readonly showView: (view: "browser" | "devices" | "tinyVm" | "pullRequests") => void
+  readonly showView: (view: "browser" | "changes" | "details" | "devices" | "tinyVm" | "pullRequests") => void
+  readonly showInbox: () => void
+  readonly openPalette: (query: string) => void
+  readonly openShortcuts: () => void
+  readonly openAddProject: () => void
+  readonly openTerminal: () => Promise<void>
+  readonly contextMenu: (selector: string) => Promise<void>
   readonly openBrowser: (url: string | null) => void
   readonly selectDeviceTab: (tab: string) => void
   readonly floatVm: () => void
@@ -54,6 +62,9 @@ export interface Scenario {
   readonly entry?: string
   readonly remote?: string
   readonly hover?: string
+  readonly width?: number
+  readonly mainStatus?: ThreadStatus
+  readonly pending?: Partial<Pick<RpcResponseEncoded<"threads.transcript">, "approvals" | "questions">>
   readonly experimental?: Partial<ExperimentalSettings>
   readonly overrides?: Overrides
   readonly cloudOverrides?: Overrides
@@ -69,6 +80,7 @@ const world: Overrides = {
   "environments.list": { result: { clouds } },
   "devices.hubs": { result: clouds.map(({ id, name, status }) => ({ id, name, status })) },
   "agents.updates": { result: [] },
+  "commands.list": { result: [] },
   "updates.status": { result: { current: "0.43.0", state: { type: "upToDate" } } },
   "system.resources": { result: resources(0.18, 0.52) },
   "github.auth": { result: GITHUB_AUTH },
@@ -412,6 +424,7 @@ export const baseOverrides = world
 export const cloudBaseOverrides = connectedClouds
 
 export const scenarios: ReadonlyArray<Scenario> = [
+  ...mainScreens,
   ...remoteScenarios,
   ...deviceScenarios,
   ...browserScenarios,
@@ -419,9 +432,17 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...pullRequestScenarios,
 ]
 
-export const decoyThreads: ReadonlyArray<{ readonly title: string; readonly status: "idle" | "running" }> = [
+export const decoyThreads: ReadonlyArray<{
+  readonly title: string
+  readonly status: ThreadStatus
+  readonly unseen?: Outcome
+}> = [
   { title: "Retry the relay handshake with backoff", status: "running" },
+  { title: "Choose a certificate store", status: "awaiting_approval" },
+  { title: "Upgrade the Electron runtime", status: "limited" },
+  { title: "Fix the flaky worktree setup test", status: "idle", unseen: "failed" },
+  { title: "Document the pairing flow", status: "idle", unseen: "completed" },
+  { title: "Move settings to a route", status: "interrupted" },
   { title: "Pin the relay certificate per machine", status: "idle" },
   { title: "Show relay latency in the machines popover", status: "idle" },
-  { title: "Fix the flaky worktree setup test", status: "idle" },
 ]

@@ -469,7 +469,7 @@ export function ThreadPicker({
         <ProviderIcon provider={thread.provider} />
         <span className="min-w-0 truncate text-foreground">{selected.label}</span>
         {accountName !== undefined && <span className="max-w-32 min-w-0 truncate">{accountName}</span>}
-        {effort !== null && <span className="shrink-0">{effortLabel(effort)}</span>}
+        {effort !== null && <span className="shrink-0 @max-xs/thread:hidden">{effortLabel(effort)}</span>}
         {thread.fastMode && <BoltIcon aria-hidden className="shrink-0" />}
         {thread.accessMode === "full" && <AccessIcon aria-hidden className="shrink-0 text-destructive" />}
       </PopoverTrigger>
@@ -913,7 +913,7 @@ function RefInput({
       />
       <Autocomplete.Portal>
         <Autocomplete.Positioner side="top" align="start" sideOffset={6} collisionPadding={8} className="isolate z-50">
-          <Autocomplete.Popup className="max-h-[min(20rem,var(--available-height))] w-96 max-w-(--available-width) origin-(--transform-origin) scrollbar-gutter-stable overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 transition-[opacity,scale] duration-150 ease-out data-ending-style:scale-97 data-ending-style:opacity-0 data-ending-style:duration-100 data-starting-style:scale-97 data-starting-style:opacity-0 motion-reduce:transition-none">
+          <Autocomplete.Popup className="max-h-[min(20rem,var(--available-height))] w-96 max-w-(--available-width) origin-(--transform-origin) scrollbar-gutter-stable overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-border transition-[opacity,scale] duration-150 ease-out data-ending-style:scale-97 data-ending-style:opacity-0 data-ending-style:duration-100 data-starting-style:scale-97 data-starting-style:opacity-0 motion-reduce:transition-none">
             <Autocomplete.List className="scroll-py-1">
               {(group: (typeof groups)[number]) => (
                 <Autocomplete.Group key={group.label} items={group.items} className="not-last:mb-1">

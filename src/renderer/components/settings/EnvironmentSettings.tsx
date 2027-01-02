@@ -198,7 +198,7 @@ function RelayMachines({ selfId }: { selfId: string }) {
         <p className="text-sm text-muted-foreground">{m.environment_relay_no_machines()}</p>
       )}
       {hosts.length > 0 && (
-        <ul aria-labelledby="environment-relay-machines-title" className="flex flex-col divide-y divide-foreground/8">
+        <ul aria-labelledby="environment-relay-machines-title" className="flex flex-col divide-y divide-border">
           {hosts.map((host) => (
             <RelayMachineRow key={host.id} host={host} self={host.environmentId === selfId} />
           ))}

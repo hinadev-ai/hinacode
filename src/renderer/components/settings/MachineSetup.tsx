@@ -255,7 +255,7 @@ export function MachineSetup() {
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={row.id} className="border-t border-foreground/8">
+              <tr key={row.id} className="border-t border-border">
                 <th scope="row" className="px-2.5 py-1 text-left font-normal">
                   <span className="flex items-center gap-2">
                     {row.icon}

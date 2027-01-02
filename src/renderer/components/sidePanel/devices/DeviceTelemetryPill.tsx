@@ -34,7 +34,7 @@ export function DeviceTelemetryPill({ device, screen, shape, stalled, compact = 
     <div className={cn("flex shrink-0 justify-center", compact ? "px-1 pt-1" : "px-2 pt-1.5")}>
       <div
         title={summary}
-        className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-popover/85 px-2.5 py-0.5 text-2xs text-muted-foreground tabular-nums shadow-xs backdrop-blur-sm"
+        className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-popover/85 px-2.5 py-0.5 text-2xs text-muted-foreground tabular-nums shadow-xs backdrop-blur-sm"
       >
         <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", stalled ? "bg-attention" : "bg-success")} />
         <span className="truncate">{summary}</span>
