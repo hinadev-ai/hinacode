@@ -9,7 +9,7 @@ vi.mock("@/lib/connection", async () => ({
   RpcError: Error,
 }))
 
-const { DETAIL_MAX_AGE, SUMMARY_MAX_AGE, usePullRequests } = await import("./pull-requests")
+const { DETAIL_MAX_AGE, SUMMARY_MAX_AGE, SUMMARY_READS, usePullRequests } = await import("./pull-requests")
 
 const URL_A = "https://github.com/acme/app/pull/1"
 const URL_B = "https://github.com/acme/app/pull/2"
@@ -103,6 +103,23 @@ it("shares one read between concurrent requests for the same pull request", asyn
     status: "ready",
     value: { status: "open", checks: "passing", review: "approved", mergeable: "conflicting" },
   })
+})
+
+it("reads a long list of summaries a few at a time, each one once", async () => {
+  const urls = Array.from({ length: SUMMARY_READS * 2 + 1 }, (_, index) => `https://github.com/acme/app/pull/${index}`)
+  for (const url of [...urls, ...urls]) usePullRequests.getState().ensureSummary(url)
+
+  const asked: unknown[] = []
+  while (calls.length > 0) {
+    expect(calls.length).toBeLessThanOrEqual(SUMMARY_READS)
+    const pending = calls.splice(0)
+    asked.push(...pending.map(({ payload }) => payload))
+    pending.forEach(({ resolve, reject }, index) =>
+      index === 0 ? reject(new Error("offline")) : resolve(pullRequest(URL_A)),
+    )
+    for (let turn = 0; turn < 5; turn++) await flush()
+  }
+  expect(asked).toEqual(urls.map((url) => ({ url })))
 })
 
 it("reads a pull request again only after a minute, and keeps the last value while it does", async () => {

@@ -21,6 +21,7 @@ export type PullRequestSummary = Pick<PullRequest, "status" | "checks" | "review
 
 export const SUMMARY_MAX_AGE = 60_000
 export const DETAIL_MAX_AGE = 30_000
+export const SUMMARY_READS = 4
 
 export type CodeView = "files" | "guide"
 
@@ -147,6 +148,22 @@ export const usePullRequests = create<PullRequestsState>()((set, get) => {
     return request
   }
 
+  const queuedSummaries = new Set<string>()
+  let readingSummaries = 0
+  const readQueuedSummaries = () => {
+    for (const url of queuedSummaries) {
+      if (readingSummaries >= SUMMARY_READS) return
+      queuedSummaries.delete(url)
+      readingSummaries += 1
+      void get()
+        .loadPullRequest(url)
+        .finally(() => {
+          readingSummaries -= 1
+          readQueuedSummaries()
+        })
+    }
+  }
+
   return {
     linksByThread: {},
     summaries: {},
@@ -195,7 +212,8 @@ export const usePullRequests = create<PullRequestsState>()((set, get) => {
         links.some((link) => link.url === url && (link.watch?.snapshot ?? null) !== null),
       )
       if (watched || isFresh(summaries[url], SUMMARY_MAX_AGE)) return
-      void get().loadPullRequest(url)
+      queuedSummaries.add(url)
+      readQueuedSummaries()
     },
     loadPullRequest: (url, options) => {
       const pending = inflight.pullRequests.get(url)
