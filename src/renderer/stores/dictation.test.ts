@@ -50,7 +50,6 @@ describe("opening a thread in its own window", () => {
     await record("a")
     void finishDictation()
     const opened = openThreadWindow("a")
-    await new Promise((resolve) => setTimeout(resolve))
     transcript.current.resolve({ text: "hello" })
     await opened
     expect(log).toStrictEqual(["insert hello", "flush", "windows.openThread"])
