@@ -148,7 +148,7 @@ function ArtifactTile({ hostId, artifact }: { hostId: string; artifact: Artifact
   return (
     <button
       type="button"
-      onClick={() => openArtifact(hostId, artifact.id)}
+      onClick={() => openArtifact(hostId, artifact.id, artifact.threadId ?? null)}
       className="group/card flex w-full min-w-0 flex-col gap-1.5 rounded-lg text-start pressable outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <span className="relative block w-full">

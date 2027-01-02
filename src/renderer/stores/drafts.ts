@@ -97,6 +97,7 @@ interface DraftsState {
     draft: Omit<Draft, "raceContenders"> & { readonly raceContenders?: Draft["raceContenders"] },
   ) => void
   readonly discard: (threadId: string) => void
+  readonly syncEditors: (threadId: string) => void
 }
 
 const withDraft = (byThreadId: Readonly<Record<string, Draft>>, threadId: string, draft: Draft) => {
@@ -263,6 +264,8 @@ export const useDrafts = create<DraftsState>()(
         save: keepingDraft("saving"),
         restore: (threadId, sent) => update(threadId, (draft) => joined(sent, draft)),
         discard: (threadId) => update(threadId, () => emptyDraft),
+        syncEditors: (threadId) =>
+          set((state) => ({ revisionByThreadId: bumpRevision(state.revisionByThreadId, threadId) })),
       }
     },
     {

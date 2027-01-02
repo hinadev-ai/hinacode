@@ -1,6 +1,7 @@
 import { Option, Schema } from "effect"
 import { create } from "zustand"
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
+import { getPanelLayout } from "../lib/panelLayout.ts"
 import { storedThreadEntry, threadPartitionedStorage } from "../lib/threadStorage.ts"
 import { windowRole } from "../lib/windowEntry.ts"
 import { SidePanelViewId } from "./sidePanelViewIds.ts"
@@ -54,14 +55,31 @@ export const closeView = (panel: ProjectPanel, view: SidePanelViewId): ProjectPa
   views: panel.views.filter((each) => each !== view),
 })
 
+export interface FloatingArtifact {
+  readonly artifactId: string
+  readonly threadId: string | null
+}
+
+type OpenPage = (threadId: string) => void
+
 interface ProjectPanelsState {
   readonly panels: Readonly<Record<string, ProjectPanel>>
   readonly hostId: string | null
   readonly focusedThreadId: string | null
-  readonly visibleThreadId: string | null
+  readonly visibleThreadIds: ReadonlyArray<string>
   readonly composerThreadId: string | null
   readonly agent: string | null
-  readonly visit: (hostId: string) => () => void
+  readonly floating: FloatingArtifact | null
+  readonly lastFloating: FloatingArtifact | null
+  readonly floatingThreadShown: boolean
+  readonly floatingReturnsFocus: boolean
+  readonly openPage: OpenPage | null
+  readonly visit: (hostId: string, openPage?: OpenPage) => () => void
+  readonly float: (artifact: FloatingArtifact) => void
+  readonly switchFloating: (artifactId: string) => void
+  readonly showFloatingThread: (shown: boolean) => void
+  readonly closeFloating: (options?: { readonly returnFocus: boolean }) => void
+  readonly forgetFloating: () => void
   readonly change: (hostId: string, next: (panel: ProjectPanel) => ProjectPanel) => void
   readonly openThread: (hostId: string, threadId: string) => void
   readonly closeThread: (hostId: string) => void
@@ -82,12 +100,35 @@ export const hostOf = (threadId: string, state: Pick<ProjectPanelsState, "panels
     ? state.hostId
     : null
 
+export const activeThreadId = ({
+  floating,
+  focusedThreadId,
+}: Pick<ProjectPanelsState, "floating" | "focusedThreadId">) => floating?.threadId ?? focusedThreadId
+
+type FloatingPanes = Pick<ProjectPanelsState, "floating" | "floatingThreadShown">
+
+export const isCovered = (threadId: string, { floating, floatingThreadShown }: FloatingPanes) =>
+  floating !== null && !(floatingThreadShown && floating.threadId === threadId)
+
+export const showsTranscript = (
+  threadId: string,
+  state: FloatingPanes & Pick<ProjectPanelsState, "visibleThreadIds">,
+) => !isCovered(threadId, state) && state.visibleThreadIds.includes(threadId)
+
 export const takesPaneRequests = (
   threadId: string,
-  state: Pick<ProjectPanelsState, "panels" | "hostId" | "focusedThreadId">,
+  state: Pick<ProjectPanelsState, "panels" | "hostId" | "focusedThreadId" | "floating">,
+  inFloatingPanel: boolean,
 ) => {
+  if ((state.floating !== null) !== inFloatingPanel) return false
+  if (inFloatingPanel) return true
   if (hostOf(threadId, state) !== null) return state.focusedThreadId === threadId
   return state.hostId !== threadId || state.focusedThreadId === null
+}
+
+const withoutOne = (ids: ReadonlyArray<string>, id: string) => {
+  const index = ids.lastIndexOf(id)
+  return ids.filter((_, at) => at !== index)
 }
 
 const decodePanel = Schema.decodeUnknownOption(ProjectPanel)
@@ -111,27 +152,61 @@ export const useProjectPanels = create<ProjectPanelsState>()(
       panels: {},
       hostId: null,
       focusedThreadId: null,
-      visibleThreadId: null,
+      visibleThreadIds: [],
       composerThreadId: null,
       agent: null,
-      visit: (hostId) => {
-        set({ hostId })
+      floating: null,
+      lastFloating: null,
+      floatingThreadShown: true,
+      floatingReturnsFocus: true,
+      openPage: null,
+      visit: (hostId, openPage) => {
+        set({ hostId, openPage: openPage ?? null })
         return () => {
-          if (get().hostId === hostId) set({ hostId: null, focusedThreadId: null, agent: null })
+          if (get().hostId === hostId)
+            set({
+              hostId: null,
+              focusedThreadId: null,
+              agent: null,
+              floating: null,
+              lastFloating: null,
+              openPage: null,
+            })
         }
       },
+      float: (floating) =>
+        set({
+          floating,
+          lastFloating: floating,
+          floatingThreadShown: getPanelLayout() === "wide",
+          floatingReturnsFocus: true,
+        }),
+      switchFloating: (artifactId) =>
+        set(({ floating, floatingThreadShown }) => {
+          if (floating === null) return {}
+          const next = { ...floating, artifactId }
+          return {
+            floating: next,
+            lastFloating: next,
+            floatingThreadShown: floatingThreadShown && getPanelLayout() === "wide",
+          }
+        }),
+      showFloatingThread: (floatingThreadShown) => set({ floatingThreadShown }),
+      closeFloating: (options) => set({ floating: null, floatingReturnsFocus: options?.returnFocus ?? true }),
+      forgetFloating: () => set({ lastFloating: null }),
       change: (hostId, next) =>
         set((state) => ({ panels: { ...state.panels, [hostId]: next(selectProjectPanel(hostId)(state)) } })),
       openThread: (hostId, threadId) => {
         get().change(hostId, (panel) => openThread(panel, threadId))
-        set({ focusedThreadId: threadId, agent: null })
+        set({ focusedThreadId: threadId, agent: null, floating: null, floatingReturnsFocus: false })
       },
       closeThread: (hostId) => {
         get().change(hostId, closeThread)
         set({ focusedThreadId: null, agent: null })
       },
       replaceThread: (from, to) =>
-        set(({ panels, focusedThreadId }) => ({
+        set(({ panels, focusedThreadId, floating }) => ({
+          floating: floating?.threadId === from ? { ...floating, threadId: to } : floating,
           panels: Object.fromEntries(
             Object.entries(panels).map(([hostId, panel]) => [
               hostId,
@@ -144,16 +219,14 @@ export const useProjectPanels = create<ProjectPanelsState>()(
       leavePane: (threadId) => {
         if (get().focusedThreadId === threadId) set({ focusedThreadId: null })
       },
-      showTranscript: (visibleThreadId) => {
-        set({ visibleThreadId })
-        return () => {
-          if (get().visibleThreadId === visibleThreadId) set({ visibleThreadId: null })
-        }
+      showTranscript: (threadId) => {
+        set(({ visibleThreadIds }) => ({ visibleThreadIds: [...visibleThreadIds, threadId] }))
+        return () => set(({ visibleThreadIds }) => ({ visibleThreadIds: withoutOne(visibleThreadIds, threadId) }))
       },
-      showComposer: (composerThreadId) => {
-        set({ composerThreadId })
+      showComposer: (threadId) => {
+        set({ composerThreadId: threadId })
         return () => {
-          if (get().composerThreadId === composerThreadId) set({ composerThreadId: null })
+          if (get().composerThreadId === threadId) set({ composerThreadId: null })
         }
       },
       showAgent: (agent) => set({ agent }),

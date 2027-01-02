@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
 import { storedThreadEntry, threadPartitionedStorage } from "../lib/threadStorage.ts"
 import { windowRole } from "../lib/windowEntry.ts"
+import { useProjectPanels } from "./projectPanels.ts"
 import { ownsThread } from "./threadWindows.ts"
 import { useUi } from "./ui.ts"
 
@@ -50,7 +51,22 @@ export const reloadThreadArtifact = (threadId: string) => {
   useArtifacts.getState().select(threadId, typeof stored === "string" ? stored : null)
 }
 
-export const openArtifact = (threadId: string, id: string | null) => {
+export const openArtifact = (threadId: string, id: string | null, owner: string | null = threadId) => {
+  const { hostId, floating, float, switchFloating } = useProjectPanels.getState()
+  if (floating !== null && id === null) return
+  if (hostId === null || id === null || windowRole.kind !== "main") return showArtifact(threadId, id)
+  if (floating === null) float({ artifactId: id, threadId: owner })
+  else switchFloating(id)
+}
+
+export const revealArtifact = (threadId: string, id: string) => {
+  const { floating, switchFloating } = useProjectPanels.getState()
+  if (floating === null) return showArtifact(threadId, id)
+  useArtifacts.getState().select(threadId, id)
+  if (floating.threadId === threadId) switchFloating(id)
+}
+
+const showArtifact = (threadId: string, id: string | null) => {
   useArtifacts.getState().select(threadId, id)
   useUi.getState().showView(threadId, "artifacts")
 }

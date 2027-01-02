@@ -161,7 +161,7 @@ function RowArtifact({ hostId, artifact }: { hostId: string; artifact: Artifact 
       type="button"
       aria-label={m.artifact_open({ title: artifact.title })}
       title={artifact.title}
-      onClick={() => openArtifact(hostId, artifact.id)}
+      onClick={() => openArtifact(hostId, artifact.id, artifact.threadId ?? null)}
       className="group/card relative mt-1.5 mb-1 flex w-fit rounded-md pressable outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <ArtifactPreviewThumb

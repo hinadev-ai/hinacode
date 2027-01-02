@@ -40,7 +40,8 @@ import { useNow } from "../../lib/useNow.ts"
 import { cn } from "../../lib/utils.ts"
 import { m } from "../../paraglide/messages.js"
 import { getLocale } from "../../paraglide/runtime.js"
-import { useArtifacts } from "../../stores/artifacts.ts"
+import { openArtifact, useArtifacts } from "../../stores/artifacts.ts"
+import { useProjectPanels } from "../../stores/projectPanels.ts"
 import { useSeenArtifacts } from "../../stores/seenArtifacts.ts"
 import {
   ArrowLeftIcon,
@@ -96,16 +97,15 @@ const mentionInThread = (threadId: string, artifact: Artifact) => {
   toast(m.artifacts_mentioned({ title: `@${artifact.title}` }))
 }
 
-const copyMention = (artifact: Artifact) =>
+export const copyMention = (artifact: Artifact) =>
   navigator.clipboard.writeText(artifactMention(artifact.id)).then(() => toast(m.common_copied()))
 
-const useReadableByAgent = (threadId: string, artifact: Artifact | undefined) =>
+const useReadableByAgent = (threadId: string | null, artifact: Artifact | undefined) =>
   (artifact?.environmentId ?? null) === useThreadEnvironment(threadId)
 
 export function ArtifactsHeader({ thread }: { thread: Thread }) {
   const selected = useSelectedArtifact(thread.id)
   const select = useArtifacts((state) => state.select)
-  const readable = useReadableByAgent(thread.id, selected)
   if (selected === undefined) return <h2 className="truncate pl-2 text-sm font-medium">{m.panel_tab_artifacts()}</h2>
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1">
@@ -123,20 +123,29 @@ export function ArtifactsHeader({ thread }: { thread: Thread }) {
         {m.artifacts_version({ version: selected.version })}
       </span>
       <span className="flex-1" />
-      {readable && (
+      <ArtifactActions threadId={thread.id} artifact={selected} />
+    </div>
+  )
+}
+
+export function ArtifactActions({ threadId, artifact }: { threadId: string | null; artifact: Artifact }) {
+  const readable = useReadableByAgent(threadId, artifact)
+  return (
+    <>
+      {threadId !== null && readable && (
         <Button
           variant="ghost"
           size="icon-sm"
           aria-label={m.artifacts_mention()}
           title={m.artifacts_mention()}
-          action={() => mentionInThread(thread.id, selected)}
+          action={() => mentionInThread(threadId, artifact)}
         >
           <AtIcon aria-hidden />
         </Button>
       )}
-      {!inBrowser() && <ArtifactSharePopover artifact={selected} />}
-      {!inBrowser() && exportable(selected) && <ExportMenu artifact={selected} />}
-    </div>
+      {!inBrowser() && <ArtifactSharePopover artifact={artifact} />}
+      {!inBrowser() && exportable(artifact) && <ExportMenu artifact={artifact} />}
+    </>
   )
 }
 
@@ -147,7 +156,7 @@ const refreshedArtifacts = (registry: AtomRegistry.AtomRegistry) => {
 
 const focusOnMount = (element: HTMLElement | null) => element?.focus()
 
-function ArtifactTitle({ artifact }: { artifact: Artifact }) {
+export function ArtifactTitle({ artifact }: { artifact: Artifact }) {
   const registry = useContext(RegistryContext)
   const [editing, setEditing] = useState(false)
   const [refocus, setRefocus] = useState(false)
@@ -316,7 +325,10 @@ function ExportMenu({ artifact }: { artifact: Artifact }) {
 
 export function ArtifactsView({ thread }: { thread: Thread }) {
   const selected = useSelectedArtifact(thread.id)
-  const open = selected !== undefined
+  const floats = useProjectPanels(
+    (state) => selected !== undefined && (state.floating ?? state.lastFloating)?.artifactId === selected.id,
+  )
+  const open = selected !== undefined && !floats
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div inert={open} className={cn("flex min-h-0 flex-1 flex-col", open && "invisible absolute inset-0")}>
@@ -333,14 +345,22 @@ export function ArtifactsView({ thread }: { thread: Thread }) {
   )
 }
 
-function ArtifactDetail({ threadId, artifact }: { threadId: string; artifact: Artifact }) {
+export function ArtifactDetail({
+  threadId,
+  artifact,
+  canAsk = true,
+}: {
+  threadId: string
+  artifact: Artifact
+  canAsk?: boolean
+}) {
   const theme = useArtifactTheme()
   const { id, version } = artifact
   useEffect(() => useSeenArtifacts.getState().see({ id, version }), [id, version])
   if (artifact.kind === "whiteboard") return <WhiteboardView threadId={threadId} artifact={artifact} />
   if (artifact.kind === "sheet") return <SheetView threadId={threadId} artifact={artifact} />
-  if (isDocument(artifact)) return <DocumentView threadId={threadId} artifact={artifact} />
-  return <ArtifactPageView threadId={threadId} artifact={artifact} theme={theme} />
+  if (isDocument(artifact)) return <DocumentView threadId={threadId} artifact={artifact} canAsk={canAsk} />
+  return <ArtifactPageView threadId={threadId} artifact={artifact} theme={theme} canAsk={canAsk} />
 }
 
 const FILTER_OPTIONS: ReadonlyArray<readonly [ArtifactKindFilter, () => string]> = [
@@ -351,17 +371,9 @@ const FILTER_OPTIONS: ReadonlyArray<readonly [ArtifactKindFilter, () => string]>
   ["sheet", m.artifacts_filter_sheet],
 ]
 
-function ArtifactList({ threadId }: { threadId: string }) {
-  const artifacts = useAtomValue(artifactsAtom)
+export function ArtifactsFailed({ message }: { message: string }) {
   const refresh = useAtomRefresh(artifactsAtom)
-  const [filter, setFilter] = useState<ArtifactKindFilter>("all")
-  const [query, setQuery] = useState("")
-  const [viewport, setViewport] = useState<HTMLDivElement | null>(null)
-  const searchInput = useRef<HTMLInputElement>(null)
-  const deferredQuery = useDeferredValue(query.trim().toLowerCase())
-  const threadsById = useThreads((state) => state.byId)
-
-  const failed = (message: string) => (
+  return (
     <div role="alert" className="flex items-center gap-2">
       <p className="min-w-0 flex-1 text-xs wrap-anywhere text-destructive">{m.artifacts_failed({ message })}</p>
       <Button variant="outline" size="xs" onClick={refresh}>
@@ -369,6 +381,16 @@ function ArtifactList({ threadId }: { threadId: string }) {
       </Button>
     </div>
   )
+}
+
+function ArtifactList({ threadId }: { threadId: string }) {
+  const artifacts = useAtomValue(artifactsAtom)
+  const [filter, setFilter] = useState<ArtifactKindFilter>("all")
+  const [query, setQuery] = useState("")
+  const [viewport, setViewport] = useState<HTMLDivElement | null>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
+  const deferredQuery = useDeferredValue(query.trim().toLowerCase())
+  const threadsById = useThreads((state) => state.byId)
 
   const content = AsyncResult.builder(artifacts)
     .onInitial(() => <SkeletonList label={m.artifacts_loading()} rows={3} rowClassName="h-32" />)
@@ -489,20 +511,19 @@ function ArtifactList({ threadId }: { threadId: string }) {
         </div>
       )
     })
-    .onError((error) => failed(errorMessage(error)))
-    .orElse(() => failed(""))
+    .onError((error) => <ArtifactsFailed message={errorMessage(error)} />)
+    .orElse(() => <ArtifactsFailed message="" />)
 
   return <ViewBody viewportRef={setViewport}>{content}</ViewBody>
 }
 
 function NewArtifactMenu({ threadId }: { threadId: string }) {
   const registry = useContext(RegistryContext)
-  const select = useArtifacts((state) => state.select)
   const create = async (created: Promise<Artifact>, failed: (input: { message: string }) => string) => {
     try {
       const artifact = await created
       await refreshedArtifacts(registry)
-      select(threadId, artifact.id)
+      openArtifact(threadId, artifact.id)
     } catch (cause) {
       toast.error(failed({ message: errorMessage(cause) }))
     }
@@ -559,7 +580,20 @@ function NewArtifactMenu({ threadId }: { threadId: string }) {
   )
 }
 
-const artifactKey = (artifact: Artifact) => `${artifact.environmentId ?? ""}:${artifact.id}`
+export function useDeleteArtifact(artifact: Artifact) {
+  const signedIn = AsyncResult.getOrElse(useAtomValue(relayAccountAtom), () => null)?.state === "signedIn"
+  return async () => {
+    try {
+      if (signedIn) await callPromise("artifactShares.stop", { artifactId: artifact.id })
+      await callPromise("artifacts.delete", { id: artifact.id }, { environment: artifact.environmentId })
+      toast(m.artifacts_deleted({ title: artifact.title }))
+    } catch (cause) {
+      toast.error(m.artifacts_delete_failed({ title: artifact.title, message: errorMessage(cause) }))
+    }
+  }
+}
+
+export const artifactKey = (artifact: Artifact) => `${artifact.environmentId ?? ""}:${artifact.id}`
 
 const ESTIMATED_CARD_HEIGHT = 300
 const CARD_GAP = 12
@@ -660,7 +694,6 @@ function ArtifactRow({
   count: number
   sharesRow: boolean
 }) {
-  const select = useArtifacts((state) => state.select)
   const navigate = useNavigate()
   const origin = useThreads((state) =>
     artifact.threadId === undefined || artifact.threadId === threadId ? undefined : state.byId[artifact.threadId],
@@ -669,7 +702,7 @@ function ArtifactRow({
   const readable = useReadableByAgent(threadId, artifact)
   const now = useNow()
   const updated = formatRelativeTime(artifact.updatedAt, now, getLocale())
-  const signedIn = AsyncResult.getOrElse(useAtomValue(relayAccountAtom), () => null)?.state === "signedIn"
+  const remove = useDeleteArtifact(artifact)
   const previewResult = useArtifactPreview(threadId, artifact)
   const preview = AsyncResult.getOrElse(previewResult, () => null)
   const previewLoading = AsyncResult.isInitial(previewResult)
@@ -683,15 +716,6 @@ function ArtifactRow({
           ? preview.tabs.map((tab) => tab.name).join(", ") || null
           : null
 
-  const remove = async () => {
-    try {
-      if (signedIn) await callPromise("artifactShares.stop", { artifactId: artifact.id })
-      await callPromise("artifacts.delete", { id: artifact.id }, { environment: artifact.environmentId })
-      toast(m.artifacts_deleted({ title: artifact.title }))
-    } catch (cause) {
-      toast.error(m.artifacts_delete_failed({ title: artifact.title, message: errorMessage(cause) }))
-    }
-  }
   return (
     <ContextMenu>
       <ContextMenuTrigger
@@ -699,7 +723,7 @@ function ArtifactRow({
       >
         <button
           type="button"
-          onClick={() => select(threadId, artifact.id)}
+          onClick={() => openArtifact(threadId, artifact.id, artifact.threadId ?? null)}
           className="group/card flex size-full min-w-0 flex-col gap-2 rounded-xl border border-border bg-muted/30 p-2 text-start pressable outline-none hover:border-foreground/20 hover:bg-muted/60 hover:shadow-xs focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ArtifactPreviewThumb kind={kind} variant="card" preview={preview} loading={previewLoading} />

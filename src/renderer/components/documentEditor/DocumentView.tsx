@@ -4,9 +4,10 @@ import { Placeholder } from "@tiptap/extensions"
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react"
 import { AsyncResult } from "effect/reactivity"
 import { toast } from "sonner"
-import { type ReactNode, useEffect, useRef, useState, useTransition } from "react"
+import { type ReactNode, use, useEffect, useRef, useState, useTransition } from "react"
 import type { Artifact, ArtifactComment, DocumentContent } from "../../../shared/artifact.ts"
 import { useTheme } from "../../lib/appearance.ts"
+import { askAgent } from "../../lib/askAgent.ts"
 import { CodeHighlight, codeHighlightKey, type CodeTheme } from "./codeHighlight.ts"
 import { commentDetachedIds, CommentHighlights } from "./commentHighlight.ts"
 import { LinkEditing } from "./linkEditing.ts"
@@ -15,16 +16,17 @@ import { errorMessage } from "../../lib/errorMessage.ts"
 import { cn } from "../../lib/utils.ts"
 import { readAsDataUrl } from "../../lib/dataUrl.ts"
 import { callPromise, documentAtom, type EnvironmentId, onPushEvent } from "../../lib/rpc.ts"
+import { InFloatingPanel } from "../../lib/paneThread.ts"
 import { saveBeforeLeaving } from "../../lib/pendingSaves.ts"
 import { useClientSettings } from "../../lib/settings.ts"
 import { m } from "../../paraglide/messages.js"
-import { useDrafts } from "../../stores/drafts.ts"
 import { Button } from "../ui/button.tsx"
 import { ScrollArea } from "../ui/scroll-area.tsx"
 import { DocumentCallout } from "./DocumentCallout.tsx"
 import { documentExtensions, documentMarkdown } from "../../../shared/document/schema.ts"
 import { DocumentCodeBlock } from "./DocumentCodeBlock.tsx"
 import { DocumentImage } from "./documentImage.ts"
+import { DocumentOutline } from "./DocumentOutline.tsx"
 import { DocumentPaste } from "./documentPaste.ts"
 import "./documentEditor.css"
 import { LinkEditor, LinkHoverCard } from "./DocumentLinks.tsx"
@@ -48,11 +50,19 @@ const loadFailed = (message: string) => (
   </p>
 )
 
-export function DocumentView({ threadId, artifact }: { threadId: string; artifact: Artifact }) {
+export function DocumentView({
+  threadId,
+  artifact,
+  canAsk = true,
+}: {
+  threadId: string
+  artifact: Artifact
+  canAsk?: boolean
+}) {
   const content = useAtomValue(documentAtom(artifact.environmentId ?? null, artifact.id))
   return AsyncResult.builder(content)
     .onInitial(() => <p className="animate-reveal p-4 text-xs text-muted-foreground">{m.documents_loading()}</p>)
-    .onSuccess((loaded) => <DocumentEditor threadId={threadId} artifact={artifact} loaded={loaded} />)
+    .onSuccess((loaded) => <DocumentEditor threadId={threadId} artifact={artifact} canAsk={canAsk} loaded={loaded} />)
     .onError((error) => loadFailed(errorMessage(error)))
     .orElse(() => loadFailed(""))
 }
@@ -101,10 +111,12 @@ const extensions = (
 function DocumentEditor({
   threadId,
   artifact,
+  canAsk,
   loaded,
 }: {
   threadId: string
   artifact: Artifact
+  canAsk: boolean
   loaded: DocumentContent
 }) {
   const [status, setStatus] = useState<SaveStatus>({ type: "saved" })
@@ -114,6 +126,7 @@ function DocumentEditor({
   })
   const [draft, setDraft] = useState<CommentDraft | null>(null)
   const [, startTransition] = useTransition()
+  const inFloatingPanel = use(InFloatingPanel)
   const editorColumn = useRef<HTMLDivElement>(null)
   const feedback = useFeedback(artifact)
   const actions = useFeedbackActions(artifact)
@@ -205,6 +218,7 @@ function DocumentEditor({
   return (
     <div className="@container flex min-h-0 flex-1 flex-col transition-[opacity,translate] duration-200 ease-out starting:opacity-0 motion-safe:starting:translate-x-2">
       <div className="flex min-h-0 flex-1">
+        {inFloatingPanel && <DocumentOutline editor={editor} />}
         <div ref={editorColumn} className={cn("flex min-w-0 flex-1 flex-col", comments.open && "@max-2xl:hidden")}>
           <DocumentToolbar editor={editor} />
           {draft === null && <SelectionMenu editor={editor} onComment={startComment} />}
@@ -244,6 +258,7 @@ function DocumentEditor({
       <DocumentFooter
         threadId={threadId}
         artifact={artifact}
+        canAsk={canAsk}
         status={status}
         sync={sync}
         comments={
@@ -300,23 +315,22 @@ const statusText = (status: SaveStatus) => {
 function DocumentFooter({
   threadId,
   artifact,
+  canAsk,
   status,
   sync,
   comments,
 }: {
   threadId: string
   artifact: Artifact
+  canAsk: boolean
   status: SaveStatus
   sync: DocumentSync
   comments: ReactNode
 }) {
-  const askAgent = async () => {
+  const ask = async () => {
     const revision = await sync.saveEdits()
-    if (revision === null) return
-    const prompt = m.documents_ask_prompt({ title: artifact.title, id: artifact.id, revision })
-    const { byThreadId, setText } = useDrafts.getState()
-    const draft = byThreadId[threadId]?.text ?? ""
-    setText(threadId, draft.trim() === "" ? prompt : `${draft.trimEnd()}\n\n${prompt}`)
+    if (revision !== null)
+      askAgent(threadId, m.documents_ask_prompt({ title: artifact.title, id: artifact.id, revision }))
   }
   return (
     <div className="flex shrink-0 items-center gap-2 border-t border-border px-3 py-1.5">
@@ -331,9 +345,11 @@ function DocumentFooter({
         </Button>
       )}
       {comments}
-      <Button variant="outline" size="xs" action={askAgent}>
-        {m.documents_ask_agent()}
-      </Button>
+      {canAsk && (
+        <Button variant="outline" size="xs" action={ask}>
+          {m.documents_ask_agent()}
+        </Button>
+      )}
     </div>
   )
 }

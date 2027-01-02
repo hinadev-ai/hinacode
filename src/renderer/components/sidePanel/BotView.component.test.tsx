@@ -206,7 +206,7 @@ beforeEach(async () => {
   artifacts = []
   useSeenArtifacts.setState({ since: at, versions: {} })
   useUi.setState({ projectSettingsId: null })
-  useProjectPanels.setState({ panels: {}, hostId: null, focusedThreadId: null, visibleThreadId: null })
+  useProjectPanels.setState({ panels: {}, hostId: null, focusedThreadId: null, visibleThreadIds: [] })
   useUnseen.setState({ byThreadId: {} })
   usePullRequests.setState({ byThreadId: {} })
   projects = [project("web", "folder"), project("Conductor", "bot")]

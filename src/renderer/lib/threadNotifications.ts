@@ -7,7 +7,7 @@ import { m } from "../paraglide/messages.js"
 import { router } from "../router.tsx"
 import { useLocale } from "../stores/locale.ts"
 import { useMessages } from "../stores/messages.ts"
-import { useProjectPanels } from "../stores/projectPanels.ts"
+import { isCovered, showsTranscript, useProjectPanels } from "../stores/projectPanels.ts"
 import { useThreads } from "../stores/threads.ts"
 import { ownsThread } from "../stores/threadWindows.ts"
 import { useUi } from "../stores/ui.ts"
@@ -134,10 +134,12 @@ export const inlineQuestion = ({ questions: [question, ...rest] }: QuestionReque
   question !== undefined && rest.length === 0 && question.allowsText && !question.secret ? question : undefined
 
 const isOpen = (threadId: string) =>
-  router.matchRoute({ to: "/thread/$threadId", params: { threadId } }) !== false ||
-  useProjectPanels.getState().visibleThreadId === threadId
+  (router.matchRoute({ to: "/thread/$threadId", params: { threadId } }) !== false &&
+    !isCovered(threadId, useProjectPanels.getState())) ||
+  showsTranscript(threadId, useProjectPanels.getState())
 
 const showsRequests = (threadId: string) =>
+  !isCovered(threadId, useProjectPanels.getState()) &&
   useProjectPanels.getState().composerThreadId === threadId &&
   useMessages.getState().byThread[threadId]?.status === "ready"
 
