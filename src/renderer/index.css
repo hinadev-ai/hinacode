@@ -269,8 +269,8 @@
   --color-vcs-added: var(--vcs-added);
   --color-syntax-token: var(--syntax-token);
   --color-syntax-token-tint: var(--syntax-token-tint);
-  /* Find matches tint the text background with the accent; the current one is stronger and outlined. */
-  --color-find-match: color-mix(in oklab, var(--syntax-token) 18%, transparent);
+  /* Find matches tint and outline the text with the accent; the current one is solid. */
+  --color-find-match: color-mix(in oklab, var(--syntax-token) 12%, transparent);
   --color-find-match-ring: var(--syntax-token);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);

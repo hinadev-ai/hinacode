@@ -20,7 +20,7 @@ const ROWS = ["sidebar", "sidebar-row-hover", "sidebar-row-selected"] as const
 const ANSI_COLORS = Array.from({ length: 16 }, (_, index) => `term-color-${index}`)
 const ANSI_TEXT_COLORS = ANSI_COLORS.slice(1)
 
-const FIND_MATCH = "color-mix(in oklab, var(--syntax-token) 18%, var(--background))"
+const FIND_MATCH = "color-mix(in oklab, var(--syntax-token) 12%, transparent)"
 
 const on = (inks: ReadonlyArray<string>, surfaces: ReadonlyArray<string>): ReadonlyArray<Pair> =>
   inks.flatMap((ink) => surfaces.map((surface) => [ink, surface] as const))
@@ -46,7 +46,8 @@ const TEXT = [
   ...on(ANSI_TEXT_COLORS, ["background"]),
   ...ANSI_COLORS.map((label) => [`contrast-color(var(--${label}))`, label] as const),
   ["background", "syntax-token"],
-  ["foreground", FIND_MATCH],
+  ["foreground", `${FIND_MATCH} over background`],
+  ["foreground", `${FIND_MATCH} over muted`],
 ] satisfies ReadonlyArray<Pair>
 
 const diffLine = (theme: ThemeId, change: "addition" | "deletion") =>
@@ -59,7 +60,6 @@ const codeSurfaces = (theme: ThemeId) => [
   diffLine(theme, "deletion"),
   "diffs-bg-addition-emphasis-override",
   "diffs-bg-deletion-emphasis-override",
-  FIND_MATCH,
 ]
 
 const EDGES_AND_MARKS = [
@@ -109,7 +109,7 @@ function contrastOf([ink, surface]: Pair): number {
     })
     return red * 0.2126 + green * 0.7152 + blue * 0.0722
   }
-  paint(surface)
+  for (const layer of surface.split(" over ").reverse()) paint(layer)
   const under = luminance()
   paint(ink)
   const over = luminance()
