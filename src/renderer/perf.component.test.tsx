@@ -149,6 +149,7 @@ test("composer typing keeps renders bounded with zero getComputedStyle and zero 
   const setItemSpy = vi.spyOn(Storage.prototype, "setItem")
   commits = 0
 
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
   const sample = "abcdefghijklmnopqrst"
   await userEvent.keyboard(sample)
 
