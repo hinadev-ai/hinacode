@@ -33,8 +33,12 @@ describe("resolveKeymap", () => {
 describe("conflictsOf", () => {
   test("a recorded physical key conflicts with a default on the same key", () => {
     const keymap = resolveKeymap({ "thread.new": "Mod+[KeyB]" })
-    expect(conflictsOf(keymap, "thread.new", defaultSettings.experimental).map((command) => command.id)).toStrictEqual(["sidebar.toggle"])
-    expect(conflictsOf(keymap, "sidebar.toggle", defaultSettings.experimental).map((command) => command.id)).toStrictEqual(["thread.new"])
+    expect(conflictsOf(keymap, "thread.new", defaultSettings.experimental).map((command) => command.id)).toStrictEqual([
+      "sidebar.toggle",
+    ])
+    expect(
+      conflictsOf(keymap, "sidebar.toggle", defaultSettings.experimental).map((command) => command.id),
+    ).toStrictEqual(["thread.new"])
   })
 
   test("unbound commands conflict with nothing", () => {
