@@ -106,7 +106,7 @@ Feature: An artifact floats over the project with its thread
   Scenario: The model shortcut shows the hidden thread and its models
     Given the window is narrow
     When I open the artifact "Storyboard" from the project's panel
-    And I press "ControlOrMeta+Alt+m" in the project window
+    And I press the model shortcut
     Then only the floating thread shows
     And the list of models is open
 

@@ -258,6 +258,10 @@ When("I press {string} in the project window", async ({ activityApp: app }, chor
   await app.page.keyboard.press(chord)
 })
 
+When("I press the model shortcut", async ({ activityApp: app }) => {
+  await app.page.keyboard.press(process.platform === "darwin" ? "Meta+Control+m" : "Control+Alt+m")
+})
+
 When("I rename the thread from the command palette", async ({ activityApp: app }) => {
   await app.page.keyboard.press("ControlOrMeta+Shift+p")
   await app.page.keyboard.type("Rename")
