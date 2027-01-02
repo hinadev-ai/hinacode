@@ -15,13 +15,13 @@ import { toast } from "sonner"
 import type { Artifact } from "../../../shared/artifact.ts"
 import { addArtifactProblem, artifactProblemMessage } from "../../../shared/artifactProblems.ts"
 import { artifactUrl } from "../../../shared/channels.ts"
+import { askAgent } from "../../lib/askAgent.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { resourceUrl, servedSandbox } from "../../lib/resourceUrl.ts"
 import { callPromise } from "../../lib/rpc.ts"
 import { cn } from "../../lib/utils.ts"
 import { observeVisibleAnimation } from "../../lib/visibleAnimation.ts"
 import { m } from "../../paraglide/messages.js"
-import { useDrafts } from "../../stores/drafts.ts"
 import { CommentInput } from "../artifactComments/CommentInput.tsx"
 import { CommentsPane } from "../artifactComments/CommentsPane.tsx"
 import { loadedFeedback, useFeedback, useFeedbackActions } from "../artifactComments/feedback.ts"
@@ -176,23 +176,19 @@ function ArtifactIframeStage({
 function ArtifactProblems({
   threadId,
   artifact,
+  canAsk,
   problems,
   onClear,
 }: {
   threadId: string
   artifact: Artifact
+  canAsk: boolean
   problems: ReadonlyArray<string>
   onClear: () => void
 }) {
   const askToFix = () => {
-    const { byThreadId, setText } = useDrafts.getState()
-    const draft = byThreadId[threadId]?.text ?? ""
-    const prompt = m.artifacts_fix_prompt({
-      title: artifact.title,
-      id: artifact.id,
-      problems: problems.map((problem) => `- ${problem}`).join("\n"),
-    })
-    setText(threadId, draft.trim() === "" ? prompt : `${draft.trimEnd()}\n\n${prompt}`)
+    const listed = problems.map((problem) => `- ${problem}`).join("\n")
+    askAgent(threadId, m.artifacts_fix_prompt({ title: artifact.title, id: artifact.id, problems: listed }))
   }
   return (
     <section
@@ -207,9 +203,11 @@ function ArtifactProblems({
         <Button variant="ghost" size="xs" action={onClear}>
           {m.artifacts_problems_clear()}
         </Button>
-        <Button variant="outline" size="xs" action={askToFix}>
-          {m.artifacts_ask_to_fix()}
-        </Button>
+        {canAsk && (
+          <Button variant="outline" size="xs" action={askToFix}>
+            {m.artifacts_ask_to_fix()}
+          </Button>
+        )}
       </div>
       <ul className="min-h-0 scrollbar-gutter-stable overflow-y-auto font-mono text-xs text-muted-foreground">
         {problems.map((problem) => (
@@ -226,10 +224,12 @@ export function ArtifactPageView({
   threadId,
   artifact,
   theme,
+  canAsk = true,
 }: {
   threadId: string
   artifact: Artifact
   theme: string
+  canAsk?: boolean
 }) {
   const [mode, setMode] = useState<PageViewMode>("preview")
   const [viewport, setViewport] = useState<ViewportPreset>("fit")
@@ -259,12 +259,11 @@ export function ArtifactPageView({
     })
   }
 
-  const askAgent = () => {
-    const { byThreadId, setText } = useDrafts.getState()
-    const draft = byThreadId[threadId]?.text ?? ""
-    const prompt = m.artifacts_ask_page_prompt({ title: artifact.title, id: artifact.id, version: artifact.version })
-    setText(threadId, draft.trim() === "" ? prompt : `${draft.trimEnd()}\n\n${prompt}`)
-  }
+  const ask = () =>
+    askAgent(
+      threadId,
+      m.artifacts_ask_page_prompt({ title: artifact.title, id: artifact.id, version: artifact.version }),
+    )
 
   return (
     <Tabs
@@ -353,6 +352,7 @@ export function ArtifactPageView({
               <ArtifactProblems
                 threadId={threadId}
                 artifact={artifact}
+                canAsk={canAsk}
                 problems={problems}
                 onClear={() => startTransition(() => setProblemState({ version: artifact.version, items: [] }))}
               />
@@ -405,9 +405,11 @@ export function ArtifactPageView({
           {m.comments_title()}
           {openCount > 0 && <span className="text-muted-foreground tabular-nums">{openCount}</span>}
         </Button>
-        <Button variant="outline" size="xs" action={askAgent}>
-          {m.artifacts_ask_agent()}
-        </Button>
+        {canAsk && (
+          <Button variant="outline" size="xs" action={ask}>
+            {m.artifacts_ask_agent()}
+          </Button>
+        )}
       </div>
     </Tabs>
   )

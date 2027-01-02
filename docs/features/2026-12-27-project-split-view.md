@@ -26,8 +26,10 @@ An artifact opened on a project's page, from the Artifacts row, a thread's row, 
 - The header steps through the thread's artifacts, and the card of the open one is ringed in the transcript. Another card switches the artifact and keeps the thread.
 - Escape closes the innermost thing: a menu, then the focus in an editor, then the panel. A terminal keeps its Escape. Closing returns the focus to what opened the panel, and the page keeps its draft and scroll position.
 - The thread's menu opens it beside the project or as a full page. Opening one of its views, such as Changes, or its terminal does the same, because the panel has no place for them.
-- In a narrow window the panel shows the artifact or the thread, one at a time, starts with the artifact, and returns to it when a card is clicked.
-- An archived thread shows its state and can be reopened. When the thread is deleted or its machine is not connected, a line says so and the artifact takes the full width.
+- In a narrow window the panel shows the artifact or the thread, one at a time, starts with the artifact, and returns to it when a card is clicked. A button labelled "Thread" shows the thread.
+- An archived thread shows its state and can be reopened. When the thread is deleted or its machine is not connected, a line says so, the artifact takes the full width, and it offers no Ask agent, because no thread would read the question.
+- Ask agent writes into the thread's draft. When the thread is hidden, it also shows the thread and moves the focus to its composer.
+- The header and its close button are there from the start. Until the artifact is loaded, the panel shows a loading state, or the error with a retry.
 - While the panel is open, the threads under it count as hidden, so they notify and stay unread.
 - On other pages, and in a project's own window, an artifact still opens in the side panel. That window does not own the thread, so it could not keep a reply typed there.
 
@@ -61,7 +63,7 @@ An artifact opened on a project's page, from the Artifacts row, a thread's row, 
 ## Verification
 
 - `e2e/features/project-split.feature` covers opening from the list and from a message, an approval and Stop while the project runs, drafts, tabs, answering and stopping a thread from its changes, a restart, a narrow window, a hidden panel and swapping.
-- `e2e/features/floating-artifact.feature` covers the floating panel: switching, a running turn, Escape, the draft, scroll position and focus after closing, a narrow window, find, renaming, the terminal shortcut, deleting, a missing thread and the way to the side panel.
+- `e2e/features/floating-artifact.feature` covers the floating panel: switching, a running turn, Escape, the draft, scroll position and focus after closing, a narrow window, find, renaming, the terminal shortcut, deleting, Ask agent, a missing thread and the way to the side panel.
 - `e2e/features/split-view.feature` covers the workspace split: the wheel and the scrollbar beside a composer, and thread links on each side and from a thread window.
 - `sidePanel/ProjectSidePanel.component.test.tsx` covers which side Stop acts on, queued messages after Stop, a draft that is placed while another tab is open, and the composer across tabs.
 - `stores/projectPanels.test.ts`, `lib/startThread.test.ts` and `sidePanel/BotView.component.test.tsx` cover the stored state, a draft that changes id in the panel, and the links.

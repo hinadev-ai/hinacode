@@ -318,9 +318,36 @@ Then(
   },
 )
 
-Then("the project has a draft about {string}", async ({ activityApp: app }, title: string) => {
-  await expect(projectMessage(app.page)).toContainText(title)
+Given("I typed {string} in the project", async ({ activityApp: app }, text: string) => {
+  await projectMessage(app.page).click()
+  await app.page.keyboard.type(text)
 })
+
+Then("the project's draft is still {string}", async ({ activityApp: app }, draft: string) => {
+  await expect(projectMessage(app.page)).toHaveText(draft)
+})
+
+Then("the open document offers no way to ask the agent", async ({ activityApp: app }) => {
+  await expect(floating(app.page).getByRole("button", { name: /^Comments/ })).toBeVisible()
+  await expect(floating(app.page).getByRole("button", { name: "Ask agent", exact: true })).toHaveCount(0)
+})
+
+When("I hide the thread", async ({ activityApp: app }) => {
+  await floating(app.page).getByRole("button", { name: "Hide thread", exact: true }).click()
+  await expect(thread(app.page)).toHaveCount(0)
+})
+
+Then("the button that shows the thread reads {string}", async ({ activityApp: app }, label: string) => {
+  await expect(floating(app.page).getByRole("button", { name: "Show thread", exact: true })).toHaveText(label)
+})
+
+Then(
+  "the composer of the floating thread has the focus and a draft about {string}",
+  async ({ activityApp: app }, title: string) => {
+    await expect(message(app.page)).toBeFocused()
+    await expect(message(app.page)).toContainText(title)
+  },
+)
 
 Given("the project's panel shows all artifacts", async ({ activityApp: app }) => {
   await sidePanel(app.page).getByRole("button", { name: "Open a tab", exact: true }).click()

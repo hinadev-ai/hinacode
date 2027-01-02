@@ -7,6 +7,7 @@ import { toast } from "sonner"
 import { type ReactNode, use, useEffect, useRef, useState, useTransition } from "react"
 import type { Artifact, ArtifactComment, DocumentContent } from "../../../shared/artifact.ts"
 import { useTheme } from "../../lib/appearance.ts"
+import { askAgent } from "../../lib/askAgent.ts"
 import { CodeHighlight, codeHighlightKey, type CodeTheme } from "./codeHighlight.ts"
 import { commentDetachedIds, CommentHighlights } from "./commentHighlight.ts"
 import { LinkEditing } from "./linkEditing.ts"
@@ -19,7 +20,6 @@ import { InFloatingPanel } from "../../lib/paneThread.ts"
 import { saveBeforeLeaving } from "../../lib/pendingSaves.ts"
 import { useClientSettings } from "../../lib/settings.ts"
 import { m } from "../../paraglide/messages.js"
-import { useDrafts } from "../../stores/drafts.ts"
 import { Button } from "../ui/button.tsx"
 import { ScrollArea } from "../ui/scroll-area.tsx"
 import { DocumentCallout } from "./DocumentCallout.tsx"
@@ -50,11 +50,19 @@ const loadFailed = (message: string) => (
   </p>
 )
 
-export function DocumentView({ threadId, artifact }: { threadId: string; artifact: Artifact }) {
+export function DocumentView({
+  threadId,
+  artifact,
+  canAsk = true,
+}: {
+  threadId: string
+  artifact: Artifact
+  canAsk?: boolean
+}) {
   const content = useAtomValue(documentAtom(artifact.environmentId ?? null, artifact.id))
   return AsyncResult.builder(content)
     .onInitial(() => <p className="animate-reveal p-4 text-xs text-muted-foreground">{m.documents_loading()}</p>)
-    .onSuccess((loaded) => <DocumentEditor threadId={threadId} artifact={artifact} loaded={loaded} />)
+    .onSuccess((loaded) => <DocumentEditor threadId={threadId} artifact={artifact} canAsk={canAsk} loaded={loaded} />)
     .onError((error) => loadFailed(errorMessage(error)))
     .orElse(() => loadFailed(""))
 }
@@ -103,10 +111,12 @@ const extensions = (
 function DocumentEditor({
   threadId,
   artifact,
+  canAsk,
   loaded,
 }: {
   threadId: string
   artifact: Artifact
+  canAsk: boolean
   loaded: DocumentContent
 }) {
   const [status, setStatus] = useState<SaveStatus>({ type: "saved" })
@@ -248,6 +258,7 @@ function DocumentEditor({
       <DocumentFooter
         threadId={threadId}
         artifact={artifact}
+        canAsk={canAsk}
         status={status}
         sync={sync}
         comments={
@@ -304,23 +315,22 @@ const statusText = (status: SaveStatus) => {
 function DocumentFooter({
   threadId,
   artifact,
+  canAsk,
   status,
   sync,
   comments,
 }: {
   threadId: string
   artifact: Artifact
+  canAsk: boolean
   status: SaveStatus
   sync: DocumentSync
   comments: ReactNode
 }) {
-  const askAgent = async () => {
+  const ask = async () => {
     const revision = await sync.saveEdits()
-    if (revision === null) return
-    const prompt = m.documents_ask_prompt({ title: artifact.title, id: artifact.id, revision })
-    const { byThreadId, setText } = useDrafts.getState()
-    const draft = byThreadId[threadId]?.text ?? ""
-    setText(threadId, draft.trim() === "" ? prompt : `${draft.trimEnd()}\n\n${prompt}`)
+    if (revision !== null)
+      askAgent(threadId, m.documents_ask_prompt({ title: artifact.title, id: artifact.id, revision }))
   }
   return (
     <div className="flex shrink-0 items-center gap-2 border-t border-border px-3 py-1.5">
@@ -335,9 +345,11 @@ function DocumentFooter({
         </Button>
       )}
       {comments}
-      <Button variant="outline" size="xs" action={askAgent}>
-        {m.documents_ask_agent()}
-      </Button>
+      {canAsk && (
+        <Button variant="outline" size="xs" action={ask}>
+          {m.documents_ask_agent()}
+        </Button>
+      )}
     </div>
   )
 }

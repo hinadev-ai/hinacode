@@ -2,6 +2,7 @@ import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { useAtomValue } from "@effect/atom-react"
 import {
   ArrowLeftIcon,
+  ChatIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -13,12 +14,13 @@ import {
   TrashIcon,
 } from "@hinacode/icons"
 import { cn } from "cn"
-import { AsyncResult } from "effect/reactivity"
+import { AsyncResult, type Atom } from "effect/reactivity"
 import { type ReactNode, Suspense, useEffect, useRef } from "react"
 import type { Artifact } from "../../shared/artifact.ts"
 import type { Thread } from "../../shared/domain.ts"
 import { toast } from "sonner"
 import { environmentName, useClouds } from "../lib/environments.ts"
+import { errorMessage } from "../lib/errorMessage.ts"
 import { openBeside } from "../lib/openBeside.ts"
 import { usePanelLayout, useThreadFitsBeside } from "../lib/panelLayout.ts"
 import { InFloatingPanel, PaneThread } from "../lib/paneThread.ts"
@@ -35,6 +37,7 @@ import {
   ArtifactActions,
   ArtifactDetail,
   artifactKey,
+  ArtifactsFailed,
   ArtifactTitle,
   copyMention,
   useDeleteArtifact,
@@ -53,6 +56,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu.tsx"
+import { SkeletonList } from "./ui/skeleton.tsx"
 
 const noArtifacts: ReadonlyArray<Artifact> = []
 
@@ -145,35 +149,50 @@ function PanelContent({ hostId, floating }: { hostId: string; floating: Floating
     </Button>
   )
   const artifactShown = wide || !threadShown
+  const threadLabel = threadShown ? m.floating_artifact_hide_thread() : m.floating_artifact_show_thread()
+  const threadToggle =
+    wide || thread === undefined ? (
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        disabled={thread === undefined}
+        aria-expanded={threadShown}
+        aria-label={threadLabel}
+        title={threadLabel}
+        onClick={() => showThread(!threadShown)}
+      >
+        <SidebarFillIcon aria-hidden className="-scale-x-100" />
+      </Button>
+    ) : (
+      <Button variant="outline" size="sm" aria-label={threadLabel} title={threadLabel} onClick={() => showThread(true)}>
+        <ChatIcon aria-hidden />
+        {m.floating_artifact_thread()}
+      </Button>
+    )
 
   return (
     <>
       <DialogPrimitive.Title className="sr-only">{artifact?.title ?? m.panel_tab_artifacts()}</DialogPrimitive.Title>
       <div hidden={!artifactShown} className={cn("min-h-0 min-w-0 flex-2 flex-col", artifactShown && "flex")}>
-        {artifact !== undefined && (
+        <ArtifactBar
+          artifact={artifact}
+          siblings={siblings}
+          threadId={thread === undefined ? null : threadId}
+          threadToggle={threadToggle}
+          close={!threadShown && closeButton}
+        />
+        {artifact === undefined ? (
+          <ArtifactPending loaded={loaded} />
+        ) : (
           <>
-            <ArtifactBar
-              artifact={artifact}
-              siblings={siblings}
-              threadId={thread === undefined ? null : threadId}
-              threadToggle={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={thread === undefined}
-                  aria-expanded={threadShown}
-                  aria-label={threadShown ? m.floating_artifact_hide_thread() : m.floating_artifact_show_thread()}
-                  title={threadShown ? m.floating_artifact_hide_thread() : m.floating_artifact_show_thread()}
-                  onClick={() => showThread(!threadShown)}
-                >
-                  <SidebarFillIcon aria-hidden className="-scale-x-100" />
-                </Button>
-              }
-              close={!threadShown && closeButton}
-            />
             {thread === undefined && <ThreadGone artifact={artifact} />}
             <Suspense>
-              <ArtifactDetail key={artifactKey(artifact)} threadId={thread?.id ?? hostId} artifact={artifact} />
+              <ArtifactDetail
+                key={artifactKey(artifact)}
+                threadId={thread?.id ?? hostId}
+                artifact={artifact}
+                canAsk={thread !== undefined}
+              />
             </Suspense>
           </>
         )}
@@ -205,6 +224,19 @@ function PanelContent({ hostId, floating }: { hostId: string; floating: Floating
   )
 }
 
+function ArtifactPending({ loaded }: { loaded: Atom.Type<typeof artifactsAtom> }) {
+  return (
+    <div className="p-4">
+      {AsyncResult.matchWithWaiting(loaded, {
+        onWaiting: () => <SkeletonList label={m.artifacts_loading()} rows={3} rowClassName="h-32" />,
+        onError: (error) => <ArtifactsFailed message={errorMessage(error)} />,
+        onDefect: () => <ArtifactsFailed message="" />,
+        onSuccess: () => null,
+      })}
+    </div>
+  )
+}
+
 function ThreadGone({ artifact }: { artifact: Artifact }) {
   const clouds = useClouds()
   const { environmentId } = artifact
@@ -223,7 +255,7 @@ function ArtifactBar({
   threadToggle,
   close,
 }: {
-  artifact: Artifact
+  artifact: Artifact | undefined
   siblings: ReadonlyArray<Artifact>
   threadId: string | null
   threadToggle: ReactNode
@@ -231,12 +263,24 @@ function ArtifactBar({
 }) {
   return (
     <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-border px-3 py-2">
-      <ArtifactKindIcon artifact={artifact} className="size-4 shrink-0 text-muted-foreground" />
-      <ArtifactTitle key={artifactKey(artifact)} artifact={artifact} />
-      <ArtifactMenu artifact={artifact} siblings={siblings} />
+      {artifact === undefined ? (
+        <p aria-hidden className="truncate text-sm font-medium">
+          {m.panel_tab_artifacts()}
+        </p>
+      ) : (
+        <>
+          <ArtifactKindIcon artifact={artifact} className="size-4 shrink-0 text-muted-foreground" />
+          <ArtifactTitle key={artifactKey(artifact)} artifact={artifact} />
+          <ArtifactMenu artifact={artifact} siblings={siblings} />
+        </>
+      )}
       <div className="ms-auto flex shrink-0 items-center gap-1">
-        <ArtifactSteps artifact={artifact} siblings={siblings} />
-        <ArtifactActions threadId={threadId} artifact={artifact} />
+        {artifact !== undefined && (
+          <>
+            <ArtifactSteps artifact={artifact} siblings={siblings} />
+            <ArtifactActions threadId={threadId} artifact={artifact} />
+          </>
+        )}
         {threadToggle}
         {close}
       </div>

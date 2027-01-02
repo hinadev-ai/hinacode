@@ -2813,6 +2813,7 @@
   "floating_artifact_next": "下一個成品",
   "floating_artifact_hide_thread": "隱藏對話串",
   "floating_artifact_show_thread": "顯示對話串",
+  "floating_artifact_thread": "對話串",
   "floating_artifact_show": "顯示成品",
   "floating_artifact_actions": "{title} 的操作",
   "floating_thread_open_elsewhere": "在其他位置開啟 {title}",

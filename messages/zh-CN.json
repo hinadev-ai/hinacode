@@ -2840,6 +2840,7 @@
   "floating_artifact_next": "下一个成品",
   "floating_artifact_hide_thread": "隐藏对话",
   "floating_artifact_show_thread": "显示对话",
+  "floating_artifact_thread": "对话",
   "floating_artifact_show": "显示成品",
   "floating_artifact_actions": "{title} 的操作",
   "floating_thread_open_elsewhere": "在其他位置打开 {title}",

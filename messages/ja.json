@@ -2750,6 +2750,7 @@
   "floating_artifact_next": "次のアーティファクト",
   "floating_artifact_hide_thread": "スレッドを隠す",
   "floating_artifact_show_thread": "スレッドを表示",
+  "floating_artifact_thread": "スレッド",
   "floating_artifact_show": "アーティファクトを表示",
   "floating_artifact_actions": "{title} の操作",
   "floating_thread_open_elsewhere": "{title} を別の場所で開く",

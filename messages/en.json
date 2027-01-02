@@ -2858,6 +2858,7 @@
   "floating_artifact_next": "Next artifact",
   "floating_artifact_hide_thread": "Hide thread",
   "floating_artifact_show_thread": "Show thread",
+  "floating_artifact_thread": "Thread",
   "floating_artifact_show": "Show artifact",
   "floating_artifact_actions": "Actions for {title}",
   "floating_thread_open_elsewhere": "Open {title} elsewhere",

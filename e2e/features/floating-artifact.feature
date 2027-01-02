@@ -44,6 +44,7 @@ Feature: An artifact floats over the project with its thread
     Given the window is narrow
     When I open the artifact "Storyboard" from the project's panel
     Then only the artifact "Storyboard" shows
+    And the button that shows the thread reads "Thread"
     When I show the thread
     Then only the floating thread shows
 
@@ -139,12 +140,27 @@ Feature: An artifact floats over the project with its thread
     When I delete the open artifact
     Then the floating panel is closed
 
-  Scenario: An artifact whose thread is gone still opens, and asks the project
+  Scenario: An artifact whose thread is gone still opens, and leaves the project's draft alone
+    Given I typed "Half a thought" in the project
     When I open the mention of "Early notes" in the project
     Then the floating panel shows "Early notes" and says that its thread is gone
-    When I ask the agent about the open document
-    And I press Escape
-    Then the project has a draft about "Early notes"
+    And the open document offers no way to ask the agent
+    When I press Escape
+    Then the floating panel is closed
+    And the project's draft is still "Half a thought"
+
+  Scenario: Asking the agent shows the hidden thread and puts the focus in its composer
+    When I open the artifact "Storyboard" from the project's panel
+    And I hide the thread
+    And I ask the agent about the open document
+    Then the composer of the floating thread has the focus and a draft about "Storyboard"
+
+  Scenario: Asking the agent in a narrow window shows the thread
+    Given the window is narrow
+    When I open the artifact "Storyboard" from the project's panel
+    And I ask the agent about the open document
+    Then only the floating thread shows
+    And the composer of the floating thread has the focus and a draft about "Storyboard"
 
   Scenario: Find does not open under the panel when the artifact's thread is gone
     When I open the mention of "Early notes" in the project

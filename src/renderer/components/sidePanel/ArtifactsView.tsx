@@ -345,14 +345,22 @@ export function ArtifactsView({ thread }: { thread: Thread }) {
   )
 }
 
-export function ArtifactDetail({ threadId, artifact }: { threadId: string; artifact: Artifact }) {
+export function ArtifactDetail({
+  threadId,
+  artifact,
+  canAsk = true,
+}: {
+  threadId: string
+  artifact: Artifact
+  canAsk?: boolean
+}) {
   const theme = useArtifactTheme()
   const { id, version } = artifact
   useEffect(() => useSeenArtifacts.getState().see({ id, version }), [id, version])
   if (artifact.kind === "whiteboard") return <WhiteboardView threadId={threadId} artifact={artifact} />
   if (artifact.kind === "sheet") return <SheetView threadId={threadId} artifact={artifact} />
-  if (isDocument(artifact)) return <DocumentView threadId={threadId} artifact={artifact} />
-  return <ArtifactPageView threadId={threadId} artifact={artifact} theme={theme} />
+  if (isDocument(artifact)) return <DocumentView threadId={threadId} artifact={artifact} canAsk={canAsk} />
+  return <ArtifactPageView threadId={threadId} artifact={artifact} theme={theme} canAsk={canAsk} />
 }
 
 const FILTER_OPTIONS: ReadonlyArray<readonly [ArtifactKindFilter, () => string]> = [
@@ -363,17 +371,9 @@ const FILTER_OPTIONS: ReadonlyArray<readonly [ArtifactKindFilter, () => string]>
   ["sheet", m.artifacts_filter_sheet],
 ]
 
-function ArtifactList({ threadId }: { threadId: string }) {
-  const artifacts = useAtomValue(artifactsAtom)
+export function ArtifactsFailed({ message }: { message: string }) {
   const refresh = useAtomRefresh(artifactsAtom)
-  const [filter, setFilter] = useState<ArtifactKindFilter>("all")
-  const [query, setQuery] = useState("")
-  const [viewport, setViewport] = useState<HTMLDivElement | null>(null)
-  const searchInput = useRef<HTMLInputElement>(null)
-  const deferredQuery = useDeferredValue(query.trim().toLowerCase())
-  const threadsById = useThreads((state) => state.byId)
-
-  const failed = (message: string) => (
+  return (
     <div role="alert" className="flex items-center gap-2">
       <p className="min-w-0 flex-1 text-xs wrap-anywhere text-destructive">{m.artifacts_failed({ message })}</p>
       <Button variant="outline" size="xs" onClick={refresh}>
@@ -381,6 +381,16 @@ function ArtifactList({ threadId }: { threadId: string }) {
       </Button>
     </div>
   )
+}
+
+function ArtifactList({ threadId }: { threadId: string }) {
+  const artifacts = useAtomValue(artifactsAtom)
+  const [filter, setFilter] = useState<ArtifactKindFilter>("all")
+  const [query, setQuery] = useState("")
+  const [viewport, setViewport] = useState<HTMLDivElement | null>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
+  const deferredQuery = useDeferredValue(query.trim().toLowerCase())
+  const threadsById = useThreads((state) => state.byId)
 
   const content = AsyncResult.builder(artifacts)
     .onInitial(() => <SkeletonList label={m.artifacts_loading()} rows={3} rowClassName="h-32" />)
@@ -501,8 +511,8 @@ function ArtifactList({ threadId }: { threadId: string }) {
         </div>
       )
     })
-    .onError((error) => failed(errorMessage(error)))
-    .orElse(() => failed(""))
+    .onError((error) => <ArtifactsFailed message={errorMessage(error)} />)
+    .orElse(() => <ArtifactsFailed message="" />)
 
   return <ViewBody viewportRef={setViewport}>{content}</ViewBody>
 }
