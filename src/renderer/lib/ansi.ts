@@ -15,6 +15,11 @@ const color = (name: string | null, truecolor: string | null): string | undefine
   return index === -1 ? undefined : `var(--term-color-${index})`
 }
 
+const DECORATIVE_GLYPHS = /([\u2580-\u259f\ue0b0-\ue0d4]+)/
+
+export const isDecorativeGlyph = (codePoint: number) =>
+  codePoint >= 0x2580 && DECORATIVE_GLYPHS.test(String.fromCodePoint(codePoint))
+
 export function ansiSegments(text: string): Array<AnsiSegment> {
   return Anser.ansiToJson(text, { use_classes: true, remove_empty: true }).flatMap((entry) => {
     const { decorations } = entry
@@ -23,10 +28,9 @@ export function ansiSegments(text: string): Array<AnsiSegment> {
     const isPlainBlack = entry.fg === "ansi-black" && backgroundColor === undefined
     const isLabel = backgroundColor !== undefined && entry.bg_truecolor === null
     const style: CSSProperties = {
-      color: isLabel
-        ? `contrast-color(${backgroundColor})`
-        : ((isPlainBlack ? undefined : color(entry.fg, entry.fg_truecolor)) ??
-          (decorations.includes("dim") ? "var(--muted-foreground)" : undefined)),
+      color:
+        (isPlainBlack ? undefined : color(entry.fg, entry.fg_truecolor)) ??
+        (decorations.includes("dim") ? "var(--muted-foreground)" : undefined),
       backgroundColor,
       fontWeight: decorations.includes("bold") ? "bold" : undefined,
       fontStyle: decorations.includes("italic") ? "italic" : undefined,
@@ -38,6 +42,13 @@ export function ansiSegments(text: string): Array<AnsiSegment> {
           .join(" ")
           .trim() || undefined,
     }
-    return [{ text: entry.content, style }]
+    if (!isLabel) return [{ text: entry.content, style }]
+    return entry.content
+      .split(DECORATIVE_GLYPHS)
+      .filter((part) => part !== "")
+      .map((part) => ({
+        text: part,
+        style: DECORATIVE_GLYPHS.test(part) ? style : { ...style, color: `contrast-color(${backgroundColor})` },
+      }))
   })
 }

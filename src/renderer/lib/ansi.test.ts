@@ -29,6 +29,15 @@ describe("ansiSegments", () => {
     ])
   })
 
+  test("keeps the color of block and powerline glyphs in a label", () => {
+    const backgroundColor = "var(--term-color-0)"
+    expect(ansiSegments("\x1b[31;40m▀▀ hot\x1b[0m\x1b[38;2;255;0;255;40m\ue0b0\x1b[0m")).toEqual([
+      { text: "▀▀", style: { color: "var(--term-color-1)", backgroundColor } },
+      { text: " hot", style: { color: "contrast-color(var(--term-color-0))", backgroundColor } },
+      { text: "\ue0b0", style: { color: "rgb(255, 0, 255)", backgroundColor } },
+    ])
+  })
+
   test("passes truecolor through", () => {
     expect(ansiSegments("\x1b[38;2;10;20;30mx")).toEqual([{ text: "x", style: { color: "rgb(10, 20, 30)" } }])
   })

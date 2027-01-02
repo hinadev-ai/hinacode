@@ -10,7 +10,7 @@ export const readableColor = (color: string, background: string, minimum: number
   const step = towardWhite ? LIGHTNESS_STEP : -LIGHTNESS_STEP
   let { l } = flat
   let result = formatHex(flat)
-  while (wcagContrast(result, background) < minimum && l > 0 && l < 1) {
+  while (wcagContrast(result, background) < minimum && (towardWhite ? l < 1 : l > 0)) {
     l += step
     result = formatHex(clampChroma({ ...flat, l }, "oklch"))
   }

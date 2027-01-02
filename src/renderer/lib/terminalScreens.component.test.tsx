@@ -1,9 +1,11 @@
 import { wcagContrast } from "culori"
-import { expect, test } from "vitest"
+import { describe, expect, test } from "vitest"
 import "../index.css"
 import type { HinacodeBridge } from "../../shared/contract.ts"
 import type { TerminalSession } from "../../shared/domain.ts"
 import { terminalColors } from "./terminalColors.ts"
+import type { ThemeId } from "../../shared/domain.ts"
+import { applyAppearance } from "./appearance.ts"
 import { readableCell } from "./terminalCells.ts"
 import { attachTerminal, attachTerminalOutput, showTerminal, writeTerminal } from "./terminalScreens.ts"
 
@@ -111,24 +113,45 @@ test("paints ANSI colors from the app theme, and repaints them when the theme ch
 const REVERSE = 0x20
 const DIM = 0x02
 
-test.each(["light", "dark"])("every text and label pair of the %s palette is readable", (scheme) => {
-  document.documentElement.classList.toggle("dark", scheme === "dark")
+const colorsFor = (theme: ThemeId, contrast = 0) => {
+  applyAppearance({ theme, fontSize: 16, uiFont: null, monoFont: null, contrast })
   const colors = terminalColors()
-  document.documentElement.classList.remove("dark")
-  const grounds = [undefined, ...colors.palette]
-  const failing = grounds.flatMap((bgRgb) =>
-    [undefined, ...colors.palette].flatMap((fgRgb) =>
-      [0, REVERSE, DIM].flatMap((flags) => {
-        const cell = readableCell({ char: 65, fg: 256, bg: 256, flags, width: 1, fgRgb, bgRgb } as never, colors)
-        const ratio = wcagContrast(
-          rgb(cell.fgRgb ?? colors.foreground).replaceAll(" ", ""),
-          rgb(cell.bgRgb ?? colors.background).replaceAll(" ", ""),
-        )
-        return ratio >= 4.5 ? [] : [`${fgRgb} on ${bgRgb} flags ${flags}: ${ratio.toFixed(2)}`]
-      }),
-    ),
-  )
-  expect(failing).toStrictEqual([])
+  applyAppearance({ theme: "light", fontSize: 16, uiFont: null, monoFont: null, contrast: 0 })
+  return colors
+}
+
+const cellOf = (cell: { char?: number; flags?: number; fgRgb?: number | undefined; bgRgb?: number | undefined }) =>
+  ({ char: 65, fg: 256, bg: 256, flags: 0, width: 1, ...cell }) as Parameters<typeof readableCell>[0]
+
+describe.each(["light", "default", "hina-light", "hina-dark"] as const)("the %s terminal palette", (theme) => {
+  test.each([-100, 0, 100])("keeps every text and label pair readable at contrast %i", (contrast) => {
+    const colors = colorsFor(theme, contrast)
+    const options = [undefined, ...colors.palette]
+    const failing = options.flatMap((bgRgb) =>
+      options.flatMap((fgRgb) =>
+        [0, REVERSE, DIM, REVERSE | DIM].flatMap((flags) => {
+          const cell = readableCell(cellOf({ flags, fgRgb, bgRgb }), colors)
+          const ratio = wcagContrast(
+            rgb(cell.fgRgb ?? colors.foreground).replaceAll(" ", ""),
+            rgb(cell.bgRgb ?? colors.background).replaceAll(" ", ""),
+          )
+          return ratio >= 4.5 ? [] : [`${fgRgb} on ${bgRgb} flags ${flags}: ${ratio.toFixed(2)}`]
+        }),
+      ),
+    )
+    expect(failing).toStrictEqual([])
+  })
+})
+
+test("leaves colors a program chose alone", () => {
+  const colors = colorsFor("hina-dark")
+  const black = colors.palette[0]
+  const ownPage = { foreground: 0x000000, background: 0xffffff }
+  expect(readableCell(cellOf({ fgRgb: black }), colors, ownPage).fgRgb).toBe(black)
+  expect(readableCell(cellOf({ flags: DIM, fgRgb: 0xff00ff }), colors)).toEqual(cellOf({ fgRgb: 0xff00ff }))
+  expect(readableCell(cellOf({ flags: DIM, fgRgb: 0xffffff, bgRgb: 0x0a0b0c }), colors).flags).toBe(0)
+  const block = cellOf({ char: 0x2580, fgRgb: colors.palette[1], bgRgb: black })
+  expect(readableCell(block, colors)).toBe(block)
 })
 
 test("paints a readable label in the terminal", async () => {
@@ -145,6 +168,23 @@ test("paints a readable label in the terminal", async () => {
   }
   await expect.poll(() => ratio("PASS")).toBeGreaterThanOrEqual(4.5)
   expect(ratio("NOTE")).toBeGreaterThanOrEqual(4.5)
+  detach()
+  container.remove()
+})
+
+test("keeps plain black on a page color the program set", async () => {
+  const container = document.createElement("div")
+  container.style.cssText = "width: 640px; height: 320px; display: flex"
+  document.body.append(container)
+  document.documentElement.classList.add("dark")
+  const detach = attachTerminal("terminal-own-page", container)
+  writeTerminal("terminal-own-page", "\x1b]10;#000000\x07\x1b]11;#ffffff\x07\x1b[30mplain\x1b[0m\r\n")
+  const plain = () => {
+    const span = [...container.querySelectorAll("span")].find(({ textContent }) => textContent.includes("plain"))
+    return span && getComputedStyle(span).color
+  }
+  await expect.poll(plain).toBe(rgb(terminalColors().palette[0]!))
+  document.documentElement.classList.remove("dark")
   detach()
   container.remove()
 })

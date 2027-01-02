@@ -1,8 +1,10 @@
 import type { GhosttyCore } from "@wterm/ghostty"
+import { isDecorativeGlyph } from "./ansi.ts"
 import { readableColor } from "./readableColor.ts"
 import type { TerminalColors } from "./terminalColors.ts"
 
 type Cell = ReturnType<GhosttyCore["getCell"]>
+type TerminalColorOverrides = ReturnType<GhosttyCore["getColorOverrides"]>
 
 const MINIMUM_CONTRAST = 4.5
 const FLAG_DIM = 0x02
@@ -21,30 +23,54 @@ const readableOn = (ground: number, text: number): number => {
   return color
 }
 
-const isBlockOrPowerline = (char: number) => (char >= 0x2580 && char <= 0x259f) || (char >= 0xe0b0 && char <= 0xe0d4)
+const effectiveColors = (theme: TerminalColors, { foreground, background }: TerminalColorOverrides) =>
+  foreground === undefined && background === undefined
+    ? { ...theme, plainBlack: theme.foreground }
+    : {
+        ...theme,
+        foreground: foreground ?? theme.foreground,
+        background: background ?? theme.background,
+        muted: foreground ?? theme.foreground,
+        plainBlack: theme.palette[0]!,
+      }
 
-export const readableCell = (cell: Cell, { foreground, background, muted, palette }: TerminalColors): Cell => {
-  if (isBlockOrPowerline(cell.char)) return cell
+export const readableCell = (source: Cell, theme: TerminalColors, overrides: TerminalColorOverrides = {}): Cell =>
+  correctCell(source, effectiveColors(theme, overrides))
+
+const correctCell = (
+  source: Cell,
+  { foreground, background, muted, plainBlack, palette }: ReturnType<typeof effectiveColors>,
+): Cell => {
+  const dim = (source.flags & FLAG_DIM) !== 0
+  const cell = dim ? { ...source, flags: source.flags & ~FLAG_DIM } : source
+  if (isDecorativeGlyph(cell.char)) return cell
   const reversed = (cell.flags & FLAG_REVERSE) !== 0
-  const dim = (cell.flags & FLAG_DIM) !== 0
   const fg = cell.fgRgb ?? foreground
   const bg = cell.bgRgb ?? background
   const [text, ground] = reversed ? [bg, fg] : [fg, bg]
   const onPage = !reversed && cell.bgRgb === undefined
   const isLabel = !onPage && (ground === foreground || palette.includes(ground))
-  if (!onPage && !isLabel) return cell
   const isThemeText = text === foreground || text === background || palette.includes(text)
-  if (!dim && !isThemeText) return cell
-  const ink = dim ? muted : onPage && text === palette[0] ? foreground : text
+  if (!isThemeText || (!onPage && !isLabel)) return cell
+  const isPlainBlack = onPage && cell.fgRgb === palette[0]
+  const isFaint = dim && !reversed && cell.fgRgb === undefined
+  const ink = isPlainBlack ? plainBlack : isFaint ? muted : text
   const color = isLabel ? readableOn(ground, ink) : ink
-  if (!dim && color === text) return cell
-  return { ...cell, flags: cell.flags & ~FLAG_DIM, ...(reversed ? { bgRgb: color } : { fgRgb: color }) }
+  if (color === text) return cell
+  return { ...cell, ...(reversed ? { bgRgb: color } : { fgRgb: color }) }
 }
 
-export const withReadableCells = (core: GhosttyCore, colors: () => TerminalColors): GhosttyCore => {
+export const withReadableCells = (core: GhosttyCore, theme: () => TerminalColors): GhosttyCore => {
+  const getColorOverrides = core.getColorOverrides.bind(core)
   const getCell = core.getCell.bind(core)
   const getScrollbackCell = core.getScrollbackCell.bind(core)
-  core.getCell = (row, col) => readableCell(getCell(row, col), colors())
-  core.getScrollbackCell = (offset, col) => readableCell(getScrollbackCell(offset, col), colors())
+  let colors = effectiveColors(theme(), {})
+  core.getColorOverrides = () => {
+    const overrides = getColorOverrides()
+    colors = effectiveColors(theme(), overrides)
+    return overrides
+  }
+  core.getCell = (row, col) => correctCell(getCell(row, col), colors)
+  core.getScrollbackCell = (offset, col) => correctCell(getScrollbackCell(offset, col), colors)
   return core
 }
