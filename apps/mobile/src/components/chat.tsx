@@ -15,7 +15,7 @@ import {
   type Thread,
 } from "@shared/domain.ts"
 import { lowMemoryOf, messageText } from "@shared/turns.ts"
-import { useFocusEffect, useIsFocused } from "expo-router"
+import { useFocusEffect } from "expo-router"
 import { type ReactNode, type Ref, type RefObject, startTransition, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react"
 import {
   AccessibilityInfo,
@@ -106,12 +106,14 @@ export interface ChatHandle {
 export function Chat({
   thread,
   active,
+  announces = true,
   focusMessageId,
   focusQuery,
   ref,
 }: {
   thread: Thread
   active: boolean
+  announces?: boolean
   focusMessageId?: string
   focusQuery?: string
   ref?: Ref<ChatHandle>
@@ -198,8 +200,7 @@ export function Chat({
   const [sent] = useState(sentMessages)
   const busy = isThreadBusy(thread.status)
   const awaitingInput = thread.status === "awaiting_approval" || hasPending
-  const focused = useIsFocused()
-  const heard = active && focused
+  const heard = active && announces
   const previousBusy = useRef(busy)
   const previousAwaiting = useRef(awaitingInput)
 

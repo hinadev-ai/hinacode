@@ -1,6 +1,5 @@
-import { router, useLocalSearchParams, useNavigation, useRoute } from "expo-router"
-import { StackActions } from "expo-router/react-navigation"
-import { useEffect } from "react"
+import { router, useLocalSearchParams, useNavigation } from "expo-router"
+import { useState } from "react"
 import { StyleSheet, Text, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { Chat } from "@/components/chat"
@@ -8,12 +7,14 @@ import { Loading } from "@/components/files"
 import { isIOS } from "@/components/glass"
 import { EmptyState, IconButton } from "@/components/ui"
 import { useKeyboard } from "@/hooks/use-keyboard"
+import { useRemovedWhenCovered } from "@/hooks/use-removed-when-covered"
 import { useReturnToThread } from "@/hooks/use-return-to-thread"
 import { useSeenThread } from "@/hooks/use-seen-thread"
 import { useTheme } from "@/hooks/use-theme"
 import { useThreadTitle } from "@/hooks/use-thread-title"
 import { copy } from "@/lib/copy"
 import { openThread } from "@/lib/navigation"
+import { screensAbove } from "@/lib/thread-stack"
 import { useThreads } from "@/stores/threads"
 
 const GRABBER_ROOM = 12
@@ -27,6 +28,8 @@ export default function ThreadSheet() {
   const loaded = useThreads((state) => state.status === "ready")
   const title = useThreadTitle(thread, copy("mobile_home_untitled"))
   const returnToThread = useReturnToThread()
+  const navigation = useNavigation()
+  const [threadBelow] = useState(() => screensAbove(navigation.getState()?.routes ?? [], id) !== null)
   useRemovedWhenCovered()
   useSeenThread(id)
 
@@ -66,7 +69,7 @@ export default function ThreadSheet() {
       </View>
       {thread !== undefined ? (
         <View style={styles.chat}>
-          <Chat thread={thread} active />
+          <Chat thread={thread} active announces={!threadBelow} />
         </View>
       ) : loaded ? (
         <EmptyState icon="Question" title={copy("mobile_thread_missing")} />
@@ -74,21 +77,6 @@ export default function ThreadSheet() {
         <Loading label={copy("mobile_thread_loading")} />
       )}
     </View>
-  )
-}
-
-// FIXME: iOS keeps a sheet in front of every page opened above it, so the sheet leaves the stack.
-function useRemovedWhenCovered() {
-  const navigation = useNavigation()
-  const { key } = useRoute()
-  useEffect(
-    () =>
-      navigation.addListener("blur", () => {
-        const state = navigation.getState()
-        const covered = state?.routes.slice(0, state.index).some((route) => route.key === key)
-        if (covered) navigation.dispatch({ ...StackActions.pop(1), source: key, target: state?.key })
-      }),
-    [navigation, key],
   )
 }
 
