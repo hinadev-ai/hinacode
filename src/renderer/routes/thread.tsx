@@ -1,7 +1,8 @@
-import { getRouteApi } from "@tanstack/react-router"
+import { getRouteApi, useNavigate } from "@tanstack/react-router"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
-import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from "react"
+import { type KeyboardEvent, type PointerEvent, useEffect, useEffectEvent, useRef, useState } from "react"
 import { useBotName } from "../lib/useIsChat.ts"
+import { FloatingArtifactPanel } from "../components/FloatingArtifactPanel.tsx"
 import { FloatingTinyVm } from "../components/FloatingTinyVm.tsx"
 import { MissingThread } from "../components/OutboxBar.tsx"
 import { ThreadOpenWith } from "../components/OpenWith.tsx"
@@ -32,8 +33,16 @@ const route = getRouteApi("/thread/$threadId")
 const besideTrafficLights = windowRole.kind === "thread" && detectPlatform() === "mac" && !inBrowser()
 
 function useVisit(threadId: string, isProject: boolean) {
+  const navigate = useNavigate()
+  const openPage = useEffectEvent((id: string) => {
+    useUi.getState().setSidePanelOverlayOpen(false)
+    void navigate({ to: "/thread/$threadId", params: { threadId: id } })
+  })
   useEffect(() => useUi.getState().visitThread(threadId), [threadId])
-  useEffect(() => (isProject ? useProjectPanels.getState().visit(threadId) : undefined), [threadId, isProject])
+  useEffect(
+    () => (isProject ? useProjectPanels.getState().visit(threadId, (id) => openPage(id)) : undefined),
+    [threadId, isProject],
+  )
 }
 
 const focusConversation = () => useProjectPanels.getState().focusPane(null)
@@ -63,6 +72,7 @@ export function ThreadRoute() {
   const inOtherWindow = useThreadWindows((state) => state.threadIds.has(threadId))
   const splitInOtherWindow = useThreadWindows((state) => splitThreadId !== null && state.threadIds.has(splitThreadId))
   const panelThreadId = useProjectPanels((state) => state.composerThreadId)
+  const floatingThreadId = useProjectPanels((state) => state.floating?.threadId ?? null)
   const splitContainerRef = useRef<HTMLDivElement>(null)
   const [draggingSplit, setDraggingSplit] = useState(false)
   useMarkSeen(threadId)
@@ -74,6 +84,7 @@ export function ThreadRoute() {
   useShownThreads({
     page: onScreen ? threadId : null,
     beside: onScreen ? besideId : null,
+    floating: onScreen ? floatingThreadId : null,
     pageHasComposer: agent === undefined && !expanded,
   })
 
@@ -204,6 +215,7 @@ export function ThreadRoute() {
           </>
         )}
       </div>
+      {bot && <FloatingArtifactPanel hostId={threadId} />}
       {docked && <ThreadSidePanel thread={thread} />}
       {!docked && (
         <Dialog open={overlayOpen} onOpenChange={setOverlayOpen}>

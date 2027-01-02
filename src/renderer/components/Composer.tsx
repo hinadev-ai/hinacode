@@ -13,11 +13,13 @@ import {
   lazy,
   startTransition,
   Suspense,
+  use,
   useEffect,
   useEffectEvent,
   useRef,
   useState,
 } from "react"
+import { InFloatingPanel } from "../lib/paneThread.ts"
 import { useShallow } from "zustand/react/shallow"
 import { cn } from "../lib/utils.ts"
 import type { AgentCommand } from "../../shared/agent.ts"
@@ -244,6 +246,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const hasDraft = hasText || attachments.length > 0 || comments.length > 0 || quotes.length > 0
   const canSend = hasDraft && !isSending && !isStaging && !isPlacing && !isSaving
   const steers = providerInfo[thread.provider].steersRunningTurn
+  const inFloatingPanel = use(InFloatingPanel)
   const placeholder =
     !steers && busy
       ? m.thread_composer_queue_only_placeholder()
@@ -253,7 +256,9 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
           ? m.thread_composer_queue_placeholder({ steer: formatForDisplay(STEER_CHORD) })
           : isSidechat
             ? m.sidechat_placeholder()
-            : m.thread_composer_placeholder()
+            : inFloatingPanel
+              ? m.thread_composer_reply_placeholder()
+              : m.thread_composer_placeholder()
   const modifierHeld = useModifierHeld()
   const clickDelivery: Delivery = modifierHeld && steers ? "steer" : "queue"
   const isDelivering = useOutbox(({ messages, sending }) =>
@@ -728,6 +733,7 @@ export function ComposerNotices({ children }: { children?: ReactNode }) {
 }
 
 function useComposerRequests(threadId: string, inputRef: RefObject<ComposerInputHandle | null>, isSidechat: boolean) {
+  const inFloatingPanel = use(InFloatingPanel)
   const [focusWhenReady, setFocusWhenReady] = useState(false)
   const focus = useEffectEvent(() => {
     if (inputRef.current) inputRef.current.focus()
@@ -738,11 +744,13 @@ function useComposerRequests(threadId: string, inputRef: RefObject<ComposerInput
     if (isSidechat) return
     return useUi.subscribe((state, previous) => {
       const request = state.threadFocusRequest
-      if (request !== previous.threadFocusRequest && request?.threadId === threadId) return focus()
-      if (!takesPaneRequests(threadId, useProjectPanels.getState())) return
+      const panels = useProjectPanels.getState()
+      const reachable = (panels.floating !== null) === inFloatingPanel
+      if (request !== previous.threadFocusRequest && request?.threadId === threadId && reachable) return focus()
+      if (!takesPaneRequests(threadId, panels, inFloatingPanel)) return
       if (state.composerFocusRequest !== previous.composerFocusRequest) focus()
     })
-  }, [isSidechat, threadId])
+  }, [isSidechat, threadId, inFloatingPanel])
 
   const sidechatFocusRequested = useUi((state) => isSidechat && state.viewFocusRequest === "sidechat")
   useEffect(() => {

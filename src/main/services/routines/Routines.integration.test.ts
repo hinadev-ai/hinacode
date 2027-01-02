@@ -23,6 +23,7 @@ import { GrokProvider } from "../../agents/grok/index.ts"
 import type { AgentProvider } from "../../agents/provider.ts"
 import * as Db from "../../db/client.ts"
 import { McpCredentials, layer as credentialsLayer } from "../../mcp/credentials.ts"
+import { RemoteAccess, layer as remoteAccessLayer } from "../../remote/access.ts"
 import * as AgentAccounts from "../AgentAccounts.ts"
 import * as AgentRunner from "../AgentRunner.ts"
 import * as Attachments from "../Attachments.ts"
@@ -45,7 +46,7 @@ import * as ThreadNaming from "../ThreadNaming.ts"
 import * as Threads from "../Threads.ts"
 import * as Worktrees from "../Worktrees.ts"
 import { type LowMemory, Placement } from "../sandboxes/Placement.ts"
-import { MAX_ROUTINES, Routines, layer as routinesLayer, WEBHOOK_SECRET } from "./Routines.ts"
+import { MAX_ROUTINES, Routines, layer as routinesLayer, webhookSecretName } from "./Routines.ts"
 
 const provider = (id: AgentProvider["id"]): AgentProvider => ({
   id,
@@ -105,6 +106,7 @@ const makeLayer = ({ pushes, jobs }: Harness, port: number) => {
   const dataDir = mkdtempSync(join(tmpdir(), "kk-routines-"))
   writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ routines: { bindHost: "127.0.0.1", port } }))
   const secrets = ThreadSecrets.layer.pipe(Layer.provideMerge(Secrets.layer), Layer.provide(Secrets.noKeyring))
+  const settings = Settings.layer(dataDir)
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
       Layer.provideMerge(Scratch.layer(mkdtempSync(join(tmpdir(), "kk-routines-scratch-")))),
@@ -113,12 +115,13 @@ const makeLayer = ({ pushes, jobs }: Harness, port: number) => {
       Layer.provideMerge(Worktrees.layer),
       Layer.provideMerge(Projects.layer),
       Layer.provideMerge(AgentAccounts.layer),
-      Layer.provideMerge(Settings.layer(dataDir)),
+      Layer.provideMerge(settings),
     ),
     Messages.layer,
     Attachments.layer(join(dataDir, "attachments")),
     Linear.layer.pipe(Layer.provide(secrets)),
     credentialsLayer,
+    remoteAccessLayer.pipe(Layer.provide(Layer.mergeAll(secrets, settings))),
     RemoteServices.layer.pipe(Layer.provide(secrets)),
   )
   const agents = AgentRunner.layer.pipe(
@@ -181,7 +184,12 @@ const hourly = { cron: "0 * * * *", timezone: "UTC" }
 
 const createRoutine = (
   projectId: string,
-  overrides: { enabled?: boolean; schedule?: typeof hourly | null; workspace?: "local" | "worktree" } = {},
+  overrides: {
+    enabled?: boolean
+    schedule?: typeof hourly | null
+    workspace?: "local" | "worktree"
+    webhookFilter?: import("../../../shared/domain.ts").RoutineWebhookFilter | null
+  } = {},
 ) =>
   Routines.use((routines) =>
     routines.create({
@@ -194,6 +202,7 @@ const createRoutine = (
       effort: null,
       workspace: overrides.workspace ?? "local",
       schedule: overrides.schedule === undefined ? hourly : overrides.schedule,
+      webhookFilter: overrides.webhookFilter ?? null,
     }),
   )
 
@@ -316,6 +325,24 @@ describe("routine scheduling", () => {
         expect(empty.message).toBe("Prompt is required")
         const missing = yield* Effect.flip(createRoutine("nope"))
         expect(missing._tag).toBe("NotFoundError")
+      }),
+    ),
+  )
+
+  it.effect("refuses a webhook filter that wants a workflow name from check_suite", () =>
+    withApp(({ projectId }) =>
+      Effect.gen(function* () {
+        const suites = { kind: "github", events: ["check_suite"] } as const
+        const never = { ...suites, workflows: ["CI"] } as const
+        const refused = yield* Effect.flip(createRoutine(projectId, { webhookFilter: never }))
+        expect(refused._tag).toBe("RoutineError")
+        expect(refused.message).toContain("check_suite")
+        expect(yield* Routines.use((routines) => routines.list)).toEqual([])
+
+        const routine = yield* createRoutine(projectId, { webhookFilter: suites })
+        const update = Routines.use((routines) => routines.update({ id: routine.id, webhookFilter: never }))
+        expect((yield* Effect.flip(update))._tag).toBe("RoutineError")
+        expect((yield* Routines.use((routines) => routines.get(routine.id))).webhookFilter).toEqual(suites)
       }),
     ),
   )
@@ -531,11 +558,35 @@ const post = (port: number, id: string, init: { body?: string; headers?: Record<
 const sign = (secret: string, body: string) => `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`
 
 describe("routine webhook", () => {
+  it.live("says which routines refuse calls until they get a secret", () =>
+    withApp(({ projectId }) =>
+      Effect.gen(function* () {
+        const plain = yield* createRoutine(projectId)
+        const filtered = yield* createRoutine(projectId, { webhookFilter: { kind: "github", events: ["push"] } })
+        const called = yield* createRoutine(projectId)
+        yield* SqlClient.SqlClient.use(
+          (sql) =>
+            sql`INSERT INTO routine_run ${sql.insert({ id: "earlier", routineId: called.id, threadId: null, source: "webhook", payload: null, status: "started", error: null, createdAt: "2026-12-01T00:00:00.000Z" })}`,
+        )
+        const refusing = Routines.use((routines) => routines.list).pipe(
+          Effect.map((list) => list.filter((routine) => routine.webhookNeedsSecret).map(({ id }) => id)),
+        )
+        expect([plain.webhookNeedsSecret, filtered.webhookNeedsSecret]).toEqual([false, true])
+        expect(new Set(yield* refusing)).toEqual(new Set([filtered.id, called.id]))
+
+        yield* Routines.use((routines) => routines.rotateWebhookSecret(called.id))
+        expect(yield* refusing).toEqual([filtered.id])
+        yield* Routines.use((routines) => routines.rotateWebhookSecret(filtered.id))
+        expect(yield* refusing).toEqual([])
+      }),
+    ),
+  )
+
   it.live("refuses a body over 1 MB without starting a run", () =>
     withApp(({ projectId, port }) =>
       Effect.gen(function* () {
         const routine = yield* createRoutine(projectId, { schedule: null })
-        const { secret } = yield* Routines.use((routines) => routines.rotateWebhookSecret)
+        const { secret } = yield* Routines.use((routines) => routines.rotateWebhookSecret(routine.id))
         const oversized = yield* post(port, routine.id, {
           body: "x".repeat(1024 * 1024 + 1),
           headers: { authorization: `Bearer ${secret}` },
@@ -551,17 +602,28 @@ describe("routine webhook", () => {
       Effect.gen(function* () {
         const routine = yield* createRoutine(projectId, { schedule: null })
         const before = yield* Routines.use((routines) => routines.webhook(routine.id))
-        expect(before).toMatchObject({ hasSecret: false, listenError: null })
+        expect(before).toMatchObject({ hasSecret: false, listenError: null, relayUrl: null })
         expect(before.url).toBe(`http://127.0.0.1:${port}/hooks/routines/${routine.id}`)
 
+        yield* RemoteAccess.use((access) =>
+          access.report({ relay: { state: "connected", hostname: "abc123.hinacode.app" } }),
+        )
+        expect((yield* Routines.use((routines) => routines.webhook(routine.id))).relayUrl).toBe(
+          `https://abc123.hinacode.app/hooks/routines/${routine.id}`,
+        )
+        yield* RemoteAccess.use((access) =>
+          access.report({ relay: { state: "connected", hostname: "relay.example:8443/h/machine-1" } }),
+        )
+        expect((yield* Routines.use((routines) => routines.webhook(routine.id))).relayUrl).toBeNull()
+
         expect((yield* post(port, routine.id)).status).toBe(401)
-        const { secret } = yield* Routines.use((routines) => routines.rotateWebhookSecret)
+        const { secret } = yield* Routines.use((routines) => routines.rotateWebhookSecret(routine.id))
         expect((yield* Routines.use((routines) => routines.webhook(routine.id))).hasSecret).toBe(true)
         expect((yield* post(port, routine.id, { headers: { authorization: "Bearer wrong" } })).status).toBe(401)
         expect((yield* post(port, routine.id, { headers: { "x-hub-signature-256": sign("wrong", "") } })).status).toBe(
           401,
         )
-        expect((yield* post(port, "unknown", { headers: { authorization: `Bearer ${secret}` } })).status).toBe(404)
+        expect((yield* post(port, "unknown", { headers: { authorization: `Bearer ${secret}` } })).status).toBe(401)
 
         const body = JSON.stringify({ ref: "main" })
         const bearer = yield* post(port, routine.id, { body, headers: { authorization: `Bearer ${secret}` } })
@@ -586,10 +648,16 @@ describe("routine webhook", () => {
   it.live("answers 409 for a disabled routine and dedupes retries by idempotency key", () =>
     withApp(({ projectId, port }) =>
       Effect.gen(function* () {
-        yield* Secrets.Secrets.use((secrets) => secrets.set(WEBHOOK_SECRET, "s3cret"))
         const routine = yield* createRoutine(projectId, { enabled: false, schedule: null })
+        yield* Secrets.Secrets.use((secrets) => secrets.set(webhookSecretName(routine.id), "s3cret"))
         const auth = { authorization: "Bearer s3cret" }
         expect((yield* post(port, routine.id, { headers: auth })).status).toBe(409)
+        expect(
+          yield* post(port, routine.id, { headers: { ...auth, "x-github-event": "ping" }, body: '{"zen":"ok"}' }),
+        ).toEqual({
+          status: 200,
+          body: { ok: true, ignored: true, reason: "github_ping", pong: true },
+        })
 
         yield* Routines.use((routines) => routines.update({ id: routine.id, enabled: true }))
         const headers = { ...auth, "idempotency-key": "delivery-1" }
@@ -597,7 +665,146 @@ describe("routine webhook", () => {
         const retry = yield* post(port, routine.id, { headers })
         expect(retry.status).toBe(200)
         expect(retry.body["skipped"]).toBe(true)
-        expect((yield* runsOf(routine.id)).map((run) => run.status)).toStrictEqual(["skipped", "started"])
+        expect((yield* runsOf(routine.id)).map((run) => run.status)).toStrictEqual(["started"])
+      }),
+    ),
+  )
+
+  it.live("ignores GitHub ping and filters workflow_run events down to main failures", () =>
+    withApp(({ projectId, port }) =>
+      Effect.gen(function* () {
+        const secret = "github-webhook-secret"
+        const routine = yield* createRoutine(projectId, {
+          schedule: null,
+          webhookFilter: {
+            kind: "github",
+            events: ["workflow_run"],
+            actions: ["completed"],
+            conclusions: ["failure"],
+            branches: ["main"],
+          },
+        })
+        yield* Secrets.Secrets.use((secrets) => secrets.set(webhookSecretName(routine.id), secret))
+
+        const sendGitHub = (event: string, payload: unknown, delivery: string) => {
+          const body = JSON.stringify(payload)
+          return post(port, routine.id, {
+            body,
+            headers: {
+              "x-github-event": event,
+              "x-github-delivery": delivery,
+              "x-hub-signature-256": sign(secret, body),
+            },
+          })
+        }
+
+        const ping = yield* sendGitHub("ping", { zen: "Anything added dilutes everything else." }, "d-ping")
+        expect(ping).toEqual({ status: 200, body: { ok: true, ignored: true, reason: "github_ping", pong: true } })
+
+        const passing = yield* sendGitHub(
+          "workflow_run",
+          {
+            action: "completed",
+            repository: { full_name: "hinadev-ai/hinacode" },
+            workflow: { name: "CI" },
+            workflow_run: {
+              event: "push",
+              id: 1,
+              name: "CI",
+              conclusion: "success",
+              head_branch: "main",
+              head_sha: "aaa",
+              head_repository: { full_name: "hinadev-ai/hinacode" },
+            },
+          },
+          "d-pass",
+        )
+        expect(passing).toEqual({ status: 200, body: { ok: true, ignored: true, reason: "conclusion_mismatch" } })
+
+        const featureFail = yield* sendGitHub(
+          "workflow_run",
+          {
+            action: "completed",
+            repository: { full_name: "hinadev-ai/hinacode" },
+            workflow: { name: "CI" },
+            workflow_run: {
+              event: "push",
+              id: 2,
+              name: "CI",
+              conclusion: "failure",
+              head_branch: "feat/x",
+              head_sha: "bbb",
+              head_repository: { full_name: "hinadev-ai/hinacode" },
+            },
+          },
+          "d-branch",
+        )
+        expect(featureFail).toEqual({ status: 200, body: { ok: true, ignored: true, reason: "branch_mismatch" } })
+        expect(yield* runsOf(routine.id)).toHaveLength(0)
+
+        const mainFailure = {
+          action: "completed",
+          repository: { full_name: "hinadev-ai/hinacode", forks_url: "https://api.github.com/noise" },
+          workflow: { name: "CI" },
+          workflow_run: {
+            event: "push",
+            id: 3,
+            name: "CI",
+            run_number: 77,
+            conclusion: "failure",
+            head_branch: "main",
+            head_sha: "ccc",
+            head_repository: { full_name: "hinadev-ai/hinacode" },
+            html_url: "https://github.com/hinadev-ai/hinacode/actions/runs/3",
+          },
+        }
+        const mainFail = yield* sendGitHub("workflow_run", mainFailure, "d-main-fail")
+        expect(mainFail.status).toBe(202)
+        const transcript = yield* AgentRunner.AgentRunner.use((runner) =>
+          runner.transcript(String(mainFail.body["threadId"])),
+        ).pipe(Effect.repeat({ until: (stored) => stored.messages.length > 0 }))
+        const text = transcript.messages[0]?.parts[0]
+        expect(text?.type).toBe("text")
+        if (text?.type === "text") {
+          expect(text.text).toContain('"runId": 3')
+          expect(text.text).toContain('"branch": "main"')
+          expect(text.text).not.toContain("forks_url")
+        }
+
+        const form = new URLSearchParams({
+          payload: JSON.stringify({
+            action: "completed",
+            repository: { full_name: "hinadev-ai/hinacode" },
+            workflow: { name: "CI" },
+            workflow_run: {
+              event: "push",
+              id: 4,
+              name: "Build & test + lint",
+              conclusion: "failure",
+              head_branch: "main",
+              head_repository: { full_name: "hinadev-ai/hinacode" },
+            },
+          }),
+        }).toString()
+        const formHeaders = {
+          "content-type": "application/x-www-form-urlencoded",
+          "x-github-event": "workflow_run",
+          "x-github-delivery": "d-form",
+        }
+        const forged = yield* post(port, routine.id, {
+          body: form,
+          headers: { ...formHeaders, "x-hub-signature-256": sign(secret, new URLSearchParams(form).get("payload")!) },
+        })
+        expect(forged.status).toBe(401)
+        const formFail = yield* post(port, routine.id, {
+          body: form,
+          headers: { ...formHeaders, "x-hub-signature-256": sign(secret, form) },
+        })
+        expect(formFail.status).toBe(202)
+
+        const duplicate = yield* sendGitHub("workflow_run", mainFailure, "d-main-fail")
+        expect(duplicate.status).toBe(200)
+        expect(duplicate.body["skipped"]).toBe(true)
       }),
     ),
   )

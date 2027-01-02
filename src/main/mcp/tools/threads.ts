@@ -20,7 +20,7 @@ import { Peers } from "../../remote/peers.ts"
 import { AgentAccounts } from "../../services/AgentAccounts.ts"
 import { AgentRunner } from "../../services/AgentRunner.ts"
 import { Events } from "../../services/Events.ts"
-import { Messages } from "../../services/Messages.ts"
+import { messageIdFromProject, Messages } from "../../services/Messages.ts"
 import { Projects } from "../../services/Projects.ts"
 import { PullRequests } from "../../services/PullRequests.ts"
 import { lowMemoryAtFirstTurn, Placement } from "../../services/sandboxes/Placement.ts"
@@ -499,6 +499,11 @@ export const threadToolsLayer = ThreadTools.toLayer(
           : locate(targetId, "manageable"),
       )
 
+    const speaksForProject = Effect.gen(function* () {
+      const caller = yield* threads.get(yield* McpTool.CallingThread)
+      return (yield* projects.get(caller.projectId)).kind === "bot"
+    })
+
     const mayRestart = (target: Thread, here: boolean, userAsked: boolean) =>
       Effect.gen(function* () {
         const caller = yield* threads.get(yield* McpTool.CallingThread)
@@ -567,6 +572,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
             })
           }
           const { ownerProjectId, projectBrief } = yield* resolveOwnership(caller)
+          const fromProject = callerProject.kind === "bot"
           const options = {
             title,
             provider: provider ?? base.provider,
@@ -620,6 +626,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 threadId: thread.id,
                 text: deliveredPrompt,
                 by: `thread:${threadId}`,
+                fromProject,
               })
               .pipe(
                 Effect.mapError((error) => ({
@@ -630,14 +637,16 @@ export const threadToolsLayer = ThreadTools.toLayer(
           }
           const place = yield* placement.decide(projectId, machine === undefined ? runOn : "here", ownerProjectId)
           if (place.on === "cloud") {
-            const { thread, machine: sandbox } = yield* sandboxes.startThread({ projectId, options, prompt }).pipe(
-              Effect.mapError((error) => ({
-                message:
-                  "threadId" in error && error.threadId !== undefined
-                    ? error.message
-                    : noCloudThread(error.message, runOn),
-              })),
-            )
+            const { thread, machine: sandbox } = yield* sandboxes
+              .startThread({ projectId, options, prompt, fromProject })
+              .pipe(
+                Effect.mapError((error) => ({
+                  message:
+                    "threadId" in error && error.threadId !== undefined
+                      ? error.message
+                      : noCloudThread(error.message, runOn),
+                })),
+              )
             return `Created thread ${thread.id} "${thread.title}" on the cloud sandbox ${sandbox.name} and sent it the prompt.`
           }
           const thread = yield* threads.create({
@@ -647,7 +656,8 @@ export const threadToolsLayer = ThreadTools.toLayer(
             parentId: nested ? threadId : undefined,
           })
           yield* events.publish({ type: "thread.updated", thread })
-          yield* runner.send(thread.id, prompt, [], { lowMemory: Effect.succeed(place.lowMemory) }).pipe(
+          const messageId = yield* messageIdFromProject(fromProject)
+          yield* runner.send(thread.id, prompt, [], { lowMemory: Effect.succeed(place.lowMemory), messageId }).pipe(
             Effect.mapError((error) => ({
               message: `Created thread ${thread.id} but could not start its first turn: ${error.message}`,
             })),
@@ -909,6 +919,8 @@ export const threadToolsLayer = ThreadTools.toLayer(
             })
           }
           const sender = yield* mayRestart(target, here, userAsked)
+          const fromProject = yield* speaksForProject
+          const messageId = yield* messageIdFromProject(fromProject)
           if (sendAt !== undefined) {
             if (!here) {
               return yield* Effect.fail({
@@ -921,7 +933,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 message: `"${sendAt}" is not a valid ISO-8601 timestamp for \`sendAt\`.`,
               })
             }
-            yield* runner.schedule({ threadId: targetId, text: prompt, attachments: [], sendAt, ...sender })
+            yield* runner.schedule({ threadId: targetId, text: prompt, attachments: [], sendAt, messageId, ...sender })
             return `Scheduled message on thread ${targetId} for ${sendAt}.`
           }
           if (model !== undefined || effort !== undefined) {
@@ -933,19 +945,21 @@ export const threadToolsLayer = ThreadTools.toLayer(
           const lowMemory = yield* Effect.provide(lowMemoryAtFirstTurn(targetId), startServices)
           if (mode === "queue") {
             yield* here
-              ? runner.queue(targetId, prompt, [], { fromUser: true, lowMemory })
+              ? runner.queue(targetId, prompt, [], { fromUser: true, lowMemory, messageId })
               : peers.ask("threads.queue", {
                   threadId: targetId,
                   text: prompt,
+                  fromProject,
                   ...sender,
                 })
             return `Queued message on thread ${targetId}.`
           }
           yield* here
-            ? runner.steer(targetId, prompt, [], { lowMemory })
+            ? runner.steer(targetId, prompt, [], { lowMemory, messageId })
             : peers.ask("threads.steer", {
                 threadId: targetId,
                 text: prompt,
+                fromProject,
                 ...sender,
               })
           return isThreadBusy(target.status)

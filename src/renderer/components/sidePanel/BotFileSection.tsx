@@ -2,7 +2,16 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { type KeyboardEvent, startTransition, useEffect, useRef, useState, useTransition } from "react"
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  startTransition,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useTransition,
+} from "react"
 import {
   INSTRUCTIONS_FILE,
   isThreadBusy,
@@ -22,29 +31,43 @@ import { Section } from "./Section.tsx"
 
 const MEMORY_NEAR_CAP = MEMORY_LINE_CAP - 20
 
-export function BotFiles({ root, status }: { root: string; status: ThreadStatus }) {
+export type BotFileName = typeof MEMORY_FILE | typeof INSTRUCTIONS_FILE
+
+export const botFileTitles: Record<BotFileName, () => string> = {
+  [INSTRUCTIONS_FILE]: m.bot_instructions_title,
+  [MEMORY_FILE]: m.bot_memory_title,
+}
+
+const emptyTexts: Record<BotFileName, () => string> = {
+  [INSTRUCTIONS_FILE]: m.bot_instructions_empty,
+  [MEMORY_FILE]: m.bot_memory_empty,
+}
+
+export function BotFile({
+  root,
+  path,
+  status,
+  close,
+}: {
+  root: string
+  path: BotFileName
+  status: ThreadStatus
+  close: ReactNode
+}) {
   useEffect(() => {
     callPromise("fs.watch", { root, paths: [""] }).catch(() => undefined)
     return () => void callPromise("fs.watch", { root, paths: [] }).catch(() => undefined)
   }, [root])
 
   return (
-    <>
-      <BotFileSection
-        root={root}
-        busy={isThreadBusy(status)}
-        path={INSTRUCTIONS_FILE}
-        title={m.bot_instructions_title()}
-        empty={m.bot_instructions_empty()}
-      />
-      <BotFileSection
-        root={root}
-        busy={isThreadBusy(status)}
-        path={MEMORY_FILE}
-        title={m.bot_memory_title()}
-        empty={m.bot_memory_empty()}
-      />
-    </>
+    <BotFileSection
+      root={root}
+      busy={isThreadBusy(status)}
+      path={path}
+      title={botFileTitles[path]()}
+      empty={emptyTexts[path]()}
+      close={close}
+    />
   )
 }
 
@@ -52,12 +75,12 @@ const withoutTitle = (text: string) => text.replace(/^# .*(\n|$)/, "")
 
 type Problem = { readonly kind: "conflict" } | { readonly kind: "failed"; readonly message: string }
 
-interface BotFile {
+interface BotFileLocation {
   readonly root: string
-  readonly path: typeof MEMORY_FILE | typeof INSTRUCTIONS_FILE
+  readonly path: BotFileName
 }
 
-function useBotFile({ root, path, busy }: BotFile & { readonly busy: boolean }) {
+function useBotFile({ root, path, busy }: BotFileLocation & { readonly busy: boolean }) {
   const contentAtom = fileContentAtom(fileContentKey(root, path))
   const result = useAtomValue(contentAtom)
   const reload = useAtomRefresh(contentAtom)
@@ -80,13 +103,14 @@ function useBotFile({ root, path, busy }: BotFile & { readonly busy: boolean }) 
   return { result, reload }
 }
 
-interface BotFileSectionProps extends BotFile {
+interface BotFileSectionProps extends BotFileLocation {
   readonly busy: boolean
   readonly title: string
   readonly empty: string
+  readonly close: ReactNode
 }
 
-function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps) {
+function BotFileSection({ root, busy, path, title, empty, close }: BotFileSectionProps) {
   const { result, reload } = useBotFile({ root, path, busy })
   const [editing, setEditing] = useState(false)
   const [saved, setSaved] = useState<string | null>(null)
@@ -104,16 +128,23 @@ function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps)
     setSaved(null)
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!editing && returnFocus.current) editButtonRef.current?.focus()
     returnFocus.current = editing
   }, [editing])
 
   const shown = saved ?? disk
+  const header = (edit: ReactNode = null) => (
+    <div className="flex shrink-0 items-center gap-2">
+      <span className="font-mono text-xs text-muted-foreground">{path}</span>
+      {edit}
+      {close}
+    </div>
+  )
 
   if (editing) {
     return (
-      <Section title={title} action={<FileName path={path} />}>
+      <Section title={title} action={header()}>
         <BotFileEditor
           root={root}
           path={path}
@@ -133,7 +164,7 @@ function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps)
 
   if (AsyncResult.isInitial(result)) {
     return (
-      <Section title={title}>
+      <Section title={title} action={header()}>
         <p className="text-sm text-muted-foreground">{m.bot_file_loading()}</p>
       </Section>
     )
@@ -141,7 +172,7 @@ function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps)
 
   if (readFailure !== null && !missing) {
     return (
-      <Section title={title}>
+      <Section title={title} action={header()}>
         <FieldError>{m.bot_file_read_failed({ file: path, message: errorMessage(readFailure) })}</FieldError>
       </Section>
     )
@@ -152,22 +183,19 @@ function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps)
   return (
     <Section
       title={title}
-      action={
-        <div className="flex items-center gap-2">
-          <FileName path={path} />
-          {editable && (
-            <Button
-              ref={editButtonRef}
-              variant="ghost"
-              size="xs"
-              aria-label={m.bot_file_edit_label({ file: path })}
-              action={() => setEditing(true)}
-            >
-              {m.bot_file_edit()}
-            </Button>
-          )}
-        </div>
-      }
+      action={header(
+        editable && (
+          <Button
+            ref={editButtonRef}
+            variant="ghost"
+            size="xs"
+            aria-label={m.bot_file_edit_label({ file: path })}
+            action={() => setEditing(true)}
+          >
+            {m.bot_file_edit()}
+          </Button>
+        ),
+      )}
     >
       <BotFileText path={path} text={shown} empty={empty} />
       <MemoryLines path={path} text={shown ?? ""} />
@@ -175,18 +203,14 @@ function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps)
   )
 }
 
-function FileName({ path }: Pick<BotFile, "path">) {
-  return <span className="font-mono text-xs text-muted-foreground">{path}</span>
-}
-
-function BotFileText({ path, text, empty }: Pick<BotFile, "path"> & { text: string | null; empty: string }) {
+function BotFileText({ path, text, empty }: Pick<BotFileLocation, "path"> & { text: string | null; empty: string }) {
   if (text === null) return <p className="text-sm text-muted-foreground">{m.bot_file_missing({ file: path })}</p>
   const body = withoutTitle(text)
   if (body.trim() === "") return <p className="text-sm text-muted-foreground">{empty}</p>
   return <Markdown text={body} className="prose-sm prose-headings:text-sm" />
 }
 
-function MemoryLines({ path, text }: Pick<BotFile, "path"> & { text: string }) {
+function MemoryLines({ path, text }: Pick<BotFileLocation, "path"> & { text: string }) {
   const lines = path === MEMORY_FILE ? memoryLineCount(text) : 0
   if (lines < MEMORY_NEAR_CAP) return null
   return (
@@ -196,7 +220,7 @@ function MemoryLines({ path, text }: Pick<BotFile, "path"> & { text: string }) {
   )
 }
 
-interface BotFileEditorProps extends BotFile {
+interface BotFileEditorProps extends BotFileLocation {
   readonly initial: string | null
   readonly onCancel: () => void
   readonly onSaved: (text: string) => void
@@ -209,7 +233,7 @@ function BotFileEditor({ root, path, initial, onCancel, onSaved }: BotFileEditor
   const [saving, startSaving] = useTransition()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const textarea = textareaRef.current
     textarea?.focus()
     textarea?.setSelectionRange(textarea.value.length, textarea.value.length)

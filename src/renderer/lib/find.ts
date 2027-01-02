@@ -1,6 +1,7 @@
-import type { Message, MessagePart } from "../../shared/domain.ts"
+import { type Message, type MessagePart, publishesArtifact } from "../../shared/domain.ts"
 import { replaceInteractiveBlocks } from "../../shared/interactiveBlocks.ts"
-import { transcriptBlocks } from "./assistantPresentation.ts"
+import { ownParts, transcriptBlocks } from "./assistantPresentation.ts"
+import { publishedCardTitle, shownVersions } from "./publishedVersions.ts"
 import { type SkillLabels, toolRowLabel } from "./toolCall.ts"
 
 export interface FindMatch {
@@ -54,8 +55,14 @@ export function findMatches(
     for (const match of text.matchAll(pattern)) matches.push({ messageId, partIndex, offset: match.index })
   }
   for (const message of messages) {
+    const versions = shownVersions(ownParts(message).map(({ part }) => part))
     for (const block of transcriptBlocks(message, { excludeTrailingText: true })) {
       if (block.type === "part") {
+        if (block.part.type === "tool_call" && publishesArtifact(block.part)) {
+          const result = versions.get(block.part)
+          if (result !== undefined) search(message.id, block.index, publishedCardTitle(block.part, result))
+          continue
+        }
         const text = searchableText(block.part, skillLabels)
         const drawn = interactive && message.role === "assistant" && block.part.type === "text"
         search(message.id, block.index, drawn ? replaceInteractiveBlocks(text, [""]) : text)

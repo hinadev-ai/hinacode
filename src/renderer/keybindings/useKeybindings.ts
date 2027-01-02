@@ -9,7 +9,8 @@ import { useClientSettings, useSettings } from "../lib/settings.ts"
 import { isInDeviceKeyboard } from "../lib/elementPicker.ts"
 import { isInTerminal } from "../lib/terminalScreens.ts"
 import type { ExperimentalSettings } from "../../shared/domain.ts"
-import { useProjectPanels } from "../stores/projectPanels.ts"
+import { activeThreadId, useProjectPanels } from "../stores/projectPanels.ts"
+import { selectThread, useThreads } from "../stores/threads.ts"
 import {
   type Command,
   type CommandContext,
@@ -38,7 +39,9 @@ export const useCommandContext = (): CommandContext => {
   const navigate = useNavigate()
   const { history } = useRouter()
   const { threadId: routeThreadId = null } = useParams({ strict: false })
-  const threadId = useProjectPanels((state) => state.focusedThreadId) ?? routeThreadId
+  const activeId = useProjectPanels(activeThreadId)
+  const activeExists = useThreads((state) => activeId !== null && selectThread(activeId)(state) !== undefined)
+  const threadId = activeExists ? activeId : routeThreadId
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
   const clouds = useClouds()
   const updateClientSettings = useAtomSet(updateClientSettingsAtom, { mode: "promise" })

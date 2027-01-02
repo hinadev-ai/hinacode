@@ -2,13 +2,10 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react"
 import {
   ChevronRightIcon,
   ClockIcon,
-  CloseIcon,
   CloudIcon,
   ComputerIcon,
-  FolderIcon,
   LaptopIcon,
   PlayIcon,
-  PlusIcon,
   SpinnerIcon,
 } from "@hinacode/icons"
 import { Link } from "@tanstack/react-router"
@@ -31,8 +28,8 @@ import { m } from "../../paraglide/messages.js"
 import { useUi } from "../../stores/ui.ts"
 import { routineTiming } from "../settings/routines/shared.tsx"
 import { Button, buttonVariants } from "../ui/button.tsx"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu.tsx"
-import { BotFiles } from "./BotFileSection.tsx"
+import { ProjectFiles } from "./ProjectFiles.tsx"
+import { ProjectNotes } from "./ProjectNotes.tsx"
 import { Section, ViewBody } from "./Section.tsx"
 
 const noProjects: ReadonlyArray<Project> = []
@@ -47,12 +44,13 @@ export function BotContextView({ thread }: { thread: Thread }) {
 
   return (
     <ViewBody>
-      <BotExecution bot={bot} />
-      <BotFolders
+      <ProjectNotes root={bot.rootPath} status={thread.status} />
+      <ProjectFiles
         bot={bot}
+        host={thread}
         folders={projects.filter((project) => project.kind === "folder" && environmentOf(project) === environment)}
       />
-      <BotFiles root={bot.rootPath} status={thread.status} />
+      <BotExecution bot={bot} />
       <BotRoutines projectId={bot.id} />
       <BotVmSection threadId={thread.id} environment={environment} />
     </ViewBody>
@@ -110,75 +108,6 @@ function BotExecution({ bot }: { bot: Project }) {
         </fieldset>
         <p className="text-[11px] text-muted-foreground">{m.bot_placement_hint()}</p>
       </div>
-    </Section>
-  )
-}
-
-function BotFolders({ bot, folders }: { bot: Project; folders: ReadonlyArray<Project> }) {
-  const updateProject = useAtomSet(updateProjectAtom, { mode: "promise" })
-  const linked = folders.filter(({ id }) => bot.folderIds.includes(id))
-  const others = folders.filter(({ id }) => !bot.folderIds.includes(id))
-
-  const link = async (folderIds: ReadonlyArray<string>) => {
-    try {
-      await updateProject({ id: bot.id, folderIds, seenFolderIds: bot.folderIds })
-    } catch (cause) {
-      toast.error(m.bot_folders_failed({ message: errorMessage(cause) }))
-    }
-  }
-
-  return (
-    <Section
-      title={m.bot_folders_label()}
-      action={
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={<Button variant="ghost" size="icon-xs" aria-label={m.bot_folders_add()} />}
-            disabled={others.length === 0}
-          >
-            <PlusIcon aria-hidden />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
-            {others.map((folder) => (
-              <DropdownMenuItem key={folder.id} onClick={() => void link([...bot.folderIds, folder.id])}>
-                <FolderIcon aria-hidden />
-                <span className="truncate">{folder.name}</span>
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      }
-    >
-      {linked.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{m.bot_folders_empty()}</p>
-      ) : (
-        <ul className="flex flex-col gap-0.5">
-          {linked.map((folder) => (
-            <li key={folder.id} className="flex min-w-0 items-center gap-2 text-sm">
-              <FolderIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-              <span dir="auto" className="min-w-0 flex-1 truncate" title={folder.rootPath}>
-                {folder.name}
-              </span>
-              {folder.repository !== undefined && (
-                <span
-                  title={m.bot_folder_cloud_ready()}
-                  className="inline-flex shrink-0 items-center text-muted-foreground"
-                >
-                  <CloudIcon aria-hidden className="size-3.5" />
-                </span>
-              )}
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={m.bot_folders_remove({ folder: folder.name })}
-                action={() => link(bot.folderIds.filter((id) => id !== folder.id))}
-              >
-                <CloseIcon aria-hidden />
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
     </Section>
   )
 }

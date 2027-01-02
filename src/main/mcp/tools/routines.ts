@@ -6,6 +6,7 @@ import {
   type Project,
   type Routine,
   type RoutineSchedule,
+  RoutineWebhookFilter,
   RoutineWorkspace,
   worksIn,
 } from "../../../shared/domain.ts"
@@ -60,6 +61,12 @@ const SaveRoutineParameters = Schema.Struct({
     RoutineWorkspace.annotate({
       description:
         "local runs in the project folder. worktree gives each run its own git worktree, so runs that change files do not collide. A new routine runs local.",
+    }),
+  ),
+  webhookFilter: Schema.optionalKey(
+    Schema.NullOr(RoutineWebhookFilter).annotate({
+      description:
+        "Optional inbound webhook filter. Pass `{ kind: 'github', events: ['workflow_run'], actions: ['completed'], conclusions: ['failure'], branches: ['main'] }` to trigger only on matching GitHub events. GitHub deliveries whose content comes from a fork, or that do not show where it comes from, never start a run, with or without a filter. So use workflow_run for CI: check_run and check_suite rarely show it, and workflow_job, merge_group and less common events never do. Comments on pull requests never start one either, because GitHub does not say which repository the pull request comes from. `actions`, `conclusions` and `workflows` apply only to events that carry one, so a push passes them. Every GitHub event reaches the prompt as a short summary with the ids, state, branch, commit, logins, commit messages and link that the event has. Titles, descriptions, comments and job names stay out, so tell the prompt to read those with `gh` when it needs them. `inputs` and `client_payload` stay out too, and `gh` cannot read them. `workflows` cannot be combined with check_suite, which carries no workflow name. Pass null to accept every authenticated webhook.",
     }),
   ),
 })
@@ -250,6 +257,7 @@ export const routineToolsLayer = RoutineTools.toLayer(
               enabled: input.enabled ?? true,
               workspace: input.workspace ?? "local",
               schedule: (yield* scheduleFrom(input, null)) ?? null,
+              webhookFilter: input.webhookFilter ?? null,
               ...modelFor(input, base),
             })
             return `Created routine "${created.name}" with id ${created.id}. ${whenItRuns(created)}`
@@ -263,6 +271,7 @@ export const routineToolsLayer = RoutineTools.toLayer(
             enabled: input.enabled,
             workspace: input.workspace,
             schedule: yield* scheduleFrom(input, current.schedule),
+            webhookFilter: input.webhookFilter,
             ...modelFor(input, current),
           })
           return `Updated routine "${updated.name}". ${whenItRuns(updated)}`

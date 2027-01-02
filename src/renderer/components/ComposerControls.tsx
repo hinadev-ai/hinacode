@@ -23,6 +23,7 @@ import {
   useState,
   useTransition,
 } from "react"
+import { InFloatingPanel } from "../lib/paneThread.ts"
 import { flushSync } from "react-dom"
 import { type ModelInfo, presetModels, ProviderId, unlistedModel } from "../../shared/agent.ts"
 import { type AccessBehavior, accessBehavior } from "../../shared/access.ts"
@@ -332,15 +333,16 @@ export function ThreadPicker({
   })
 
   const isSidechat = thread.sideOf !== null
+  const inFloatingPanel = use(InFloatingPanel)
   useEffect(
     () =>
       useUi.subscribe((state, previous) => {
         const request = state.pickerRequest
         if (request === previous.pickerRequest || request === null || request.inSidechat !== isSidechat) return
-        if (!isSidechat && !takesPaneRequests(thread.id, useProjectPanels.getState())) return
+        if (!isSidechat && !takesPaneRequests(thread.id, useProjectPanels.getState(), inFloatingPanel)) return
         showFromShortcut(request.picker)
       }),
-    [isSidechat, thread.id],
+    [isSidechat, thread.id, inFloatingPanel],
   )
 
   const pick = async (next: ModelInfo, target: AgentTab = tab) => {

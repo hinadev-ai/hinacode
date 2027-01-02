@@ -31,14 +31,14 @@ const nameOf = (call: ToolCall, fileName: string) => {
   return typeof given === "string" && given.trim() !== "" ? given.trim() : fileName
 }
 
-const MAX_TYPE_LENGTH = 8
+const MAX_TYPE_LENGTH = 5
 
 const typeOf = (name: string) => {
   const extension = extensionOf(name)
-  return extension === "" || extension.length > MAX_TYPE_LENGTH ? m.shared_file_type_unknown() : extension.toUpperCase()
+  return extension === "" || extension.length > MAX_TYPE_LENGTH ? null : extension.toUpperCase()
 }
 
-const card = "my-2 flex w-full max-w-md min-w-0 items-center gap-3 rounded-xl bg-muted p-3 text-start"
+const card = "flex w-72 max-w-full min-w-0 items-center gap-3 rounded-xl bg-muted p-2.5 text-start"
 
 function CardText({
   name,
@@ -51,10 +51,14 @@ function CardText({
   detail: string
   detailId?: string
 }) {
+  const type = typeOf(fileName)
   return (
     <>
-      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-foreground/5 text-muted-foreground">
-        <FileIcon aria-hidden className="size-5" />
+      <span
+        id={detailId && `${detailId}-type`}
+        className="grid h-10 min-w-10 shrink-0 place-items-center rounded-lg bg-foreground/5 px-1.5 text-xs font-medium text-muted-foreground"
+      >
+        {type ?? <FileIcon aria-hidden className="size-5" />}
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span
@@ -115,13 +119,7 @@ export function SharedFileCard({
       name={name}
       fileName={file.name}
       detailId={detailId}
-      detail={
-        gone
-          ? m.shared_file_gone()
-          : downloading
-            ? m.shared_file_downloading()
-            : `${typeOf(file.name)} · ${formatBytes(file.bytes)}`
-      }
+      detail={gone ? m.shared_file_gone() : downloading ? m.shared_file_downloading() : formatBytes(file.bytes)}
     />
   )
 
@@ -137,7 +135,7 @@ export function SharedFileCard({
       type="button"
       data-slot="shared-file"
       aria-label={m.shared_file_download({ name })}
-      aria-describedby={detailId}
+      aria-describedby={`${detailId}-type ${detailId}`}
       aria-disabled={downloading || undefined}
       aria-busy={downloading || undefined}
       onClick={download}

@@ -132,11 +132,14 @@ When("I press {string} in the panel", async ({ activityApp: app }, chord: string
   await app.page.keyboard.press(chord.replace("Control", "ControlOrMeta"))
 })
 
+const givenWidths = new WeakMap<object, number>()
+
 When("I widen the panel with the keyboard", async ({ activityApp: app }) => {
-  const before = await widthOf(app.page)
+  const width = Math.round(await widthOf(app.page)) + 64
+  givenWidths.set(app, width)
   await separator(app.page).focus()
   for (let step = 0; step < 4; step++) await app.page.keyboard.press("ArrowLeft")
-  await expect.poll(() => widthOf(app.page)).toBe(before + 64)
+  await expect.poll(() => widthOf(app.page)).toBe(width)
 })
 
 When("the project app restarts", async ({ activityApp: app }) => {
@@ -204,7 +207,7 @@ Then("the panel has no tab {string}", async ({ activityApp: app }, name: string)
 })
 
 Then("the panel has the width I gave it", async ({ activityApp: app }) => {
-  await expect.poll(() => widthOf(app.page)).toBe(448)
+  await expect.poll(() => widthOf(app.page)).toBe(givenWidths.get(app))
 })
 
 When("I run the command {string} from the palette", async ({ activityApp: app }, name: string) => {
