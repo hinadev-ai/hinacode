@@ -1,12 +1,9 @@
-import { useAtomValue } from "@effect/atom-react"
 import { CloseIcon, FilterFillIcon, FilterIcon, SearchIcon } from "@hinacode/icons"
-import { AsyncResult } from "effect/reactivity"
 import { startTransition, useId, useRef, useState } from "react"
 import type { Artifact } from "../../../shared/artifact.ts"
 import type { Thread } from "../../../shared/domain.ts"
 import type { ProjectGroup, RowState } from "../../../shared/threadStatus.ts"
-import { useProjectThreads } from "../../lib/projectThreads.ts"
-import { artifactsAtom } from "../../lib/rpc.ts"
+import { useProjectArtifacts, useProjectThreads } from "../../lib/projectThreads.ts"
 import { m } from "../../paraglide/messages.js"
 import { usePullRequests } from "../../stores/pullRequests.ts"
 import { Button } from "../ui/button.tsx"
@@ -23,7 +20,6 @@ import { continueThreads, isInterrupted, isUnread, type ProjectThread, ProjectTh
 import { ViewBody } from "./Section.tsx"
 
 const PAGE = 8
-const noArtifacts: ReadonlyArray<Artifact> = []
 
 const causes: ReadonlyArray<RowState> = [
   "awaiting_approval",
@@ -53,7 +49,7 @@ type Filter = (typeof filters)[number]["id"]
 
 export function BotView({ thread: host }: { thread: Thread }) {
   const threadsIn = useProjectThreads(host.projectId)
-  const allArtifacts = AsyncResult.getOrElse(useAtomValue(artifactsAtom), () => noArtifacts)
+  const artifacts = useProjectArtifacts(host)
   const linksByThread = usePullRequests((store) => store.byThreadId)
   const [query, setQuery] = useState("")
   const [active, setActive] = useState<ReadonlySet<Filter>>(new Set())
@@ -72,8 +68,6 @@ export function BotView({ thread: host }: { thread: Thread }) {
     title: title(),
     rows: threadsIn(id).toSorted((a, b) => causes.indexOf(a.cause) - causes.indexOf(b.cause)),
   }))
-  const members = new Set([host.id, ...grouped.flatMap(({ rows }) => rows.map(({ thread }) => thread.id))])
-  const artifacts = allArtifacts.filter(({ threadId }) => threadId !== undefined && members.has(threadId))
   const latestArtifact = new Map(artifacts.toReversed().map((artifact) => [artifact.threadId, artifact]))
 
   const wanted = query.trim().toLocaleLowerCase()
@@ -91,7 +85,7 @@ export function BotView({ thread: host }: { thread: Thread }) {
     }))
     .filter(({ rows }) => rows.length > 0)
   const shownArtifacts = artifacts.filter(matches)
-  const hasThreads = members.size > 1
+  const hasThreads = grouped.some(({ rows }) => rows.length > 0)
 
   return (
     <ViewBody>
