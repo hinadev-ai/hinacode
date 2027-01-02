@@ -15,5 +15,5 @@ export const threadTabs: readonly { value: ThreadTab; label: string; icon: IconN
 export const barTabs = (inProject: boolean) =>
   threadTabs.filter(({ value }) => value !== "terminal" && (inProject || value !== "threads"))
 
-export const threadTabOf = (value: string | undefined): ThreadTab =>
-  threadTabs.find((tab) => tab.value === value)?.value ?? "chat"
+export const threadTabOf = (value: string | undefined, inProject: boolean): ThreadTab =>
+  threadTabs.find((tab) => tab.value === value && (inProject || value !== "threads"))?.value ?? "chat"

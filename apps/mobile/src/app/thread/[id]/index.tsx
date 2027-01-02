@@ -1,4 +1,4 @@
-import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams } from "expo-router"
+import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation } from "expo-router"
 import { useHeaderHeight } from "expo-router/react-navigation"
 import { type ReactNode, useRef, useState } from "react"
 import { AppState, StyleSheet, Text, useWindowDimensions, View } from "react-native"
@@ -44,14 +44,18 @@ const HEADER_ITEMS_WIDTH = 72
 export default function ThreadScreen() {
   const theme = useTheme()
   const split = useSplitLayout()
+  const navigation = useNavigation<{ setParams: (params: { tab: ThreadTab }) => void }>()
   const {
     id,
     message,
     query,
     tab: tabParam,
   } = useLocalSearchParams<{ id: string; message?: string; query?: string; tab?: string }>()
-  const tab = threadTabOf(tabParam)
   const thread = useThreads((state) => state.byId[id])
+  const project = useThreads((state) =>
+    state.projects.find(({ id: projectId, kind }) => projectId === thread?.projectId && kind === "bot"),
+  )
+  const tab = threadTabOf(tabParam, project !== undefined)
   const waiting = useMessages((state) => {
     const history = state.byThread[id]
     return history?.status === "ready" && pendingRequestCount(history) > 0
@@ -77,7 +81,7 @@ export default function ThreadScreen() {
   })
 
   const select = (next: ThreadTab) => {
-    router.setParams({ tab: next })
+    navigation.setParams({ tab: next })
     if (!visited.has(next)) setVisited(new Set([...visited, next]))
   }
   const chat = useRef<ChatHandle>(null)
@@ -92,10 +96,6 @@ export default function ThreadScreen() {
     select("chat")
     chat.current?.jumpTo(messageId)
   }
-
-  const project = useThreads((state) =>
-    state.projects.find(({ id: projectId, kind }) => projectId === thread?.projectId && kind === "bot"),
-  )
 
   const focused = useIsFocused()
   const screenActive = useActiveSource(focused)
