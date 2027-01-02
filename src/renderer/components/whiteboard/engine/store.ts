@@ -2157,7 +2157,7 @@ export class WhiteboardController {
         textAlign: target.textAlign,
         color: target.strokeColor,
         isFrame: false,
-        value: target.text,
+        value: target.originalText,
       }
     }
     if (container !== undefined && isLinearElement(container)) {
@@ -2175,7 +2175,7 @@ export class WhiteboardController {
         textAlign: "center",
         color: target.strokeColor,
         isFrame: false,
-        value: target.text,
+        value: target.originalText,
       }
     }
     const box = getElementLocalBox(target)

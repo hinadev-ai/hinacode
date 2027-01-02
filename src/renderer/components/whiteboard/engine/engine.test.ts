@@ -12,6 +12,7 @@ import {
   reorderElements,
   snapToGrid,
 } from "./geometry.ts"
+import { EXCALIDRAW_SCENE } from "./fixtures/excalidrawScene.ts"
 import { adaptColorForDarkMode } from "./renderer.ts"
 import { hashElementsVersion, mergeScene, reconcileSceneElements } from "./scene.ts"
 import { WhiteboardController } from "./store.ts"
@@ -229,6 +230,13 @@ describe("WhiteboardController interactions", () => {
     expect(after()).toMatchObject({ isDeleted: true })
     ctrl.redo()
     expect(after()).toMatchObject({ isDeleted: false, text: "Note" })
+  })
+
+  test("editing a wrapped Excalidraw label starts from its unwrapped text", () => {
+    const { elements } = mergeScene(EMPTY_SNAPSHOT, EXCALIDRAW_SCENE.elements)
+    const ctrl = new WhiteboardController({ elements, files: {}, theme: "light" })
+    ctrl.startEditingElementLabel(elements.find((el) => el.id === "box")!)
+    expect(ctrl.getEditingTextOverlayBox()?.value).toBe("Check out")
   })
 
   test("duplicates and copies/pastes shapes along with bound labels and internal bindings", () => {
