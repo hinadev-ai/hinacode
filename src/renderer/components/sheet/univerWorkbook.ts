@@ -5,9 +5,12 @@ import {
   HorizontalAlign,
   type ICellData,
   isTextFormat,
+  type IColumnData,
+  type IRowData,
   type IStyleData,
   type IWorkbookData,
   type IWorksheetData,
+  type IObjectArrayPrimitiveType,
   type Nullable,
   WrapStrategy,
 } from "@univerjs/presets"
@@ -19,7 +22,14 @@ import type {
   SheetWorkbook,
   SheetWrap,
 } from "../../../shared/artifact.ts"
-import { formatAddress, isFormula, parseAddress, parseCellInput, tabBounds } from "@hinacode/artifacts/sheet-model"
+import {
+  formatAddress,
+  isFormula,
+  keepLayoutInRange,
+  parseAddress,
+  parseCellInput,
+  tabBounds,
+} from "@hinacode/artifacts/sheet-model"
 
 const MIN_ROWS = 100
 const MIN_COLUMNS = 26
@@ -236,15 +246,46 @@ export const univerFreeze = (tab: SheetTab) => ({
   startColumn: freezeAt(tab.frozenColumns ?? 0),
 })
 
+const pastLast = (sizes: SheetTab["widths"], hidden: ReadonlyArray<number> = []) =>
+  [...Object.keys(sizes ?? {}).map(Number), ...hidden].reduce((end, index) => Math.max(end, index + 1), 0)
+
 export const univerSize = (tab: SheetTab) => {
   const { rows, columns } = tabBounds(tab)
   return {
-    rowCount: Math.max(MIN_ROWS, rows + EXTRA_ROWS),
-    columnCount: Math.max(MIN_COLUMNS, columns + EXTRA_COLUMNS),
+    rowCount: Math.max(MIN_ROWS, rows + EXTRA_ROWS, pastLast(tab.heights, tab.hiddenRows)),
+    columnCount: Math.max(MIN_COLUMNS, columns + EXTRA_COLUMNS, pastLast(tab.widths, tab.hiddenColumns)),
   }
 }
 
-const toUniverSheet = (tab: SheetTab): Partial<IWorksheetData> => {
+const withHidden = <A extends { hd?: BooleanNumber }>(
+  data: Record<string, A>,
+  hidden: ReadonlyArray<number> = [],
+): Record<string, A | { hd: BooleanNumber }> => ({
+  ...data,
+  ...Object.fromEntries(hidden.map((index) => [index, { ...data[index], hd: BooleanNumber.TRUE }])),
+})
+
+const mapSizes = <A>(sizes: SheetTab["widths"], toData: (pixels: number) => A) =>
+  Object.fromEntries(Object.entries(sizes ?? {}).map(([index, pixels]) => [index, toData(pixels)]))
+
+const readAxis = <A extends { hd?: BooleanNumber }>(
+  axis: IObjectArrayPrimitiveType<A> | undefined,
+  sizeOf: (data: A) => number | undefined,
+) => {
+  const sizes: Record<string, number> = {}
+  const hidden: number[] = []
+  for (const [index, data] of Object.entries(axis ?? {})) {
+    if (data === undefined || data === null) continue
+    const pixels = sizeOf(data)
+    const size = pixels === undefined ? undefined : Math.round(pixels)
+    if (size !== undefined && size > 0) sizes[index] = size
+    if (data.hd === BooleanNumber.TRUE || size === 0) hidden.push(Number(index))
+  }
+  return { sizes, hidden }
+}
+
+const toUniverSheet = (stored: SheetTab): Partial<IWorksheetData> => {
+  const tab = keepLayoutInRange(stored)
   const cellData: Record<number, Record<number, ICellData>> = {}
   for (const [address, cell] of Object.entries(tab.cells)) {
     const coordinate = parseAddress(address)
@@ -257,7 +298,14 @@ const toUniverSheet = (tab: SheetTab): Partial<IWorksheetData> => {
     name: tab.name,
     ...univerSize(tab),
     cellData,
-    columnData: Object.fromEntries(Object.entries(tab.widths ?? {}).map(([column, w]) => [column, { w }])),
+    columnData: withHidden(
+      mapSizes(tab.widths, (w): Partial<IColumnData> => ({ w })),
+      tab.hiddenColumns,
+    ),
+    rowData: withHidden(
+      mapSizes(tab.heights, (h): Partial<IRowData> => ({ h, ia: BooleanNumber.FALSE })),
+      tab.hiddenRows,
+    ),
     freeze: univerFreeze(tab),
   }
 }
@@ -305,22 +353,24 @@ export const fromUniverWorkbookData = (
         }
       }
     }
-    const widths: Record<string, number> = {}
-    for (const [colKey, colData] of Object.entries(raw.columnData ?? {})) {
-      if (colData !== undefined && typeof colData.w === "number" && colData.w > 0) {
-        widths[colKey] = Math.round(colData.w)
-      }
-    }
+    const { sizes: widths, hidden: hiddenColumns } = readAxis(raw.columnData, (column) => column.w)
+    const { sizes: heights, hidden: hiddenRows } = readAxis(raw.rowData, (row) =>
+      row.ia === BooleanNumber.FALSE ? (row.h ?? raw.defaultRowHeight) : undefined,
+    )
     const frozenRows = raw.freeze && raw.freeze.ySplit > 0 ? raw.freeze.ySplit : undefined
     const frozenColumns = raw.freeze && raw.freeze.xSplit > 0 ? raw.freeze.xSplit : undefined
-    tabs.push({
+    const tab: SheetTab = {
       id: raw.id || sheetId,
       name: raw.name || `Sheet ${tabs.length + 1}`,
       ...(frozenRows === undefined ? {} : { frozenRows }),
       ...(frozenColumns === undefined ? {} : { frozenColumns }),
       ...(Object.keys(widths).length > 0 ? { widths } : {}),
+      ...(Object.keys(heights).length > 0 ? { heights } : {}),
+      ...(hiddenRows.length > 0 ? { hiddenRows } : {}),
+      ...(hiddenColumns.length > 0 ? { hiddenColumns } : {}),
       cells,
-    })
+    }
+    tabs.push(keepLayoutInRange(tab))
   }
 
   const finalTabs = tabs.length > 0 ? tabs : [{ id: "sheet1", name: "Sheet 1", cells: {} }]
