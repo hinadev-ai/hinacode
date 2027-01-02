@@ -521,6 +521,10 @@ export const isCreateThreadTool = (name: string) => ownToolName(name) === CREATE
 
 export const createdThreadId = (result: string) => /^Created thread ([\w-]+)/.exec(result)?.[1] ?? null
 
+const SEND_TO_THREAD_TOOL = "send_to_thread"
+
+export const isSendToThreadTool = (name: string) => ownToolName(name) === SEND_TO_THREAD_TOOL
+
 const WRITE_PROJECT_NOTE_TOOL = "write_project_note"
 
 export const isWriteProjectNoteTool = (name: string) => ownToolName(name) === WRITE_PROJECT_NOTE_TOOL

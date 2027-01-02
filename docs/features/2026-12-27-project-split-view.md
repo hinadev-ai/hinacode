@@ -41,7 +41,6 @@ The count on the Threads tab is the number of threads that need the developer. A
 
 - More than one thread beside the project.
 - The phone app.
-- A note in the thread that says which messages the project forwarded.
 
 ## Verification
 

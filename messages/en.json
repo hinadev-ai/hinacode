@@ -3065,7 +3065,6 @@
   "artifact_card_document": "Document",
   "artifact_card_page": "Page",
   "artifact_card_publishing": "Publishing…",
-  "artifact_card_more_sections": "{sections} +{count}",
   "comments_title": "Comments",
   "comments_add": "Comment",
   "comments_new": "New comment",
@@ -4310,6 +4309,33 @@
   "bot_event_peer_sent": "To {project}",
   "bot_event_peer_refused": "Not sent to {project}",
   "bot_event_peer_unknown": "another project",
+  "thread_lines_contacted": "Threads in this reply",
+  "thread_line_starting": "starting",
+  "thread_line_unavailable": "Unavailable thread",
+  "thread_line_interrupted": "{count} interrupted",
+  "thread_line_failed": "{count} failed",
+  "thread_line_limited": "{count} at the usage limit",
+  "thread_line_waiting": "{count} waiting for your answer",
+  "thread_line_reports": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} thread",
+        "countPlural=other": "{count} threads"
+      }
+    }
+  ],
+  "thread_line_forwarded": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} message forwarded from the project conversation",
+        "countPlural=other": "{count} messages forwarded from the project conversation"
+      }
+    }
+  ],
   "bot_event_show_detail": "Show details",
   "bot_event_hide_detail": "Hide details",
   "sidebar_thread_move_to_project": "Move to project",

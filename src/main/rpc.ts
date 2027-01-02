@@ -55,7 +55,7 @@ import {
   ThreadStoppedError,
   UnknownRootError,
 } from "./services/errors.ts"
-import { Messages, userMessageId } from "./services/Messages.ts"
+import { messageIdFromProject, Messages, userMessageId } from "./services/Messages.ts"
 import { ClientSettings } from "./services/ClientSettings.ts"
 import { lowMemoryAtFirstTurn, Placement } from "./services/sandboxes/Placement.ts"
 import { Sandboxes } from "./services/sandboxes/Sandboxes.ts"
@@ -262,8 +262,8 @@ const allowTriesAgain = (threadId: string, by: string | undefined) =>
     yield* Threads.use((threads) => threads.forgetFailures(threadId))
   })
 
-const messageIdFrom = (by: string | undefined, byUser: boolean) =>
-  by === undefined && byUser ? userMessageId : Effect.succeed(undefined)
+const messageIdFrom = (by: string | undefined, byUser: boolean, fromProject = false) =>
+  by === undefined ? (byUser ? userMessageId : Effect.succeed(undefined)) : messageIdFromProject(fromProject)
 
 const knownRoot = (root: string) =>
   Effect.gen(function* () {
@@ -790,20 +790,20 @@ const handlers: Handlers = {
     ),
   "threads.send": (input, _, byUser) => sendMessage(input, byUser),
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
-  "threads.steer": ({ threadId, text, attachments = [], by, queuedId }, _, byUser) =>
+  "threads.steer": ({ threadId, text, attachments = [], by, queuedId, fromProject }, _, byUser) =>
     Effect.gen(function* () {
       yield* admit(threadId, by)
       yield* userWrote(threadId, by)
       const keepsId = queuedId !== undefined && by === undefined && byUser
-      const messageId = keepsId ? queuedId : yield* messageIdFrom(by, byUser)
+      const messageId = keepsId ? queuedId : yield* messageIdFrom(by, byUser, fromProject)
       const lowMemory = yield* lowMemoryAtFirstTurn(threadId)
       yield* AgentRunner.use((runner) => runner.steer(threadId, text, attachments, { messageId, lowMemory }))
     }),
-  "threads.queue": ({ threadId, text, attachments = [], by }, _, byUser) =>
+  "threads.queue": ({ threadId, text, attachments = [], by, fromProject }, _, byUser) =>
     Effect.gen(function* () {
       yield* admit(threadId, by)
       yield* userWrote(threadId, by)
-      const messageId = yield* messageIdFrom(by, byUser)
+      const messageId = yield* messageIdFrom(by, byUser, fromProject)
       const lowMemory = yield* lowMemoryAtFirstTurn(threadId)
       yield* AgentRunner.use((runner) =>
         runner.queue(threadId, text, attachments, { messageId, fromUser: true, lowMemory }),

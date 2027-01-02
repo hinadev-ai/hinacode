@@ -11,7 +11,7 @@ import { useThreads } from "../stores/threads.ts"
 import { Highlighted } from "./FindHighlight.tsx"
 import { MentionThread } from "./MentionThread.ts"
 import { ThreadPeekLink } from "./ThreadPeek.tsx"
-import { KeyIcon } from "@hinacode/icons"
+import { ChatIcon, KeyIcon } from "@hinacode/icons"
 
 const mentionClass = "text-syntax-token underline-offset-2 hover:underline"
 
@@ -20,7 +20,8 @@ function ThreadMention({ id, token }: { id: string; token: string }) {
   if (thread === undefined) return <Highlighted text={token} />
   return (
     <ThreadPeekLink thread={thread} className={mentionClass}>
-      <Highlighted text={`@${thread.title}`} />
+      <ChatIcon aria-hidden className="me-1 inline size-3.5 align-[-0.15em]" />
+      <Highlighted text={thread.title} />
     </ThreadPeekLink>
   )
 }

@@ -5,6 +5,7 @@ import { ForkPoint, TokenUsage } from "../../shared/agent.ts"
 import { Message, MessagePart } from "../../shared/domain.ts"
 import { failRunningParts } from "../../shared/foldEvent.ts"
 import { currentTodos as extractCurrentTodos, isLeadTodoCall, type Todo, todosInCall } from "../../shared/todos.ts"
+import { projectMessageId } from "../../shared/projectMessage.ts"
 import { userMessageIdAt } from "../../shared/userMessageId.ts"
 import { nowIso } from "./clock.ts"
 import { type PersistenceError, persistence } from "./errors.ts"
@@ -29,6 +30,9 @@ const toMessage = ({ hasCheckpoint, ...rest }: typeof MessageReadRow.Type): Mess
   hasCheckpoint ? { ...rest, hasCheckpoint: true } : rest
 
 const USER_MESSAGE = `user-${"[0-9]".repeat(13)}-*`
+
+export const messageIdFromProject = (fromProject: boolean) =>
+  Effect.sync(() => (fromProject ? projectMessageId(randomUUID()) : undefined))
 
 export const userMessageId = Effect.map(Clock.currentTimeMillis, (now) => userMessageIdAt(now, randomUUID()))
 

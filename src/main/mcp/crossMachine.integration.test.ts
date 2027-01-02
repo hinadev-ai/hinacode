@@ -30,6 +30,7 @@ import {
   type RpcResponseEncoded,
 } from "../../shared/contract.ts"
 import { MAX_SHARED_FILE_BYTES } from "../../shared/fileTransfer.ts"
+import { isProjectMessageId } from "../../shared/projectMessage.ts"
 import { pairingUrl } from "../../shared/remote.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
@@ -988,6 +989,10 @@ describe("a bot with threads on another machine", () => {
       ["stop_thread", target],
     ] as const)
       expect(await callAs(desktop, bot, name, args)).toMatchObject({ isError: false })
+    const forwarded = (await cloud.runPromise(Messages.use((store) => store.list(cloudThread)))).filter(({ id }) =>
+      isProjectMessageId(id),
+    )
+    expect(forwarded.flatMap(({ parts }) => parts)).toContainEqual({ type: "text", text: "from the bot" })
 
     const settledAt = async () => (await cloud.runPromise(Threads.use((threads) => threads.get(cloudThread)))).settledAt
     await vi.waitFor(async () =>

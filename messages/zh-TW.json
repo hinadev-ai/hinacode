@@ -3011,7 +3011,6 @@
   "artifact_card_document": "文件",
   "artifact_card_page": "頁面",
   "artifact_card_publishing": "發布中…",
-  "artifact_card_more_sections": "{sections} +{count}",
   "comments_title": "留言",
   "comments_add": "留言",
   "comments_new": "新增留言",
@@ -4174,6 +4173,33 @@
   "bot_event_peer_sent": "傳給 {project}",
   "bot_event_peer_refused": "未能傳給 {project}",
   "bot_event_peer_unknown": "其他專案",
+  "thread_lines_contacted": "此回覆中的對話串",
+  "thread_line_starting": "正在啟動",
+  "thread_line_unavailable": "無法使用的對話串",
+  "thread_line_interrupted": "{count} 個已中斷",
+  "thread_line_failed": "{count} 個失敗",
+  "thread_line_limited": "{count} 個已達用量上限",
+  "thread_line_waiting": "{count} 個等待你回覆",
+  "thread_line_reports": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} 個對話串",
+        "countPlural=other": "{count} 個對話串"
+      }
+    }
+  ],
+  "thread_line_forwarded": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "從專案對話轉寄的 {count} 則訊息",
+        "countPlural=other": "從專案對話轉寄的 {count} 則訊息"
+      }
+    }
+  ],
   "bot_event_show_detail": "展開詳情",
   "bot_event_hide_detail": "收合詳情",
   "sidebar_thread_move_to_project": "移至專案",
