@@ -1,11 +1,12 @@
 import type { Project, Thread } from "@shared/domain.ts"
-import { router, useNavigation } from "expo-router"
+import { router } from "expo-router"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { Icon } from "@/components/icon"
 import { ProjectIcon } from "@/components/project-icon"
 import { BAR_TEXT_MAX_SCALE, HIT, radius } from "@/constants/theme"
 import { useActiveSignal, useThreadsActive } from "@/hooks/use-active"
 import { useProjectOfThread } from "@/hooks/use-project-of-thread"
+import { useReturnToThread } from "@/hooks/use-return-to-thread"
 import { useRowSignals } from "@/hooks/use-row-signals"
 import { useShownServers } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
@@ -13,7 +14,6 @@ import { copy } from "@/lib/copy"
 import { openThread } from "@/lib/navigation"
 import { conversationOf, nextWaiting, projectPlaces } from "@/lib/project-threads"
 import { threadsOnServers } from "@/lib/thread-filter"
-import { screensAbove } from "@/lib/thread-stack"
 import { listedThreads } from "@/stores/threads"
 
 export function ProjectBar({ thread }: { thread: Thread }) {
@@ -23,7 +23,7 @@ export function ProjectBar({ thread }: { thread: Thread }) {
 
 function Bar({ thread, project }: { thread: Thread; project: Project }) {
   const theme = useTheme()
-  const navigation = useNavigation()
+  const returnToThread = useReturnToThread()
   const signal = useActiveSignal()
   const projects = useThreadsActive((state) => state.projects, signal)
   const byId = useThreadsActive((state) => state.byId, signal)
@@ -42,17 +42,13 @@ function Bar({ thread, project }: { thread: Thread; project: Project }) {
   )
   if (conversation === undefined && next === undefined) return null
 
-  const returnTo = (id: string) => {
-    const above = screensAbove(navigation.getState()?.routes ?? [], id)
-    if (above !== null) router.dismiss(above)
-    return above !== null
-  }
   const openConversation = (id: string) => {
-    if (!returnTo(id)) openThread(id)
+    if (!returnToThread(id)) openThread(id)
   }
   const openNext = (id: string) => {
+    if (returnToThread(id, "chat")) return
     if (inConversation) openThread(id)
-    else if (!returnTo(id)) router.replace({ pathname: "/thread/[id]", params: { id } })
+    else router.replace({ pathname: "/thread/[id]", params: { id } })
   }
 
   return (

@@ -18,7 +18,7 @@ import { ThreadActionsSheet, useThreadActions } from "@/components/thread-action
 import { ThreadRuns } from "@/components/thread-runs"
 import { ThreadControlBar } from "@/components/thread-control-bar"
 import { threadActionSymbols } from "@/lib/thread-actions"
-import { type ThreadTab, threadTabs } from "@/lib/thread-tabs"
+import { type ThreadTab, threadTabOf, threadTabs } from "@/lib/thread-tabs"
 import { SidebarButton, SidebarToolbarButton } from "@/components/thread-sidebar"
 import { IconButton, Notice } from "@/components/ui"
 import { useThreadConnection, useVmScreenServed } from "@/hooks/use-server"
@@ -44,7 +44,13 @@ const HEADER_ITEMS_WIDTH = 72
 export default function ThreadScreen() {
   const theme = useTheme()
   const split = useSplitLayout()
-  const { id, message, query } = useLocalSearchParams<{ id: string; message?: string; query?: string }>()
+  const {
+    id,
+    message,
+    query,
+    tab: tabParam,
+  } = useLocalSearchParams<{ id: string; message?: string; query?: string; tab?: string }>()
+  const tab = threadTabOf(tabParam)
   const thread = useThreads((state) => state.byId[id])
   const waiting = useMessages((state) => {
     const history = state.byThread[id]
@@ -53,8 +59,8 @@ export default function ThreadScreen() {
   const loaded = useThreads((state) => state.status === "ready")
   const status = useThreadConnection(id)
   const headerHeight = useHeaderHeight()
-  const [tab, setTab] = useState<ThreadTab>("chat")
-  const [opened, setOpened] = useState<ReadonlySet<ThreadTab>>(() => new Set(["chat"]))
+  const [visited, setVisited] = useState<ReadonlySet<ThreadTab>>(() => new Set([tab]))
+  const opened = new Set([...visited, tab])
   const vm = useThreadVm(id)
   const vmScreenServed = useVmScreenServed(id)
   const openVm =
@@ -71,8 +77,8 @@ export default function ThreadScreen() {
   })
 
   const select = (next: ThreadTab) => {
-    setTab(next)
-    if (!opened.has(next)) setOpened(new Set([...opened, next]))
+    router.setParams({ tab: next })
+    if (!visited.has(next)) setVisited(new Set([...visited, next]))
   }
   const chat = useRef<ChatHandle>(null)
   const [outlineOpen, setOutlineOpen] = useState(false)
