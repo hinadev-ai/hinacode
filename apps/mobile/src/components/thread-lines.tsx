@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react"
 import { ownParts } from "@shared/activityFold.ts"
-import { isThreadBusy, type Message, type ThreadTodo } from "@shared/domain.ts"
+import { isThreadBusy, type Message, type Thread, type ThreadTodo } from "@shared/domain.ts"
 import { forwardedRuns, isProjectMessageId } from "@shared/projectMessage.ts"
 import { type ThreadContact, threadContacts } from "@shared/threadContacts.ts"
 import { stepProgress } from "@shared/threadSteps.ts"
@@ -56,36 +56,38 @@ function StartingLine({ title }: { title: string | null }) {
 function ContactLine({ threadId, title }: { threadId: string; title: string | null }) {
   const theme = useTheme()
   const thread = useThreads((state) => state.byId[threadId])
-  const server = useThreadServer(threadId)
-  const steps = AsyncResult.getOrElse(useAtomValue(threadSteps({ threadId }, server?.id)), () => noSteps)
-  const name = thread?.title || title || copy("thread_line_unavailable")
-  const content = (
-    <>
+  if (thread !== undefined) return <KnownThreadLine thread={thread} title={thread.title || title} />
+  return (
+    <View accessible style={styles.line}>
       <Icon name="Chat" size={14} color={theme.textMuted} />
       <Text numberOfLines={1} style={[styles.title, { color: theme.textMuted }]}>
-        {name}
+        {title ?? copy("thread_line_unavailable")}
       </Text>
-      {thread !== undefined && <StepDots steps={steps} live={isThreadBusy(thread.status)} />}
-    </>
+    </View>
   )
-  if (thread === undefined)
-    return (
-      <View accessible style={styles.line}>
-        {content}
-      </View>
-    )
+}
+
+function KnownThreadLine({ thread, title }: { thread: Thread; title: string | null }) {
+  const theme = useTheme()
+  const server = useThreadServer(thread.id)?.id ?? null
+  const steps = AsyncResult.getOrElse(useAtomValue(threadSteps(thread.id, server)), () => noSteps)
+  const name = title ?? copy("mobile_home_untitled")
   const { done } = stepProgress(steps)
   const progress = copy("project_threads_progress", { done: String(done), total: String(steps.length) })
   return (
     <Pressable
-      testID={`thread-line-${threadId}`}
+      testID={`thread-line-${thread.id}`}
       accessibilityRole="button"
       accessibilityLabel={copy("thread_card_open", { title: name })}
       accessibilityValue={steps.length === 0 ? undefined : { text: progress }}
-      onPress={() => openThread(threadId)}
+      onPress={() => openThread(thread.id)}
       style={({ pressed }) => [styles.line, pressed && { backgroundColor: theme.surface }]}
     >
-      {content}
+      <Icon name="Chat" size={14} color={theme.textMuted} />
+      <Text numberOfLines={1} style={[styles.title, { color: theme.textMuted }]}>
+        {name}
+      </Text>
+      <StepDots steps={steps} live={isThreadBusy(thread.status)} />
     </Pressable>
   )
 }

@@ -15,11 +15,18 @@ import { entryIcon } from "@/lib/file-kinds"
 
 type ToolCall = Extract<MessagePart, { type: "tool_call" }>
 
-const sharedFileOf = (part: ToolCall) =>
-  sharesFile(part) && part.output !== undefined ? sharedFileIn(outputText(part.output)) : null
+const SUBAGENT_REPLY = "subagent:"
 
-export const isDelivered = (part: MessagePart) =>
-  part.type === "tool_call" && (publishesArtifact(part) || sharedFileOf(part) !== null)
+export const subagentReplyId = (callId: string) => `${SUBAGENT_REPLY}${callId}`
+
+// FIXME: a shared file is read by its stored message, and a subagent's reply is put together on the phone.
+const sharedFileOf = (message: Message, part: ToolCall) =>
+  !message.id.startsWith(SUBAGENT_REPLY) && sharesFile(part) && part.output !== undefined
+    ? sharedFileIn(outputText(part.output))
+    : null
+
+export const isDelivered = (message: Message, part: MessagePart) =>
+  part.type === "tool_call" && (publishesArtifact(part) || sharedFileOf(message, part) !== null)
 
 export function DeliveredCards({ message }: { message: Message }) {
   const parts = ownParts(message).map(({ part }) => part)
@@ -29,7 +36,7 @@ export function DeliveredCards({ message }: { message: Message }) {
     const result = versions.get(part)
     if (result !== undefined)
       return <ArtifactCard key={part.callId} part={{ ...part, output: result ?? undefined }} threadId={message.threadId} />
-    const file = sharedFileOf(part)
+    const file = sharedFileOf(message, part)
     return file === null ? null : <SharedFileCard key={part.callId} message={message} call={part} file={file} />
   })
 }

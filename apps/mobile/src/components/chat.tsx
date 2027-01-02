@@ -939,7 +939,7 @@ export function AssistantMessage({
   const blocks = allBlocks.filter(
     (block) =>
       block.type === "activity" ||
-      !(isDelivered(block.part) || contacted.has(block.index)),
+      !(isDelivered(message, block.part) || contacted.has(block.index)),
   )
   return (
     <View aria-busy={streaming} style={styles.reply}>

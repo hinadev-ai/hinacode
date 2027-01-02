@@ -7,6 +7,7 @@ import { useRef, useState } from "react"
 import { ActivityIndicator, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, View } from "react-native"
 import { SafeAreaView } from "react-native-safe-area-context"
 import { AssistantMessage } from "@/components/chat"
+import { subagentReplyId } from "@/components/delivered-cards"
 import { Button, EmptyState, Notice, Pill, ProviderLabel, type Tone } from "@/components/ui"
 import { subagentStats, subagentStatusLabel, useSecondClock } from "@/components/subagents"
 import { HIT, READABLE_WIDTH, radius } from "@/constants/theme"
@@ -125,7 +126,7 @@ function SubagentBody({
 
   const failed = status === "failed"
   const reply: Message = {
-    id: `subagent:${callId}`,
+    id: subagentReplyId(callId),
     threadId: thread.id,
     role: "assistant",
     parts: report && !failed ? [...calls, { type: "text", text: report }] : calls,

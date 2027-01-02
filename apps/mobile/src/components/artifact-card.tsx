@@ -1,4 +1,4 @@
-import { outputText, publishedArtifact, publishedKind } from "@shared/agent.ts"
+import { outputText, publishedArtifact, publishedKind, publishedTitle } from "@shared/agent.ts"
 import { publishPreview } from "@shared/compactTranscript.ts"
 import type { MessagePart } from "@shared/domain.ts"
 import { type DocumentOutline, outlineSections } from "@shared/documentOutline.ts"
@@ -27,8 +27,10 @@ export function ArtifactCard({ part, threadId }: { part: ToolCall; threadId: str
   const theme = useTheme()
   const kind = publishedKind(part.name) ?? "page"
   const preview = publishPreview(part.input)
-  const published = part.output === undefined ? null : publishedArtifact(outputText(part.output))
-  const title = preview.title ?? preview.outline?.title ?? artifactKinds[kind].untitled
+  const result = part.output === undefined ? null : outputText(part.output)
+  const published = result === null ? null : publishedArtifact(result)
+  const title =
+    preview.title ?? (result === null ? null : publishedTitle(result)) ?? preview.outline?.title ?? artifactKinds[kind].untitled
   const summary = summaryOf(preview.outline)
   const label = artifactKinds[kind].label
   const publishing = part.status === "running"

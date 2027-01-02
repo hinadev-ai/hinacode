@@ -13,7 +13,7 @@ const lineUnread = Atom.make(AsyncResult.success(null))
 export function useThreadDetail(thread: Thread, group: ProjectThreadGroup): string | null {
   const server = useThreadServer(thread.id)?.id ?? null
   const ended = group === "finished" || group === "review"
-  const steps = useAtomValue(group === "working" ? threadSteps({ threadId: thread.id }, server) : stepsUnread)
+  const steps = useAtomValue(group === "working" ? threadSteps(thread.id, server) : stepsUnread)
   const line = useAtomValue(ended ? closingLine(thread.id, server, thread.turnEndedAt ?? thread.createdAt) : lineUnread)
   return currentStep(AsyncResult.getOrElse(steps, () => noSteps))?.text ?? AsyncResult.getOrElse(line, () => null)
 }
