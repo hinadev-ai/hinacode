@@ -179,6 +179,7 @@ describe("relay routine webhook forwarding", () => {
           conclusion: "failure",
           head_branch: "main",
           head_sha: "abc123",
+          head_repository: { full_name: "hinadev-ai/hinacode" },
           html_url: "https://github.com/hinadev-ai/hinacode/actions/runs/9001",
         },
       })

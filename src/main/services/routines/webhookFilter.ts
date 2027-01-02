@@ -14,11 +14,14 @@ const GitHubActor = Schema.Struct({
 })
 
 const GitHubRepository = Schema.Struct({
+  id: NullableNumber,
   full_name: NullableString,
 })
 
 const GitHubPullRequestRef = Schema.Struct({
   ref: NullableString,
+  sha: NullableString,
+  repo: Schema.optionalKey(Schema.NullOr(GitHubRepository)),
 })
 
 const GitHubPullRequest = Schema.Struct({
@@ -56,7 +59,6 @@ const GitHubCheckSuite = Schema.Struct({
   head_branch: NullableString,
   head_sha: NullableString,
   url: NullableString,
-  head_repository: Schema.optionalKey(Schema.NullOr(GitHubRepository)),
   pull_requests: Schema.optionalKey(Schema.NullOr(Schema.Array(GitHubPullRequest))),
 })
 
@@ -67,6 +69,7 @@ const GitHubCheckRun = Schema.Struct({
   conclusion: NullableString,
   head_sha: NullableString,
   html_url: NullableString,
+  pull_requests: Schema.optionalKey(Schema.NullOr(Schema.Array(GitHubPullRequest))),
   check_suite: Schema.optionalKey(Schema.NullOr(GitHubCheckSuite)),
 })
 
@@ -74,12 +77,14 @@ const decodeWorkflowRun = Schema.decodeUnknownOption(GitHubWorkflowRun)
 const decodeCheckSuite = Schema.decodeUnknownOption(GitHubCheckSuite)
 const decodeCheckRun = Schema.decodeUnknownOption(GitHubCheckRun)
 
+type Origin = "repository" | "fork" | "unproven"
+
 interface GitHubExtracted {
   readonly action: string | null | undefined
   readonly conclusion: string | null | undefined
   readonly branch: string | null | undefined
   readonly workflow: string | null | undefined
-  readonly fork: boolean
+  readonly origin: Origin
   readonly summary: Record<string, unknown> | null
 }
 
@@ -94,8 +99,24 @@ const stringField = (record: Record<string, unknown> | null, key: string) => {
 const stripBranchPrefix = (ref: string | undefined) =>
   ref !== undefined && ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref
 
-const isForkRepository = (baseRepo: string | undefined, headRepo: string | null | undefined) =>
-  baseRepo !== undefined && headRepo != null && headRepo.toLowerCase() !== baseRepo.toLowerCase()
+const originOfRun = (repository: string | undefined, head: string | null | undefined): Origin => {
+  if (repository === undefined || head == null) return "unproven"
+  return head.toLowerCase() === repository.toLowerCase() ? "repository" : "fork"
+}
+
+const originOfCheck = (
+  repositoryId: unknown,
+  branch: string | null | undefined,
+  sha: string | null | undefined,
+  pullRequests: ReadonlyArray<typeof GitHubPullRequest.Type> | null | undefined,
+): Origin => {
+  if (typeof repositoryId !== "number" || branch == null || sha == null) return "unproven"
+  const heads = (pullRequests ?? []).flatMap(({ head }) =>
+    head?.ref === branch && head.sha === sha && head.repo?.id != null ? [head.repo.id] : [],
+  )
+  if (heads.length === 0) return "unproven"
+  return heads.every((id) => id === repositoryId) ? "repository" : "fork"
+}
 
 const pullRequestSummaries = (pullRequests: ReadonlyArray<typeof GitHubPullRequest.Type> | null | undefined) => {
   if (!pullRequests || pullRequests.length === 0) return undefined
@@ -117,7 +138,9 @@ const workflowNameFrom = (payload: Record<string, unknown>) => {
 
 const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubExtracted | null => {
   const action = stringField(payload, "action")
-  const repository = stringField(asRecord(payload["repository"]), "full_name")
+  const repositoryRecord = asRecord(payload["repository"])
+  const repository = stringField(repositoryRecord, "full_name")
+  const repositoryId = repositoryRecord?.["id"]
 
   if (event === "workflow_run") {
     const rawRun = payload["workflow_run"]
@@ -127,7 +150,7 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
         conclusion: undefined,
         branch: undefined,
         workflow: workflowNameFrom(payload),
-        fork: false,
+        origin: "unproven",
         summary: null,
       }
     }
@@ -140,7 +163,7 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
       conclusion: run.conclusion,
       branch: run.head_branch,
       workflow,
-      fork: isForkRepository(repository, run.head_repository?.full_name),
+      origin: originOfRun(repository, run.head_repository?.full_name),
       summary: compact({
         event,
         action,
@@ -164,7 +187,14 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
   if (event === "check_suite") {
     const rawSuite = payload["check_suite"]
     if (rawSuite == null) {
-      return { action, conclusion: undefined, branch: undefined, workflow: undefined, fork: false, summary: null }
+      return {
+        action,
+        conclusion: undefined,
+        branch: undefined,
+        workflow: undefined,
+        origin: "unproven",
+        summary: null,
+      }
     }
     const decoded = decodeCheckSuite(rawSuite)
     if (Option.isNone(decoded)) return null
@@ -174,7 +204,7 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
       conclusion: suite.conclusion,
       branch: suite.head_branch,
       workflow: undefined,
-      fork: isForkRepository(repository, suite.head_repository?.full_name),
+      origin: originOfCheck(repositoryId, suite.head_branch, suite.head_sha, suite.pull_requests),
       summary: compact({
         event,
         action,
@@ -191,7 +221,14 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
   if (event === "check_run") {
     const rawCheck = payload["check_run"]
     if (rawCheck == null) {
-      return { action, conclusion: undefined, branch: undefined, workflow: undefined, fork: false, summary: null }
+      return {
+        action,
+        conclusion: undefined,
+        branch: undefined,
+        workflow: undefined,
+        origin: "unproven",
+        summary: null,
+      }
     }
     const decoded = decodeCheckRun(rawCheck)
     if (Option.isNone(decoded)) return null
@@ -201,7 +238,7 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
       conclusion: check.conclusion,
       branch: check.check_suite?.head_branch,
       workflow: check.name,
-      fork: isForkRepository(repository, check.check_suite?.head_repository?.full_name),
+      origin: originOfCheck(repositoryId, check.check_suite?.head_branch, check.head_sha, check.pull_requests),
       summary: compact({
         event,
         action,
@@ -222,7 +259,7 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
       conclusion: undefined,
       branch: stripBranchPrefix(stringField(payload, "ref")),
       workflow: workflowNameFrom(payload),
-      fork: false,
+      origin: "repository",
       summary: null,
     }
   }
@@ -233,7 +270,7 @@ const extractGitHub = (event: string, payload: Record<string, unknown>): GitHubE
     conclusion: undefined,
     branch: stringField(prBase, "ref"),
     workflow: workflowNameFrom(payload),
-    fork: false,
+    origin: "repository",
     summary: null,
   }
 }
@@ -260,8 +297,10 @@ const evaluateGitHub = (filter: GitHubWebhookFilter, event: string | undefined, 
   if (!matchesAllowed(filter.conclusions, extracted.conclusion)) {
     return { kind: "ignore", reason: "conclusion_mismatch" }
   }
-  if (filter.branches !== undefined && extracted.fork) return { kind: "ignore", reason: "fork_repository" }
   if (!matchesAllowed(filter.branches, extracted.branch)) return { kind: "ignore", reason: "branch_mismatch" }
+  if (filter.branches !== undefined && extracted.origin !== "repository") {
+    return { kind: "ignore", reason: extracted.origin === "fork" ? "fork_repository" : "unproven_origin" }
+  }
   if (!matchesAllowed(filter.workflows, extracted.workflow)) return { kind: "ignore", reason: "workflow_mismatch" }
 
   return {

@@ -664,7 +664,14 @@ describe("routine webhook", () => {
           {
             action: "completed",
             repository: { full_name: "hinadev-ai/hinacode" },
-            workflow_run: { id: 1, name: "CI", conclusion: "success", head_branch: "main", head_sha: "aaa" },
+            workflow_run: {
+              id: 1,
+              name: "CI",
+              conclusion: "success",
+              head_branch: "main",
+              head_sha: "aaa",
+              head_repository: { full_name: "hinadev-ai/hinacode" },
+            },
           },
           "d-pass",
         )
@@ -675,7 +682,14 @@ describe("routine webhook", () => {
           {
             action: "completed",
             repository: { full_name: "hinadev-ai/hinacode" },
-            workflow_run: { id: 2, name: "CI", conclusion: "failure", head_branch: "feat/x", head_sha: "bbb" },
+            workflow_run: {
+              id: 2,
+              name: "CI",
+              conclusion: "failure",
+              head_branch: "feat/x",
+              head_sha: "bbb",
+              head_repository: { full_name: "hinadev-ai/hinacode" },
+            },
           },
           "d-branch",
         )
@@ -694,6 +708,7 @@ describe("routine webhook", () => {
               conclusion: "failure",
               head_branch: "main",
               head_sha: "ccc",
+              head_repository: { full_name: "hinadev-ai/hinacode" },
               html_url: "https://github.com/hinadev-ai/hinacode/actions/runs/3",
             },
           },
@@ -716,7 +731,14 @@ describe("routine webhook", () => {
           {
             action: "completed",
             repository: { full_name: "hinadev-ai/hinacode" },
-            workflow_run: { id: 3, name: "CI", conclusion: "failure", head_branch: "main", head_sha: "ccc" },
+            workflow_run: {
+              id: 3,
+              name: "CI",
+              conclusion: "failure",
+              head_branch: "main",
+              head_sha: "ccc",
+              head_repository: { full_name: "hinadev-ai/hinacode" },
+            },
           },
           "d-main-fail",
         )

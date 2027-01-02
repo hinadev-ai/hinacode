@@ -138,22 +138,73 @@ describe("evaluateWebhook", () => {
     })
   })
 
-  it("supports check_run, check_suite, push and workflow_dispatch with string workflow", () => {
+  const suitePullRequest = (headRepositoryId: number) => ({
+    number: 7,
+    head: { ref: "main", sha: "deadbeef", repo: { id: headRepositoryId, name: "hinacode" } },
+    base: { ref: "release", sha: "cafe", repo: { id: 1, name: "hinacode" } },
+  })
+
+  const checkBody = (event: "check_run" | "check_suite", pullRequests: ReadonlyArray<unknown>) => {
+    const suite = {
+      id: 5,
+      conclusion: "failure",
+      head_branch: "main",
+      head_sha: "deadbeef",
+      pull_requests: pullRequests,
+    }
+    return JSON.stringify({
+      action: "completed",
+      repository: { id: 1, full_name: "hinadev-ai/hinacode" },
+      ...(event === "check_suite"
+        ? { check_suite: suite }
+        : {
+            check_run: {
+              id: 99,
+              name: "test (1/3)",
+              conclusion: "failure",
+              head_sha: "deadbeef",
+              html_url: "https://github.com/hinadev-ai/hinacode/runs/99",
+              pull_requests: pullRequests,
+              check_suite: suite,
+            },
+          }),
+    })
+  }
+
+  it.each(["check_run", "check_suite"] as const)(
+    "passes a %s through a branch filter only with a proven origin",
+    (event) => {
+      const filter: GitHubWebhookFilter = { ...ciMainFailure, events: [event] }
+      const evaluate = (pullRequests: ReadonlyArray<unknown>) =>
+        evaluateWebhook(filter, { "x-github-event": event }, checkBody(event, pullRequests))
+
+      expect(evaluate([])).toEqual({ kind: "ignore", reason: "unproven_origin" })
+      expect(evaluate([suitePullRequest(2)])).toEqual({ kind: "ignore", reason: "fork_repository" })
+      expect(evaluate([suitePullRequest(1), suitePullRequest(2)])).toEqual({
+        kind: "ignore",
+        reason: "fork_repository",
+      })
+      expect(evaluate([suitePullRequest(1)]).kind).toBe("deliver")
+      expect(
+        evaluateWebhook({ kind: "github", events: [event] }, { "x-github-event": event }, checkBody(event, [])).kind,
+      ).toBe("deliver")
+    },
+  )
+
+  it("ignores a workflow_run on a filtered branch when GitHub names no head repository", () => {
+    const body = JSON.parse(workflowRunBody()) as { workflow_run: Record<string, unknown> }
+    body.workflow_run["head_repository"] = null
+    expect(evaluateWebhook(ciMainFailure, { "x-github-event": "workflow_run" }, JSON.stringify(body))).toEqual({
+      kind: "ignore",
+      reason: "unproven_origin",
+    })
+  })
+
+  it("supports check_run, push and workflow_dispatch with string workflow", () => {
     const checkRun = evaluateWebhook(
       { kind: "github", events: ["check_run"], actions: ["completed"], conclusions: ["failure"], branches: ["main"] },
       { "x-github-event": "check_run" },
-      JSON.stringify({
-        action: "completed",
-        repository: { full_name: "hinadev-ai/hinacode" },
-        check_run: {
-          id: 99,
-          name: "test (1/3)",
-          conclusion: "failure",
-          head_sha: "deadbeef",
-          html_url: "https://github.com/hinadev-ai/hinacode/runs/99",
-          check_suite: { head_branch: "main", head_repository: { full_name: "hinadev-ai/hinacode" } },
-        },
-      }),
+      checkBody("check_run", [suitePullRequest(1)]),
     )
     expect(checkRun.kind).toBe("deliver")
     if (checkRun.kind === "deliver") {
