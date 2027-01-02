@@ -1,3 +1,5 @@
+import { alignLines, type Lines } from "./sheetAlign.ts"
+
 export type SheetCellValue = string | number | boolean
 export type SheetAlign = "left" | "center" | "right"
 export type SheetWrap = "overflow" | "wrap" | "clip"
@@ -28,8 +30,14 @@ export type SheetTab = {
   readonly frozenRows?: number | undefined
   readonly frozenColumns?: number | undefined
   readonly widths?: Readonly<Record<string, number>> | undefined
+  readonly heights?: Readonly<Record<string, number>> | undefined
+  readonly hiddenRows?: ReadonlyArray<number> | undefined
+  readonly hiddenColumns?: ReadonlyArray<number> | undefined
   readonly cells: Readonly<Record<string, SheetCell>>
 }
+
+type SheetSizes = SheetTab["widths"]
+type SheetHidden = SheetTab["hiddenRows"]
 
 export type SheetWorkbook = {
   readonly tabs: ReadonlyArray<SheetTab>
@@ -39,6 +47,9 @@ export type SheetWorkbook = {
 export type CellCoordinate = { readonly row: number; readonly column: number }
 export type CellRange = { readonly start: CellCoordinate; readonly end: CellCoordinate }
 export type ChangedCell = { readonly tabId: string; readonly address: string }
+
+export const MAX_ROWS = 1_048_576
+export const MAX_COLUMNS = 16_384
 
 const CELL_ADDRESS = /^([A-Z]{1,3})([1-9]\d{0,5})$/
 
@@ -136,6 +147,9 @@ export const workbookSignature = (workbook: SheetWorkbook) =>
       frozenRows: tab.frozenRows ?? 0,
       frozenColumns: tab.frozenColumns ?? 0,
       widths: tab.widths ?? {},
+      heights: tab.heights ?? {},
+      hiddenRows: tab.hiddenRows ?? [],
+      hiddenColumns: tab.hiddenColumns ?? [],
       cells: Object.keys(tab.cells)
         .sort()
         .map((key) => {
@@ -144,6 +158,24 @@ export const workbookSignature = (workbook: SheetWorkbook) =>
         }),
     })),
   )
+
+const AXIS_INDEX = /^(?:0|[1-9]\d{0,6})$/
+
+export const isAxisIndex = (index: string | number, limit: number) =>
+  AXIS_INDEX.test(String(index)) && Number(index) < limit
+
+const sizesInRange = (sizes: SheetSizes, limit: number) =>
+  sizes && Object.fromEntries(Object.entries(sizes).filter(([index]) => isAxisIndex(index, limit)))
+
+export const keepLayoutInRange = (tab: SheetTab): SheetTab => ({
+  ...tab,
+  ...(tab.widths && { widths: sizesInRange(tab.widths, MAX_COLUMNS) }),
+  ...(tab.heights && { heights: sizesInRange(tab.heights, MAX_ROWS) }),
+  ...(tab.hiddenRows && { hiddenRows: tab.hiddenRows.filter((row) => isAxisIndex(row, MAX_ROWS)) }),
+  ...(tab.hiddenColumns && {
+    hiddenColumns: tab.hiddenColumns.filter((column) => isAxisIndex(column, MAX_COLUMNS)),
+  }),
+})
 
 const keysOf = (...records: ReadonlyArray<Readonly<Record<string, unknown>> | undefined>) =>
   new Set(records.flatMap((record) => Object.keys(record ?? {})))
@@ -160,27 +192,89 @@ export const diffCells = (before: SheetWorkbook, after: SheetWorkbook): Readonly
 
 const pick = <A>(base: A, remote: A, local: A) => (remote === base ? local : remote)
 
+const mergeSizes = (base: SheetSizes, remote: SheetSizes, local: SheetSizes) => {
+  const sizes: Record<string, number> = {}
+  for (const key of keysOf(remote, local)) {
+    const size = pick(base?.[key], remote?.[key], local?.[key])
+    if (size !== undefined) sizes[key] = size
+  }
+  return sizes
+}
+
+const mergeHidden = (base: SheetHidden, remote: SheetHidden, local: SheetHidden) => {
+  const [before, theirs, ours] = [new Set(base), new Set(remote), new Set(local)]
+  return [...new Set([...theirs, ...ours])]
+    .filter((index) => pick(before.has(index), theirs.has(index), ours.has(index)))
+    .sort((left, right) => left - right)
+}
+
+const REFERENCES = /\$?[A-Z]{1,3}\$?\d+|#REF!/gi
+
+const linesOf = (tab: SheetTab, axis: keyof CellCoordinate): Lines => {
+  const cells = Object.entries(tab.cells)
+    .flatMap(([address, { input }]) => {
+      const coordinate = parseAddress(address)
+      if (coordinate === null || input === "") return []
+      return [{ coordinate, text: isFormula(input) ? input.replace(REFERENCES, "#") : String(input) }]
+    })
+    .sort(
+      (left, right) => left.coordinate.row - right.coordinate.row || left.coordinate.column - right.coordinate.column,
+    )
+  const lines = new Map<number, string[]>()
+  for (const { coordinate, text } of cells) {
+    const line = lines.get(coordinate[axis])
+    if (line === undefined) lines.set(coordinate[axis], [text])
+    else line.push(text)
+  }
+  return lines
+}
+
+const mergeAxis = (
+  tabs: { readonly base: SheetTab | undefined; readonly remote: SheetTab; readonly local: SheetTab },
+  axis: keyof CellCoordinate,
+) => {
+  const { base, remote, local } = tabs
+  const [sizes, hidden] = axis === "row" ? (["heights", "hiddenRows"] as const) : (["widths", "hiddenColumns"] as const)
+  const hasLayout = [base, local].some((tab) => tab?.[sizes] !== undefined || tab?.[hidden] !== undefined)
+  const moved =
+    base !== undefined && hasLayout
+      ? alignLines(linesOf(base, axis), linesOf(remote, axis))
+      : (index: number): number | null => index
+  const moveSizes = (tab: SheetTab | undefined) =>
+    Object.fromEntries(
+      Object.entries(tab?.[sizes] ?? {}).flatMap(([key, size]) => {
+        const index = moved(Number(key))
+        return index === null ? [] : [[String(index), size]]
+      }),
+    )
+  const moveHidden = (tab: SheetTab | undefined) => (tab?.[hidden] ?? []).flatMap((index) => moved(index) ?? [])
+  return {
+    sizes: mergeSizes(moveSizes(base), remote[sizes], moveSizes(local)),
+    hidden: mergeHidden(moveHidden(base), remote[hidden], moveHidden(local)),
+  }
+}
+
 const mergeTab = (base: SheetTab | undefined, remote: SheetTab, local: SheetTab): SheetTab => {
   const cells: Record<string, SheetCell> = {}
   for (const key of keysOf(remote.cells, local.cells)) {
     const cell = sameCell(base?.cells[key], remote.cells[key]) ? local.cells[key] : remote.cells[key]
     if (cell !== undefined) cells[key] = cell
   }
-  const widths: Record<string, number> = {}
-  for (const key of keysOf(remote.widths, local.widths)) {
-    const width = pick(base?.widths?.[key], remote.widths?.[key], local.widths?.[key])
-    if (width !== undefined) widths[key] = width
-  }
+  const { sizes: heights, hidden: hiddenRows } = mergeAxis({ base, remote, local }, "row")
+  const { sizes: widths, hidden: hiddenColumns } = mergeAxis({ base, remote, local }, "column")
   const frozenRows = pick(base?.frozenRows ?? 0, remote.frozenRows ?? 0, local.frozenRows ?? 0)
   const frozenColumns = pick(base?.frozenColumns ?? 0, remote.frozenColumns ?? 0, local.frozenColumns ?? 0)
-  return {
+  return keepLayoutInRange({
     id: remote.id,
     name: pick(base?.name, remote.name, local.name) ?? remote.name,
     ...(frozenRows === 0 ? {} : { frozenRows }),
     ...(frozenColumns === 0 ? {} : { frozenColumns }),
     ...(Object.keys(widths).length === 0 ? {} : { widths }),
+    ...(Object.keys(heights).length === 0 ? {} : { heights }),
+    ...(hiddenRows.length === 0 ? {} : { hiddenRows }),
+    ...(hiddenColumns.length === 0 ? {} : { hiddenColumns }),
     cells,
-  }
+  })
 }
 
 const sameTab = (left: SheetTab, right: SheetTab) =>
