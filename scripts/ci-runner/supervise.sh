@@ -6,6 +6,8 @@ repository=hinadev-ai/hinacode
 label=hinacode-ci
 slots=${SLOTS:?}
 export LIMA_HOME="$HOME/.hinacode-ci/lima"
+draining="$HOME/.hinacode-ci/draining"
+rm -f "$draining"
 
 log() { echo "$(date -u +%FT%TZ) $*"; }
 # macOS has no "timeout" command, and limactl ignores SIGALRM, so this kills its whole process group.
@@ -27,8 +29,8 @@ container() {
     *) within 180 "${command[@]}" ;;
   esac
 }
-runners() { gh api --paginate "repos/$repository/actions/runners?per_page=100" --jq ".runners[] | select(.name | startswith(\"$label-\")) | $1"; }
-unregister() { gh api --silent --method DELETE "repos/$repository/actions/runners/$1" 2>/dev/null; }
+runners() { within 60 gh api --paginate "repos/$repository/actions/runners?per_page=100" --jq ".runners[] | select(.name | startswith(\"$label-\")) | $1"; }
+unregister() { within 60 gh api --silent --method DELETE "repos/$repository/actions/runners/$1" 2>/dev/null; }
 
 run_one_job() {
   local name registration id
@@ -38,7 +40,11 @@ run_one_job() {
     container delete "$name" </dev/null
     return 1
   fi
-  if ! registration=$(gh api --method POST "repos/$repository/actions/runners/generate-jitconfig" \
+  if [ -e "$draining" ]; then
+    container delete "$name" </dev/null
+    return 1
+  fi
+  if ! registration=$(within 60 gh api --method POST "repos/$repository/actions/runners/generate-jitconfig" \
     -f name="$name" -F runner_group_id=1 -f "labels[]=$label" --jq '"\(.runner.id) \(.encoded_jit_config)"'); then
     log "$name: GitHub did not register it"
     container delete "$name" </dev/null
@@ -63,7 +69,7 @@ slot() {
   done
 }
 
-limactl list ci --format '{{.Status}}' | grep -qx Running || limactl start --tty=false ci
+limactl list ci --format '{{.Status}}' | grep -qx Running || within 600 limactl start --tty=false ci
 container delete-all </dev/null
 for id in $(runners .id); do unregister "$id"; done
 
@@ -71,18 +77,21 @@ for n in $(seq "$slots"); do slot "$n" & done
 
 # GitHub refuses to delete a runner that has a job, so once all are deleted no job can be interrupted.
 stop_taking_jobs() {
-  local id
-  for id in $(runners .id); do unregister "$id" || return 1; done
+  local ids id
+  touch "$draining"
+  sleep 60 # a slot that passed the check before this has registered by now
+  ids=$(runners .id) || return 1
+  for id in $ids; do unregister "$id" || return 1; done
 }
 
-# A dead outer VM leaves every slot failing, so exit and let launchd start over.
+# Without the outer VM or Incus every slot fails, so exit and let launchd start over.
 missed=0
 while sleep 60; do
-  if within 30 limactl shell --workdir / ci true </dev/null; then
+  if within 30 limactl shell --workdir / ci sudo incus query /1.0 </dev/null >/dev/null; then
     missed=0
   else
     missed=$((missed + 1))
-    log "the outer VM did not answer ($missed of 3)"
+    log "Incus in the outer VM did not answer ($missed of 3)"
     [ "$missed" -lt 3 ] && continue
     within 60 limactl stop --force ci
     exit 1
@@ -93,4 +102,5 @@ while sleep 60; do
     within 180 limactl stop ci
     exit 0
   fi
+  rm -f "$draining"
 done

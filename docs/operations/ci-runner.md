@@ -73,5 +73,6 @@ gh api repos/hinadev-ai/hinacode/actions/permissions/fork-pr-contributor-approva
 
 - **Jobs stay queued.** Switch to `github-hosted`. Then read `~/.hinacode-ci/supervise.log`.
 - **"no container, or it cannot upload to GitHub".** A slot checks that an upload to GitHub works before it takes a job, and tries again every 30 seconds. If it goes on, check the Mac's network, then restart the Mac. In December 2026 an earlier runner on the same Mac stayed online while every upload timed out, and each job blocked it for 56 minutes until a restart.
+- **"Incus in the outer VM did not answer".** After three misses in a row the supervisor restarts the VM. That takes about five minutes.
 - **"image build failed".** Jobs keep using the previous image. Read `~/.hinacode-ci/image.log`.
 - **"This runner refuses the job", or the runner lost communication right after "Set up runner".** The job came from a fork or an event that is not allowed. Do not re-run it here.
