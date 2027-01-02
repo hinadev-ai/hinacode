@@ -102,7 +102,7 @@ export function KeybindingSettings() {
                   key={command.id}
                   command={command}
                   chord={keymap[command.id] ?? ""}
-                  conflicts={conflictsOf(keymap, command.id)}
+                  conflicts={conflictsOf(keymap, command.id, experimental)}
                   overridden={command.id in overrides}
                   recording={recordingId === command.id}
                   onRecord={() => record(command)}

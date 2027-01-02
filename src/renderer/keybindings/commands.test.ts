@@ -33,13 +33,24 @@ describe("resolveKeymap", () => {
 describe("conflictsOf", () => {
   test("a recorded physical key conflicts with a default on the same key", () => {
     const keymap = resolveKeymap({ "thread.new": "Mod+[KeyB]" })
-    expect(conflictsOf(keymap, "thread.new").map((command) => command.id)).toStrictEqual(["sidebar.toggle"])
-    expect(conflictsOf(keymap, "sidebar.toggle").map((command) => command.id)).toStrictEqual(["thread.new"])
+    expect(conflictsOf(keymap, "thread.new", defaultSettings.experimental).map((command) => command.id)).toStrictEqual(["sidebar.toggle"])
+    expect(conflictsOf(keymap, "sidebar.toggle", defaultSettings.experimental).map((command) => command.id)).toStrictEqual(["thread.new"])
   })
 
   test("unbound commands conflict with nothing", () => {
     const keymap = resolveKeymap({ "thread.new": "", "project.add": "" })
-    expect(conflictsOf(keymap, "thread.new")).toStrictEqual([])
+    expect(conflictsOf(keymap, "thread.new", defaultSettings.experimental)).toStrictEqual([])
+  })
+
+  test("a command behind a setting conflicts only while that setting is on", () => {
+    vi.stubGlobal("window", { hinacode: { runtime: { kind: "desktop" } } })
+    const dictate = commands.find(({ id }) => id === "composer.dictate")!
+    const keymap = resolveKeymap({ "thread.new": dictate.defaultKeys })
+    const conflictsWith = (dictation: boolean) =>
+      conflictsOf(keymap, "thread.new", { ...defaultSettings.experimental, dictation }).map(({ id }) => id)
+    expect(conflictsWith(false)).toStrictEqual([])
+    expect(conflictsWith(true)).toStrictEqual(["composer.dictate"])
+    vi.stubGlobal("window", undefined)
   })
 })
 

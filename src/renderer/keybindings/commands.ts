@@ -882,11 +882,11 @@ export const resolveKeymap = (overrides: Readonly<Record<string, string>>): Keym
 
 export const sameChord = (a: string, b: string) => formatForDisplay(a) === formatForDisplay(b)
 
-export const conflictsOf = (keymap: Keymap, id: string): Array<Command> => {
+export const conflictsOf = (keymap: Keymap, id: string, experimental: ExperimentalSettings): Array<Command> => {
   const chord = keymap[id]
   if (!chord) return []
   return commands.filter((command) => {
     const other = keymap[command.id]
-    return command.id !== id && !!other && sameChord(chord, other)
+    return command.id !== id && isCommandAvailable(command, experimental) && !!other && sameChord(chord, other)
   })
 }
