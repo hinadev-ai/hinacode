@@ -8,9 +8,25 @@ slots=${SLOTS:?}
 export LIMA_HOME="$HOME/.hinacode-ci/lima"
 
 log() { echo "$(date -u +%FT%TZ) $*"; }
-# macOS has no "timeout" command.
-within() { perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; }
-container() { limactl shell --workdir / ci sudo /opt/ci-runner/job-container.sh "$@"; }
+# macOS has no "timeout" command, and limactl ignores SIGALRM, so this kills its whole process group.
+within() {
+  perl -e '
+    my $seconds = shift;
+    my $pid = fork;
+    if (!$pid) { setpgrp(0, 0); exec @ARGV or exit 127 }
+    $SIG{ALRM} = sub { kill "KILL", -$pid; exit 124 };
+    alarm $seconds;
+    waitpid $pid, 0;
+    exit($? & 127 ? 1 : $? >> 8);' "$@"
+}
+container() {
+  local command=(limactl shell --workdir / ci sudo /opt/ci-runner/job-container.sh "$@")
+  case "$1" in
+    run) "${command[@]}" ;;
+    image) within 1800 "${command[@]}" ;;
+    *) within 180 "${command[@]}" ;;
+  esac
+}
 runners() { gh api --paginate "repos/$repository/actions/runners?per_page=100" --jq ".runners[] | select(.name | startswith(\"$label-\")) | $1"; }
 unregister() { gh api --silent --method DELETE "repos/$repository/actions/runners/$1" 2>/dev/null; }
 
@@ -30,10 +46,11 @@ run_one_job() {
   fi
   id=${registration%% *}
   log "$name: waiting for a job"
-  container run "$name" <<< "${registration#* }"
+  local ran=0
+  container run "$name" <<< "${registration#* }" || ran=1
   unregister "$id"
-  container delete "$name" </dev/null
-  log "$name: deleted"
+  container delete "$name" </dev/null && log "$name: deleted"
+  return "$ran"
 }
 
 slot() {
@@ -52,13 +69,28 @@ for id in $(runners .id); do unregister "$id"; done
 
 for n in $(seq "$slots"); do slot "$n" & done
 
+# GitHub refuses to delete a runner that has a job, so once all are deleted no job can be interrupted.
+stop_taking_jobs() {
+  local id
+  for id in $(runners .id); do unregister "$id" || return 1; done
+}
+
 # A dead outer VM leaves every slot failing, so exit and let launchd start over.
+missed=0
 while sleep 60; do
-  within 30 limactl shell --workdir / ci true </dev/null || { log "the outer VM does not answer"; limactl stop --force ci; exit 1; }
+  if within 30 limactl shell --workdir / ci true </dev/null; then
+    missed=0
+  else
+    missed=$((missed + 1))
+    log "the outer VM did not answer ($missed of 3)"
+    [ "$missed" -lt 3 ] && continue
+    within 60 limactl stop --force ci
+    exit 1
+  fi
   container delete-frozen </dev/null
-  if container needs-restart </dev/null; then
+  if container needs-restart </dev/null && stop_taking_jobs; then
     log "restarting the outer VM for a kernel update"
-    limactl stop ci
+    within 180 limactl stop ci
     exit 0
   fi
 done

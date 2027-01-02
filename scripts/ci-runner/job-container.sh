@@ -3,6 +3,16 @@
 set -euo pipefail
 cd /opt/ci-runner
 
+delete_container() {
+  for _ in 1 2 3 4 5; do
+    incus info "$1" >/dev/null 2>&1 || return 0
+    incus delete --force "$1" </dev/null && return 0
+    sleep 2
+  done
+  echo "could not delete $1" >&2
+  return 1
+}
+
 wait_for_network() {
   for _ in $(seq 60); do
     incus exec "$1" -- getent hosts github.com </dev/null >/dev/null 2>&1 && return
@@ -31,6 +41,7 @@ case "$1" in
     touch image-built
     ;;
   image-is-old)
+    incus image info job >/dev/null 2>&1 || exit 0
     [ -z "$(find image-built -mtime -7 2>/dev/null)" ] && [ -z "$(find image-tried -mmin -60 2>/dev/null)" ]
     ;;
   start)
@@ -48,14 +59,14 @@ case "$1" in
       --env ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/ci-runner/job-started.sh \
       -- bash -c 'read -r ACTIONS_RUNNER_INPUT_JITCONFIG; export ACTIONS_RUNNER_INPUT_JITCONFIG; exec ./run.sh </dev/null' 2>&1 |
       stdbuf -oL tr -cd '\n\040-\176' | stdbuf -oL fold -w 200 |
-      awk '/Running job|completed with result|rror/ && n++ < 20 { print; fflush() }'
+      awk '/Running job|completed with result|rror/ && n++ < 20 { print; fflush() } /Running job/ { ran = 1 } END { exit !ran }'
     ;;
   delete)
-    incus delete --force "$2" 2>/dev/null || true
+    delete_container "$2"
     ;;
   # Jobs share the outer VM's kernel, so its security updates have to take effect.
   needs-restart)
-    [ -f /run/reboot-required ] && ! pgrep -f Runner.Worker >/dev/null
+    [ -f /run/reboot-required ] && ! pgrep -f Runner.Worker >/dev/null && ! incus info image-build >/dev/null 2>&1
     ;;
   # The longest job timeout in ci.yml is 20 minutes. This ends jobs that GitHub failed to end.
   delete-frozen)
@@ -66,7 +77,7 @@ case "$1" in
     done
     ;;
   delete-all)
-    incus list --format csv --columns n | while read -r name; do incus delete --force "$name" </dev/null; done
+    incus list --format csv --columns n | while read -r name; do delete_container "$name" || true; done
     ;;
   *) exit 64 ;;
 esac

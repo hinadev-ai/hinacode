@@ -17,6 +17,7 @@ Jobs wait for the Mac when it is offline, and GitHub drops them after 24 hours. 
 
 `launchd` runs `supervise.sh` on the Mac. It keeps one Linux VM (Lima) with a fixed share of CPU and memory. In that VM, each slot starts a new container (Incus), registers it with GitHub for one job, and deletes it after the job.
 
+- Never register a runner directly in a macOS account. This repository is public, so one approved fork run could then read that account.
 - The VM mounts no folder from the Mac and forwards no port to it.
 - The `gh` login stays on the Mac. A container only gets a registration that works for one job, and that job can read it.
 - The VM's firewall lets containers reach the public internet only. It blocks private addresses, which covers the home network, the tailnet and the Mac.
@@ -68,21 +69,9 @@ gh api repos/hinadev-ai/hinacode/actions/permissions/fork-pr-contributor-approva
 
    Then delete offline runners whose name starts with `hinacode-ci-` in **Settings → Actions → Runners**.
 
-## Remove the older macOS runners
-
-Do this before you rely on the isolation above, because a fork run that somebody approves can ask for these runners instead. Two runners from before this one are still registered with the labels `self-hosted, macOS, ARM64`. They run jobs directly in the Mac's user account, no workflow uses them, and both last ran a job on 2026-12-22. Each is a `launchd` agent that starts at login. In each folder under `~/actions-runner`:
-
-```sh
-cd ~/actions-runner/runner-1    # then runner-2
-./svc.sh stop && ./svc.sh uninstall
-gh api --method POST repos/hinadev-ai/hinacode/actions/runners/remove-token --jq .token | { read -r token; ./config.sh remove --token "$token"; }
-```
-
-Then delete `~/actions-runner`.
-
 ## If it goes wrong
 
 - **Jobs stay queued.** Switch to `github-hosted`. Then read `~/.hinacode-ci/supervise.log`.
-- **"no container, or it cannot upload to GitHub".** A slot checks that an upload to GitHub works before it takes a job, and tries again every 30 seconds. If it goes on, check the Mac's network, then restart the Mac. In December 2026 the older runners stayed online while every upload timed out, and each job blocked its runner for 56 minutes until a restart.
+- **"no container, or it cannot upload to GitHub".** A slot checks that an upload to GitHub works before it takes a job, and tries again every 30 seconds. If it goes on, check the Mac's network, then restart the Mac. In December 2026 an earlier runner on the same Mac stayed online while every upload timed out, and each job blocked it for 56 minutes until a restart.
 - **"image build failed".** Jobs keep using the previous image. Read `~/.hinacode-ci/image.log`.
 - **"This runner refuses the job", or the runner lost communication right after "Set up runner".** The job came from a fork or an event that is not allowed. Do not re-run it here.
