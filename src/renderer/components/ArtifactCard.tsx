@@ -1,11 +1,12 @@
 import { useAtomValue } from "@effect/atom-react"
 import { AsyncResult } from "effect/reactivity"
-import { publishedArtifact, publishedKind, publishedTitle, toolArgument } from "../../shared/agent.ts"
+import { publishedArtifact, publishedKind, toolArgument } from "../../shared/agent.ts"
 import type { ArtifactKind, ArtifactPreview, WhiteboardElement } from "../../shared/artifact.ts"
 import type { MessagePart } from "../../shared/domain.ts"
 import { documentOutline, type OutlineBlock } from "../../shared/documentOutline.ts"
 import { whiteboardPreview } from "../../shared/whiteboardThumbnail.ts"
 import { useTheme } from "../lib/appearance.ts"
+import { publishedCardTitle } from "../lib/publishedVersions.ts"
 import { artifactPreviewAtom, type EnvironmentId } from "../lib/rpc.ts"
 import { useClientSettings } from "../lib/settings.ts"
 import { m } from "../paraglide/messages.js"
@@ -42,17 +43,12 @@ const cardContent = (call: ToolCall, result: string | null) => {
   const markdown = isDocument ? stringArgument(call.input, "markdown") : null
   const outline = markdown === null ? null : documentOutline(markdown)
   const whiteboard = kind === "whiteboard" ? whiteboardPreview(inlineWhiteboardElements(call.input)) : null
-  const untitled = isDocument ? m.documents_untitled() : m.artifact_untitled()
   return {
     kind,
     blocks: isDocument ? (outline?.blocks ?? null) : null,
     whiteboardBoxes: whiteboard?.boxes,
     published: result === null ? null : publishedArtifact(result),
-    title:
-      stringArgument(call.input, "title") ??
-      outline?.title ??
-      (result === null ? null : publishedTitle(result)) ??
-      untitled,
+    title: publishedCardTitle(call, result),
   }
 }
 

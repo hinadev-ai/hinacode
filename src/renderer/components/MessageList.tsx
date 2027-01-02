@@ -407,6 +407,9 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
   const blocks = allBlocks.filter(
     (block) => block.type === "activity" || !(isDelivered(block.part) || startsThread(block.part)),
   )
+  const lastBlock = allBlocks.at(-1)
+  const runningCard =
+    lastBlock?.type === "part" && lastBlock.part.type === "tool_call" && lastBlock.part.status === "running"
   return (
     <article
       aria-busy={streaming}
@@ -436,7 +439,7 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
           streaming={streaming}
           showElapsedTime={showElapsedTime}
           writingIndex={writingIndex}
-          cardFollows={allBlocks.at(-1) !== blocks.at(-1)}
+          cardFollows={runningCard}
         />
       </PartMessage>
       {streaming && parts.length === 0 && (

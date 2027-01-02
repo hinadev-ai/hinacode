@@ -134,6 +134,58 @@ test("blank text between tools leaves the running activity row alone", async () 
   await expect.element(page.getByRole("button", { name: /^Thinking/ })).toBeVisible()
 })
 
+test("says the agent is thinking again once a shared file is done", async () => {
+  const message: Message = {
+    ...sent("", "assistant"),
+    completedAt: null,
+    parts: [
+      { type: "tool_call", callId: "c1", name: "Bash", input: { command: "ls" }, status: "done" },
+      {
+        type: "tool_call",
+        callId: "c2",
+        name: "mcp__hinacode__share_file",
+        input: { path: "/work/demo.mp4" },
+        output: sharedFileResult({ name: "demo.mp4", bytes: 2048, path: "/data/demo.mp4" }),
+        status: "done",
+      },
+    ],
+  }
+  await render(
+    <Suspense>
+      <MessageList messages={[message]} providerLabel="Claude" showElapsedTime />
+    </Suspense>,
+  )
+  await expect.element(page.getByRole("button", { name: /^Thinking/ })).toBeVisible()
+})
+
+test("an artifact keeps its name and still opens while a new version is publishing", async () => {
+  useArtifacts.setState({ selected: {} })
+  const publish = { type: "tool_call", name: "mcp__hinacode__publish_document" } as const
+  const message: Message = {
+    ...sent("", "assistant"),
+    completedAt: null,
+    parts: [
+      {
+        ...publish,
+        callId: "c1",
+        input: { title: "Login plan" },
+        output: 'Published document plan-1 version 1: "Login plan".',
+        status: "done",
+      },
+      { ...publish, callId: "c2", input: { id: "plan-1", markdown: "# Draft" }, status: "running" },
+    ],
+  }
+  await render(
+    <Suspense>
+      <MessageList messages={[message]} providerLabel="Claude" />
+    </Suspense>,
+  )
+  const card = page.getByRole("button", { name: "Open Login plan" })
+  await expect.element(card).toMatchTextContent(/Publishing/)
+  await card.click()
+  expect(useArtifacts.getState().selected["t-1"]).toBe("plan-1")
+})
+
 const session = (id: string, title: string | null): TerminalSession => ({
   id,
   threadId: "t-1",

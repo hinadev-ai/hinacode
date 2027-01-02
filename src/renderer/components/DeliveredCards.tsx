@@ -1,9 +1,8 @@
 import { type ReactNode, use } from "react"
-import { outputText } from "../../shared/agent.ts"
 import { type Message, type MessagePart, publishesArtifact } from "../../shared/domain.ts"
 import { ownParts } from "../lib/assistantPresentation.ts"
 import { useThreadEnvironment } from "../lib/environments.ts"
-import { replacedVersions } from "../lib/publishedVersions.ts"
+import { shownVersions } from "../lib/publishedVersions.ts"
 import { openArtifact } from "../stores/artifacts.ts"
 import { ArtifactCard } from "./ArtifactCard.tsx"
 import { FindPartContext } from "./FindHighlight.tsx"
@@ -15,32 +14,34 @@ type ToolCall = Extract<MessagePart, { type: "tool_call" }>
 export const isDelivered = (part: MessagePart) =>
   sharedFileOf(part) !== null || (part.type === "tool_call" && publishesArtifact(part))
 
-const resultOf = (call: ToolCall) => (call.output === undefined ? null : outputText(call.output))
-
-function DeliveredArtifact({ call }: { call: ToolCall }) {
+function DeliveredArtifact({ call, result }: { call: ToolCall; result: string | null }) {
   const { threadId } = use(PartMessage)
   return (
     <ArtifactCard
       call={call}
-      result={resultOf(call)}
+      result={result}
       environment={useThreadEnvironment(threadId)}
       onOpen={(id) => openArtifact(threadId, id)}
     />
   )
 }
 
-function cardOf(message: Message, part: MessagePart): ReactNode {
+function cardOf(message: Message, part: MessagePart, versions: ReturnType<typeof shownVersions>): ReactNode {
   if (part.type !== "tool_call") return null
-  if (publishesArtifact(part)) return <DeliveredArtifact call={part} />
+  if (publishesArtifact(part)) {
+    const result = versions.get(part)
+    return result === undefined ? null : <DeliveredArtifact call={part} result={result} />
+  }
   if (isTooLargeShare(part)) return <TooLargeFileCard call={part} />
   const file = sharedFileOf(part)
   return file === null ? null : <SharedFileCard message={message} call={part} file={file} />
 }
 
 export function DeliveredCards({ message }: { message: Message }) {
-  const replaced = replacedVersions(message.parts)
-  const cards = ownParts(message).flatMap(({ part, index }) => {
-    const card = replaced.has(part) ? null : cardOf(message, part)
+  const own = ownParts(message)
+  const versions = shownVersions(own.map(({ part }) => part))
+  const cards = own.flatMap(({ part, index }) => {
+    const card = cardOf(message, part, versions)
     return card === null ? [] : [{ card, index }]
   })
   if (cards.length === 0) return null
