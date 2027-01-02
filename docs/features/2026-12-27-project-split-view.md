@@ -8,11 +8,11 @@ A [project](2026-12-24-projects.md) starts threads and reports on them in its co
 
 ## User flow
 
-1. Open a project. Its conversation is on the left. The side panel always has the tabs **Threads**, **Context** and **Agents**, and **+** opens Browser and Artifacts. Agents shows how many are running.
+1. Open a project. Its conversation is on the left. The side panel always has the tabs **Threads** and **Context**, and **+** opens Agents, Browser and Artifacts. Agents shows how many are running.
 2. Click a thread in the Threads tab, or a thread in the project's messages. It opens inside the Threads tab, and the panel keeps its width. It is the whole thread: transcript, approvals, questions, composer, Stop, terminal and menu.
 3. The arrow in the thread's header goes back to the list, at the scroll position it had. **Open as full page** opens the thread as a page. Ctrl or Cmd click opens it in a new workspace tab, and a middle click opens that tab in the background.
 4. With a thread open, **+** also lists its own views, such as Changes and Files, under its title. They open as tabs that carry the thread's title, for example "Changes Migrate invoices". The thread's message box stays under Changes, so a comment on a line can be sent from there, and an approval or a question can be answered.
-5. Drag the divider to resize. The side panel has one width, shared by every tab, project and thread. Opening a thread or switching tabs does not change it. Double-click brings back the default.
+5. Drag the divider to resize. The side panel has one width, shared by every tab, project and thread. Opening a thread or switching tabs does not change it. Double-click brings back the default, which is 38% of the page for a project.
 6. The project remembers its open thread and tabs when the developer leaves the page or restarts HinaCode.
 
 Keyboard: opening a thread moves the focus to its composer, and going back moves it to the thread's row. Stop, find, close tab, the terminal and the view shortcuts act on the side that has the focus. Selecting one of the thread's tabs gives the thread's side the focus, so Stop then stops the thread and not the project. The close tab shortcut closes the thread's view first, then the thread. `Ctrl+\` shows or closes the thread beside the project. Back and forward move between pages, not between threads in the panel.

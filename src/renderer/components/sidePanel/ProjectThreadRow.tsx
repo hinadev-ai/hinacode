@@ -131,7 +131,7 @@ function ThreadLine({ row }: { row: ProjectThread }) {
   if (group === "settled") return null
   const review = group === "review" ? reviewSummary(row.pullRequests) : null
   if (review !== null) return <Line>{review}</Line>
-  return thread.turnEndedAt && <ClosingLine thread={thread} endedAt={thread.turnEndedAt} />
+  return <ClosingLine thread={thread} endedAt={thread.turnEndedAt ?? thread.createdAt} />
 }
 
 function UnreadDot({ state }: Pick<ProjectThread, "state">) {

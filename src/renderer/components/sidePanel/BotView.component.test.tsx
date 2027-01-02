@@ -413,7 +413,7 @@ test("search and filters narrow the threads, and say when nothing is left", asyn
   await expect.element(page.getByRole("link", { name: "Build API" })).not.toBeInTheDocument()
   await page.getByRole("searchbox").fill("")
 
-  await page.getByRole("button", { name: "Filter threads" }).click()
+  await page.getByRole("button", { name: "Filter project threads" }).click()
   await page.getByRole("menuitemcheckbox", { name: "Unread" }).click()
   await expect.element(page.getByRole("link", { name: "Audit exports", includeHidden: true })).toBeInTheDocument()
   await expect.element(page.getByRole("link", { name: "Build API", includeHidden: true })).not.toBeInTheDocument()
