@@ -19,10 +19,5 @@ const threadBar: readonly ThreadTab[] = ["chat", "files", "prs", "artifacts"]
 export const barTabs = (inProject: boolean) =>
   threadTabs.filter(({ value }) => (inProject ? projectBar : threadBar).includes(value))
 
-export const barTabOf = (tab: ThreadTab, inProject: boolean): ThreadTab =>
-  inProject && tab !== "terminal" && !projectBar.includes(tab) ? "context" : tab
-
 export const threadTabOf = (value: string | undefined, inProject: boolean): ThreadTab =>
-  threadTabs.find((tab) => tab.value === value && (inProject || !isProjectTab(tab.value)))?.value ?? "chat"
-
-const isProjectTab = (tab: ThreadTab) => tab === "threads" || tab === "context"
+  [...barTabs(inProject).map((tab) => tab.value), "terminal" as const].find((tab) => tab === value) ?? "chat"

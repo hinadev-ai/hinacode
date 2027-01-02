@@ -193,7 +193,7 @@ export default function ThreadScreen() {
             {project !== undefined && opened.has("context") && (
               <TabPanel shown={tab === "context"} readable>
                 <ActiveContext value={contextActive}>
-                  <ProjectContext project={project} conversation={thread} onSelect={select} />
+                  <ProjectContext project={project} conversation={thread} />
                 </ActiveContext>
               </TabPanel>
             )}

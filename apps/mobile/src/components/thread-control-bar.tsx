@@ -7,7 +7,7 @@ import { radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { selectionTap } from "@/lib/haptics"
-import { barTabOf, barTabs, type ThreadTab } from "@/lib/thread-tabs"
+import { barTabs, type ThreadTab } from "@/lib/thread-tabs"
 
 const WRAP_PADDING = 12
 const BAR_PADDING = 4
@@ -27,8 +27,7 @@ export function ThreadControlBar({
   const theme = useTheme()
   const reduced = useReducedMotion()
   const tabs = barTabs(inProject)
-  const current = barTabOf(tab, inProject)
-  const index = tabs.findIndex((item) => item.value === current)
+  const index = tabs.findIndex((item) => item.value === tab)
   const room = useWindowDimensions().width - 2 * (WRAP_PADDING + BAR_PADDING)
   const width = Math.min(TAB_WIDTH, Math.floor(room / tabs.length))
   return (
@@ -58,7 +57,7 @@ export function ThreadControlBar({
             ]}
           />
           {tabs.map((item) => {
-            const selected = item.value === current
+            const selected = item.value === tab
             return (
               <Pressable
                 key={item.value}
@@ -68,7 +67,7 @@ export function ThreadControlBar({
                 accessibilityState={{ selected }}
                 aria-selected={selected}
                 onPress={() => {
-                  if (item.value !== tab) selectionTap()
+                  if (!selected) selectionTap()
                   onSelect(item.value)
                 }}
                 style={[styles.tab, { width }]}
