@@ -1022,6 +1022,25 @@ it.live("a long input schema is cut, and the service says so", () =>
   }).pipe(Effect.provide(testLayer())),
 )
 
+it.live("a tool shows the title, annotations and visibility it sets", () =>
+  Effect.gen(function* () {
+    const [, tool] = mock.state.tools
+    const annotations = { title: "Exporter", readOnlyHint: true }
+    const _meta = { ui: { visibility: ["model", "app"] } }
+    mock.state.tools = [
+      { ...tool, name: "export", title: "Export", annotations, _meta },
+      { ...tool, title: "Generate" },
+      { ...tool, name: "plain" },
+    ]
+    const { tools } = yield* signedIn
+    expect(tools.map(({ labels }) => (labels === "" ? null : (JSON.parse(labels) as unknown)))).toEqual([
+      { title: "Export", annotations, visibility: ["app", "model"] },
+      { title: "Generate" },
+      null,
+    ])
+  }).pipe(Effect.provide(testLayer())),
+)
+
 it.live("signing out takes back Always allow", () =>
   Effect.gen(function* () {
     const services = yield* RemoteServices.RemoteServices

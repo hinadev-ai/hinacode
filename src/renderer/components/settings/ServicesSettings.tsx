@@ -208,8 +208,19 @@ function ServiceRow({ service }: { readonly service: RemoteService }) {
   )
 }
 
+function ToolDetail({ caption, text }: { readonly caption: string; readonly text: string }) {
+  return (
+    <figure className="flex flex-col gap-1 pt-1">
+      <figcaption className="text-xs text-muted-foreground">{caption}</figcaption>
+      <pre className="rounded-sm border border-border bg-muted/50 p-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap">
+        {showHidden(text)}
+      </pre>
+    </figure>
+  )
+}
+
 function ToolRow({
-  tool: { name, description, inputSchema, inputSchemaCut, readOnly, nowReadOnly, alwaysAllowed },
+  tool: { name, description, inputSchema, inputSchemaCut, labels, readOnly, nowReadOnly, alwaysAllowed },
   onAskAgain,
   onAccept,
 }: {
@@ -240,13 +251,9 @@ function ToolRow({
           {m.services_tool_details()}
         </CollapsibleTrigger>
         <CollapsibleContent>
-          <figure className="flex flex-col gap-1 pt-1">
-            <figcaption className="text-xs text-muted-foreground">{m.services_tool_input()}</figcaption>
-            <pre className="rounded-sm border border-border bg-muted/50 p-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap">
-              {showHidden(inputSchema)}
-            </pre>
-            {inputSchemaCut && <p className="text-xs text-muted-foreground">{m.services_tool_input_cut()}</p>}
-          </figure>
+          {labels !== "" && <ToolDetail caption={m.services_tool_labels()} text={labels} />}
+          <ToolDetail caption={m.services_tool_input()} text={inputSchema} />
+          {inputSchemaCut && <p className="pt-1 text-xs text-muted-foreground">{m.services_tool_input_cut()}</p>}
         </CollapsibleContent>
       </Collapsible>
       {nowReadOnly && !alwaysAllowed && (

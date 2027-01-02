@@ -20,6 +20,7 @@ const studio: RemoteService = {
       description: "List the models",
       inputSchema: '{ "type": "object" }',
       inputSchemaCut: false,
+      labels: "",
       digest: "digest-1",
       readOnly: true,
       nowReadOnly: false,
@@ -30,6 +31,7 @@ const studio: RemoteService = {
       description: "Generate a video",
       inputSchema: '{ "type": "object" }',
       inputSchemaCut: false,
+      labels: "",
       digest: "digest-1",
       readOnly: false,
       nowReadOnly: false,
@@ -40,6 +42,7 @@ const studio: RemoteService = {
       description: "Delete a video",
       inputSchema: '{ "type": "object" }',
       inputSchemaCut: false,
+      labels: "",
       digest: "digest-1",
       readOnly: false,
       nowReadOnly: false,
@@ -161,6 +164,7 @@ test("long names, addresses and descriptions stay inside a narrow page", async (
           description: long,
           inputSchema: '{ "type": "object" }',
           inputSchemaCut: false,
+          labels: "",
           digest: "digest-1",
           readOnly: false,
           nowReadOnly: false,
@@ -226,6 +230,21 @@ test.each([true, false])("says when an input schema is cut: %s", async (inputSch
   await expect.element(page.getByText('{ "type": "object" }')).toBeVisible()
   const note = page.getByText("Too long to show in full. This is only the beginning.")
   expect(note.elements()).toHaveLength(inputSchemaCut ? 1 : 0)
+})
+
+test("details show the title, annotations and visibility only when a tool sets them", async () => {
+  const labels = JSON.stringify({ title: "Only reads\u202e", annotations: { readOnlyHint: true } }, null, 2)
+  services = [{ ...studio, tools: [{ ...studio.tools[2]!, labels }, studio.tools[1]!] }]
+  await open()
+  await page.getByRole("button", { name: "Tools (2)" }).click()
+  await page.getByRole("button", { name: "Details of generate_video" }).click()
+  await expect.element(page.getByText("Input schema")).toBeVisible()
+  const caption = page.getByText("Title, annotations and visibility")
+  await expect.element(caption).not.toBeInTheDocument()
+  await page.getByRole("button", { name: "Details of delete_video" }).click()
+  await expect.element(caption).toBeVisible()
+  await expect.element(page.getByText('"title": "Only reads\\u202e"', { exact: false })).toBeVisible()
+  await expect.element(page.getByText('"readOnlyHint": true', { exact: false })).toBeVisible()
 })
 
 test("a tool accepted as read-only can be set to ask again", async () => {

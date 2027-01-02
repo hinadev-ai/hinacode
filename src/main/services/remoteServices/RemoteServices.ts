@@ -70,6 +70,12 @@ const shownSchema = ({ inputSchema }: ToolDefinition) => {
   return { inputSchema: text.slice(0, MAX_SCHEMA_CHARS), inputSchemaCut: text.length > MAX_SCHEMA_CHARS }
 }
 
+const shownLabels = (tool: ToolDefinition) => {
+  const { title, annotations } = tool
+  const labels = JSON.stringify({ title, annotations, visibility: visibilityOf(tool) ?? undefined }, null, 2)
+  return labels === "{}" ? "" : labels
+}
+
 const claimsReadOnly = ({ annotations }: ToolDefinition) =>
   annotations?.readOnlyHint === true && annotations.destructiveHint !== true
 
@@ -427,6 +433,7 @@ const make = Effect.gen(function* () {
         name: definition.name,
         description: definition.description ?? "",
         ...shownSchema(definition),
+        labels: shownLabels(definition),
         digest,
         readOnly,
         nowReadOnly,

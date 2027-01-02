@@ -13,7 +13,7 @@ A developer who wants an agent to use a remote MCP service has to add it to each
 3. Start a turn in a Claude Code, magpie or Sakana thread. The service's tools are there under the service's name.
 4. When the agent calls a tool that is not marked read-only, the thread shows the tool, its arguments and Allow, Always allow and Deny.
 
-Settings shows whether a service is signed out, expired, not answering, or does not accept HinaCode as an app. It also lists the tools, opens each one to its full description and input schema, and can take back Always allow.
+Settings shows whether a service is signed out, expired, not answering, or does not accept HinaCode as an app. It also lists the tools, opens each one to its full description, input schema and any title, annotations or visibility it sets, and can take back Always allow.
 
 ## Design
 

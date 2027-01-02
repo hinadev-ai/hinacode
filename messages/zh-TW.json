@@ -1541,6 +1541,7 @@
   "services_tool_now_read_only": "這個工具是新增的、有變更，或已恢復詢問。服務宣稱它只會讀取。在你接受之前，每次呼叫前都會詢問。",
   "services_tool_details": "詳細資訊",
   "services_tool_details_label": "{name} 的詳細資訊",
+  "services_tool_labels": "標題、註解與可見範圍",
   "services_tool_input": "輸入結構描述",
   "services_tool_input_cut": "內容太長，只顯示開頭部分。",
   "services_accept_read_only": "接受為唯讀",

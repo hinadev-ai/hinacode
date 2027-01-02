@@ -1814,6 +1814,7 @@ export const RemoteServiceTool = Schema.Struct({
   description: Schema.String,
   inputSchema: Schema.String,
   inputSchemaCut: Schema.Boolean,
+  labels: Schema.String,
   digest: Schema.String,
   readOnly: Schema.Boolean,
   nowReadOnly: Schema.Boolean,

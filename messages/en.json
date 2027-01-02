@@ -1577,6 +1577,7 @@
   "services_tool_now_read_only": "New, changed, or set to ask again. The service says it only reads. Asks before each call until you accept.",
   "services_tool_details": "Details",
   "services_tool_details_label": "Details of {name}",
+  "services_tool_labels": "Title, annotations and visibility",
   "services_tool_input": "Input schema",
   "services_tool_input_cut": "Too long to show in full. This is only the beginning.",
   "services_accept_read_only": "Accept as read-only",
