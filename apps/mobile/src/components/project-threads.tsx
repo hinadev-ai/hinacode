@@ -43,9 +43,8 @@ export function ProjectThreads({ project, conversation }: { project: Project; co
   const threads = listedThreads(byId)
   const places = projectPlaces(projects, threads)
   const shown = threadsOnServers(servers, projects, threads)
-  const hidden = projectMembers(project.id, threads, places).filter(
-    (thread) => thread.id !== conversation.id && !shown.includes(thread),
-  ).length
+  const others = projectMembers(project.id, threads, places).filter(({ id }) => id !== conversation.id)
+  const hidden = others.length - threadsOnServers(servers, projects, others).length
   const groups = projectThreadGroups(
     project.id,
     conversation.id,
