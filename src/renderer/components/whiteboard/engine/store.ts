@@ -155,6 +155,20 @@ const toolCursor = (tool: ToolType, spaceHeld: boolean, panning: boolean): strin
   return "crosshair"
 }
 
+const isSameVersion = (left: BoardElement, right: BoardElement) =>
+  left.version === right.version && left.versionNonce === right.versionNonce
+
+const VERSION_FIELDS: ReadonlySet<string> = new Set(["version", "versionNonce", "updated"])
+
+const hasSameContent = (left: BoardElement, right: BoardElement) => {
+  const other = new Map(Object.entries(right))
+  const entries = Object.entries(left)
+  return (
+    entries.length === other.size &&
+    entries.every(([key, value]) => VERSION_FIELDS.has(key) || (other.has(key) && other.get(key) === value))
+  )
+}
+
 export class WhiteboardController {
   private elements: readonly BoardElement[]
   private files: BinaryFiles
@@ -258,6 +272,36 @@ export class WhiteboardController {
     this.future = []
   }
 
+  private rebaseHistory(incoming: readonly BoardElement[]) {
+    const current = new Map(this.elements.map((el) => [el.id, el]))
+    const next = new Map(incoming.map((el) => [el.id, el]))
+    const added = incoming.filter((el) => !current.has(el.id))
+    const rebase = (entry: HistoryEntry): HistoryEntry => {
+      const known = new Set(entry.elements.map((el) => el.id))
+      const kept = entry.elements.flatMap((el) => {
+        const now = current.get(el.id)
+        const theirs = next.get(el.id)
+        if (theirs === undefined) return now === undefined ? [el] : []
+        return now === undefined || !isSameVersion(now, theirs) || isSameVersion(el, theirs) ? [theirs] : [el]
+      })
+      return { elements: [...kept, ...added.filter((el) => !known.has(el.id))] }
+    }
+    this.past = this.past.map(rebase)
+    this.future = this.future.map(rebase)
+  }
+
+  private restoreElements(target: readonly BoardElement[]) {
+    const current = new Map(this.elements.map((el) => [el.id, el]))
+    const restored = target.map((el) => {
+      const now = current.get(el.id)
+      current.delete(el.id)
+      if (now === undefined) return bumpElement(el)
+      return hasSameContent(now, el) ? now : bumpElement({ ...el, version: Math.max(el.version, now.version) })
+    })
+    const undone = [...current.values()].map((el) => (el.isDeleted ? el : bumpElement(el, { isDeleted: true })))
+    this.elements = [...restored, ...undone]
+  }
+
   private cancelAnimation() {
     if (this.animFrame !== null) {
       cancelAnimationFrame(this.animFrame)
@@ -311,6 +355,7 @@ export class WhiteboardController {
       getAppState: () => this.appState,
       updateScene: ({ elements, appState, recordHistory }) => {
         if (recordHistory) this.pushHistory()
+        else if (elements !== undefined) this.rebaseHistory(elements)
         if (elements !== undefined) this.elements = elements
         if (appState !== undefined) this.appState = { ...this.appState, ...appState }
         this.emit(true)
@@ -469,7 +514,7 @@ export class WhiteboardController {
     const previous = this.past.at(-1)!
     this.past = this.past.slice(0, -1)
     this.future = [{ elements: this.elements }, ...this.future.slice(0, MAX_HISTORY - 1)]
-    this.elements = previous.elements
+    this.restoreElements(previous.elements)
     this.pruneSelection()
     this.emit(true)
   }
@@ -480,7 +525,7 @@ export class WhiteboardController {
     const next = this.future[0]!
     this.future = this.future.slice(1)
     this.past = [...this.past.slice(-(MAX_HISTORY - 1)), { elements: this.elements }]
-    this.elements = next.elements
+    this.restoreElements(next.elements)
     this.pruneSelection()
     this.emit(true)
   }

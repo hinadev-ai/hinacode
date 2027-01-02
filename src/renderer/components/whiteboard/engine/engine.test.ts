@@ -190,6 +190,47 @@ describe("WhiteboardController interactions", () => {
     expect(ctrl.getSnapshot().canUndo).toBe(undoCountBefore)
   })
 
+  test("undo and redo keep what an agent wrote after the edit", () => {
+    const ctrl = createController()
+    const find = (id: string) => ctrl.getSnapshot().elements.find((el) => el.id === id)
+    ctrl.getApi().updateScene({ appState: { selectedElementIds: { api: true } }, recordHistory: false })
+    ctrl.nudgeSelected(10, 0)
+    const written = mergeScene(EMPTY_SNAPSHOT, [
+      { id: "queue", type: "rectangle", x: 0, y: 300, width: 120, height: 60 },
+    ]).elements
+    ctrl.getApi().updateScene({
+      elements: [
+        ...ctrl.getSnapshot().elements.map((el) => (el.id === "db" ? { ...el, y: 90, version: el.version + 1 } : el)),
+        ...written,
+      ],
+      recordHistory: false,
+    })
+
+    const nudged = find("api")!
+    ctrl.undo()
+    expect(find("api")).toMatchObject({ x: 0 })
+    expect(find("api")!.version).toBeGreaterThan(nudged.version)
+    expect(find("db")).toMatchObject({ y: 90 })
+    expect(find("queue")).toMatchObject({ isDeleted: false })
+
+    ctrl.redo()
+    expect(find("api")).toMatchObject({ x: 10 })
+    expect(find("db")).toMatchObject({ y: 90 })
+    expect(find("queue")).toMatchObject({ isDeleted: false })
+  })
+
+  test("undoing a drawing deletes it instead of forgetting it, and redo brings it back", () => {
+    const ctrl = createController()
+    ctrl.insertTextAt([0, 400], "Note")
+    const note = ctrl.getSnapshot().elements.find((el) => el.type === "text" && el.text === "Note")!
+    const after = () => ctrl.getSnapshot().elements.find((el) => el.id === note.id)
+
+    ctrl.undo()
+    expect(after()).toMatchObject({ isDeleted: true })
+    ctrl.redo()
+    expect(after()).toMatchObject({ isDeleted: false, text: "Note" })
+  })
+
   test("duplicates and copies/pastes shapes along with bound labels and internal bindings", () => {
     const ctrl = createController()
     ctrl.selectAll()
